@@ -2633,8 +2633,10 @@ impl<'a> Proof<'a> {
             self.proposition_goal("`rewrite` requires a proposition goal")?
                 .clone(),
         );
-        let equality =
-            Box::new(self.lower_surface_proposition(surface_equality, "`rewrite` equality")?);
+        // The equality's direction is the order the tactic wrote it in.
+        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
+            || self.lower_surface_proposition(surface_equality, "`rewrite` equality"),
+        )?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             self.diagnostic_naming_tables()
         })
@@ -2744,14 +2746,17 @@ impl<'a> Proof<'a> {
             .flatten();
             match recorded {
                 Some(equality) => equality,
+                // The equality's direction is the order the tactic wrote it in.
                 None => Box::new(
-                    lower_fixed_state_proposition_with_assumptions(
-                        &normalized,
-                        self.facts().assumptions(),
-                        view.parameter_binding,
-                        view.fixed_state,
-                        view.spec_definitions,
-                    )
+                    crate::kernel::KernelTerm::with_written_address_order(|| {
+                        lower_fixed_state_proposition_with_assumptions(
+                            &normalized,
+                            self.facts().assumptions(),
+                            view.parameter_binding,
+                            view.fixed_state,
+                            view.spec_definitions,
+                        )
+                    })
                     .map_err(|message| {
                         let source =
                             crate::surface::printing::source_click_proposition(surface_equality);

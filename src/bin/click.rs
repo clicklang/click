@@ -1127,6 +1127,42 @@ theorem clear_has_contract() executes clear(int32* p, const int32* q) {
     }
 
     #[test]
+    fn verify_names_a_refused_rewrites_equality_apart_from_its_goal() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("same.c"),
+            "int same(int x) { return x; }",
+        )
+        .unwrap();
+        let sidecar = directory.path().join("same.click");
+        fs::write(
+            &sidecar,
+            r#"verifying "same.c";
+int32 same(int32 x) {
+    ensures result == x;
+} by {
+    have x == x by {
+        rewrite(x, 3);
+        close();
+    }
+    step_until(function.exit);
+}
+"#,
+        )
+        .unwrap();
+        let report = entry(["verify".to_owned(), sidecar.display().to_string()]).unwrap_err();
+        assert!(
+            report.contains("`rewrite` requires its equality to be an exact available fact"),
+            "{report}"
+        );
+        // The equality is what the rewrite needed; the enclosing `have`'s
+        // goal is not evidence the rewrite required.
+        assert!(report.contains("equality: x == 3"), "{report}");
+        assert!(report.contains("goal: x == x"), "{report}");
+        assert!(!report.contains("required evidence:"), "{report}");
+    }
+
+    #[test]
     fn verify_names_a_fold_arguments_unproved_read() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(

@@ -1436,6 +1436,42 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
     }
 }
 
+#[test]
+fn uint64_pointer_association_reads_retained_indices_without_export() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineIntegerType,
+        SharedMachineIntegerTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let ty = KernelType::Program(format.program_type());
+    let root = KernelTerm::variable(ty.clone(), Variable(996_134));
+    let four = KernelTerm::machine_word(format, 4);
+    for depth in [4, 16, 64] {
+        let index = (0..depth).fold(root.clone(), |left, depth| {
+            let right = KernelTerm::variable(ty.clone(), Variable(996_200 + depth));
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::BitwiseXor, [left, right])
+        });
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [index.clone(), four.clone()],
+        );
+        let offset = |term| {
+            AddressOffset::int64_scaled(
+                SharedMachineIntegerTerm::from_shared(format, term).unwrap(),
+                1,
+                true,
+            )
+        };
+        let original = AddressOffset::raw_add(offset(index), AddressOffset::constant(4));
+        let regrouped = offset(sum);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(original.uint64_association_guard(&regrouped).is_some());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
 /// `(p + i) + 4 == p + (i + 4)` at a full-width unsigned index, from its
 /// one selected bound `to_integer(i) + 4 <= 18446744073709551615`. The
 /// guard is one exact lookup: the work stays the same as unrelated facts

@@ -143,12 +143,32 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
     let first_case_fact = facts.len();
+    // Volatile reads are observations, not values: each one is a new event.
+    if volatile || !crate::kernel::fact_stability::enabled() {
+        let cases = evaluate_retained_memory_load_cases(
+            point,
+            pointer,
+            value_type,
+            facts,
+            obligations,
+            assumptions,
+            has_external_read_resource,
+            volatile,
+            source,
+            byte_order,
+            uses_recorded_point,
+        );
+        return admit_program_read_cases(cases, first_case_fact, assumptions);
+    }
+    // The observed read runs first, so the shadow never mints a name before
+    // it does; the shadow's own additions are removed when it ends. The
+    // shadow compares the cases the read forms, before the facts refuse any.
     let cases = evaluate_retained_memory_load_cases(
         point,
-        pointer,
-        value_type,
+        pointer.clone(),
+        value_type.clone(),
         facts,
-        obligations,
+        obligations.clone(),
         assumptions,
         has_external_read_resource,
         volatile,
@@ -156,6 +176,30 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         byte_order,
         uses_recorded_point,
     );
+    let checkpoint = ShadowCheckpoint::capture();
+    crate::kernel::fact_stability::shadow(|| {
+        let fact_free = evaluate_retained_memory_load_cases(
+            point,
+            pointer,
+            value_type,
+            ExecutionFacts::new(),
+            obligations,
+            &assumptions.without_facts(),
+            has_external_read_resource,
+            volatile,
+            source,
+            byte_order,
+            uses_recorded_point,
+        );
+        crate::kernel::fact_stability::compare_program_read(
+            &cases.iter().map(|path| &path.outcome).collect::<Vec<_>>(),
+            &fact_free
+                .iter()
+                .map(|path| &path.outcome)
+                .collect::<Vec<_>>(),
+        );
+    });
+    checkpoint.restore();
     admit_program_read_cases(cases, first_case_fact, assumptions)
 }
 
@@ -238,6 +282,53 @@ fn address_case_refused(fact: &ExecutionPureFact, assumptions: &PureFactContext)
 /// The cases a program read forms: which cells it may read is decided
 /// without the facts, so these are the fact-free cases, each holding the
 /// address comparisons that select it.
+/// The session state a fact-free shadow read may extend beyond the
+/// registries that journal their own entries: the persistent read
+/// observations and the shared logical pointer-read table, both restored
+/// whole, and the registry sizes and program-point sequence, which the
+/// shadow must leave unchanged: load ids hash a point's sequence, so a
+/// point the shadow minted would move every later id.
+struct ShadowCheckpoint {
+    observations: read_observations::State,
+    logical_reads: crate::kernel::equality_graph::LogicalPointerReadsState,
+    #[cfg(debug_assertions)]
+    sizes: [usize; 6],
+}
+
+impl ShadowCheckpoint {
+    fn capture() -> Self {
+        Self {
+            observations: read_observations::capture(),
+            logical_reads: crate::kernel::equality_graph::capture_logical_pointer_reads(),
+            #[cfg(debug_assertions)]
+            sizes: load_registry_sizes(),
+        }
+    }
+
+    fn restore(self) {
+        read_observations::restore(&self.observations);
+        crate::kernel::equality_graph::restore_logical_pointer_reads_in_place(&self.logical_reads);
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            load_registry_sizes(),
+            self.sizes,
+            "a fact-free shadow read left a name it minted in a session registry"
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+fn load_registry_sizes() -> [usize; 6] {
+    [
+        LOAD_VARIABLE_REGISTRY.with(|registry| registry.borrow().len()),
+        crate::kernel::interned_load_count(),
+        POINTER_READ_OBSERVATIONS.with(|registry| registry.borrow().len()),
+        WIDE_LOAD_OBSERVATIONS.with(|registry| registry.borrow().len()),
+        POINTER_LOAD_SOURCES.with(|sources| sources.borrow().len()),
+        crate::kernel::program_point_sequence_count() as usize,
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_retained_memory_load_cases(
     point: &ProgramPoint,
@@ -870,7 +961,6 @@ fn evaluate_logical_memory_load_paths_unbridged(
                             && registered_load_bytes_for_variable(variable.variable())
                                 == Some(crate::kernel::C_POINTER_BYTE_WIDTH));
                     canonicalized_pointer_value_from_int_cell(
-                        memory,
                         &pointer,
                         &stored,
                         value_type,
@@ -1719,7 +1809,6 @@ fn evaluate_retained_memory_load_case(
         }
         let native = value.native();
         if let Some(value) = canonicalized_pointer_value_from_int_cell(
-            memory,
             &pointer,
             &native,
             value_type,
@@ -1846,7 +1935,6 @@ fn evaluate_retained_memory_load_case(
         },
     ) {
         if let Some(value) = canonicalized_pointer_value_from_int_cell(
-            memory,
             &pointer,
             &value.native(),
             value_type,
@@ -2179,7 +2267,6 @@ fn evaluate_retained_memory_load_case(
         };
         if let Some(equal_facts) = equal_facts {
             let equal_outcome = if let Some(value) = canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &pointer,
                 &stored_value.native(),
                 value_type,
@@ -2484,30 +2571,10 @@ pub(in crate::kernel) fn abstract_value_source(
     source
 }
 
-/// The state whose read of the whole pointer cell at `pointer` `memory`
-/// still holds: both four-byte halves are held as that state's reads of
-/// them. A held lower half alone says nothing about the upper four bytes,
-/// so it never names the pointer. This reads only the two cells' contents.
-fn held_pointer_cell_state(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-    lower_state: &ProgramPoint,
-) -> Option<ProgramPoint> {
-    let upper = pointer.offset_by_bytes(4);
-    let ProgramValue::Int32(OldMachineTerm::MemoryLoad(state, address, LoadKind::Int32)) =
-        memory.known_value(&upper)?
-    else {
-        return None;
-    };
-    (state.point().observation_key() == lower_state.observation_key() && *address == upper)
-        .then(|| lower_state.clone())
-}
-
 /// Reinterprets a cached scalar read as a pointer while retaining its selected
 /// descriptor. Complete-pointer frame evidence remains separate from the
 /// numeric prefix. Only the legacy volatile route still allocates a name.
 fn canonicalized_pointer_value_from_int_cell(
-    memory: &SymbolicMemory,
     pointer: &Address,
     value: &ProgramValue,
     value_type: ProgramType,
@@ -2561,23 +2628,17 @@ fn canonicalized_pointer_value_from_int_cell(
             if address.as_ref() != pointer
     );
     // A volatile read may observe a value memory does not record, so it is
-    // never named as the state's read of the cell.
+    // never named as the state's read of the cell. Otherwise the pointer is
+    // one load of this cell at this read's version: its address, provenance
+    // and bounds are all named by that load (`design/loads.md`, "Pointers"),
+    // whichever earlier read cached its prefix.
     let loaded = if let Some(fresh) = fresh {
         Address::symbolic(fresh)
-    } else if copied_prefix {
-        Address::loaded_value_at(site, pointer)
     } else {
-        let OldMachineTerm::MemoryLoad(point, cell, _) = defining_load.as_ref()? else {
+        let Some(OldMachineTerm::MemoryLoad(..)) = defining_load.as_ref() else {
             return None;
         };
-        // The cached prefix may predate a write to the upper four bytes.
-        // Only a matched pair of halves carries the older full-cell read.
-        let source = if cell.as_ref() == pointer {
-            held_pointer_cell_state(memory, pointer, point.point())
-        } else {
-            None
-        };
-        Address::loaded_value_at(source.as_ref().unwrap_or(site), cell)
+        Address::loaded_value_at(site, pointer)
     };
     let result = Pointer::from_read_at(loaded.clone(), value_type, site, pointer);
     if purpose == LoadPurpose::Program
@@ -3166,6 +3227,19 @@ pub(crate) fn is_load_variable(variable: &Variable) -> bool {
 /// equations are true by construction, so path wrapping treats them as
 /// ambient truths rather than premises.
 pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
+    if let Proposition::ConditionIs(condition, true) = proposition
+        && let Some((BitvectorComparisonOp::Compare(_, CompareRelation::Equal), operands)) =
+            condition
+                .root()
+                .and_then(KernelTerm::machine_predicate_roots)
+        && operands
+            .iter()
+            .any(|operand| matches!(operand.node(), KernelTermNode::Match(_)))
+    {
+        // A match keeps its arms in its written form, so it cannot spell
+        // either the defining handle or the read in this equation.
+        return false;
+    }
     let Some(operands) = proposition.written_machine_equality() else {
         return false;
     };
@@ -4464,10 +4538,17 @@ pub(in crate::kernel) fn select_exact_scalar_cell(
     kind: LoadKind,
     bytes: u32,
 ) -> crate::kernel::KernelMemoryRead {
-    let id = read_observations::record_at(point, pointer, kind, point, bytes);
+    // An exact read supplied at a state's unselected point names that point's
+    // version. Keep an already selected version when rewriting an existing read.
+    let point = if point.read_version_id().is_some() {
+        point.clone()
+    } else {
+        point.clone().for_exact_read()
+    };
+    let id = read_observations::record_at(&point, pointer, kind, &point, bytes);
     read_observations::select(id);
-    record_read_access_width(point, pointer, kind, bytes);
-    crate::kernel::KernelMemoryRead::new(point.clone(), pointer.shared().clone())
+    record_read_access_width(&point, pointer, kind, bytes);
+    crate::kernel::KernelMemoryRead::new(point, pointer.shared().clone())
 }
 
 pub(crate) fn is_selected_scalar_read(
@@ -4695,10 +4776,14 @@ pub(crate) fn record_pointer_load_source(load: &Load, read: &OldMachineTerm) {
     };
     if let Some(observation) = read_observations::existing_at(memory, address, *kind) {
         POINTER_LOAD_SOURCES.with(|sources| {
-            sources
-                .borrow_mut()
-                .entry(load.clone())
-                .or_insert(observation);
+            let mut sources = sources.borrow_mut();
+            if !sources.contains_key(load) {
+                sources.insert(load.clone(), observation);
+                let load = load.clone();
+                crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                    POINTER_LOAD_SOURCES.with(|sources| sources.borrow_mut().remove(&load));
+                });
+            }
         });
     }
 }
@@ -5892,15 +5977,15 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
         if leaf.call_name().is_some() {
             return true;
         }
-        if let Some((_, _, operands)) = leaf.overflow() {
-            return operands.into_iter().any(|operand| match operand {
-                crate::kernel::MachineOperandView::Old(written) => {
-                    term_mentions_a_memory_load(written)
-                }
-                crate::kernel::MachineOperandView::Shared(root) => {
-                    KernelTermExport::condition_machine_operand(root)
+        let BooleanOperandView::Shared(root) = leaf;
+        if let Some((BitvectorComparisonOp::Overflows(..), operands)) =
+            root.machine_predicate_roots()
+        {
+            return operands.into_iter().any(|operand| {
+                retained_call_may_read(operand).unwrap_or_else(|| {
+                    KernelTermExport::condition_machine_operand(operand)
                         .map_or(true, |written| term_mentions_a_memory_load(&written))
-                }
+                })
             });
         }
         if let Some(predicate) = leaf.float_predicate() {
@@ -5909,16 +5994,14 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
                 FloatOperandView::Native(_, term) => term_mentions_a_memory_load(term),
             });
         }
-        match leaf {
-            BooleanOperandView::Shared(root) => match root.node() {
-                KernelTermNode::AlgebraicEqual { .. } => true,
-                KernelTermNode::Variable(_)
-                | KernelTermNode::BoolLiteral(_)
-                | KernelTermNode::IntegerCompare { .. } => false,
-                _ => leaf
-                    .pointer_equality()
-                    .is_none_or(|pair| pair.with_written(predicate_mentions_a_memory_load)),
-            },
+        match root.node() {
+            KernelTermNode::AlgebraicEqual { .. } => true,
+            KernelTermNode::Variable(_)
+            | KernelTermNode::BoolLiteral(_)
+            | KernelTermNode::IntegerCompare { .. } => false,
+            _ => leaf
+                .pointer_equality()
+                .is_none_or(|pair| pair.with_written(predicate_mentions_a_memory_load)),
         }
     })
 }
@@ -6444,6 +6527,10 @@ pub(in crate::kernel) fn mint_load_variable_at(
                             },
                         },
                     );
+                    crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                        LOAD_VARIABLE_REGISTRY
+                            .with(|registry| registry.borrow_mut().remove(&variable));
+                    });
                     return variable;
                 }
             }
@@ -6489,7 +6576,16 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        registry.insert(key, (point, pointer.as_ref().clone()));
+        let previous = registry.insert(key.clone(), (point, pointer.as_ref().clone()));
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            WIDE_LOAD_OBSERVATIONS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                match previous {
+                    Some(previous) => registry.insert(key, previous),
+                    None => registry.remove(&key),
+                };
+            });
+        });
     });
 }
 
@@ -6510,7 +6606,16 @@ fn record_pointer_read_observation(value: &Address, memory: &SymbolicMemory, add
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        registry.insert(key, (memory, address.clone()));
+        let previous = registry.insert(key.clone(), (memory, address.clone()));
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            POINTER_READ_OBSERVATIONS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                match previous {
+                    Some(previous) => registry.insert(key, previous),
+                    None => registry.remove(&key),
+                };
+            });
+        });
     });
 }
 
@@ -6639,13 +6744,17 @@ pub(crate) fn load_variable_for_term(bits: &OldMachineTerm) -> Option<(Variable,
     } else {
         crate::instrumentation::record_deterministic_work(1);
         let (variable, _) = load_variable_for_term_uncached(bits)?;
-        LOAD_VARIABLE_CACHE.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            if cache.len() >= 100_000 {
-                cache.clear();
-            }
-            cache.insert(key, variable);
-        });
+        // A shadow evaluation's names are removed when it ends, so it must
+        // not leave them in this cache (`kernel::fact_stability`).
+        if !crate::kernel::fact_stability::shadowing() {
+            LOAD_VARIABLE_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= 100_000 {
+                    cache.clear();
+                }
+                cache.insert(key, variable);
+            });
+        }
         variable
     };
     // The registry owns the defining read. The live observation retains this
@@ -7038,6 +7147,58 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_pointer_read_over_a_seeded_int32_prefix_does_not_depend_on_alias_facts() {
+        // An unfold seeds a pointer cell's low four bytes with its int32 read,
+        // as arena_cells' `arena_state` does for `arena->occupied`. A C read of
+        // the cell through another spelling is one load of the cell it reaches:
+        // a fact equating the two spellings relates the reads in checking and
+        // does not change the term lowering produces (fact-stable lowering).
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::symbolic(Variable(92_410));
+        let cursor = Address::symbolic(Variable(92_411));
+        let cell = owner.offset_by_bytes(16);
+        let reached = cursor.offset_by_bytes(16);
+        let memory = SymbolicMemory::new();
+        let seed =
+            canonical_form_of_load(intern_memory_ref(&memory), cell.clone(), LoadKind::Int32);
+        let seeded = memory.materialize_named_cell(cell.clone(), ProgramValue::Int32(seed));
+        let read = |context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                &seeded,
+                reached.clone(),
+                ProgramType::Int64Pointer,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one C read expected");
+            };
+            let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = &path.outcome else {
+                panic!("pointer read expected");
+            };
+            pointer.clone()
+        };
+        let bare = PureFactContext::new();
+        let aliased = bare
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&owner, &cursor), true);
+        let without = read(&bare);
+        let with = read(&aliased);
+        assert_eq!(with, without, "an alias fact changed the lowered pointer");
+        let own = Address::loaded_value_at(&ProgramPoint::of_memory(&seeded), &reached);
+        assert_eq!(
+            with.address(),
+            &own,
+            "the read is the reached cell's own load"
+        );
+    }
 
     #[test]
     fn symbolic_read_selects_a_scalar_match_cell_without_exporting_its_contents() {
@@ -8386,7 +8547,6 @@ mod tests {
                 crate::kernel::LoadKind::Int32,
             );
             let cached = canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &cell,
                 &ProgramValue::Int32(bits),
                 value_type,
@@ -9579,7 +9739,6 @@ mod tests {
             let prefix = memory.known_value(field).expect("cached prefix");
             assert!(matches!(prefix, ProgramValue::Int32(_)));
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                memory,
                 field,
                 &prefix,
                 ProgramType::Int32Pointer,
@@ -9644,7 +9803,6 @@ mod tests {
         let read_at = |cell: &Address, context: &PureFactContext| {
             let cached = memory.known_value(cell).expect("cached prefix");
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                &memory,
                 cell,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -9690,7 +9848,6 @@ mod tests {
         let read = |memory: &SymbolicMemory| {
             let prefix = memory.known_value(&field).expect("cached prefix");
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                memory,
                 &field,
                 &prefix,
                 ProgramType::Int32Pointer,
@@ -9977,7 +10134,6 @@ mod tests {
         let site = crate::kernel::ProgramPoint::starting_at(&memory);
         let read = |facts: &PureFactContext, purpose| {
             canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &slot,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -10046,7 +10202,6 @@ mod tests {
         ] {
             let evaluate = |context: &PureFactContext| {
                 canonicalized_pointer_value_from_int_cell(
-                    &memory,
                     &destination,
                     &value,
                     ProgramType::Int32Pointer,
@@ -10226,7 +10381,6 @@ mod tests {
             }
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
-                state.memory(),
                 &slot,
                 &ProgramValue::Int32(OldMachineTerm::var(variable)),
                 ProgramType::Int64Pointer,
@@ -10330,7 +10484,6 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-            state.memory(),
             &address,
             &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
@@ -10397,7 +10550,6 @@ mod tests {
         let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                state.memory(),
                 &address,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -10480,7 +10632,6 @@ mod tests {
         let (variable, _) = load_variable_for_term(&load).expect("load identity");
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-            &retained_state,
             &address,
             &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
@@ -11302,11 +11453,31 @@ mod structural_read_connective_tests {
                 operand_mentions_a_memory_load(MachineOperandView::Shared(&root))
             });
             assert!(found);
+            let guard = KernelTerm::boolean_overflow_raw(
+                format,
+                crate::kernel::OverflowOperation::Add,
+                [root.clone(), KernelTerm::machine_word(format, 1)],
+            );
+            let (guard_reads, guard_work) =
+                crate::instrumentation::measure_deterministic_work(|| {
+                    shared_condition_mentions_a_memory_load(&guard)
+                });
+            assert!(guard_reads);
             assert!(!root.node().written_call_has_native_output());
             assert!(!inner.has_native_output());
-            work
+            [work, guard_work]
         });
         assert_eq!(work[0], work[1]);
+
+        let bare = OldMachineTerm::var(Variable(989_039)).into();
+        let call = KernelTerm::written_word_call(format, "read_free".into(), [bare]);
+        let guard = KernelTerm::boolean_overflow_raw(
+            format,
+            crate::kernel::OverflowOperation::Add,
+            [call.clone(), KernelTerm::machine_word(format, 1)],
+        );
+        assert!(!shared_condition_mentions_a_memory_load(&guard));
+        assert!(!call.node().written_call_has_native_output());
     }
 
     #[test]
@@ -11349,6 +11520,12 @@ mod structural_read_connective_tests {
             assert!(operand_mentions_a_memory_load(MachineOperandView::Shared(
                 &sum
             )));
+            let guard = KernelTerm::boolean_overflow_raw(
+                format,
+                crate::kernel::OverflowOperation::Add,
+                [call.clone(), KernelTerm::machine_word(format, 1)],
+            );
+            assert!(shared_condition_mentions_a_memory_load(&guard));
         }
         assert!(!application.has_native_call_output());
         assert!(!typed.has_cached_machine_leaf());

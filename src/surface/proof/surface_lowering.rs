@@ -201,12 +201,14 @@ fn integer_values_for_surface_proposition(
 
 fn algebraic_values_for_surface_proposition(
     proposition: &SyntaxProposition,
-    theorem_values: &BTreeMap<String, crate::kernel::SpecAlgebraicExpression>,
+    theorem_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     local_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
     retained_values: &PersistentBinderMap<crate::kernel::SpecAlgebraicExpression>,
-) -> BTreeMap<String, crate::kernel::SpecAlgebraicExpression> {
-    let mut referenced = BTreeSet::new();
-    collect_click_proposition_referenced_names(proposition, &mut referenced);
+) -> PersistentBinderMap<crate::kernel::SpecAlgebraicExpression> {
+    // Generated binders are selected with written ones: an `intro` of a
+    // raised quantifier binds its typed generated name as a proof local.
+    let mut referenced = BinderSet::new();
+    collect_click_proposition_referenced_binders(proposition, &mut referenced);
     referenced
         .into_iter()
         .filter_map(|name| {
@@ -229,7 +231,7 @@ impl<'a> Proof<'a> {
         context: &ExecutionProofContext<'_>,
         view: &FixedStateOperationView<'_>,
         surface: &'s SyntaxProposition,
-        algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+        algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
         crate::surface::lowering::elaborate_proof_clause(
             surface,
@@ -249,7 +251,7 @@ impl<'a> Proof<'a> {
         &self,
         context: &FixedStateProofContext<'_>,
         surface: &'s SyntaxProposition,
-        algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+        algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     ) -> Option<crate::surface::lowering::ElaboratedProofClause<'s>> {
         // A fixed-state proof built with no position, as a unit test builds
         // one, lowers its clauses in place.
@@ -276,7 +278,7 @@ impl<'a> Proof<'a> {
         context: &ExecutionProofContext<'_>,
         next_statement_index: usize,
         surface: &'s SyntaxProposition,
-        algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+        algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
         result_in_scope: bool,
         recorded_states: &RecordedStates,
         spec_definitions: SpecDefinitions<'_>,
@@ -320,7 +322,7 @@ impl<'a> Proof<'a> {
                 // only by this proof's locals; the theorem's parameter
                 // values mention neither.
                 let surface = &self.substitute_pure_proof_locals_in_proposition(surface)?;
-                let empty_algebraic_values = BTreeMap::new();
+                let empty_algebraic_values = PersistentBinderMap::default();
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     surface,
                     self.structural_induction_setup()
@@ -360,7 +362,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -399,7 +401,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -451,7 +453,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -546,7 +548,7 @@ impl<'a> Proof<'a> {
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
                 let surface = &self.substitute_pure_proof_locals_in_proposition(surface)?;
-                let empty_algebraic_values = BTreeMap::new();
+                let empty_algebraic_values = PersistentBinderMap::default();
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     surface,
                     self.structural_induction_setup()
@@ -581,7 +583,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -609,7 +611,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -637,7 +639,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -743,7 +745,7 @@ impl<'a> Proof<'a> {
                     return Ok((recorded.clone(), None));
                 }
                 let surface = self.substitute_pure_proof_locals_in_proposition(surface)?;
-                let empty_algebraic_values = BTreeMap::new();
+                let empty_algebraic_values = PersistentBinderMap::default();
                 let mut integer_values = context.theorem_context.integer_values.clone();
                 for (name, value) in self.local_integer_values().iter() {
                     integer_values = integer_values.with_inserted(name.clone(), value.clone());
@@ -790,7 +792,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
@@ -822,7 +824,7 @@ impl<'a> Proof<'a> {
                 let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );

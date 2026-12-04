@@ -2632,19 +2632,13 @@ void arena_free(struct region* region) {
                 preserve(at(opened, memory(region->end)), loop(0).statement(0));
             }
             have separate(statement(4).statement(0).footprint, memory(arena->occupied)) by {
-                deduce(
-                    separate(memory(arena->occupied), memory(at(clear_occupied.entry,
-                        arena->occupied)[i]))
-                );
+                deduce(at(opened, separate(memory(arena->occupied), memory(arena->occupied[i]))));
             }
             have arena->occupied == at(opened, arena->occupied) by {
                 preserve(memory(arena->occupied), statement(4).statement(0));
             }
             have separate(statement(4).statement(0).footprint, memory(arena->data)) by {
-                deduce(
-                    separate(memory(arena->data), memory(at(clear_occupied.entry,
-                        arena->occupied)[i]))
-                );
+                deduce(at(opened, separate(memory(arena->data), memory(arena->occupied[i]))));
             }
             have arena->data == at(opened, arena->data) by {
                 preserve(memory(arena->data), statement(4).statement(0));
@@ -2654,10 +2648,7 @@ void arena_free(struct region* region) {
                 preserve(at(opened, memory(arena->capacity)), loop(0).statement(0));
             }
             have separate(statement(4).statement(0).footprint, memory(region->arena)) by {
-                deduce(
-                    separate(memory(region->arena), memory(at(clear_occupied.entry,
-                        arena->occupied)[i]))
-                );
+                deduce(at(opened, separate(memory(region->arena), memory(arena->occupied[i]))));
             }
             have region->arena == at(opened, region->arena) by {
                 preserve(memory(region->arena), statement(4).statement(0));
@@ -2803,6 +2794,12 @@ void arena_free(struct region* region) {
                 }
             }
             have arena->occupied == old(region->arena->occupied) by {
+                close();
+            }
+            have arena->data == old(region->arena->data) by {
+                close();
+            }
+            have arena->capacity == old(region->arena->capacity) by {
                 close();
             }
             have region->start == old(region->start) by {
@@ -3039,13 +3036,15 @@ void arena_free(struct region* region) {
                 have separate(memory(arena->live_regions), memory(arena->occupied[k])) by {
                     apply(selected_array_cell(memory(*arena), memory(arena->live_regions), arena->occupied, arena->capacity, k));
                 }
-                have separate(statement(5).footprint, memory(arena->occupied[k])) by {
-                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])));
+                have separate(statement(5).footprint, memory(at(cleared, arena->occupied)[k])) by {
+                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(cleared, arena->occupied));
                 }
-                have arena->occupied[k] == at(cleared, arena->occupied[k]) by {
-                    preserve(memory(arena->occupied[k]), statement(5));
+                have at(statement(5).exit, (let saved: int32* = at(cleared, arena->occupied); saved[k]))
+                    == at(statement(5).entry, (let saved: int32* = at(cleared, arena->occupied); saved[k])) by {
+                    preserve(memory(at(cleared, arena->occupied)[k]), statement(5));
                 }
                 rewrite(region->arena, arena);
+                rewrite(arena->occupied, at(cleared, arena->occupied));
                 close();
             }
         }
@@ -3067,13 +3066,15 @@ void arena_free(struct region* region) {
                 have separate(memory(arena->live_regions), memory(arena->occupied[k])) by {
                     apply(selected_array_cell(memory(*arena), memory(arena->live_regions), arena->occupied, arena->capacity, k));
                 }
-                have separate(statement(5).footprint, memory(arena->occupied[k])) by {
-                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])));
+                have separate(statement(5).footprint, memory(at(cleared, arena->occupied)[k])) by {
+                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(cleared, arena->occupied));
                 }
-                have arena->occupied[k] == at(cleared, arena->occupied[k]) by {
-                    preserve(memory(arena->occupied[k]), statement(5));
+                have at(statement(5).exit, (let saved: int32* = at(cleared, arena->occupied); saved[k]))
+                    == at(statement(5).entry, (let saved: int32* = at(cleared, arena->occupied); saved[k])) by {
+                    preserve(memory(at(cleared, arena->occupied)[k]), statement(5));
                 }
                 rewrite(region->arena, arena);
+                rewrite(arena->occupied, at(cleared, arena->occupied));
                 close();
             }
         }
@@ -3092,16 +3093,32 @@ void arena_free(struct region* region) {
                 have separate(memory(arena->live_regions), memory(arena->occupied[k])) by {
                     apply(selected_array_cell(memory(*arena), memory(arena->live_regions), arena->occupied, arena->capacity, k));
                 }
-                have separate(statement(5).footprint, memory(arena->occupied[k])) by {
-                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])));
+                have separate(statement(5).footprint, memory(at(cleared, arena->occupied)[k])) by {
+                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(cleared, arena->occupied));
                 }
-                have arena->occupied[k] == at(cleared, arena->occupied[k]) by {
-                    preserve(memory(arena->occupied[k]), statement(5));
+                have at(statement(5).exit, (let saved: int32* = at(cleared, arena->occupied); saved[k]))
+                    == at(statement(5).entry, (let saved: int32* = at(cleared, arena->occupied); saved[k])) by {
+                    preserve(memory(at(cleared, arena->occupied)[k]), statement(5));
                 }
                 rewrite(region->arena, arena);
+                rewrite(arena->occupied, at(cleared, arena->occupied));
                 close();
             }
         }
+    }
+    // The window's separation was stated at the loop's head; the loop
+    // wrote neither array's pointer nor the capacity.
+    have separate(memory(at(clear_occupied.head, arena->occupied)[0..at(clear_occupied.head, arena->capacity)]), memory(at(clear_occupied.head, arena->data)[0..at(clear_occupied.head, arena->capacity)])) by {
+        close();
+    }
+    have arena->occupied == at(clear_occupied.head, arena->occupied) by { close(); }
+    have arena->data == at(clear_occupied.head, arena->data) by { close(); }
+    have arena->capacity == at(clear_occupied.head, arena->capacity) by { close(); }
+    have separate(memory(arena->occupied[0..arena->capacity]), memory(arena->data[0..arena->capacity])) by {
+        rewrite(arena->occupied, at(clear_occupied.head, arena->occupied));
+        rewrite(arena->data, at(clear_occupied.head, arena->data));
+        rewrite(arena->capacity, at(clear_occupied.head, arena->capacity));
+        close();
     }
     fold(arena_cells(arena->data, arena->occupied, arena->capacity));
     have defined(n - 1) by { close(); }
@@ -3246,6 +3263,14 @@ void arena_write(struct region* region, int32 index, int32 value) {
 
     have region->arena == old(region->arena);
     have region->arena->data == old(region->arena->data);
+    have region->arena->occupied == old(region->arena->occupied);
+    have region->arena->capacity == old(region->arena->capacity);
+    have separate(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->data[0..region->arena->capacity])) by {
+        rewrite(region->arena->occupied, old(region->arena->occupied));
+        rewrite(region->arena->data, old(region->arena->data));
+        rewrite(region->arena->capacity, old(region->arena->capacity));
+        close();
+    }
 
     have forall (k: int32) {
         0 <= k and k < at(w, region->arena->capacity) implies
@@ -3272,17 +3297,20 @@ void arena_write(struct region* region, int32 index, int32 value) {
                     apply(separation::separate_symm(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->data[0..region->arena->capacity])));
                     apply(separation::separate_restrict(memory(region->arena->data[0..region->arena->capacity]), memory(region->arena->occupied[0..region->arena->capacity]), memory(at(before_access, region->arena->data)[at(before_access, region->start + index)]), memory(region->arena->occupied[k])));
                 }
-                have separate(statement(0).footprint, memory(region->arena->occupied[k])) by { close(); }
-                have at(statement(0).exit, region->arena->occupied[k]) == at(statement(0).entry, region->arena->occupied[k]) by {
-                    preserve(memory(region->arena->occupied[k]), statement(0));
+                have separate(statement(0).footprint, memory(old(region->arena->occupied)[k])) by { close(); }
+                have at(statement(0).exit, (let saved: int32* = old(region->arena->occupied); saved[k]))
+                    == at(statement(0).entry, (let saved: int32* = old(region->arena->occupied); saved[k])) by {
+                    preserve(memory(old(region->arena->occupied)[k]), statement(0));
                 }
-                have separate(statement(1).footprint, memory(region->arena->occupied[k])) by { close(); }
-                have at(statement(1).exit, region->arena->occupied[k]) == at(statement(1).entry, region->arena->occupied[k]) by {
-                    preserve(memory(region->arena->occupied[k]), statement(1));
+                have separate(statement(1).footprint, memory(old(region->arena->occupied)[k])) by { close(); }
+                have at(statement(1).exit, (let saved: int32* = old(region->arena->occupied); saved[k]))
+                    == at(statement(1).entry, (let saved: int32* = old(region->arena->occupied); saved[k])) by {
+                    preserve(memory(old(region->arena->occupied)[k]), statement(1));
                 }
-                have separate(statement(2).footprint, memory(region->arena->occupied[k])) by { close(); }
-                have at(statement(2).exit, region->arena->occupied[k]) == at(statement(2).entry, region->arena->occupied[k]) by {
-                    preserve(memory(region->arena->occupied[k]), statement(2));
+                have separate(statement(2).footprint, memory(old(region->arena->occupied)[k])) by { close(); }
+                have at(statement(2).exit, (let saved: int32* = old(region->arena->occupied); saved[k]))
+                    == at(statement(2).entry, (let saved: int32* = old(region->arena->occupied); saved[k])) by {
+                    preserve(memory(old(region->arena->occupied)[k]), statement(2));
                 }
                 close();
             }

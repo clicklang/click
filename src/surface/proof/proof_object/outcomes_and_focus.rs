@@ -958,33 +958,6 @@ impl<'a> Proof<'a> {
         let frontier_anchor = frontier_state
             .as_ref()
             .and_then(|execution| frontier_premise_anchor(execution));
-        let requirement_surfaces = match self.context.as_ref() {
-            ProofContext::Execution(context) => context
-                .constants
-                .execution_start_facts
-                .iter()
-                .zip(context.constants.entry_fact_origins.iter())
-                .filter_map(|(fact, origin)| {
-                    let EntryFactOrigin::Requirement {
-                        source_id,
-                        role: RequirementFactRole::Principal { .. },
-                    } = origin
-                    else {
-                        return None;
-                    };
-                    let surface = context
-                        .function_block
-                        .requires()
-                        .get(source_id.outer_ordinal)?
-                        .proposition()?;
-                    Some((fact.clone(), surface.clone()))
-                })
-                .fold(PersistentMap::default(), |index, (fact, surface)| {
-                    index.with_inserted(fact, surface)
-                }),
-            _ => PersistentMap::default(),
-        };
-        let requirement_surfaces = Arc::new(requirement_surfaces);
         // The frontier contributes only the suffix added after the shared
         // entry root. Each checked leaf already retains that entry prefix.
         let ambient_delta = execution
@@ -1136,7 +1109,6 @@ impl<'a> Proof<'a> {
                                     kind: ProgramPointKind::Exit,
                                 })
                                 .or_else(|| frontier_anchor.clone()),
-                            requirement_surfaces: requirement_surfaces.clone(),
                             branch_decisions: outcome_evidence.branch_decisions,
                             match_arms: outcome_evidence.match_arms,
                             case_obligations: outcome_evidence.case_obligations,

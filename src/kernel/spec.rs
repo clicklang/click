@@ -639,12 +639,18 @@ pub(crate) fn capture_spec_algebraic_value(
     let [path] = paths.as_slice() else {
         return Err("algebraic initializer must denote one symbolic value".into());
     };
-    if path.facts.has_path_conditions()
-        || path
-            .obligations
-            .iter()
-            .any(|o| !assumptions.proves_exact(o.proposition()))
+    let unproved = path
+        .obligations
+        .iter()
+        .find(|o| !assumptions.proves_exact(o.proposition()));
+    if let Some(Proposition::Predicate { name, .. }) = unproved.map(|o| o.proposition())
+        && let Some(class) = crate::kernel::object_types::object_type_predicate_spelling(name)
     {
+        return Err(format!(
+            "algebraic initializer passes a pointer argument not shown to satisfy `is_a<{class}>`"
+        ));
+    }
+    if path.facts.has_path_conditions() || unproved.is_some() {
         return Err("algebraic initializer has unproved evaluation obligations".into());
     }
     Ok(path.value.clone().into_native_compat())
@@ -3419,7 +3425,9 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
             return Err(ExecutionLimit::Paths);
         }
         let mut lowered_arms = Vec::with_capacity(arms.len());
+        let binder_level = budget.match_binder_level();
         for arm in arms {
+            budget.restore_match_binder_level(binder_level);
             let schema = scrutinee_path
                 .value
                 .algebraic_type()
@@ -3493,6 +3501,7 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
                 &crate::kernel::BindingNames::bindings(&arm.bindings),
             ));
         }
+        budget.restore_match_binder_level(binder_level);
         let integer_fields = arms.iter().all(|arm| {
             arm.binding_types
                 .iter()
@@ -4199,7 +4208,9 @@ fn evaluate_spec_algebraic_non_call_in(
                     let mut lowered_arms = Vec::with_capacity(arms.len());
                     let facts = scrutinee_path.facts.clone();
                     let obligations = scrutinee_path.obligations.clone();
+                    let binder_level = budget.match_binder_level();
                     for arm in arms {
+                        budget.restore_match_binder_level(binder_level);
                         let Some(schema) = scrutinee_path
                             .value
                             .algebraic_type()
@@ -4260,6 +4271,7 @@ fn evaluate_spec_algebraic_non_call_in(
                             &crate::kernel::BindingNames::bindings(&arm.bindings),
                         ));
                     }
+                    budget.restore_match_binder_level(binder_level);
                     result.push(SpecAlgebraicPath {
                         value: AlgebraicResult::Shared(
                             crate::kernel::KernelMatch::new(
@@ -7605,7 +7617,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     let mut result_type = None;
                     let facts = scrutinee_path.facts.clone();
                     let mut obligations = scrutinee_path.obligations.clone();
+                    let binder_level = budget.match_binder_level();
                     for arm in arms {
+                        budget.restore_match_binder_level(binder_level);
                         let Some(schema) = scrutinee_path
                             .value
                             .algebraic_type()
@@ -7715,6 +7729,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             &crate::kernel::BindingNames::bindings(&arm.bindings),
                         ));
                     }
+                    budget.restore_match_binder_level(binder_level);
                     let Some(result_type) = result_type else {
                         return Err(ExecutionLimit::Paths);
                     };
@@ -9176,19 +9191,31 @@ fn evaluate_spec_pure_function_argument_paths_in(
                         scope.state.memory(),
                         &context,
                     ) {
-                        if !budget.recover_resource_call_types
-                            || !matches!(value, ProgramValue::Pointer(pointer)
-                                if pointer.object_type_evidence().is_none())
+                        // Existing incompatible evidence is never retyped,
+                        // and a C cast never selects this domain.
+                        if !matches!(value, ProgramValue::Pointer(pointer)
+                            if pointer.object_type_evidence().is_none())
                         {
                             return None;
                         }
-                        // Only a held resource's selected body or an assumed
-                        // interface proposition can introduce this domain.
-                        // Existing incompatible evidence is never retyped, and
-                        // a C cast never selects this mode.
                         *value = value
                             .clone()
                             .with_pointer_object_class(Some(object_class.clone()));
+                        // A held resource's selected body or an assumed
+                        // interface proposition introduces the domain as a
+                        // fact below. Anywhere else the argument owes it:
+                        // the facts discharge `is_a<T>(p)` or leave it to
+                        // checking, but never decide whether the call exists.
+                        if !budget.recover_resource_call_types {
+                            add_proof_obligation(
+                                &mut path.obligations,
+                                &context,
+                                crate::kernel::object_types::checked_call_type_fact(
+                                    value,
+                                    object_class,
+                                ),
+                            )?;
+                        }
                     }
                     if budget.recover_resource_call_types {
                         path.facts.push(ExecutionPureFact::certified(
@@ -10172,7 +10199,7 @@ fn spec_if_comparison_retention(
     if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(view) {
         return (true, false);
     }
-    let Some((format, relation, [left, right])) = condition.written_comparison_operands() else {
+    let Some((format, relation, [left, right])) = view.comparison() else {
         return (false, false);
     };
     if !matches!(
@@ -10184,17 +10211,23 @@ fn spec_if_comparison_retention(
     ) {
         return (false, false);
     }
-    if matches!((left.written_variable(), right.written_variable()), (Some(a), Some(b)) if a == b) {
+    if matches!((left.variable(), right.variable()), (Some(a), Some(b)) if a == b) {
         return (true, false);
     }
     if format.format().bits() == 64 && relation == CompareRelation::Equal {
         return (
-            left.bitvector64_as_const().is_some() && right.bitvector64_as_const().is_some(),
+            [left, right].into_iter().all(|operand| {
+                operand.uint64_constant().is_some() || operand.int64_constant().is_some()
+            }),
             false,
         );
     }
-    let closed =
-        format.constant_from_term(left).is_some() && format.constant_from_term(right).is_some();
+    let closed = [left, right].into_iter().all(|operand| {
+        operand
+            .written_literal()
+            .and_then(|literal| literal.constant_at(format))
+            .is_some()
+    });
     let closed_word_equality =
         closed && format.format().bits() == 32 && relation == CompareRelation::Equal;
     (

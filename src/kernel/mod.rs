@@ -176,6 +176,7 @@ pub(crate) use eval::duplicate_read_names;
 pub(crate) use eval::holds_by_read_over_write;
 pub(crate) use eval::is_load_variable;
 pub(crate) use eval::is_load_variable_defining_fact;
+#[cfg(test)]
 pub(crate) use eval::is_store_fact;
 pub(crate) use eval::load_term_access_width_at;
 #[cfg(test)]

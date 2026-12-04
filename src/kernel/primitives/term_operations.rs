@@ -335,10 +335,18 @@ impl StoredConditionTerm {
             MachineOperandView::Old(&left),
             MachineOperandView::Old(&right),
         ];
-        let words = if let Some(words) = retained_comparison_operands(format, views, in_conditional)
+        let relation = CompareRelation::Equal;
+        if let Some(arguments) =
+            retained_comparison_operands(format, relation, views, in_conditional)
         {
-            words
-        } else if left == right {
+            return Self::from_root(KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::Int64,
+                relation,
+                arguments,
+            ))
+            .expect("64-bit word equality");
+        }
+        let words = if left == right {
             [left, right]
         } else {
             match distinct_word64_equality(left, right) {
@@ -2929,20 +2937,16 @@ impl AddressOffset {
             if crate::kernel::shared_machine_syntax_equal(&sum, &expected) {
                 // `to_integer(a) + to_integer(b) <= 18446744073709551615`:
                 // the sum's integer value fits a `uint64`.
-                let integer = |term: &OldMachineTerm| {
-                    IntegerTerm::from_machine(MachineIntegerType::UInt64, term.clone())
+                let integer = |term: &SharedMachineIntegerTerm| {
+                    term.written_root()
+                        .map_or_else(|| term.operand_view(), MachineOperandView::Shared)
+                        .observe(MachineIntegerType::UInt64)
                         .map(SharedIntegerTerm::from)
                 };
-                return Some(
-                    IntegerComparisonOperator::LessEqual.written_lookup(
-                        &IntegerTerm::Add(
-                            integer(left.structural_value())?,
-                            integer(right.structural_value())?,
-                        )
-                        .into(),
-                        &IntegerTerm::Constant(num_bigint::BigInt::from(u64::MAX)).into(),
-                    ),
-                );
+                return Some(IntegerComparisonOperator::LessEqual.written_lookup(
+                    &IntegerTerm::Add(integer(&left)?, integer(&right)?).into(),
+                    &IntegerTerm::Constant(num_bigint::BigInt::from(u64::MAX)).into(),
+                ));
             }
         }
         None
@@ -4296,6 +4300,16 @@ impl Address {
     /// This pointer's offset less `base`'s, exactly, when both name one block
     /// and every non-constant summand of `base` occurs in this offset; see
     /// [`offset_less_base`].
+    /// The non-constant summands of this pointer's offset, sorted. Two
+    /// pointers into one block are a constant distance apart only when these
+    /// agree, the split [`offset_less_base`] makes.
+    pub(crate) fn symbolic_offset_summands(&self) -> Option<Vec<AddressOffset>> {
+        let (summands, _) = offset_summands(&self.offset)?;
+        let mut summands = summands.into_iter().cloned().collect::<Vec<_>>();
+        summands.sort();
+        Some(summands)
+    }
+
     pub(crate) fn offset_from_base(&self, base: &Self) -> Option<AddressOffset> {
         if self.base != base.base {
             return None;
@@ -4540,30 +4554,33 @@ fn element_index_of_difference(
 /// syntactically among those of `offset`, each occurrence matched once, or
 /// there is no answer and the caller keeps its own. The walk is over the two
 /// terms and nothing else.
-fn offset_less_base(offset: &AddressOffset, base: &AddressOffset) -> Option<AddressOffset> {
-    fn summands(term: &AddressOffset) -> Option<(Vec<&AddressOffset>, i64)> {
-        let mut symbolic = Vec::new();
-        let mut constant = 0i64;
-        let mut pending = vec![term];
-        while let Some(current) = pending.pop() {
-            if let Some(value) = current.as_const() {
-                constant = constant.checked_add(value)?;
-                continue;
-            }
-            match current.view() {
-                OffsetView::Add(left, right) => {
-                    // Right first, so `left` is walked first and the
-                    // summands keep their written order.
-                    pending.push(right);
-                    pending.push(left);
-                }
-                _ => symbolic.push(current),
-            }
+/// An offset's non-constant summands, in written order, and the sum of its
+/// constant ones.
+fn offset_summands(term: &AddressOffset) -> Option<(Vec<&AddressOffset>, i64)> {
+    let mut symbolic = Vec::new();
+    let mut constant = 0i64;
+    let mut pending = vec![term];
+    while let Some(current) = pending.pop() {
+        if let Some(value) = current.as_const() {
+            constant = constant.checked_add(value)?;
+            continue;
         }
-        Some((symbolic, constant))
+        match current.view() {
+            OffsetView::Add(left, right) => {
+                // Right first, so `left` is walked first and the
+                // summands keep their written order.
+                pending.push(right);
+                pending.push(left);
+            }
+            _ => symbolic.push(current),
+        }
     }
-    let (mut rest, offset_constant) = summands(offset)?;
-    let (base_summands, base_constant) = summands(base)?;
+    Some((symbolic, constant))
+}
+
+fn offset_less_base(offset: &AddressOffset, base: &AddressOffset) -> Option<AddressOffset> {
+    let (mut rest, offset_constant) = offset_summands(offset)?;
+    let (base_summands, base_constant) = offset_summands(base)?;
     for summand in base_summands {
         let position = rest.iter().position(|candidate| *candidate == summand)?;
         rest.remove(position);

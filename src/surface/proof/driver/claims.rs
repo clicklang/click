@@ -1146,7 +1146,6 @@ fn prove_claims_by_checked_tactics(
         proof_site,
         source_layout,
         execution_start_facts: Arc::new(pure_facts.clone()),
-        entry_fact_origins: Arc::new(entry_fact_origins),
         caller_requirement_index: Arc::new(caller_requirement_index),
         caller_source_owner: Some(caller_source_owner),
         function_entry_state: Some(function_entry_state),
@@ -2221,7 +2220,7 @@ fn close_claim_directly_from_outcome<'a>(
                     root.facts().assumptions(),
                     ContractEnvironment::new(&values, &array_refs)
                         .with_parameters(parameter_binding),
-                    BTreeMap::new(),
+                    Default::default(),
                     FixedStateFrame::new(pre_state, state, None, &RecordedStates::new())
                         .with_retained_result(value),
                     spec_definitions,

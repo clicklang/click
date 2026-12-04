@@ -345,7 +345,7 @@ impl PureTheoremContext {
                                 operator: ComparisonOperator::Equal,
                                 right: SyntaxTerm::IntegerLiteral("0".into()),
                             }, BTreeMap::new(), BTreeMap::new(), &state, &state, ProgramValueBindings::new(), ProgramValueBindings::new(),
-                            BTreeMap::new(), &integer_values, None, &RecordedStates::new(), spec_definitions,
+                            Default::default(), &integer_values, None, &RecordedStates::new(), spec_definitions,
                             BTreeSet::new(), BTreeMap::new(), Default::default(), None,).map_err(ClickError::new)?;
                         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec
                         else {
@@ -423,7 +423,7 @@ pub(super) struct PureStructuralInductionBranchSetup {
     pub(super) parameter_index: usize,
     /// This arm's bindings of the inducted datatype: the only values the
     /// inducted position may name.
-    pub(super) algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    pub(super) algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
 }
 
 /// The bare parameter or binding name an induction argument spells, when it
@@ -3115,7 +3115,7 @@ pub(super) fn lower_pure_theorem_proposition_with_integer_values(
         theorem_name,
         proposition,
         contract_environment,
-        &BTreeMap::new(),
+        &Default::default(),
         integer_values,
         at,
         spec_definitions,
@@ -3127,7 +3127,7 @@ pub(super) fn lower_pure_theorem_proposition_with_algebraic_and_integer_values(
     theorem_name: &str,
     proposition: &SyntaxProposition,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
@@ -3154,7 +3154,7 @@ pub(super) fn lower_pure_theorem_proposition_recording_introductions(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
@@ -3178,7 +3178,7 @@ pub(super) fn lower_pure_theorem_proposition_for_proof(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
@@ -3715,9 +3715,15 @@ mod tests {
         let expanded =
             crate::surface::expand_c_claim_source_by_label(&missing_evidence, &[], &selected_claim)
                 .unwrap();
-        crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
-            crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
-        })
+        crate::surface::without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &missing_evidence,
+                &expanded,
+                &[],
+                &selected_claim,
+            ),
+            || crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report()),
+        )
         .unwrap();
         let false_claim = source.replace(
             "ensures guarded_countdown(n) == 0 and",

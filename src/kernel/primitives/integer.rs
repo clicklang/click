@@ -1137,6 +1137,7 @@ impl fmt::Debug for SharedMachineIntegerTerm {
         formatter
             .debug_struct("SharedMachineIntegerTerm")
             .field("id", &self.id())
+            .field("fingerprint", &self.0.fingerprint)
             .field("type", &self.ty())
             .finish()
     }
@@ -1894,6 +1895,19 @@ impl SharedMachineIntegerTerm {
     /// Integer engines' atoms, certificate premise matching) reads it
     /// through this. Computed once per interned observation: a bounded walk
     /// through at most three conversions, one interning of the operand.
+    /// The reading of a node the walk stopped at. The walk reads through
+    /// every value relation, so the node's own reading is final unless it
+    /// is a literal conversion, which reads as its constant. Settling that
+    /// here keeps a reading final without writing the other node's cache,
+    /// which must stay a function of that node alone: interned nodes outlive
+    /// a session, and either node may be read first.
+    fn settled_reading(read: SharedMachineIntegerTerm) -> IntegerTerm {
+        match read.literal_conversion_value() {
+            Some(value) => IntegerTerm::constant(value.to_integer()),
+            None => IntegerTerm::Machine(read),
+        }
+    }
+
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
         if self.has_written_address()
             || self.captured_machine_application().is_some()
@@ -1939,8 +1953,7 @@ impl SharedMachineIntegerTerm {
                         ty,
                         read.with_machine_observation_type(ty),
                     )?;
-                    let _ = read.0.reading.set(None);
-                    return Some(IntegerTerm::Machine(read));
+                    return Some(Self::settled_reading(read));
                 }
                 let reading = machine_value_reading(self.ty(), self.value())?;
                 match &reading {
@@ -1951,10 +1964,7 @@ impl SharedMachineIntegerTerm {
                     }
                     ValueReading::Observation(ty, value) => {
                         let read = SharedMachineIntegerTerm::intern(*ty, (*value).clone());
-                        // The walk reads through every relation, so the
-                        // reading is its own.
-                        let _ = read.0.reading.set(None);
-                        Some(IntegerTerm::Machine(read))
+                        Some(Self::settled_reading(read))
                     }
                     ValueReading::Constant(value) => Some(IntegerTerm::constant(value.clone())),
                 }
@@ -5014,6 +5024,65 @@ mod tests {
 #[cfg(test)]
 mod explicit_input_after_lookup_tests {
     use super::*;
+
+    /// The readings of `widen<uint8, int32>(to_uint8(k))`, of the Integer
+    /// observation of it, and then of `to_uint8(k)` itself, optionally after an earlier session kept
+    /// `to_uint8(k)` alive and read it first. Interned nodes outlive a
+    /// session, so each node's cached reading must be its own, whichever node
+    /// was read first.
+    fn widened_literal_readings(
+        literal: i64,
+        seed_earlier_session: bool,
+    ) -> (Option<IntegerTerm>, IntegerTerm, Option<IntegerTerm>) {
+        let uint8 = MachineIntegerType::UInt8;
+        let int32 = MachineIntegerType::Int32;
+        let literal_term = || {
+            KernelTerm::integer_to_machine(
+                uint8,
+                KernelTerm::integer_literal(BigInt::from(literal)),
+            )
+            .expect("Integer operand")
+        };
+        let direct = || {
+            SharedMachineIntegerTerm::from_shared(uint8, literal_term())
+                .expect("literal conversion")
+        };
+        let kept = seed_earlier_session.then(|| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let kept = direct();
+            assert!(kept.value_reading().is_some());
+            kept
+        });
+        let _session = crate::kernel::VerificationSession::enter();
+        let widened = SharedMachineIntegerTerm::from_shared(
+            int32,
+            KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                uint8,
+                int32,
+                literal_term(),
+            ),
+        )
+        .expect("widening");
+        let widened_reading = widened.value_reading().cloned();
+        let observed_reading = SharedIntegerTerm::intern(IntegerTerm::Machine(widened))
+            .read_through()
+            .as_ref()
+            .clone();
+        let direct_reading = direct().value_reading().cloned();
+        drop(kept);
+        (widened_reading, observed_reading, direct_reading)
+    }
+
+    #[test]
+    fn a_reading_does_not_depend_on_an_earlier_session() {
+        let readings = |value| {
+            let constant = IntegerTerm::constant_i64(value);
+            (Some(constant.clone()), constant.clone(), Some(constant))
+        };
+        assert_eq!(widened_literal_readings(201, false), readings(201));
+        assert_eq!(widened_literal_readings(202, true), readings(202));
+    }
 
     #[test]
     fn compound_observation_probes_keep_their_format_and_arena() {

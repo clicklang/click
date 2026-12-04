@@ -2304,14 +2304,14 @@ impl CellStore {
 
     /// Borrow the value of an exact cell or a constant run slot. Other run
     /// modes need a derivation to produce a value.
-    pub(super) fn exact_stored_value(&self, pointer: &Address) -> Option<&ProgramValue> {
-        if let Some(value) = self.explicitly_stored_value(pointer) {
-            return Some(value);
+    pub(super) fn exact_stored_value(&self, pointer: &Address) -> Option<CellValueRef<'_>> {
+        if let Some(value) = self.concrete.get(pointer) {
+            return Some(CellValueRef::Stored(value));
         }
         let RunValueMode::Constant(value) = self.exact_run_at(pointer).ok()??.value_mode() else {
             return None;
         };
-        Some(value)
+        Some(CellValueRef::Written(value))
     }
 
     /// Splits the cover segment of `line` holding `offset`, if one does

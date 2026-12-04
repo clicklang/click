@@ -71,31 +71,45 @@ fn sign_cast_distribution_is_linear_in_the_operation_chain() {
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn class_triggered_distribution_scales_with_merges() {
     let mut work = Vec::new();
+    let mut construction_work = Vec::new();
     for size in SIZES {
         let _session = VerificationSession::enter();
+        // The graph receives these terms as inputs. Keep their construction
+        // outside the graph-work measurement, and bound it separately.
+        let (inputs, built) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..size)
+                .map(|index| {
+                    let value = |slot: u64| var(183_000 + 3 * index + slot);
+                    let left = value(0);
+                    let right = value(1);
+                    let third = value(2);
+                    let low = OldMachineTerm::uint32_from_64(left.clone());
+                    let wide_sum = OldMachineTerm::uint64_add(right.clone(), third.clone());
+                    let low_sum = OldMachineTerm::add(
+                        OldMachineTerm::uint32_from_64(right.clone()),
+                        OldMachineTerm::uint32_from_64(third),
+                    );
+                    (left, right, low, wide_sum, low_sum)
+                })
+                .collect::<Vec<_>>()
+        });
         let ((), units) = crate::instrumentation::measure_deterministic_work(|| {
             let mut graph = EqualityGraph::default();
-            let value = |index: u64, slot: u64| var(183_000 + 3 * index + slot);
-            for index in 0..size {
-                let low = OldMachineTerm::uint32_from_64(value(index, 0));
-                assert!(!graph.are_int32_equal(&low, &value(index, 1)));
+            for (_, right, low, _, _) in &inputs {
+                assert!(!graph.are_int32_equal(low, right));
             }
-            for index in 0..size {
-                let sum = OldMachineTerm::uint64_add(value(index, 1), value(index, 2));
-                graph.add_uint64_equality(&value(index, 0), &sum);
+            for (left, _, _, wide_sum, _) in &inputs {
+                graph.add_uint64_equality(left, wide_sum);
             }
-            for index in 0..size {
-                let low = OldMachineTerm::uint32_from_64(value(index, 0));
-                let sum = OldMachineTerm::add(
-                    OldMachineTerm::uint32_from_64(value(index, 1)),
-                    OldMachineTerm::uint32_from_64(value(index, 2)),
-                );
-                assert!(graph.are_int32_equal(&low, &sum), "size {size}, {index}");
+            for (index, (_, _, low, _, low_sum)) in inputs.iter().enumerate() {
+                assert!(graph.are_int32_equal(low, low_sum), "size {size}, {index}");
             }
         });
         work.push(units);
+        construction_work.push(built);
     }
     assert_linear("merge-triggered distribution", &work, 80);
+    assert_linear("merge-triggered input construction", &construction_work, 16);
 }
 
 /// A truncation into 8 bits of a chain of `n` 32-bit operations meets the

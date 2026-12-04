@@ -25,6 +25,23 @@ use super::Proposition;
 thread_local! {
     /// Set while the fact-free lowering runs, so it is not checked in turn.
     static SHADOWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How to remove what the running shadow added to session registries,
+    /// newest first when replayed.
+    static UNDO: std::cell::RefCell<Vec<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether a fact-free shadow evaluation is running.
+pub(crate) fn shadowing() -> bool {
+    SHADOWING.with(std::cell::Cell::get)
+}
+
+/// Records `undo`, which removes an entry the running shadow evaluation just
+/// added to a session registry. The shadow replays these when it ends, so a
+/// name it minted never reaches the observed run. Outside a shadow, nothing.
+pub(crate) fn undo_when_shadow_ends(undo: impl FnOnce() + 'static) {
+    if shadowing() {
+        UNDO.with(|entries| entries.borrow_mut().push(Box::new(undo)));
+    }
 }
 
 #[cfg(test)]
@@ -66,6 +83,10 @@ pub(crate) fn shadow<T>(lower: impl FnOnce() -> T) -> T {
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {
+            let entries = UNDO.with(|entries| std::mem::take(&mut *entries.borrow_mut()));
+            for undo in entries.into_iter().rev() {
+                undo();
+            }
             SHADOWING.with(|flag| flag.set(false));
         }
     }
@@ -173,6 +194,107 @@ fn compare_uncharged(site: &str, with_facts: &Proposition, fact_free: &FactFree)
     crate::instrumentation::FACT_STABILITY_RECORDS.write(&line);
 }
 
+/// Records a C program read whose outcomes under facts differ from its
+/// fact-free outcomes, as a `differs` line at site `program read: <cause>`.
+/// The cause names the first difference ([`program_read_cause`]).
+pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
+    with_facts: &[&crate::kernel::ExpressionOutcome<V>],
+    fact_free: &[&crate::kernel::ExpressionOutcome<V>],
+) {
+    crate::instrumentation::without_charging(|| {
+        crate::instrumentation::FACT_STABILITY_RECORDS.count_checked();
+        if with_facts == fact_free {
+            return;
+        }
+        let render = |outcomes: &[&crate::kernel::ExpressionOutcome<V>]| -> String {
+            format!("{outcomes:?}")
+                .chars()
+                .filter(|c| *c != '\n' && *c != '\t')
+                .take(4000)
+                .collect()
+        };
+        let line = format!(
+            "differs\tprogram read: {}\t{}\t{}\t{}\n",
+            program_read_cause(with_facts, fact_free),
+            render(with_facts),
+            render(fact_free),
+            thread_name()
+        );
+        record(line);
+    });
+}
+
+/// Why a program read's outcomes under facts differ from its fact-free ones,
+/// by their first difference:
+///
+/// - `prune`: the two produce different numbers of cases, so facts chose
+///   among them;
+/// - `definedness`: one is a value where the other is undefined behavior or
+///   an error, so facts decided that the read succeeds;
+/// - `id-only`: the two print alike but for shared-term allocation ids (a
+///   shared term prints its content fingerprint, so different content
+///   never reaches this case);
+/// - `version-alias`: both are reads, of different cells or versions, so
+///   facts selected what the read names;
+/// - `value-fold`: facts replaced the read by another value.
+pub(crate) fn program_read_cause<V: std::fmt::Debug + PartialEq>(
+    with_facts: &[&crate::kernel::ExpressionOutcome<V>],
+    fact_free: &[&crate::kernel::ExpressionOutcome<V>],
+) -> &'static str {
+    use crate::kernel::ExpressionOutcome::Value;
+    if with_facts.len() != fact_free.len() {
+        return "prune";
+    }
+    let Some((with_facts, fact_free)) = with_facts
+        .iter()
+        .zip(fact_free)
+        .find(|(left, right)| left != right)
+    else {
+        return "id-only";
+    };
+    let (Value(with_facts), Value(fact_free)) = (with_facts, fact_free) else {
+        return "definedness";
+    };
+    let (with_facts, fact_free) = (format!("{with_facts:?}"), format!("{fact_free:?}"));
+    if without_term_ids(&with_facts) == without_term_ids(&fact_free) {
+        "id-only"
+    } else if is_read(&with_facts) && is_read(&fact_free) {
+        "version-alias"
+    } else {
+        "value-fold"
+    }
+}
+
+fn is_read(printed: &str) -> bool {
+    printed.contains("MemoryLoad(") || printed.contains("Load(Load(")
+}
+
+/// `printed` with each shared term's `id: N` blanked.
+fn without_term_ids(printed: &str) -> String {
+    let mut out = String::with_capacity(printed.len());
+    let mut rest = printed;
+    while let Some(at) = rest.find("id: ") {
+        out.push_str(&rest[..at + 4]);
+        rest = rest[at + 4..].trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
+}
+
+fn record(line: String) {
+    #[cfg(test)]
+    if CAPTURE.with(|lines| {
+        lines
+            .borrow_mut()
+            .as_mut()
+            .map(|lines| lines.push(line.clone()))
+            .is_some()
+    }) {
+        return;
+    }
+    crate::instrumentation::FACT_STABILITY_RECORDS.write(&line);
+}
+
 /// The running thread's name, which names the mdtest fixture under
 /// `scripts/audit.sh fact-stability`.
 fn thread_name() -> String {
@@ -251,6 +373,89 @@ int32 id(int32 x) {
         });
         assert!(lines.is_empty());
         assert_eq!(audit_work, 0);
+    }
+
+    const TABLE_C: &str = "const int32 values[4] = {1, 2, 3, 4};
+int32 g(int32 x) {
+    int32 r = 0;
+    if (0 <= x && x < 4) {
+        r = values[x];
+    }
+    return r;
+}";
+    const TABLE_CLICK: &str = r#"verifying "t.c";
+
+int32 g(int32 x) {
+    ensures result >= 0;
+    ensures result <= 4;
+}
+"#;
+
+    /// The guard `0 <= x < 4` keeps the read of `values[x]` to the table's
+    /// four cells; without it, the read also has the cases past the table,
+    /// which the audit reports. Checking the read charges the observed proof
+    /// nothing and leaves no name behind: the verdict and the deterministic
+    /// work are the same with the audit on as off. Debug builds also assert,
+    /// per read, that the shadow left every load registry and the
+    /// program-point sequence as it found them.
+    #[test]
+    #[ignore = "nightly: 1.8s"]
+    fn a_program_read_facts_prune_is_reported_without_changing_the_proof() {
+        let verify = || crate::surface::verify_c_sources(TABLE_CLICK, &[("t.c", TABLE_C)]).is_ok();
+        verify();
+        let (off, off_work) = crate::instrumentation::measure_deterministic_work(verify);
+        let mut on = false;
+        let (lines, on_work) =
+            crate::instrumentation::measure_deterministic_work(|| capture(|| on = verify()));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("differs\tprogram read: prune\t")),
+            "{lines:#?}"
+        );
+        assert!(off);
+        assert_eq!(on, off);
+        assert_eq!(on_work, off_work);
+    }
+
+    #[test]
+    fn a_program_read_difference_names_its_first_cause() {
+        use crate::kernel::{ExpressionOutcome, UndefinedBehavior};
+        let value = |text: &'static str| ExpressionOutcome::<&str>::Value(text);
+        let undefined =
+            ExpressionOutcome::<&str>::UndefinedBehavior(UndefinedBehavior::UninitializedRead);
+        let cause = |left: &[ExpressionOutcome<&str>], right: &[ExpressionOutcome<&str>]| {
+            program_read_cause(
+                &left.iter().collect::<Vec<_>>(),
+                &right.iter().collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(cause(&[value("1")], &[value("1"), value("2")]), "prune");
+        assert_eq!(cause(&[value("1")], &[undefined.clone()]), "definedness");
+        assert_eq!(
+            cause(
+                &[value("T { id: 3, fingerprint: 7 }")],
+                &[value("T { id: 4, fingerprint: 7 }")]
+            ),
+            "id-only"
+        );
+        // Two terms of different content are not id-only, though their
+        // ids differ too: the fingerprint is their content.
+        assert_eq!(
+            cause(
+                &[value("MemoryLoad(p, T { id: 3, fingerprint: 7 })")],
+                &[value("MemoryLoad(p, T { id: 4, fingerprint: 8 })")]
+            ),
+            "version-alias"
+        );
+        assert_eq!(
+            cause(&[value("MemoryLoad(p, a)")], &[value("MemoryLoad(q, a)")]),
+            "version-alias"
+        );
+        assert_eq!(
+            cause(&[value("Constant(1)")], &[value("MemoryLoad(q, a)")]),
+            "value-fold"
+        );
     }
 
     #[test]

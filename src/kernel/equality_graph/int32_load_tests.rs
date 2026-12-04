@@ -7,9 +7,9 @@ fn var(id: u64) -> OldMachineTerm {
 fn address(id: u64) -> Address {
     Address::new("array".into(), AddressOffset::scale_int32(var(id), 4))
 }
-fn load(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm {
+fn load(point: &crate::kernel::ProgramPoint, pointer: &Address, bytes: u32) -> OldMachineTerm {
     OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+        point,
         pointer,
         crate::kernel::LoadKind::Int32,
         bytes,

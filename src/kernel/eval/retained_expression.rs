@@ -741,10 +741,38 @@ fn evaluate_binary_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
+            let operands = [&left_value, &right_value];
+            let boolean_casts = if matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
+                && operands.iter().any(|value| {
+                    value.program_type() == ProgramType::Bool
+                        && value
+                            .shared()
+                            .is_some_and(|root| matches!(root.node(), KernelTermNode::Match(_)))
+                })
+                && operands.iter().all(|value| {
+                    value.program_type() == ProgramType::Bool
+                        || value
+                            .machine()
+                            .is_some_and(|(format, _)| format.format().bits() <= 64)
+                }) {
+                operands.map(|value| {
+                    value.boolean().map(|truth| {
+                        ExecutionValue::Shared(KernelTerm::boolean_cast(
+                            MachineIntegerType::Int32,
+                            truth,
+                        ))
+                    })
+                })
+            } else {
+                [None, None]
+            };
+            let [left_word, right_word] = std::array::from_fn(|index| {
+                boolean_casts[index].as_ref().unwrap_or(operands[index])
+            });
             let promoted =
-                left_value
+                left_word
                     .machine()
-                    .zip(right_value.machine())
+                    .zip(right_word.machine())
                     .and_then(|(left, right)| {
                         if left.0 == right.0 && left.0.format().bits() >= 32 {
                             return None;
@@ -756,7 +784,7 @@ fn evaluate_binary_paths(
             let [a, b] = promoted
                 .as_ref()
                 .map(|pair| pair.each_ref())
-                .unwrap_or([&left_value, &right_value]);
+                .unwrap_or([left_word, right_word]);
             if let Some(value) = retained_binary(op, a, b) {
                 if matches!(op, Op::Divide | Op::Remainder)
                     && let Some((format, left)) = a.machine()
@@ -2674,14 +2702,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn program_bitwise_not_promotes_bool_match_without_assembling_arms() {
-        use crate::kernel::{
-            AlgebraicBitvectorMatchArm, KernelMatch, KernelTermExport, MachineUnaryOp,
-        };
+    fn written_boolean_match() -> OldMachineTerm {
+        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
 
-        let _session = crate::kernel::VerificationSession::enter();
-        let written = OldMachineTerm::AlgebraicMatch {
+        OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
@@ -2689,7 +2713,15 @@ mod tests {
                 binding_names: Default::default(),
                 body: OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn program_bitwise_not_promotes_bool_match_without_assembling_arms() {
+        use crate::kernel::{KernelMatch, KernelTermExport, MachineUnaryOp};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let written = written_boolean_match();
         let matched = KernelTermImport::default().boolean_word_match(&written);
         let truth = matched.boolean_match_truth().unwrap();
         let expression = ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(
@@ -2723,6 +2755,60 @@ mod tests {
                 .collect::<Vec<_>>(),
             apply_program_bitwise_not(ProgramValue::Bool(written), ExecutionFacts::new(), vec![]),
         );
+    }
+
+    #[test]
+    fn program_binary_bitwise_promotes_bool_match_without_assembling_arms() {
+        use crate::kernel::{KernelMatch, KernelTermExport};
+
+        for operation in [
+            BitwiseOperation::And,
+            BitwiseOperation::Or,
+            BitwiseOperation::Xor,
+        ] {
+            for reversed in [false, true] {
+                let _session = crate::kernel::VerificationSession::enter();
+                let written = written_boolean_match();
+                let matched = KernelTermImport::default().boolean_word_match(&written);
+                let unsigned = ProgramValue::UInt32(OldMachineTerm::var(Variable(991_110)));
+                let mut retained = [ExecutionValue::Shared(matched), unsigned.clone().into()];
+                let mut native = [ProgramValue::Bool(written), unsigned];
+                if reversed {
+                    retained.reverse();
+                    native.reverse();
+                }
+                let [left, right] = retained.map(|value| Box::new(ProgramExpression::value(value)));
+                let expression = match operation {
+                    BitwiseOperation::And => ProgramExpression::BitwiseAnd(left, right),
+                    BitwiseOperation::Or => ProgramExpression::BitwiseOr(left, right),
+                    BitwiseOperation::Xor => ProgramExpression::BitwiseXor(left, right),
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let arm_outputs = KernelMatch::scalar_output_count();
+                let paths = evaluate(&expression);
+                assert!(matches!(&paths[..], [path] if matches!(&path.outcome,
+                    ExpressionOutcome::Value(value)
+                        if value.program_type() == ProgramType::UInt32 && value.shared().is_some())));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+                let [left, right] = native;
+                assert_eq!(
+                    paths
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    apply_program_bitwise_binary(
+                        left,
+                        right,
+                        ExecutionFacts::new(),
+                        vec![],
+                        &PureFactContext::new(),
+                        operation
+                    ),
+                    "reversed = {reversed}",
+                );
+            }
+        }
     }
 
     #[test]

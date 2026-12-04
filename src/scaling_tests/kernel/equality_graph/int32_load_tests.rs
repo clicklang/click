@@ -11,6 +11,7 @@ fn int32_load_late_merge_and_fork_work_scales_with_affected_applications() {
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = memory();
+        let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
         let indexed = |index, suffix| {
             Address::new(
                 "array".into(),
@@ -22,8 +23,8 @@ fn int32_load_late_merge_and_fork_work_scales_with_affected_applications() {
         };
         let mut graph = EqualityGraph::default();
         for i in 0..size {
-            graph.add_int32_equality(&load(&memory, &indexed(1, i), 4), &var(10_000 + i));
-            graph.add_int32_equality(&load(&memory, &indexed(2, i), 4), &var(20_000 + i));
+            graph.add_int32_equality(&load(&point, &indexed(1, i), 4), &var(10_000 + i));
+            graph.add_int32_equality(&load(&point, &indexed(2, i), 4), &var(20_000 + i));
         }
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -43,7 +44,7 @@ fn int32_load_late_merge_and_fork_work_scales_with_affected_applications() {
                 for i in 0..size {
                     let mut branch = graph.clone();
                     branch.add_int32_equality(&var(30_000 + i), &var(1));
-                    let fresh = load(&memory, &indexed(30_000 + i, 0), 4);
+                    let fresh = load(&point, &indexed(30_000 + i, 0), 4);
                     assert!(branch.are_int32_equal(&fresh, &var(10_000)));
                 }
             })
@@ -63,10 +64,11 @@ fn int32_load_nested_registration_and_late_closure_are_iterative_and_scale() {
     for size in [16u64, 64, 256, 1024] {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = memory();
+        let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
         let nested = |mut value| {
             for _ in 0..size {
                 value = load(
-                    &memory,
+                    &point,
                     &Address::new("array".into(), AddressOffset::scale_int32(value, 4)),
                     4,
                 );

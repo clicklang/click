@@ -240,7 +240,7 @@ impl<'a> Proof<'a> {
         locals.structural_induction_setup = Some(Arc::new(PureStructuralInductionBranchSetup {
             hypothesis: setup.hypothesis.clone(),
             parameter_index,
-            algebraic_values,
+            algebraic_values: algebraic_values.into_iter().collect(),
         }));
         let entered = self.with_kernel_state(self.state.with_locals(locals));
         let mut facts = entered.facts().clone();
