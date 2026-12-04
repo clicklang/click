@@ -79,5 +79,6 @@ int spin(struct node* p, int n) {
 ```
 
 ```expect
-fail: after tactic 0 `match, inside an arm with no tactics`; still ahead on this path: the body's end
+fail: after tactic 0 `match, inside an arm with no tactics`; still ahead on this path
+  the body's end.
 ```
