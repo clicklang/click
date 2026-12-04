@@ -1532,16 +1532,21 @@ impl<'a> Proof<'a> {
         .map_err(|message| {
             self.step_error(format!("could not evaluate induction argument: {message}"))
         })?;
-        let argument = match (
-            context.theorem_context.values.get(&setup.parameter),
-            value.written_machine(),
+        if !matches!(
+            (
+                context.theorem_context.values.get(&setup.parameter),
+                value.written_machine()
+            ),
+            (
+                Some(ProgramValue::Int32(_)),
+                Some((MachineIntegerType::Int32, _))
+            ) | (
+                Some(ProgramValue::UInt64(_)),
+                Some((MachineIntegerType::UInt64, _))
+            )
         ) {
-            (Some(ProgramValue::Int32(_)), Some((MachineIntegerType::Int32, argument)))
-            | (Some(ProgramValue::UInt64(_)), Some((MachineIntegerType::UInt64, argument))) => {
-                argument.written_predicate_operand().into_owned()
-            }
-            _ => return Err(self.step_error("induction argument must have the measure's type")),
-        };
+            return Err(self.step_error("induction argument must have the measure's type"));
+        }
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
             setup,
             context.theorem_context,
@@ -1550,7 +1555,7 @@ impl<'a> Proof<'a> {
         self.state
             .apply_induction_instance(
                 quantified,
-                crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(argument),
+                crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(value.into()),
                 &explicit_premises,
             )
             .map(|state| {

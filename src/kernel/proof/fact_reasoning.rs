@@ -893,11 +893,12 @@ pub(crate) enum ForallInstantiationError {
 }
 
 /// The value `instantiate` specializes a universal at, in the binder's own
-/// carrier: a machine integer, a mathematical `Integer`, or a pointer value
-/// with its subobject provenance.
+/// carrier. Machine words retain their width and signedness, and pointers
+/// retain their subobject provenance.
 #[derive(Clone, Debug)]
 pub(crate) enum InstanceArgument {
-    Machine(OldMachineTerm),
+    Machine(StoredProgramValue),
+    Algebraic(AlgebraicTerm),
     Integer(IntegerTerm),
     Pointer(Pointer),
 }
@@ -936,9 +937,7 @@ pub(crate) fn discharge_instantiated_guards(
 
 /// The body of `quantified` with its binder replaced by `argument`: the
 /// instance `instantiate` adds, guards included. The argument must be in the
-/// binder's carrier: an `int32` or `uint64` binder takes a machine value of
-/// that width, an `Integer` binder an `Integer` term, and a pointer binder a
-/// pointer its type (and original object class) accepts.
+/// binder's exact type, including an algebraic datatype's type arguments.
 pub(crate) fn instantiate_universal(
     quantified: &Proposition,
     argument: &InstanceArgument,
@@ -949,16 +948,26 @@ pub(crate) fn instantiate_universal(
     else {
         return Err(ForallInstantiationError::RequiresUniversal);
     };
-    let uint64 = Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64);
     match (sort, argument) {
-        (sort, InstanceArgument::Machine(value))
-            if *sort == Sort::ProgramInt32 || *sort == uint64 =>
+        (sort, InstanceArgument::Machine(value)) => {
+            let word = sort
+                .machine_integer_type()
+                .and_then(|format| value.machine_word(format))
+                .ok_or(ForallInstantiationError::ArgumentSort)?;
+            Ok(
+                crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
+                    body, **var, word,
+                ),
+            )
+        }
+        (Sort::Algebraic(ty), InstanceArgument::Algebraic(value))
+            if ty == &value.algebraic_type =>
         {
-            Ok(substitute_int32_variable_in_proposition(
-                body,
-                **var,
-                value.clone(),
-            ))
+            Ok(
+                crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
+                    body, **var, value,
+                ),
+            )
         }
         (Sort::Integer, InstanceArgument::Integer(value)) => {
             crate::kernel::substitute_integer_variable_in_pure_proposition(body, **var, value)

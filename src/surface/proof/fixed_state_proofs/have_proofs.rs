@@ -859,23 +859,21 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression_with_values(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::surface::proof) fn capture_fixed_state_algebraic_value(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
-    pre_state: &ExecutionState,
-    state: &ExecutionState,
-    retained_states: &RecordedStates,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<crate::kernel::AlgebraicTerm, String> {
     let states = FixedStateLowering::for_expression_values(
         expression,
         contract_environment,
-        pre_state,
-        state,
-        None,
+        fixed_state.pre_state,
+        fixed_state.state,
+        fixed_state.result,
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_algebraic_expression(
         expression,
@@ -884,9 +882,9 @@ pub(in crate::surface::proof) fn capture_fixed_state_algebraic_value(
         states.entry_values,
         states.current_values,
         algebraic_values,
-        &PersistentBinderMap::default(),
-        None,
-        retained_states,
+        integer_values,
+        fixed_state.result,
+        fixed_state.recorded_states,
         spec_definitions,
         BTreeSet::new(),
         BTreeMap::new(),
