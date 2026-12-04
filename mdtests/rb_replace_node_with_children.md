@@ -31,7 +31,10 @@ refold: the C writes no cell of theirs.
 The proof records separation of the victim's two link cells from the three
 replacement fields, and of the right link cell from the left child's parent
 word. These are the helper's relevant stores: the complete source pointers
-retain their values and domains across the copy and first parent update.
+retain their values and domains across the copy and first parent update. Each
+link the helper reads after a parent update is preserved across that update
+explicitly, and the right child's word is read through the copied link by
+rewriting `new->rb_right` to `victim->rb_right`.
 
 No `have color_bit(Color::Red) == 0` is needed here, and adding one breaks the
 proof: the fold's body-fact check is exact, and with that equality in scope the
@@ -299,7 +302,15 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     mark copied;
     step_until(statement(3).entry);
     // Read the left child's parent at the update that wrote it.
+    have separate(statement(2).statement(0).footprint, memory(new->rb_left)) by close();
+    have at(statement(2).statement(0).exit, new->rb_left) == at(statement(2).statement(0).entry, new->rb_left) by {
+        preserve(memory(new->rb_left), statement(2).statement(0));
+    }
     have new->rb_left == at(copied, new->rb_left) by close();
+    have separate(statement(2).statement(0).footprint, memory(new->rb_right)) by close();
+    have at(statement(2).statement(0).exit, new->rb_right) == at(statement(2).statement(0).entry, new->rb_right) by {
+        preserve(memory(new->rb_right), statement(2).statement(0));
+    }
     have new->rb_right == at(copied, new->rb_right) by close();
     have victim->rb_left->__rb_parent_color == address(new) by {
         rewrite(at(copied, victim->rb_left->__rb_parent_color & 1u64), 0u64);
@@ -348,10 +359,19 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     }
     have victim->rb_left->__rb_parent_color == at(after_left, victim->rb_left->__rb_parent_color) by close();
     have victim->rb_left->__rb_parent_color == address(new) by close();
+    have separate(statement(3).statement(0).footprint, memory(new->rb_right)) by close();
+    have at(statement(3).statement(0).exit, new->rb_right) == at(statement(3).statement(0).entry, new->rb_right) by {
+        preserve(memory(new->rb_right), statement(3).statement(0));
+    }
     have new->rb_right == at(copied, new->rb_right) by close();
     have new->rb_right == victim->rb_right by close();
     have new->rb_right->__rb_parent_color == address(new) by {
+        rewrite(new->rb_right, victim->rb_right);
         deduce(victim->rb_right->__rb_parent_color == address(new));
+    }
+    have separate(statement(3).statement(0).footprint, memory(new->rb_left)) by close();
+    have at(statement(3).statement(0).exit, new->rb_left) == at(statement(3).statement(0).entry, new->rb_left) by {
+        preserve(memory(new->rb_left), statement(3).statement(0));
     }
     have new->rb_left == at(copied, new->rb_left) by close();
     have separate(statement(2).statement(0).footprint, memory(new->__rb_parent_color)) by close();

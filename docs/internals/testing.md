@@ -417,7 +417,9 @@ test module would have lost every gate test, its fastest stayed.
 
 The nightly workflow's `report` job writes a short report of each run to the
 `nightly-reports` branch, which shares no history with `master`, and to the
-run's summary page. Read it with:
+run's summary page. GitHub drops a summary over 1024 KiB whole, so a longer
+report is cut there at a line and ends with a link to the branch's
+`report.md`. Read the full report with:
 
 ```console
 git fetch origin nightly-reports && git show FETCH_HEAD:report.md
