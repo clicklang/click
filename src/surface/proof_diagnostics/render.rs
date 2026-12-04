@@ -1323,6 +1323,17 @@ struct StateNamingCell {
     source: Option<(ExecutionState, Option<std::sync::Arc<NamingTables>>)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many states' naming tables this thread has built.
+    static NAMING_TABLES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn naming_tables_built() -> usize {
+    NAMING_TABLES_BUILT.with(std::cell::Cell::get)
+}
+
 impl StateNaming {
     fn ready(tables: std::sync::Arc<NamingTables>) -> Self {
         Self(std::sync::Arc::new(StateNamingCell {
@@ -1345,6 +1356,8 @@ impl StateNaming {
 
     fn get(&self) -> &std::sync::Arc<NamingTables> {
         self.0.tables.get_or_init(|| {
+            #[cfg(test)]
+            NAMING_TABLES_BUILT.with(|built| built.set(built.get() + 1));
             let (state, declarations) = self
                 .0
                 .source
@@ -3664,6 +3677,11 @@ mod tests {
 
     fn render_proposition(proposition: &Proposition) -> String {
         render_proposition_labeled(proposition, &mut MemoryStateLabels::ambient())
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../scaling_tests/surface/proof_diagnostics/render.rs");
     }
 
     #[test]
