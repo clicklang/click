@@ -7415,6 +7415,7 @@ mod tests {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         assert_eq!(wrap_path_context(goal.clone(), &facts, &[]), goal);
         let path = crate::kernel::spec::SpecPropositionPath {
+            conjuncts: None,
             proposition: goal.clone(),
             facts: facts.clone(),
             obligations: Vec::new(),
