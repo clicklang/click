@@ -331,7 +331,7 @@ theorem difference_le(a:Integer,b:Integer,value:Integer) {
 // Integer as another bound's difference states the same order.
 theorem le_rearrange(a: Integer, b: Integer, c: Integer, d: Integer) {
  requires a <= b;
- requires c - d == a - b;
+ requires a - b == c - d;
  ensures c <= d by {
   have a - b <= 0 by {
    apply(click::integer::le_difference(a, b, a - b));

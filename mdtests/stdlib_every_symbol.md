@@ -2187,6 +2187,9 @@ theorem composition_differences(a: Integer, b: Integer) {
         }
         apply(integer::difference_le(a, b, a - b));
     }
+    ensures a + 1 <= b + 1 by {
+        apply(integer::le_rearrange(a, b, a + 1, b + 1));
+    }
 }
 
 theorem check_integer_multiplication_equations(a: Integer, b: Integer) {

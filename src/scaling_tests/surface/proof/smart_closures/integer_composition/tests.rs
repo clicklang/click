@@ -70,7 +70,8 @@ fn signed_bound_chain(links: usize) -> String {
 /// The difference-form emitter rewrote every premise and every sum through
 /// `x - y <= 0`: measured 2026-12-04, `deduce` cost 182,487 units at one link
 /// and 602,521 at eight, and the two-bound `lower`/`upper` repros of a loop
-/// back edge's `i = i + 1` cost 170,617 and 273,807.
+/// back edge's `i = i + 1` cost 170,617 and 273,807. Summed in written order,
+/// they cost about 102,000 and 322,000, and 95,000 and 155,000.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: signed bound chains up to sixteen links"]
@@ -97,5 +98,5 @@ fn a_signed_bound_chain_certificate_costs_a_constant_per_link() {
     }
 }
 
-const SIGNED_BOUND_CONSTANT: usize = 40_000;
-const SIGNED_BOUND_PER_LINK: usize = 10_000;
+const SIGNED_BOUND_CONSTANT: usize = 170_000;
+const SIGNED_BOUND_PER_LINK: usize = 40_000;

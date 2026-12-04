@@ -316,10 +316,15 @@ fn prepare_relation(
     // A native constant expression must remain its evaluated value when it
     // becomes an Integer theorem argument. Re-state that value explicitly;
     // contextual Integer arithmetic can otherwise retain a different tree.
-    let mut left = relation.left.as_const().map(literal).unwrap_or(left);
+    let left = relation.left.as_const().map(literal).unwrap_or(left);
     let right = relation.right.as_const().map(literal).unwrap_or(right);
-    let mut form = operand(&relation.left, left.clone(), atoms)
-        .add(&operand(&relation.right, right.clone(), atoms).scaled(&BigInt::from(-1)));
+    let left_form = operand(&relation.left, left, atoms);
+    let right_form = operand(&relation.right, right, atoms);
+    let mut form = left_form.add(&right_form.scaled(&BigInt::from(-1)));
+    // Each side keeps the plan's atom spellings, as the identities relating
+    // the plan's forms to the written operands expect.
+    let mut left = expression(&left_form, atoms);
+    let right = expression(&right_form, atoms);
     let mut body = Vec::new();
     let mut ordered = SyntaxProposition::Comparison {
         left: left.clone(),
@@ -392,10 +397,15 @@ fn prepare_native_relation(
     atoms: &mut BTreeMap<u64, Atom>,
 ) -> (Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>) {
     let (left, operator, right) = integer_surface_ordered_parts(canonical).expect("ordered source");
-    let mut left = relation.left.as_const().map(literal).unwrap_or(left);
+    let left = relation.left.as_const().map(literal).unwrap_or(left);
     let right = relation.right.as_const().map(literal).unwrap_or(right);
-    let mut form = operand(&relation.left, left.clone(), atoms)
-        .add(&operand(&relation.right, right.clone(), atoms).scaled(&BigInt::from(-1)));
+    let left_form = operand(&relation.left, left, atoms);
+    let right_form = operand(&relation.right, right, atoms);
+    let mut form = left_form.add(&right_form.scaled(&BigInt::from(-1)));
+    // Each side keeps the plan's atom spellings, as the identities relating
+    // the plan's forms to the written operands expect.
+    let mut left = expression(&left_form, atoms);
+    let right = expression(&right_form, atoms);
     let ordered = SyntaxProposition::Comparison {
         left: left.clone(),
         operator,
@@ -476,9 +486,10 @@ fn native_node(
             let observed = observed_native_surface_comparison(kernel, source);
             let lowered =
                 proof.lower_cited_surface_proposition(&observed, "Integer composition premise")?;
-            let (Some(relation), Some(canonical)) =
-                (reading_matching(&lowered, result), canonical_surface(&observed))
-            else {
+            let (Some(relation), Some(canonical)) = (
+                reading_matching(&lowered, result),
+                canonical_surface(&observed),
+            ) else {
                 return Ok(None);
             };
             prepare_native_relation(relation, &canonical, source, atoms)
@@ -495,15 +506,17 @@ fn native_node(
             };
             let lowered =
                 proof.lower_cited_surface_proposition(&source, "Integer intrinsic bound")?;
-            let (Some(relation), Some(canonical)) =
-                (reading_matching(&lowered, node_claim(node)), canonical_surface(&source))
-            else {
+            let (Some(relation), Some(canonical)) = (
+                reading_matching(&lowered, node_claim(node)),
+                canonical_surface(&source),
+            ) else {
                 return Ok(None);
             };
-            let written = canonical == source && !relation.strict;
             let (form, equal, sides, mut body) =
                 prepare_native_relation(relation, &canonical, &source, atoms);
-            if !written {
+            // The written range bound is established once; the node's claim
+            // restates it only when spelled through the plan's atoms.
+            if compare(sides.0.clone(), equal, sides.1.clone()) != source {
                 body.insert(0, have(source, vec![ProofStep::Known]));
             }
             (form, equal, sides, body)
@@ -514,7 +527,11 @@ fn native_node(
             let source = &nodes[source];
             let (left, right) = sides(source);
             let (law, sides, form) = if *reverse {
-                ("equal_ge", (right, left.clone()), source.form.scaled(&BigInt::from(-1)))
+                (
+                    "equal_ge",
+                    (right, left.clone()),
+                    source.form.scaled(&BigInt::from(-1)),
+                )
             } else {
                 ("equal_le", (left.clone(), right), source.form.clone())
             };
@@ -534,7 +551,12 @@ fn native_node(
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
                 vec![left.claim.clone(), right.claim.clone()],
             )];
-            (left.form.add(&right.form), false, (add(a, c), add(b, d)), body)
+            (
+                left.form.add(&right.form),
+                false,
+                (add(a, c), add(b, d)),
+                body,
+            )
         }
         IntegerArithmeticNode::Scale {
             source,
@@ -976,6 +998,25 @@ pub(super) fn observed_argument(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
         }
         _ => None,
     }
+}
+
+/// Whether an Integer `let` occurs on a term's arithmetic spine.
+fn integer_let_spine(term: &SyntaxTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(node) = pending.pop() {
+        match node {
+            SyntaxTerm::Let {
+                click_type: Some(ClickType::Integer),
+                ..
+            } => return true,
+            SyntaxTerm::Negate(value) => pending.push(value),
+            SyntaxTerm::Add(a, b) | SyntaxTerm::Subtract(a, b) | SyntaxTerm::Multiply(a, b) => {
+                pending.extend([a.as_ref(), b.as_ref()])
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn run_scope<'a>(
@@ -1649,14 +1690,42 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // their differences agree as an Integer identity.
                 if (&native_left, &native_right) != (&left, &right) {
                     let identity = compare(
-                        SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
-                        true,
                         SyntaxTerm::Subtract(
                             Box::new(native_left.clone()),
                             Box::new(native_right.clone()),
                         ),
+                        true,
+                        SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
                     );
-                    steps.push(computational_fact(identity.clone()));
+                    // A goal operand spelled through an Integer `let` agrees
+                    // with the plan's form only exactly as it is written, so
+                    // the identity passes through that form: algebra on the
+                    // plan's side, the exact spelling on the goal's.
+                    let body = if [&left, &right].into_iter().any(integer_let_spine) {
+                        let value = expression(&conclusion.form, &atoms);
+                        vec![
+                            computational_fact(compare(
+                                SyntaxTerm::Subtract(
+                                    Box::new(native_left.clone()),
+                                    Box::new(native_right.clone()),
+                                ),
+                                true,
+                                value.clone(),
+                            )),
+                            computational_fact(compare(
+                                value,
+                                true,
+                                SyntaxTerm::Subtract(
+                                    Box::new(left.clone()),
+                                    Box::new(right.clone()),
+                                ),
+                            )),
+                            ProofStep::Known,
+                        ]
+                    } else {
+                        Vec::new()
+                    };
+                    steps.push(have(identity.clone(), body));
                     steps.push(application(
                         "le_rearrange",
                         vec![native_left, native_right, left, right],
