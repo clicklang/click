@@ -46,7 +46,7 @@ fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_word
                 [],
                 &mut Default::default(),
             ),
-            [pointer.clone()]
+            std::slice::from_ref(&pointer)
         );
     }
 }

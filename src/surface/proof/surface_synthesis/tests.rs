@@ -5743,7 +5743,7 @@ fn common_machine_calls_round_trip_source_with_all_native_formats() {
 }
 
 fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
-    use crate::kernel::{KernelTermExport, KernelTermImport, KernelTermNode, PureFunctionArgument};
+    use crate::kernel::{KernelTermExport, KernelTermNode};
     for &(format, spelling) in formats {
         let _session = crate::kernel::VerificationSession::enter();
         let declarations = format!(
@@ -7841,11 +7841,7 @@ fn common_float_predicates_round_trip_existing_spelling() {
             )
             .unwrap();
             let value = value.into_native();
-            assert_eq!(
-                value,
-                ProgramValue::of_stored_bool(condition),
-                "{text}"
-            );
+            assert_eq!(value, ProgramValue::of_stored_bool(condition), "{text}");
             assert!(obligations.is_empty(), "{text}");
             let before = diagnostics::describe_contract_expression(&surface);
             let _ = crate::kernel::KernelTermExport::default()

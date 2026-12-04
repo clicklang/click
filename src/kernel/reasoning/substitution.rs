@@ -4594,6 +4594,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_word<'a>(
     BitvectorSubstitution::from_operand(from, to.into()).stored_word(word)
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn substitute_bitvector_variable_in_term<'a>(
     term: &Term,
     from: Variable,

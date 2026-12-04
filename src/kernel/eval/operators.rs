@@ -4715,7 +4715,6 @@ fn apply_program_int64_division_like(
 }
 
 /// Keep the unsigned divisor domain unless it is already among the path facts.
-
 fn apply_program_unsigned_division_like(
     width: ScalarWidth,
     left: OldMachineTerm,

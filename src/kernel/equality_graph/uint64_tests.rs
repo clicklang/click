@@ -34,9 +34,6 @@ fn alias(a: &Address, b: &Address) -> Proposition {
         true,
     )
 }
-fn proved(context: &PureFactContext, goal: &Proposition) -> bool {
-    crate::kernel::reasoning::required_obligation_is_exactly_discharged(context, goal)
-}
 
 fn raw_address(pointer: &Address) -> OldMachineTerm {
     // Deliberately bypass the surface constructor's address cancellation.

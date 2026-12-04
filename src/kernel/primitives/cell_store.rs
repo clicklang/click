@@ -520,11 +520,6 @@ impl CellRun {
         self.source.as_ref().map(ProgramPoint::seen_memory)
     }
 
-    /// The point the run's slots are read at; none for a constant run.
-    pub(crate) fn source_point(&self) -> Option<&ProgramPoint> {
-        self.source.as_ref()
-    }
-
     /// The source of a run that reads: a load or copy run.
     pub(crate) fn reading_source(&self) -> &ProgramPoint {
         self.source

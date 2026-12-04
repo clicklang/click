@@ -117,9 +117,7 @@ impl<'a> BooleanOperandView<'a> {
         mut conditional: impl FnMut([T; 3]) -> T,
         mut equal: impl FnMut([T; 2]) -> T,
     ) -> T {
-        let Self::Shared(root) = self else {
-            return leaf(self);
-        };
+        let Self::Shared(root) = self;
         if root.boolean_connective_children().is_none() {
             return leaf(self);
         }
@@ -408,7 +406,6 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn written_call(self) -> Option<SharedPureApplication> {
         match self {
             Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
-            _ => None,
         }
     }
 
@@ -440,9 +437,7 @@ impl<'a> BooleanOperandView<'a> {
 
     /// Borrow the written operands for keys that compare algebraic term syntax.
     pub(crate) fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
+        let Self::Shared(root) = self;
         let KernelTermNode::AlgebraicEqual {
             arguments: [left, right],
         } = root.node()
@@ -517,9 +512,7 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     pub(crate) fn constant(self) -> Option<bool> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
+        let Self::Shared(root) = self;
         match root.node() {
             KernelTermNode::BoolLiteral(value) => Some(*value),
             _ => None,
@@ -532,7 +525,6 @@ impl<'a> BooleanOperandView<'a> {
                 KernelTermNode::Variable(variable) => Some(variable),
                 _ => None,
             },
-            _ => None,
         }
     }
 
@@ -544,7 +536,6 @@ impl<'a> BooleanOperandView<'a> {
                 }
                 _ => None,
             },
-            _ => None,
         }
     }
 
@@ -556,7 +547,6 @@ impl<'a> BooleanOperandView<'a> {
                 }
                 _ => None,
             },
-            _ => None,
         }
     }
 
@@ -612,9 +602,7 @@ impl<'a> BooleanOperandView<'a> {
         OverflowOperation,
         [MachineOperandView<'a>; 2],
     )> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
+        let Self::Shared(root) = self;
         let KernelTermNode::BoolOverflow {
             format,
             operation,
@@ -635,9 +623,7 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn written_comparison_left(
         self,
     ) -> Option<(CompareRelation, MachineOperandView<'a>)> {
-        let Self::Shared(root) = self else {
-            return None;
-        };
+        let Self::Shared(root) = self;
         let KernelTermNode::BoolCompare {
             relation,
             arguments: [left, _],

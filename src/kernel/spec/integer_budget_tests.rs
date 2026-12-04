@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::CompareRelation;
 use crate::kernel::binary_node;
 use num_bigint::BigInt;
 use num_traits::One;
@@ -511,17 +510,6 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
             ..
         } if var.is_bound()
     ));
-}
-
-fn raw_int32_load_definition(variable: Variable, read: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [&OldMachineTerm::var(variable), &read],
-        ),
-        true,
-    )
 }
 
 #[test]

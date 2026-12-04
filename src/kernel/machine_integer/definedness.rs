@@ -529,8 +529,6 @@ mod shared_query_tests {
                 false,
             );
 
-            
-
             range_domain_query(&source).unwrap().stored_condition()
         });
         assert_eq!(outputs[0], outputs[1]);

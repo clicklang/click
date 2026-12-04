@@ -5292,17 +5292,6 @@ impl AlgebraicTerm {
         }
     }
 
-    /// `if condition { then_term } else { else_term }`: one branch when the
-    /// condition is a constant or both branches are the same term.
-    #[cfg(test)]
-    pub(crate) fn if_then_else(
-        condition: StoredConditionTerm,
-        then_term: AlgebraicTerm,
-        else_term: AlgebraicTerm,
-    ) -> AlgebraicTerm {
-        Self::if_then_else_stored(condition, then_term, else_term)
-    }
-
     pub(crate) fn if_then_else_stored(
         condition: StoredConditionTerm,
         then_term: AlgebraicTerm,
@@ -14762,6 +14751,7 @@ pub enum Term {
 }
 
 impl Term {
+    #[cfg(test)]
     /// Consume an owned payload without cloning its native expression prefix.
     pub(crate) fn into_program_value_native(self) -> Option<ProgramValue> {
         match self {

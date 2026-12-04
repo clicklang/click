@@ -5,7 +5,6 @@ mod scaling_tests {
     include!("../../scaling_tests/surface/proof/resources/observation_partition_tests.rs");
 }
 use crate::kernel::ExecutionFactSource;
-use crate::kernel::constant_u32;
 use crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, StoredConditionTerm};
 use crate::kernel::{ResourceFieldValues, ResourceInstance};

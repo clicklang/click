@@ -946,6 +946,7 @@ fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachi
 }
 
 impl StoredConditionTerm {
+    #[cfg(test)]
     /// Fold two literal words and retain the written operands of a symbolic comparison.
     pub(crate) fn signed_word32_comparison(
         relation: CompareRelation,
@@ -1111,6 +1112,7 @@ impl StoredConditionTerm {
         Self(root)
     }
 
+    #[cfg(test)]
     pub(crate) fn written_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         WrittenPointerEquality::Pointer([left, right]).stored()
     }
@@ -1353,6 +1355,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_divide_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
@@ -1362,6 +1365,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_shift_left_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
@@ -1404,6 +1408,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_divide_overflows(
         left: OldMachineTerm,
         right: OldMachineTerm,
@@ -1845,9 +1850,10 @@ impl PartialEq for StoredConditionTerm {
             ) = (left.node(), right.node())
                 && a_yes == b_yes
                 && a_no == b_no
-                && let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b)) {
-                    return a == b;
-                }
+                && let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b))
+            {
+                return a == b;
+            }
         }
         self.cmp(other).is_eq()
     }
@@ -2059,10 +2065,7 @@ mod protocol_value_tests {
         );
         let retained = StoredConditionTerm::from_root(equality.kernel_operand()).unwrap();
         assert_eq!(hash(&equality), hash(&retained));
-        for field in literals
-            .into_iter()
-            .chain([comparison])
-        {
+        for field in literals.into_iter().chain([comparison]) {
             assert_ne!(retained, field);
         }
     }

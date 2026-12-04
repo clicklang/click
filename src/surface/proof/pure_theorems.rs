@@ -4697,9 +4697,7 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             while let SyntaxTerm::At { expression, .. } = base {
                 base = expression;
             }
-            let Some(pointer) = base.pointer_literal() else {
-                return None;
-            };
+            let pointer = base.pointer_literal()?;
             let signed = match pointer.program_type() {
                 ProgramType::UInt8Pointer => false,
                 ProgramType::Int8Pointer => true,

@@ -281,9 +281,9 @@ impl ShiftOperands {
                 crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
                     &result, arguments,
                 )
-            {
-                return reduced;
-            }
+        {
+            return reduced;
+        }
         result
     }
 }

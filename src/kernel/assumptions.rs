@@ -149,6 +149,7 @@ mod separation_classes;
 pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
 
 mod memory_reasoning;
+#[cfg(test)]
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
 pub(crate) use memory_reasoning::arm_frame_composite_definitions;
 pub(crate) use memory_reasoning::entry_loadability_read_range;
@@ -724,36 +725,6 @@ fn load_atoms_equal_ignoring_memories(left: &OldMachineTerm, right: &OldMachineT
 /// no proving, no canonicalization.
 pub(crate) fn pointers_equal_ignoring_memories(left: &Address, right: &Address) -> bool {
     pointers_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
-}
-
-/// Cheap, assumption-free necessary condition for
-/// [`PureFactContext::conditions_equal_modulo_proven_states`]: same structure,
-/// with load atoms compared by pointer only.
-///
-/// MemoryState-blind, so it is NOT an equivalence and must never decide fact
-/// availability on its own — it only narrows the candidate set before the
-/// proving comparison runs.
-pub fn conditions_equal_ignoring_memories(
-    left: &StoredConditionTerm,
-    right: &StoredConditionTerm,
-) -> bool {
-    if let (Some([a, b]), Some([c, d])) = (
-        left.operand_view().written_pointer_values(),
-        right.operand_view().written_pointer_values(),
-    ) {
-        // Candidate selection only. The context's state bridge separately
-        // compares both complete provenances before accepting this candidate.
-        return pointers_equal_with_load_atoms(
-            a.address(),
-            c.address(),
-            &load_atoms_equal_ignoring_memories,
-        ) && pointers_equal_with_load_atoms(
-            b.address(),
-            d.address(),
-            &load_atoms_equal_ignoring_memories,
-        );
-    }
-    conditions_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
 }
 
 /// The address of a memory range's first element, when the range provably
@@ -12739,13 +12710,10 @@ mod dynamic_current_load_tests {
         let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, load),
         ));
-        let condition = Term::Condition(
-            crate::kernel::IntegerComparisonOperator::Equal
-                .written(
-                    integer,
-                    SharedIntegerTerm::intern(IntegerTerm::constant_i64(0)),
-                ),
-        );
+        let condition = Term::Condition(crate::kernel::IntegerComparisonOperator::Equal.written(
+            integer,
+            SharedIntegerTerm::intern(IntegerTerm::constant_i64(0)),
+        ));
         assert_eq!(
             current_memory_loads_in_term(&condition, &memory).unwrap(),
             vec![(pointer, 4)]

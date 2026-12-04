@@ -322,7 +322,6 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
                         true,
                     ))
                 }
-                _ => None,
             };
         }
     }
@@ -839,9 +838,7 @@ fn rewrite_through_load_variable(
     term: &OldMachineTerm,
     rewrite_pointer: &impl Fn(&Address) -> Address,
 ) -> Option<OldMachineTerm> {
-    let Some(variable) = term.written_variable() else {
-        return None;
-    };
+    let variable = term.written_variable()?;
     if !crate::kernel::is_load_variable(variable) {
         return None;
     }

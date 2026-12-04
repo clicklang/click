@@ -11,9 +11,7 @@ use crate::kernel::spec::walk::{SpecNode, Visit, WalkBudget, walk_spec};
 use std::collections::HashMap;
 
 fn pointer_equality_root(view: BooleanOperandView<'_>) -> Option<&KernelTerm> {
-    let BooleanOperandView::Shared(root) = view else {
-        return None;
-    };
+    let BooleanOperandView::Shared(root) = view;
     matches!(
         root.node(),
         KernelTermNode::AddressEqual { .. }

@@ -694,12 +694,6 @@ impl<'a> Query<'a> {
             let decision = condition.constant().or_else(|| {
                 if condition.is_bool_value_form() {
                     None
-                } else if condition.is_integer_comparison()
-                    || condition.machine_predicate().is_some()
-                    || condition.float_predicate().is_some()
-                    || condition.algebraic_equality().is_some()
-                {
-                    self.graph.decide_stored(&condition.stored_field())
                 } else {
                     self.graph.decide_stored(&condition.stored_field())
                 }

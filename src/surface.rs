@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 mod program_values;
 use crate::kernel::InstanceId;
+#[cfg(test)]
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{RetainedProgramValue, ScalarStorageKey, StoredProgramValue};
 use program_values::ProgramValueBindings;
 use std::fmt;
@@ -27,9 +29,9 @@ use crate::kernel::{
     PureFactContext, Resource, ResourceAccessMode as KernelResourceAccessMode, ResourceContext,
     ResourceContextValidityError, ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource,
     ResourceTransferRole, Sort, SpecAlgebraicExpression, SpecExpression, SpecPoint,
-    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, StoredConditionTerm,
-    SymbolicExecution, SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback,
-    Variable, VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
+    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, SymbolicExecution,
+    SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback, Variable,
+    VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
     loop_invariants_hold_at_entry, program_assign, program_declare,
     program_do_while_with_invariant_and_effect_checks, program_function,
     program_function_contract_refinement_arguments, program_function_entry_state,
@@ -12356,11 +12358,11 @@ impl ClickError {
 
     /// The step a proof search planned that the checker refused, if this
     /// failure is that refusal.
-    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+    pub(in crate::surface) fn planned_step(&self) -> Option<&proof::PlannedStep> {
         self.report_detail.as_ref()?.planned_step.as_ref()
     }
 
-    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+    pub(in crate::surface) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
             Some(step);
         self.rendered = std::sync::OnceLock::new();

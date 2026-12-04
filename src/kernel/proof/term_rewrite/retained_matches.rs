@@ -607,7 +607,7 @@ mod tests {
                     let KernelTermNode::Match(matched) = left.node() else {
                         panic!("unknown scrutinee must preserve its arms");
                     };
-                    assert_eq!(matched.arms[0].bindings, [binding.clone()]);
+                    assert_eq!(matched.arms[0].bindings, std::slice::from_ref(&binding));
                     assert_eq!(&matched.arguments[1], expected);
                 }
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -869,7 +869,7 @@ mod tests {
             matched.arguments[0].node(),
             KernelTermNode::Constructor(_)
         ));
-        assert_eq!(matched.arms[0].bindings, [binding.clone()]);
+        assert_eq!(matched.arms[0].bindings, std::slice::from_ref(&binding));
         assert_eq!(matched.arguments[1], binding);
         assert_eq!(
             right.written_literal_bits(),

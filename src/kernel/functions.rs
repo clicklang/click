@@ -10292,10 +10292,7 @@ fn allocation_continuity(
     } else if pointers_proven_distinct_for_memory_resolution(input_base, output_base, assumptions) {
         AllocationContinuity::Distinct
     } else {
-        AllocationContinuity::Undecided(StoredConditionTerm::address_equal(
-            input_base,
-            output_base,
-        ))
+        AllocationContinuity::Undecided(StoredConditionTerm::address_equal(input_base, output_base))
     }
 }
 

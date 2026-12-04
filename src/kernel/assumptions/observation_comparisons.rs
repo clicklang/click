@@ -1165,41 +1165,7 @@ impl PureFactContext {
 #[cfg(test)]
 mod resource_relation_tests {
     use super::*;
-    use crate::kernel::{Address, LoadKind, Pointer, ProgramType, Variable};
-
-    fn relation(term: OldMachineTerm, pointer: Pointer, separate: bool) -> Proposition {
-        let left = Resource::Composite {
-            name: "storage".into(),
-            arguments: vec![AlgebraicValue::Program(ProgramValue::Pointer(
-                pointer.clone(),
-            ))]
-            .into(),
-        };
-        let right = Resource::Composite {
-            name: "allocation".into(),
-            arguments: vec![
-                AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
-                AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::machine_binary(
-                    MachineIntegerType::Int32,
-                    crate::kernel::MachineBinaryOp::Multiply,
-                    term,
-                    OldMachineTerm::constant(4),
-                ))),
-            ]
-            .into(),
-        };
-        if separate {
-            Proposition::ResourceSeparate {
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-        } else {
-            Proposition::ResourceContains {
-                parent: Box::new(left),
-                child: Box::new(right),
-            }
-        }
-    }
+    use crate::kernel::Variable;
 
     mod scaling_tests {
         include!("../../scaling_tests/kernel/assumptions/observation_resource_relations.rs");

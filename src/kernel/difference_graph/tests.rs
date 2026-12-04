@@ -1525,10 +1525,7 @@ fn pointer_equalities_and_disequalities_compose() {
         StoredConditionTerm::written_offset_equal(&a.offset.clone(), &b.offset.clone())
     };
     let (p, q, r) = (argument(0), argument(1), argument(2));
-    let split = graph(&[
-        (equal(&p, &null), true),
-        (equal(&q, &null), false),
-    ]);
+    let split = graph(&[(equal(&p, &null), true), (equal(&q, &null), false)]);
     assert_eq!(split.decide(&equal(&p, &q)), Some(false));
     assert_eq!(split.decide(&offsets(&p, &q)), Some(false));
     assert_eq!(split.decide(&equal(&p, &r)), None);

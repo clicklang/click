@@ -1012,7 +1012,6 @@ mod tests {
                 relation,
                 operands.map(MachineOperandView::Old),
             );
-            
 
             affine_claim(&Proposition::condition_is(field.clone(), truth))
         };

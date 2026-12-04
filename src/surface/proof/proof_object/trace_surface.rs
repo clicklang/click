@@ -210,9 +210,7 @@ fn immutable_field_hint(
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
         )) => {
-            let Some(base) = locals.get(name)?.pointer_literal() else {
-                return None;
-            };
+            let base = locals.get(name)?.pointer_literal()?;
             (SurfaceBinder::from(name), base)
         }
         // Checked surface forms substitute model binders with their exact

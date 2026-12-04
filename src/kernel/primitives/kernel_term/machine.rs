@@ -202,10 +202,10 @@ impl KernelTerm {
                     MachineOperandView::Shared(&left),
                     MachineOperandView::Shared(&right),
                 )
-                .is_gt()
-                => {
-                    std::mem::swap(&mut left, &mut right);
-                }
+                .is_gt() =>
+            {
+                std::mem::swap(&mut left, &mut right);
+            }
             _ => {}
         }
         Self::machine_binary_shared(format, op, [left, right])

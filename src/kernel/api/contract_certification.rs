@@ -768,9 +768,10 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
                 pending.push(child);
             }
         } else if let Operand::Old(value) = term
-            && let OldMachineTerm::FloatArithmetic(operation) = value {
-                pending.extend(operation.written_operands().map(Operand::Old));
-            }
+            && let OldMachineTerm::FloatArithmetic(operation) = value
+        {
+            pending.extend(operation.written_operands().map(Operand::Old));
+        }
     }
 }
 

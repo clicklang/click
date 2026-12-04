@@ -6,10 +6,12 @@
 
 use crate::kernel::LoadKind;
 use crate::kernel::MachineUnaryOp;
+#[cfg(test)]
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{
     Address, AddressBase, AddressOffset, BitvectorBinaryOp, BitvectorComparisonOp,
     BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, OldMachineTerm,
-    Proposition, StoredConditionTerm, Variable,
+    Proposition, Variable,
 };
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
@@ -3160,7 +3162,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
-    use crate::kernel::BooleanOperandView;
     if let Some(value) = operand.constant() {
         alpha_work_checkpoint(bindings, 1)?;
         return Some(AlphaConditionKey::Constant(value));

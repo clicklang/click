@@ -862,7 +862,6 @@ fn defer_post_execution_match<'a>(
     let proof = if deferred.reads_deferred_binding {
         proof
     } else {
-        
         match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),

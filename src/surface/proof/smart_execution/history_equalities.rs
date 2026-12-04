@@ -541,9 +541,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .and_then(|value| value.pointer())
             .or_else(|| {
                 let position = binding.index?.position(base_name.source_name())?;
-                let Some(pointer) = binding.arguments.get(position)?.pointer_literal() else {
-                    return None;
-                };
+                let pointer = binding.arguments.get(position)?.pointer_literal()?;
                 Some(pointer)
             });
         let Some(pointer) = pointer else {

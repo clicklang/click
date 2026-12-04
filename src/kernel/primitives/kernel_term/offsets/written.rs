@@ -483,6 +483,7 @@ impl AddressOffset {
         false
     }
 
+    #[cfg(test)]
     /// Native scalar payloads for legacy rendering and test output. This can
     /// expand shared arithmetic; checking uses `for_each_scaled_operand`.
     pub(crate) fn native_scaled_values_for_output(&self) -> Vec<&OldMachineTerm> {

@@ -8257,12 +8257,7 @@ pub(crate) fn prove_executed_contract_refinement(
                 Term::ProgramValue(ProgramValue::Pointer(pointer.clone()).into()),
             ]
             .into_iter()
-            .chain(
-                source_values
-                    .iter()
-                    .cloned()
-                    .map(Term::ProgramValue),
-            )
+            .chain(source_values.iter().cloned().map(Term::ProgramValue))
             .collect(),
         };
         implication = Proposition::Implies(Box::new(premise), Box::new(implication));

@@ -2577,9 +2577,7 @@ impl Printer<'_> {
             .iter()
             .zip(&tables.1)
             .find_map(|(parameter, value)| {
-                let Some(base) = value.pointer_literal() else {
-                    return None;
-                };
+                let base = value.pointer_literal()?;
                 if !parameter.is_reference() || base.address() != pointer {
                     return None;
                 }
@@ -3746,7 +3744,7 @@ fn typed_literal(text: String, suffix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue, SharedMemory};
+    use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue};
 
     #[test]
     fn shared_argument_leaves_keep_source_and_exact_spellings_without_export() {
@@ -4669,8 +4667,7 @@ fn counted_slice_name(
 mod resource_tests {
     use super::*;
     use crate::kernel::{
-        AddressBase, AlgebraicType, ExecutionState, LoadKind, Pointer, ProgramType, ProgramValue,
-        SharedMemory,
+        AddressBase, AlgebraicType, ExecutionState, LoadKind, ProgramType, ProgramValue,
     };
 
     #[test]

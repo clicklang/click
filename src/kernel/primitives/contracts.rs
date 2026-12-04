@@ -1,9 +1,9 @@
 use super::*;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{constant_i64, constant_u32};
 
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
@@ -2908,16 +2908,6 @@ impl MemoryRange {
         self.provenance = value.provenance().clone();
         self.carrier = value.array_object().with_bounds(None);
         self.typed_carrier = true;
-        self
-    }
-
-    /// The array object of the pointer that named the range.
-    pub(in crate::kernel) fn carrier_array(&self) -> &ArrayObject {
-        &self.carrier
-    }
-
-    pub(in crate::kernel) fn with_carrier_array(mut self, carrier: ArrayObject) -> Self {
-        self.carrier = carrier.with_bounds(None);
         self
     }
 

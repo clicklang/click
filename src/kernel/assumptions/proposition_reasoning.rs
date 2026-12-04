@@ -1163,7 +1163,7 @@ impl SelectedFacts<'_> {
                 if field.producer_view().pointer_offsets().is_some()
                     && let Some([left, right]) = field.operand_view().written_offset_operands() =>
             {
-                crate::kernel::api::address_offset_equality_evidence(left, right, self)
+                crate::kernel::api::address_offset_equality_evidence(left, right)
                     .map(Box::new)
                     .map(AtomicPropositionDerivationEvidence::PointerOffsetMemoryDag)
             }
@@ -1831,7 +1831,7 @@ impl SelectedFacts<'_> {
             let Some(([left, right], true)) = proposition.written_offset_equality() else {
                 return false;
             };
-            return evidence.checks(left, right, self);
+            return evidence.checks(left, right);
         }
         if let AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path) = evidence {
             let Some((

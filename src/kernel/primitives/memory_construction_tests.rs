@@ -11,9 +11,10 @@ fn assert_explained(memory: &SymbolicMemory) {
             Some(MemoryConstructionKind::Transition(edge)) => {
                 pending.push(edge.base().memory().clone());
                 if let MemoryDerivation::CellsSeeded { run, .. } = edge.as_ref()
-                    && let Some(source) = run.source() {
-                        pending.push(source.memory().clone());
-                    }
+                    && let Some(source) = run.source()
+                {
+                    pending.push(source.memory().clone());
+                }
             }
             Some(MemoryConstructionKind::Transform { sources, .. }) => {
                 assert!(!sources.is_empty());

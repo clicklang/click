@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(test)]
-use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
 use crate::kernel::{KernelTerm, MachineBinaryOp};
@@ -2729,9 +2727,7 @@ fn named_pointer_bases<'a>(
         .iter()
         .zip(parameter_binding.arguments)
         .filter_map(move |(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             let name = crate::surface::surface_parameter_binding(parameter.binding_name());
             if base.is_wide() {
                 return named(name, base);
@@ -3312,9 +3308,7 @@ fn synthesize_surface_atomic_proposition(
             let [Term::ProgramValue(argument)] = kernel_arguments.as_slice() else {
                 return None;
             };
-            let Some(pointer) = argument.pointer() else {
-                return None;
-            };
+            let pointer = argument.pointer()?;
             let class = pointer.object_class()?;
             if crate::kernel::object_type_predicate_name(&class) != *name {
                 return None;
@@ -4100,7 +4094,6 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
             spell_conjunct_observations(goal, surface_body);
         }
         (goal, SyntaxProposition::Comparison { left, right, .. }) => {
-            use crate::kernel::BooleanOperandView as B;
             if let Proposition::ConditionIs(condition, _) = goal
                 && let Some((format, _, operands)) = condition.operand_view().comparison()
                 && matches!(
@@ -7429,9 +7422,7 @@ fn synthesize_population_entry_count(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let Some(variable) = term.written_variable() else {
-        return None;
-    };
+    let variable = term.written_variable()?;
     let population = state.population_with_entry_count(*variable)?;
     let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))]) =
         (population.arguments()).fixed_values::<1>()
@@ -8079,9 +8070,7 @@ fn synthesize_surface_bitvector_unaudited(
                     .iter()
                     .zip(parameter_binding.arguments)
                     .find_map(|(parameter, argument)| {
-                        let Some(base) = argument.pointer_literal() else {
-                            return None;
-                        };
+                        let base = argument.pointer_literal()?;
                         let element_type =
                             parameter.interface_type().pointee_type()?.to_kernel_type();
                         if !matches!(element_type, ProgramType::Int64 | ProgramType::UInt64) {
@@ -8164,9 +8153,7 @@ fn synthesize_surface_bitvector_unaudited(
                     .iter()
                     .zip(parameter_binding.arguments)
                     .find_map(|(parameter, argument)| {
-                        let Some(base) = argument.pointer_literal() else {
-                            return None;
-                        };
+                        let base = argument.pointer_literal()?;
                         // A slice parameter reads its element type through
                         // its data pointer, `bytes.as_ptr()`.
                         let element_type = match parameter.interface_type() {
@@ -9553,9 +9540,7 @@ fn parameter_element_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let Some(base) = argument.pointer_literal() else {
-        return None;
-    };
+    let base = argument.pointer_literal()?;
     if !parameter_names_its_argument(
         &crate::surface::surface_parameter_binding(parameter.binding_name()),
         argument,

@@ -1461,17 +1461,14 @@ pub(crate) enum AddressOffsetEqualityEvidence {
 pub(super) fn address_offset_equality_evidence(
     left: &AddressOffset,
     right: &AddressOffset,
-    assumptions: &PureFactContext,
 ) -> Option<AddressOffsetEqualityEvidence> {
     if left == right {
         return Some(AddressOffsetEqualityEvidence::Exact);
     }
     match (left.view(), right.view()) {
         (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-            if let Some((first, second)) =
-                address_offset_equality_evidence(left_a, right_a, assumptions).zip(
-                    address_offset_equality_evidence(left_b, right_b, assumptions),
-                )
+            if let Some((first, second)) = address_offset_equality_evidence(left_a, right_a)
+                .zip(address_offset_equality_evidence(left_b, right_b))
             {
                 return Some(AddressOffsetEqualityEvidence::Add {
                     first: Box::new(first),
@@ -1479,10 +1476,8 @@ pub(super) fn address_offset_equality_evidence(
                     swapped: false,
                 });
             }
-            let (first, second) =
-                address_offset_equality_evidence(left_a, right_b, assumptions).zip(
-                    address_offset_equality_evidence(left_b, right_a, assumptions),
-                )?;
+            let (first, second) = address_offset_equality_evidence(left_a, right_b)
+                .zip(address_offset_equality_evidence(left_b, right_a))?;
             Some(AddressOffsetEqualityEvidence::Add {
                 first: Box::new(first),
                 second: Box::new(second),
@@ -1514,12 +1509,7 @@ pub(super) fn address_offset_equality_evidence(
 }
 
 impl AddressOffsetEqualityEvidence {
-    pub(super) fn checks(
-        &self,
-        left: &AddressOffset,
-        right: &AddressOffset,
-        assumptions: &PureFactContext,
-    ) -> bool {
+    pub(super) fn checks(&self, left: &AddressOffset, right: &AddressOffset) -> bool {
         match self {
             Self::Exact => left == right,
             Self::Add {
@@ -1537,8 +1527,7 @@ impl AddressOffsetEqualityEvidence {
                 } else {
                     (right_a, right_b)
                 };
-                first.checks(left_a, right_first, assumptions)
-                    && second.checks(left_b, right_second, assumptions)
+                first.checks(left_a, right_first) && second.checks(left_b, right_second)
             }
             Self::Int32Scaled { byte_width, values } => {
                 let (
@@ -3914,9 +3903,9 @@ fn wide_read_observations_have_value(
                 right_memory.point(),
                 right_pointer,
             ))
-        {
-            return true;
-        }
+    {
+        return true;
+    }
     let stored_value_matches = |read: Option<&OldMachineTerm>, other: &OldMachineTerm| {
         let Some(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Bits64)) = read else {
             return false;
@@ -7599,21 +7588,19 @@ mod retained_offset_evidence_tests {
             with_extended_dag_bridging(|| address_offset_equality_evidence(
                 &a,
                 &offset(&load(&right), 8),
-                &facts
             ))
             .is_none()
         );
         let changed = right.store(read.clone(), ProgramValue::Int32(7u32.into()));
         let changed = offset(&load(&changed), 4);
         assert!(
-            with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed, &facts))
-                .is_none()
+            with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed)).is_none()
         );
         let arithmetic = offset(
             &OldMachineTerm::add(OldMachineTerm::var(Variable(1018813)), 1u32.into()),
             4,
         );
-        assert!(address_offset_equality_evidence(&a, &arithmetic, &facts).is_none());
+        assert!(address_offset_equality_evidence(&a, &arithmetic).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

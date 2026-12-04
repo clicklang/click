@@ -2036,6 +2036,7 @@ fn sequential_early_returns(
     tactics
 }
 
+#[cfg(test)]
 fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<usize>> {
     branch_shapes(statement).0
 }

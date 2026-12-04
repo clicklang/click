@@ -2877,17 +2877,6 @@ fn load_variable_range() -> u64 {
     LOAD_VARIABLE_RANGE_SIZE
 }
 
-/// Runs `body` with only the first `range` load-variable ids available, so
-/// distinct loads collide at the hash and a test can watch the probe.
-#[cfg(test)]
-pub(crate) fn with_load_variable_range<T>(range: u64, body: impl FnOnce() -> T) -> T {
-    assert!(range > 0 && range <= LOAD_VARIABLE_RANGE_SIZE);
-    let previous = LOAD_VARIABLE_RANGE_OVERRIDE.with(|cell| cell.replace(Some(range)));
-    let result = body();
-    LOAD_VARIABLE_RANGE_OVERRIDE.with(|cell| cell.set(previous));
-    result
-}
-
 /// Runs `body` with the registry capacity lowered so a test can reach it.
 #[cfg(test)]
 pub(crate) fn with_load_variable_registry_capacity<T>(

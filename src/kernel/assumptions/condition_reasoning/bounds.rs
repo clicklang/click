@@ -633,6 +633,7 @@ impl PureFactContext {
         self.decide_boolean_operand(condition.producer_view()) == Some(true)
     }
 
+    #[cfg(test)]
     /// Whether a recorded lower bound of `left` lies above `right`, so
     /// `left > right`.
     pub(in crate::kernel) fn has_lower_bound_above(
