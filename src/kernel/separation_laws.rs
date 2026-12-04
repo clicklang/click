@@ -428,6 +428,29 @@ pub(crate) fn prove_viewable_restrict(
     ))
 }
 
+/// Pure viewability of two resources at one point gives viewability of
+/// their separating conjunction. It claims nothing about disjointness: the
+/// conjunction only names both regions, and each is viewable on its own.
+pub(crate) fn prove_viewable_star(
+    memory: &SymbolicMemory,
+    point: crate::kernel::program_point::PathLink,
+    left: Resource,
+    right: Resource,
+) -> Theorem {
+    crate::instrumentation::record_deterministic_work(1);
+    Theorem::new(Proposition::Implies(
+        Box::new(resource_viewable(memory, point.clone(), left.clone())),
+        Box::new(Proposition::Implies(
+            Box::new(resource_viewable(memory, point.clone(), right.clone())),
+            Box::new(resource_viewable(
+                memory,
+                point,
+                Resource::star(left, right),
+            )),
+        )),
+    ))
+}
+
 /// Observe the live storage named by one exact held permission. This says
 /// nothing about initialization or the value stored in any cell.
 pub(crate) fn observe_memory_view(state: &ExecutionState, range: &MemoryRange) -> Option<Theorem> {

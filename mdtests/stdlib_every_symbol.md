@@ -2058,6 +2058,13 @@ theorem restricted_view(A: Resource, B: Resource) {
         apply(separation::viewable_restrict(A, B));
     }
 }
+theorem viewable_star_use(A: Resource, B: Resource) {
+    requires viewable(A);
+    requires viewable(B);
+    ensures viewable(A * B) by {
+        apply(separation::viewable_star(A, B));
+    }
+}
 theorem viewed_address_is_not_null(p: uint8*, n: uint64, k: uint64) {
     requires viewable(memory(p[0u64..n]));
     requires 0u64 < n;
