@@ -2727,24 +2727,22 @@ impl CellStore {
     /// the same value, with their values: every concrete cell when there is
     /// no earlier store. Runs are not visited. For stores derived from one
     /// another the walk is proportional to the changed cells.
-    pub(crate) fn changed_concrete_cells<'a>(
+    pub(crate) fn changed_concrete_values<'a>(
         &'a self,
         earlier: Option<&'a Self>,
-    ) -> Vec<(&'a Address, &'a ProgramValue)> {
+    ) -> Vec<&'a StoredMemoryValue> {
         match earlier {
             Some(earlier) => earlier
                 .concrete
                 .diff(&self.concrete)
                 .filter_map(|change| match change {
                     HashedOrdMapChange::Added(pointer) | HashedOrdMapChange::Changed(pointer) => {
-                        self.concrete
-                            .get(pointer)
-                            .map(|value| (pointer, value.native()))
+                        self.concrete.get(pointer)
                     }
                     HashedOrdMapChange::Removed(_) => None,
                 })
                 .collect(),
-            None => self.concrete.iter().map(native_cell).collect(),
+            None => self.concrete.values().collect(),
         }
     }
 

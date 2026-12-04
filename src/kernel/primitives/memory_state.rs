@@ -7317,6 +7317,17 @@ impl SymbolicMemory {
                 // The written width check treats a machine match as a word
                 // with no implied width. Its typed arms were checked at construction.
                 Some(KernelTermNode::Match(_)) => None,
+                // A machine read fixes its entire width at the selected kind.
+                // Leave a mismatch to the existing diagnostic.
+                Some(KernelTermNode::MemoryLoad { kind, .. })
+                    if MachineIntegerType::from_program_type(value.program_type()).is_some_and(
+                        |format| {
+                            CarrierWidth::of_machine_type(format) == CarrierWidth::of_load(*kind)
+                        },
+                    ) =>
+                {
+                    None
+                }
                 _ => crate::kernel::value_mismatch(value.native()),
             },
             value.value(),
@@ -7542,30 +7553,28 @@ impl SymbolicMemory {
             })
     }
 
-    /// The integer terms held by the concrete cells this memory changed
+    /// Fingerprints of the integer terms held by the concrete cells this memory changed
     /// since `earlier`, or by every concrete cell when there is no earlier
     /// memory: what a recorded point newly names in memory. The walk visits
     /// only the changed cells of memories derived from one another.
-    pub(crate) fn changed_cell_integers<'a>(
-        &'a self,
-        earlier: Option<&'a Self>,
-    ) -> Vec<&'a OldMachineTerm> {
+    pub(crate) fn changed_cell_integer_fingerprints(&self, earlier: Option<&Self>) -> Vec<u64> {
         self.cells
-            .changed_concrete_cells(earlier.map(|earlier| earlier.cells.as_ref()))
+            .changed_concrete_values(earlier.map(|earlier| earlier.cells.as_ref()))
             .into_iter()
-            .filter_map(|(_, value)| match value.numeric_value() {
-                ProgramValue::Bool(term)
-                | ProgramValue::Int8(term)
-                | ProgramValue::Int16(term)
-                | ProgramValue::Int32(term)
-                | ProgramValue::UInt8(term)
-                | ProgramValue::UInt16(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term)
-                | ProgramValue::Int128(term)
-                | ProgramValue::UInt128(term) => Some(term),
-                _ => None,
+            .filter_map(|value| {
+                if let Some(root) = value.value().shared()
+                    && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                    && MachineIntegerType::from_program_type(value.program_type()).is_some()
+                    && let Some(fingerprint) = held_kernel_term_fingerprint(root)
+                {
+                    return Some(fingerprint);
+                }
+                match value.native().numeric_value() {
+                    ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
+                        Some(held_term_fingerprint(term))
+                    }
+                    _ => None,
+                }
             })
             .collect()
     }
@@ -13239,6 +13248,63 @@ mod kept_range_identity_tests {
 #[cfg(test)]
 mod cell_label_tests {
     use super::*;
+
+    #[test]
+    fn storing_a_retained_read_checks_width_without_exporting_the_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("retained_read_destination");
+        let source = Address::symbolic(Variable(1_099_394));
+        let memory = SymbolicMemory::new().with_block(target.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let memory = memory.store_retained(target.clone(), root.clone().into());
+        let value = memory.known_retained_value(&target).expect("stored cell");
+        assert_eq!(value.shared(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn recording_changed_cells_fingerprints_the_retained_read_without_exporting_the_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("recorded_cell_destination");
+        let source = Address::symbolic(Variable(1_099_395));
+        let before = SymbolicMemory::new().with_block(target.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&before).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let expected =
+            held_term_fingerprint(&OldMachineTerm::read_named(point, source, LoadKind::UInt16));
+        let exports = KernelTermExport::machine_export_count();
+        let after = before.clone().store_retained(target, root.clone().into());
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(None),
+            vec![expected]
+        );
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(Some(&before)),
+            vec![expected]
+        );
+        assert!(
+            after
+                .changed_cell_integer_fingerprints(Some(&after))
+                .is_empty()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
 
     fn int32(value: u32) -> ProgramValue {
         ProgramValue::Int32(OldMachineTerm::constant(value))
