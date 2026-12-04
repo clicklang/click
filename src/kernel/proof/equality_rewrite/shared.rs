@@ -776,18 +776,21 @@ pub(super) fn rewrite<'a>(
                 !crate::instrumentation::deadline_exceeded()
             })?
             .iter()
-            .any(|(_, node)| {
-                matches!(
-                    node.node(),
-                    KernelTermNode::Fold(_) | KernelTermNode::Match(_)
-                ) || if matches!(node.node(), KernelTermNode::FloatConvert { .. }) {
+            .any(|(_, node)| match node.node() {
+                KernelTermNode::Fold(_)
+                | KernelTermNode::Match(_)
+                | KernelTermNode::IntegerToMachine { .. } => true,
+                KernelTermNode::BoolCast { operand, .. } => {
+                    crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
+                }
+                KernelTermNode::FloatConvert { .. } => {
                     crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(
                         node,
                     ))
-                } else {
-                    node.machine_conversion_leaf()
-                        .is_some_and(crate::kernel::eval::term_mentions_a_memory_load)
                 }
+                _ => node
+                    .machine_conversion_leaf()
+                    .is_some_and(crate::kernel::eval::term_mentions_a_memory_load),
             })
         } else {
             false
@@ -1523,6 +1526,29 @@ mod tests {
             .unwrap();
             assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn conditional_rewrite_checks_guard_dependencies_without_caching_a_boolean_cast() {
+        let _session = VerificationSession::enter();
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1006220));
+        let cast = KernelTerm::bool_cast(T::UInt8, guard.clone()).unwrap();
+        let from = OldMachineTerm::var(Variable(1006221));
+        let to = OldMachineTerm::var(Variable(1006222));
+        let other = KernelTerm::int32_literal(7);
+        let choice = KernelTerm::machine_if_shared(
+            T::Int32,
+            [guard.clone(), imported(T::Int32, &from), other.clone()],
+        );
+        let result = rewrite(&choice, &from, &to, |leaf| {
+            super::super::rewrite_term(leaf, &from, &to)
+        })
+        .unwrap();
+        let KernelTermNode::MachineIf { arguments } = result.node() else {
+            panic!("expected the rewritten choice");
+        };
+        assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
+        assert!(!cast.has_cached_machine_leaf());
     }
 
     #[test]
