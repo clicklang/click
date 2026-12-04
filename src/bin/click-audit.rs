@@ -68,8 +68,13 @@ checked fail.
 With no audit named, all three run on the same path and the run ends
 with their headlines. The lowering audits verify each
 container once with their records on, writing `raise-lower.tsv` or
-`fact-stability.tsv` under `--records DIR` (default `target/click-audit`). The options below are the
-expansion audit's.
+`fact-stability.tsv` under `--records DIR` (default `target/click-audit`).
+
+All three audits take --claim, --keep-going, --time-limit, --start-at and
+--max-sites. A lowering audit applies them to whole proof containers: it
+always keeps going, has no time limit unless given one, resumes at the
+container --start-at names, and counts containers for --max-sites. The
+other options below are the expansion audit's.
 
 The expansion audit inventories smart tactics without executing proofs, then audits each
 selected site in source order: it expands the site, verifies the rewritten
@@ -574,24 +579,96 @@ fn write_expansion_failures(records: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A lowering audit's own arguments: the path and any `--claim`s.
-fn lowering_arguments(raw: &[String]) -> Result<(PathBuf, Vec<String>), String> {
+/// What a lowering audit takes: the options all three audits share, applied
+/// to whole proof containers.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct LoweringArguments {
+    path: PathBuf,
+    claims: Vec<String>,
+    /// The whole-run wall clock; a lowering audit has none unless given.
+    time_limit: Option<Duration>,
+    /// The proof container to resume at; its line and column are ignored.
+    start_at: Option<SourceLocation>,
+    /// At most this many proof containers (`--max-sites`).
+    max_containers: Option<usize>,
+}
+
+/// The expansion audit's own options, each followed by a value.
+const EXPANSION_VALUE_OPTIONS: [&str; 11] = [
+    "--session-work-limit",
+    "--expansion-work-limit",
+    "--verification-work-limit",
+    "--performance-slack",
+    "--slow-site-limit",
+    "--session-time-limit",
+    "--discovery-time-limit",
+    "--expansion-time-limit",
+    "--verification-time-limit",
+    "--changed-since",
+    "--exclude",
+];
+
+/// A lowering audit's arguments: the path and the shared options. With
+/// `with_expansion`, the expansion audit runs too and has already checked
+/// `raw`, so its own options are passed over; otherwise they are refused.
+/// `--keep-going` is accepted and has no effect: a lowering audit always
+/// verifies every selected container.
+fn lowering_arguments(raw: &[String], with_expansion: bool) -> Result<LoweringArguments, String> {
     let mut path = None;
-    let mut claims = Vec::new();
-    let mut arguments = raw.iter();
+    let mut parsed = LoweringArguments::default();
+    let mut parse_options = true;
+    let mut arguments = raw.iter().cloned();
     while let Some(argument) = arguments.next() {
-        if argument == "--claim" {
-            claims.push(
-                arguments
+        if parse_options && argument == "--" {
+            parse_options = false;
+            continue;
+        }
+        if !parse_options || !argument.starts_with('-') {
+            if path.replace(PathBuf::from(argument)).is_some() {
+                return Err(USAGE.to_string());
+            }
+            continue;
+        }
+        match argument.as_str() {
+            "--claim" => {
+                let claim = arguments
                     .next()
-                    .ok_or_else(|| format!("missing claim after `--claim`\n{USAGE}"))?
-                    .clone(),
-            );
-        } else if argument.starts_with('-') || path.replace(PathBuf::from(argument)).is_some() {
-            return Err(USAGE.to_string());
+                    .ok_or_else(|| format!("missing claim after `{argument}`\n{USAGE}"))?;
+                if parsed.claims.contains(&claim) {
+                    return Err(format!("claim `{claim}` was selected more than once"));
+                }
+                parsed.claims.push(claim);
+            }
+            "--keep-going" => {}
+            "--time-limit" => {
+                parsed.time_limit = Some(parse_next_duration(&mut arguments, &argument)?);
+            }
+            "--start-at" => {
+                if parsed.start_at.is_some() {
+                    return Err("`--start-at` may only be supplied once".to_string());
+                }
+                let source = arguments
+                    .next()
+                    .ok_or_else(|| format!("missing location after `{argument}`\n{USAGE}"))?;
+                parsed.start_at = Some(parse_source_location(&source)?);
+            }
+            "--max-sites" => {
+                parsed.max_containers = Some(parse_next_count(&mut arguments, &argument)?);
+            }
+            option if with_expansion && EXPANSION_VALUE_OPTIONS.contains(&option) => {
+                arguments.next();
+            }
+            "--verbose" if with_expansion => {}
+            option if EXPANSION_VALUE_OPTIONS.contains(&option) || option == "--verbose" => {
+                return Err(format!(
+                    "`{option}` is an expansion audit option; the lowering audits do not take it\n{USAGE}"
+                ));
+            }
+            _ => return Err(format!("unknown option `{argument}`\n{USAGE}")),
         }
     }
-    Ok((path.ok_or_else(|| USAGE.to_string())?, claims))
+    parsed.path = path.ok_or_else(|| USAGE.to_string())?;
+    Ok(parsed)
 }
 
 /// Where a lowering audit writes its records unless `--records` says.
@@ -633,10 +710,7 @@ pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<
     } else {
         None
     };
-    let (path, claims) = match &expansion_arguments {
-        Some(arguments) => (arguments.path.clone(), arguments.claims.clone()),
-        None => lowering_arguments(&raw)?,
-    };
+    let lowering_arguments = lowering_arguments(&raw, expansion_arguments.is_some())?;
     let mut headlines = Vec::new();
     let mut failures = Vec::new();
     for kind in kinds {
@@ -654,7 +728,7 @@ pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<
             }
             AuditKind::Lowering(audit) => {
                 let file = records.join(format!("{}.tsv", lowering::name(audit)));
-                let report = lowering::run(audit, &path, &file, &claims)?;
+                let report = lowering::run(audit, &lowering_arguments, &file)?;
                 println!("{}", report.headline);
                 print!("{}", report.failures);
                 if !report.unexpected_outcomes.is_empty() {
@@ -663,6 +737,12 @@ pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<
                         report.unexpected_outcomes.len(),
                         file.with_extension("unexpected.tsv").display()
                     );
+                }
+                if let Some(resume) = &report.resume {
+                    println!("RESUME:\n  {resume}");
+                }
+                if let Some(stopped) = report.stopped {
+                    failures.push(stopped);
                 }
                 headlines.push(report.headline);
             }
@@ -767,16 +847,7 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
                 exclude.push(PathBuf::from(excluded));
             }
             "--max-sites" => {
-                let source = arguments
-                    .next()
-                    .ok_or_else(|| format!("missing count after `{argument}`\n{USAGE}"))?;
-                let count = source
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid site count `{source}`"))?;
-                if count == 0 {
-                    return Err("site count must be greater than zero".to_string());
-                }
-                max_sites = Some(count);
+                max_sites = Some(parse_next_count(&mut arguments, &argument)?);
             }
             _ if argument.starts_with('-') => {
                 return Err(format!("unknown option `{argument}`\n{USAGE}"));
@@ -812,6 +883,22 @@ fn parse_next_duration(
         .next()
         .ok_or_else(|| format!("missing duration after `{option}`\n{USAGE}"))?;
     parse_duration(&source)
+}
+
+fn parse_next_count(
+    arguments: &mut impl Iterator<Item = String>,
+    option: &str,
+) -> Result<usize, String> {
+    let source = arguments
+        .next()
+        .ok_or_else(|| format!("missing count after `{option}`\n{USAGE}"))?;
+    let count = source
+        .parse::<usize>()
+        .map_err(|_| format!("invalid site count `{source}`"))?;
+    if count == 0 {
+        return Err("site count must be greater than zero".to_string());
+    }
+    Ok(count)
 }
 
 fn parse_next_work_units(
@@ -2234,6 +2321,7 @@ fn resume_command(arguments: &Arguments, location: Option<&SourceLocation>) -> S
     let mut words = vec![
         "click".to_string(),
         "audit".to_string(),
+        "expansion".to_string(),
         "--session-work-limit".to_string(),
         limits.session.work.to_string(),
         "--expansion-work-limit".to_string(),
