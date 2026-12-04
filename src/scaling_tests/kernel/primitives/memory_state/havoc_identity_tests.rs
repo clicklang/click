@@ -18,9 +18,11 @@ fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
                 })
                 .collect(),
         );
+        let format = MachineIntegerType::UInt64;
         let root = KernelTerm::application_count(&application);
-        let index =
-            SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root).unwrap();
+        let observation = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        let index = SharedMachineIntegerTerm::from_shared(format, selected).unwrap();
         let offset = AddressOffset::int64_scaled(index.clone(), 4, true);
         let exports = KernelTermExport::machine_export_count();
         let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -33,6 +35,7 @@ fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
         assert!(work <= 4, "{arity} arguments: {work} work");
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!index.has_boxed_operand());
+        assert!(!observation.has_boxed_operand());
         assert!(!application.has_native_call_output());
     }
 }

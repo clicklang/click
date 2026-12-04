@@ -359,12 +359,12 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        if let Some(application) = index
-                            .shared_operand()
-                            .and_then(|root| MachineOperandView::Shared(root).counted_application())
+                        if let Some(root) =
+                            index.shared_operand().map(retained_observation_producer)
+                            && let KernelTermNode::ApplicationCount(count) = root.node()
                         {
                             crate::instrumentation::record_deterministic_work(1);
-                            write_havoc_count(&mut identity, application);
+                            write_havoc_count(&mut identity, &count.application);
                         } else {
                             tasks.push(HavocIdentityTask::Bitvector(
                                 index.structural_value().clone(),
@@ -2372,10 +2372,27 @@ fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
     false
 }
 
+fn retained_observation_producer(mut term: &KernelTerm) -> &KernelTerm {
+    while let KernelTermNode::MachineObservationInput { observation, .. } = term.node()
+        && let Some(producer) = observation.written_root()
+    {
+        term = producer;
+    }
+    term
+}
+
 fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
     use KernelTermNode as N;
     use std::hash::Hash;
     if hash_held_call(term, hash) {
+        return Some(());
+    }
+    if let N::MachineObservationInput { observation, .. } = term.node() {
+        let producer = retained_observation_producer(term);
+        if producer != term && held_kernel_term_atom(producer, hash).is_some() {
+            return Some(());
+        }
+        held_term_atom(observation.value(), hash);
         return Some(());
     }
     if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
@@ -2402,15 +2419,6 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         }
         N::WrittenMachine(input) => {
             held_term_atom(input.value(), hash);
-            return Some(());
-        }
-        N::MachineObservationInput { observation, .. } => {
-            if let Some(root) = observation.written_root()
-                && held_kernel_term_atom(root, hash).is_some()
-            {
-                return Some(());
-            }
-            held_term_atom(observation.value(), hash);
             return Some(());
         }
         N::ImportedScalar(input)
@@ -2442,7 +2450,8 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     if hash_held_call(term, &mut hash) {
         return Some(hash.finish());
     }
-    if let Some(application) = MachineOperandView::Shared(term).counted_application() {
+    let producer = retained_observation_producer(term);
+    if let Some(application) = MachineOperandView::Shared(producer).counted_application() {
         hash_held_count(application.payload_id(), &mut hash);
         return Some(hash.finish());
     }
@@ -7563,12 +7572,7 @@ impl SymbolicMemory {
                 if let Some(root) = value.value().shared()
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
-                    let producer = match root.node() {
-                        KernelTermNode::MachineObservationInput { observation, .. } => {
-                            observation.written_root().unwrap_or(root)
-                        }
-                        _ => root,
-                    };
+                    let producer = retained_observation_producer(root);
                     if matches!(
                         producer.node(),
                         KernelTermNode::MemoryLoad { .. }
