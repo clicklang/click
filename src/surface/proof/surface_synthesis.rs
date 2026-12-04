@@ -6441,6 +6441,11 @@ pub(super) fn synthesize_surface_resource_subject(
     };
     // A scalar's storage is its address, not its current value or the zero
     // offset within its block. The slot index supplies the exact local name.
+    // An object's own spelling (a prepared parameter object, a materialized
+    // result, a local's slot) lowers to the object's address, which carries
+    // its allocation; a pointer the router names carries what a pointer at
+    // that address carries.
+    let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
     } else if is_materialized_address(range.base()) {
@@ -6467,6 +6472,7 @@ pub(super) fn synthesize_surface_resource_subject(
             unspelled("base");
             return None;
         };
+        base_names_object = false;
         base
     };
     let cast = |base: SyntaxTerm, to: ProgramType| {
@@ -6510,31 +6516,50 @@ pub(super) fn synthesize_surface_resource_subject(
             saved_result
         } else {
             // A range counts its retained element width, which need not be the
-            // pointee width of the name (for example, a struct field's backing).
-            // Spell scalar coordinates explicitly; pointer casts retain provenance.
-            // An element cast can inherit opaque bounds from its source. Restore
-            // root bounds when the range retained them.
-            // The whole object of an abstract type, `[p, p + sizeof(T))`, is
-            // spelled over its own pointer, which lowers back to that object.
+            // pointee width of the name (for example, a struct field's backing),
+            // so its scalar coordinates are spelled at that width. The cast
+            // never changes the pointer's carrier (C11 6.3.2.3p7 keeps the
+            // value), except a conversion to a character pointer, which forms
+            // the byte view of the whole allocation. A range that carries its
+            // allocation where its base's own pointer would not is spelled
+            // through that byte view; otherwise the base already carries the
+            // range's carrier and is cast only to the element type. The whole object of an abstract type, `[p, p + sizeof(T))`,
+            // is spelled over its own pointer, which lowers back to that object.
             let abstract_object = range.wide_bounds().is_some_and(|(start, end)| {
                 start.uint64_as_const() == Some(0)
                     && crate::kernel::TypeParameterName::of_size_term(end).is_some()
             });
-            let surface_base = if matches!(range.element_width(), 1 | 2 | 4 | 8)
-                && range.carrier_has_known_bounds()
-                && !abstract_object
-            {
-                cast(surface_base, ProgramType::VoidPointer)?
-            } else {
-                surface_base
+            let element_pointer = match range.element_width() {
+                _ if abstract_object => None,
+                1 => Some(ProgramType::UInt8Pointer),
+                2 => Some(ProgramType::UInt16Pointer),
+                4 => Some(ProgramType::Int32Pointer),
+                8 => Some(ProgramType::UInt64Pointer),
+                _ => None,
             };
-            match range.element_width() {
-                _ if abstract_object => surface_base,
-                1 => cast(surface_base, ProgramType::UInt8Pointer)?,
-                2 => cast(surface_base, ProgramType::UInt16Pointer)?,
-                4 => cast(surface_base, ProgramType::Int32Pointer)?,
-                8 => cast(surface_base, ProgramType::UInt64Pointer)?,
-                _ => surface_base,
+            match element_pointer {
+                None => surface_base,
+                Some(element_pointer)
+                    if range.carrier_has_known_bounds()
+                        && !base_names_object
+                        && !range.base_pointer_carries_allocation() =>
+                {
+                    let bytes = cast(surface_base, ProgramType::UInt8Pointer)?;
+                    if element_pointer == ProgramType::UInt8Pointer {
+                        bytes
+                    } else {
+                        cast(bytes, element_pointer)?
+                    }
+                }
+                // A base that already carries the allocation keeps it: a
+                // character view goes through `void *`, whose conversion to a
+                // character pointer keeps the value, rather than forming the
+                // byte view of the base's own root.
+                Some(ProgramType::UInt8Pointer) if range.carrier_has_known_bounds() => cast(
+                    cast(surface_base, ProgramType::VoidPointer)?,
+                    ProgramType::UInt8Pointer,
+                )?,
+                Some(element_pointer) => cast(surface_base, element_pointer)?,
             }
         };
     // A wide range reads its bounds as uint64. A point-named word read
