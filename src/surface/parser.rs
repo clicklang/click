@@ -13725,6 +13725,31 @@ impl Parser {
         if dereference {
             self.position += 1;
         }
+        // `*&e` and `*(&e)` name the place `e` itself.
+        if dereference && self.peek() == Some(&Token::Amp) {
+            self.position += 1;
+            return self.parse_current_contract_segments_inner(allow_aggregates);
+        }
+        if dereference
+            && self.peek() == Some(&Token::LParen)
+            && self.peek_next() == Some(&Token::Amp)
+        {
+            let saved = self.position;
+            self.position += 2;
+            let segments = self.parse_current_contract_segments_inner(allow_aggregates)?;
+            if self.peek() == Some(&Token::RParen)
+                && !matches!(
+                    self.tokens.get(self.position + 1),
+                    Some(Token::Arrow | Token::Dot | Token::LBracket)
+                )
+            {
+                self.position += 1;
+                return Ok(segments);
+            }
+            // A postfix after `(&e)` applies to the pointer `&e`, as in
+            // `*(&e)->f`; that is not the place `e`.
+            self.position = saved;
+        }
         let (mut surface_base, mut base) = if dereference && self.peek() == Some(&Token::Star) {
             // `**b`, the object a pointer read through `b` points at: its
             // base is the read `*b`, as in `*(*b)`.

@@ -4630,7 +4630,9 @@ pair of source-level `int32` fields. Use `owner->field` for one field and
 cells, wide integer fields take their own type while pointer fields are
 held as pointer-width words that read back as pointers; the field's source
 text is unaffected. Explicit ranges such as
-`p[0..count]` remain the usual syntax for array storage.
+`p[0..count]` remain the usual syntax for array storage. `*(&e)` and
+`*&e` name the place `e` itself: `owns *(&node->rb)` is `owns node->rb`
+(`mdtests/owning_an_addressed_place_is_owning_the_place.md`).
 
 `owns *p` and `views *p` cover every field of the object, including the
 padding after each field, an embedded struct's fields and an inline array
