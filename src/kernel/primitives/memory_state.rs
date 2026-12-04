@@ -1,3 +1,4 @@
+use super::cell_store::CellValueRef;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
@@ -4412,7 +4413,10 @@ impl SymbolicMemory {
                         cell,
                         match value {
                             CachedValue::Cell(value) => {
-                                crate::kernel::assumptions::access_extent_of_value(value)
+                                crate::kernel::assumptions::access_extent_of_type(
+                                    value.program_type(),
+                                    value.byte_width(),
+                                )
                             }
                             CachedValue::UnionView(..) => {
                                 crate::kernel::AccessExtent::Bytes(value.byte_width())
@@ -5293,7 +5297,7 @@ impl SymbolicMemory {
                                     .concrete()
                                     .get(pointer)
                                     .map(|value| value.native())
-                                    == Some(cell)
+                                    == Some(cell.native())
                         })
                 {
                     return CachedValueFate::Kept;
@@ -8032,7 +8036,7 @@ impl SymbolicMemory {
         let mut forgotten_cells = Vec::new();
         let dropped_run_slots;
         {
-            let mut keep_cell = |pointer: &Address, value: &ProgramValue| match fate(
+            let mut keep_cell = |pointer: &Address, value: CellValueRef<'_>| match fate(
                 pointer,
                 CachedValue::Cell(value),
             ) {
@@ -8077,7 +8081,7 @@ impl SymbolicMemory {
                 |(pointer, program_type): &(Address, ProgramType),
                  value: &crate::kernel::StoredMemoryValue| match fate(
                     pointer,
-                    CachedValue::UnionView(*program_type, value.native()),
+                    CachedValue::UnionView(*program_type, value),
                 ) {
                     CachedValueFate::Kept => true,
                     CachedValueFate::Overwritten | CachedValueFate::Retired => false,
@@ -8119,7 +8123,8 @@ impl SymbolicMemory {
             Arc::make_mut(&mut self.heap)
                 .initialized
                 .forget_partial_values(candidates, |address, value| {
-                    fate(address, CachedValue::Cell(value)) == CachedValueFate::Kept
+                    fate(address, CachedValue::Cell(CellValueRef::Written(value)))
+                        == CachedValueFate::Kept
                 })
         };
         self.record_dropped_initialized_cells(&forgotten_cells);
@@ -8638,7 +8643,7 @@ impl SymbolicMemory {
         let forgot_values = memory.forget_cached_values(
             scope,
             |pointer, value| match value {
-                CachedValue::Cell(value) => cell_fate(pointer, value),
+                CachedValue::Cell(value) => cell_fate(pointer, value.native()),
                 CachedValue::UnionView(program_type, _) => view_fate(pointer, program_type),
             },
             run_rule,
@@ -12452,15 +12457,16 @@ mod join_allocation_spelling_tests {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CachedValue<'a> {
     /// A cell, or one slot of a run.
-    Cell(&'a ProgramValue),
+    Cell(CellValueRef<'a>),
     /// A typed view of union storage, keyed by the member type it records.
-    UnionView(ProgramType, &'a ProgramValue),
+    UnionView(ProgramType, &'a crate::kernel::StoredMemoryValue),
 }
 
 impl<'a> CachedValue<'a> {
     pub(super) fn value(self) -> &'a ProgramValue {
         match self {
-            Self::Cell(value) | Self::UnionView(_, value) => value,
+            Self::Cell(value) => value.native(),
+            Self::UnionView(_, value) => value.native(),
         }
     }
 
@@ -13248,6 +13254,39 @@ mod kept_range_identity_tests {
 #[cfg(test)]
 mod cell_label_tests {
     use super::*;
+
+    #[test]
+    fn ending_a_local_lifetime_does_not_export_its_stored_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("expiring_retained_read");
+        let other = SymbolicMemory::local_pointer("unrelated_read");
+        let source = Address::symbolic(Variable(1_099_396));
+        let memory = SymbolicMemory::new()
+            .with_block(target.base.clone(), 2u32)
+            .with_block(other.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let memory = memory
+            .store_retained(target.clone(), root.clone().into())
+            .store_retained(other.clone(), root.clone().into());
+        let exports = KernelTermExport::machine_export_count();
+
+        let retired = memory.without_local_block(&target.base);
+        assert!(retired.is_ended_local_block(&target.base));
+        assert!(!retired.has_known_cell_at(&target));
+        assert_eq!(
+            retired.known_retained_value(&other).unwrap().shared(),
+            Some(&root)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
 
     #[test]
     fn storing_a_retained_read_checks_width_without_exporting_the_word() {
