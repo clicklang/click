@@ -363,8 +363,13 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     let width = u64::from(format.format().bits());
                     let variable_shift = shift(variable.clone(), other.clone());
                     assert!(
-                        bounded_comparison_operand(format, format, V::Shared(&variable_shift), false)
-                            .is_none()
+                        bounded_comparison_operand(
+                            format,
+                            format,
+                            V::Shared(&variable_shift),
+                            false
+                        )
+                        .is_none()
                     );
                     [
                         (
@@ -393,8 +398,13 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                         [variable.clone(), count],
                     );
                     assert!(
-                        bounded_comparison_operand(format, format, V::Shared(&signed_left_shift), true)
-                            .is_none()
+                        bounded_comparison_operand(
+                            format,
+                            format,
+                            V::Shared(&signed_left_shift),
+                            true
+                        )
+                        .is_none()
                     );
                 }
             }
@@ -409,7 +419,8 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 };
                 let variable_pair = operation(format, variable.clone(), other.clone());
                 assert!(
-                    bounded_comparison_operand(format, format, V::Shared(&variable_pair), false).is_none()
+                    bounded_comparison_operand(format, format, V::Shared(&variable_pair), false)
+                        .is_none()
                 );
                 [
                     (
@@ -428,7 +439,8 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
             if signed {
                 for [literal, _] in &wrapping_cases {
                     assert!(
-                        bounded_comparison_operand(format, format, V::Shared(&literal.0), true).is_none()
+                        bounded_comparison_operand(format, format, V::Shared(&literal.0), true)
+                            .is_none()
                     );
                 }
             }
@@ -436,7 +448,9 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 let operation =
                     |left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
                 let zero = operation(variable.clone(), literal(0));
-                assert!(bounded_comparison_operand(format, format, V::Shared(&zero), true).is_none());
+                assert!(
+                    bounded_comparison_operand(format, format, V::Shared(&zero), true).is_none()
+                );
                 if format.format().is_signed() {
                     let minus_one =
                         crate::kernel::machine_integer::range::constant_word(format, &(-1).into())
@@ -444,11 +458,14 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     let minus_one = KernelTerm::retained_native_machine_operand(format, &minus_one);
                     let exceptional = operation(variable.clone(), minus_one);
                     assert!(
-                        bounded_comparison_operand(format, format, V::Shared(&exceptional), true).is_none()
+                        bounded_comparison_operand(format, format, V::Shared(&exceptional), true)
+                            .is_none()
                     );
                 }
                 let hit = operation(variable.clone(), literal(3));
-                assert!(bounded_comparison_operand(format, format, V::Shared(&hit), false).is_none());
+                assert!(
+                    bounded_comparison_operand(format, format, V::Shared(&hit), false).is_none()
+                );
                 (
                     hit,
                     operation(arithmetic.clone(), literal(3)),
@@ -459,7 +476,9 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                 let operation =
                     |left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
                 let hit = operation(variable.clone(), other.clone());
-                assert!(bounded_comparison_operand(format, format, V::Shared(&hit), false).is_none());
+                assert!(
+                    bounded_comparison_operand(format, format, V::Shared(&hit), false).is_none()
+                );
                 (
                     hit,
                     operation(arithmetic.clone(), other.clone()),
@@ -468,7 +487,10 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
             });
             let variable_divisor_hits = if format.format().is_signed() {
                 for (signed, ..) in &variable_divisors {
-                    assert!(bounded_comparison_operand(format, format, V::Shared(signed), true).is_none());
+                    assert!(
+                        bounded_comparison_operand(format, format, V::Shared(signed), true)
+                            .is_none()
+                    );
                 }
                 &variable_divisors[..0]
             } else {
