@@ -4398,7 +4398,7 @@ mod progress_tests {
 
         for size in [8_u32, 32, 128] {
             let root = Proof::for_execution_frontier(
-                "execution proof if scaling",
+                crate::surface::ClaimId::test("execution proof if scaling"),
                 0,
                 ExecutionProofState::at_entry(
                     ExecutionState::new(),

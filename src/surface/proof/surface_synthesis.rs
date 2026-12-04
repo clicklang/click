@@ -2723,17 +2723,14 @@ fn synthesize_boolean_cell_read(
         return None;
     };
     if point.read_version_id().is_some() {
-        if point.seen_memory().memory().has_boolean_cell_type(&address) {
-            return synthesize_point_read(
-                point,
-                &address,
-                ProgramType::Bool,
-                parameter_binding,
-                state,
-                bound_variables,
-            );
-        }
-        return None;
+        return synthesize_point_read(
+            point,
+            &address,
+            ProgramType::Bool,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
     }
     if !point.seen_memory().memory().has_boolean_cell_type(&address) {
         return None;
@@ -6354,7 +6351,18 @@ fn synthesize_spelled_point_read(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, ProgramType)> {
     let untyped = value_type == ProgramType::Pointer;
+    let boolean = value_type == ProgramType::Bool;
+    let needs_boolean_declaration = boolean
+        && !version
+            .seen_memory()
+            .memory()
+            .has_boolean_cell_type(pointer);
     let place = |state: &ExecutionState| {
+        if needs_boolean_declaration {
+            let field = synthesize_struct_field_load(pointer, value_type, parameter_binding, state)
+                .or_else(|| synthesize_owned_field_at_address(pointer, value_type, state))?;
+            return Some((field, value_type));
+        }
         synthesize_cell_place(
             pointer,
             value_type,
@@ -6391,10 +6399,13 @@ fn synthesize_spelled_point_read(
     // after which nothing changed the cell; when that is this version, the
     // plain read lowers back to this load.
     let unchanged_at = |state: &ExecutionState| {
-        crate::kernel::LoadKind::of_type(value_type)
-            .and_then(|kind| state.program_point().point_for_read(pointer, kind))
-            .as_ref()
-            == Some(version)
+        // A symbolic typed Bool read uses its observation point, even
+        // though its truth test reads a UInt8 carrier.
+        !boolean
+            && crate::kernel::LoadKind::of_type(value_type)
+                .and_then(|kind| state.program_point().point_for_read(pointer, kind))
+                .as_ref()
+                == Some(version)
     };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
@@ -6446,7 +6457,8 @@ fn synthesize_spelled_point_read(
     // A checked read of a caller's cell the path leaves unchanged reads it at
     // the function-entry version (`ProgramPoint::entry_integer_version`): it
     // is that cell's entry value, spelled at the entry state.
-    if !version.is_exact_read()
+    if !boolean
+        && !version.is_exact_read()
         && let Some(kind) = crate::kernel::LoadKind::of_type(value_type)
         && state
             .program_point()

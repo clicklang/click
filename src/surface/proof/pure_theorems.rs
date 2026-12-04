@@ -4058,7 +4058,7 @@ mod tests {
             )
             .unwrap();
             let root = Proof::for_pure_surface_goal(
-                theorem.name(),
+                crate::surface::ClaimId::test(theorem.name()),
                 &context.requires,
                 goal.clone(),
                 surface_goal.clone(),

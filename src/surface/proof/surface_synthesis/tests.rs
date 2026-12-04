@@ -6,6 +6,42 @@ use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::surface::tests::raw_machine_comparison;
 
 #[test]
+fn point_keyed_byte_test_does_not_raise_as_a_boolean_cell() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local(
+            "byte",
+            ProgramValue::typed_pointer(cell.clone(), ProgramType::UInt8Pointer),
+        )
+        .begin_function_entry_memory();
+    let kind = crate::kernel::LoadKind::UInt8;
+    let point = state
+        .program_point()
+        .point_for_read(&cell, kind)
+        .expect("the byte's entry read");
+    assert!(point.read_version_id().is_some());
+    let format = MachineIntegerType::UInt8;
+    let read = crate::kernel::KernelMemoryRead::at(point, &cell).scalar_operand(format, kind);
+    let zero = crate::kernel::KernelTerm::written_machine_literal(format, 0);
+    let zero_test = StoredConditionTerm::written_machine_comparison(
+        format,
+        CompareRelation::Equal,
+        [&read, &zero].map(MachineOperandView::Shared),
+    );
+    let _synthesis = SurfaceSynthesisScope::enter();
+    assert!(
+        synthesize_boolean_cell_read(
+            zero_test.producer_view(),
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn loadable_byte_displacement_raises_through_its_bound_pointer() {
     let _session = crate::kernel::VerificationSession::enter();
     let definition = Variable(1_083_335);

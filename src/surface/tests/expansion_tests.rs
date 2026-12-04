@@ -24130,26 +24130,30 @@ fn a_written_loop_phase_expands_alone_by_label_and_by_line() {
         .unwrap()
     };
     let selected = at(written, ClaimLocationScope::Innermost);
-    assert_eq!(selected.label, label);
+    assert_eq!(selected.label.as_str(), label);
     assert_eq!(selected.owner, function);
     assert_eq!(
-        at("initialize by {", ClaimLocationScope::Innermost).label,
+        at("initialize by {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // A line of the phase inside the loop tactic, past its first line.
     assert_eq!(
-        at("intro() {", ClaimLocationScope::Innermost).label,
+        at("intro() {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // The proof unit that checks the phase is the contract proof writing it,
     // which is what audit and proof tracing select, without verifying.
     assert_eq!(
-        at(written, ClaimLocationScope::ProofUnit).label,
+        at(written, ClaimLocationScope::ProofUnit).label.as_str(),
         format!("{function}.contract")
     );
     // The `loop` keyword's own line belongs to the contract proof.
     assert_eq!(
-        at("loop {", ClaimLocationScope::Innermost).label,
+        at("loop {", ClaimLocationScope::Innermost).label.as_str(),
         format!("{function}.contract")
     );
     let by_line = expand_claim_by_label(
@@ -28377,7 +28381,14 @@ fn instantiated_bound_to_result_expands_without_transport() {
             requires limit < 2147483647;
             requires forall (i: int32) { 0 <= i and i < n implies p[i] <= limit };
             ensures forall (i: int32) { 0 <= i and i < n implies p[i] < result };
-        } by { step_until(function.exit); close(); }
+        } by {
+            step_until(function.exit);
+            // `close()` does not promise to choose the instance; name it.
+            intro(i) {
+                instantiate(forall (i: int32) { 0 <= i and i < n implies old(p[i]) <= limit }, i);
+                close();
+            }
+        }
     "#;
     let sources = [("stronger.c", c_source)];
     let expanded = expand_function_proof_source(source, &sources, "stronger").unwrap();

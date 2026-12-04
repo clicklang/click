@@ -1737,6 +1737,14 @@ pub(super) fn describe_function_outcome(
     }
 }
 
+/// A call to a function that no verified source defines and no contract
+/// describes, wherever verification first meets it.
+pub(super) fn unknown_function_message(name: &str) -> String {
+    format!(
+        "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
+    )
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1752,11 +1760,7 @@ pub(super) fn describe_runtime_error(
                 "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
             )
         }
-        crate::kernel::RuntimeError::UnknownFunction(name) => {
-            format!(
-                "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
-            )
-        }
+        crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
         crate::kernel::RuntimeError::TypeMismatch => "type mismatch".to_string(),
         crate::kernel::RuntimeError::HeapAllocationSize => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_MESSAGE.to_string()

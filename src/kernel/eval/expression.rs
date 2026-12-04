@@ -4585,20 +4585,24 @@ pub(super) fn retained_program_nonzero_test(value: &ExecutionValue) -> Option<St
 }
 
 fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
-    let (
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        operand @ MachineOperandView::Shared(root),
-    ) = value.machine()?
-    else {
+    use MachineIntegerType as T;
+    let (carrier, operand @ MachineOperandView::Shared(root)) = value.machine()? else {
         return None;
     };
     if !matches!(root.node(), KernelTermNode::Match(_)) {
         return None;
     }
-    // C's 32-bit truth test uses the signed word equality with zero.
-    let zero = OldMachineTerm::constant(0);
+    let (format, zero) = match carrier {
+        // The 32-bit truth test uses the signed word equality with zero.
+        T::Int32 | T::UInt32 => (T::Int32, OldMachineTerm::constant(0)),
+        // The 64-bit equality constructor shares one predicate between
+        // signednesses and retains the operands at their own format.
+        T::Int64 => (carrier, OldMachineTerm::int64_constant(0)),
+        T::UInt64 => (carrier, OldMachineTerm::uint64_constant(0)),
+        _ => return None,
+    };
     Some(StoredConditionTerm::machine_compare_views(
-        MachineIntegerType::Int32,
+        format,
         CompareRelation::Equal,
         [operand, MachineOperandView::Old(&zero)],
     ))

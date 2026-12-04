@@ -97,6 +97,23 @@ fn if_ensuring_arm_did_not_end() -> ClickError {
     ).with_failed_tactic("if").with_proof_refusal(ProofRefusal::Tactic)
 }
 
+/// A post-execution split whose written condition does not lower at the
+/// function exit, reported at that split rather than at the step before it.
+fn unlowered_condition(
+    proof: &Proof<'_>,
+    source_index: usize,
+    tactic: &'static str,
+    reason: &str,
+) -> ClickError {
+    proof.at_source_tactic(source_index).attach_step_diagnostic(
+        ClickError::new(format!(
+            "post-execution case split could not lower its condition: {reason}"
+        ))
+        .with_failed_tactic(tactic)
+        .with_proof_refusal(ProofRefusal::Tactic),
+    )
+}
+
 /// The refusal for a proof `if` after execution whose condition is open on
 /// some outcome path while tactics follow it: its arms do not rejoin, so
 /// what follows would be checked once per arm.
@@ -611,7 +628,9 @@ fn defer_post_execution_case_split<'a>(
     let needs_join = deferred.reads_deferred_binding
         || match &split {
             Some(Ok(split)) => outcome_path_count(split) > before,
-            Some(Err(OutcomeSplitFailure::Partition(_))) => !disjunction,
+            Some(Err(OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_))) => {
+                !disjunction
+            }
             _ => false,
         };
     if needs_join
@@ -638,6 +657,9 @@ fn defer_post_execution_case_split<'a>(
             }
             Ok(split) => proof = split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+            Err(OutcomeSplitFailure::Condition(reason)) => {
+                return Err(unlowered_condition(&proof, source_index, "if", &reason));
+            }
             Err(OutcomeSplitFailure::Partition(error)) if disjunction => return Err(error),
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
@@ -843,6 +865,9 @@ fn defer_post_execution_match<'a>(
         let split = match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+            Err(OutcomeSplitFailure::Condition(reason)) => {
+                return Err(unlowered_condition(&proof, source_index, "match", &reason));
+            }
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
                 return decline();
