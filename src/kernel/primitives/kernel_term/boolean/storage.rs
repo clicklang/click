@@ -28,17 +28,6 @@ impl KernelTerm {
 }
 
 impl StoredConditionTerm {
-    /// Borrow a machine comparison in its producer's written spelling.
-    pub(crate) fn written_comparison_operands(
-        &self,
-    ) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
-        self.producer_view().comparison()?;
-        let (operator, operands) = self.written_machine_predicate_operands()?;
-        let BitvectorComparisonOp::Compare(format, relation) = operator else {
-            return None;
-        };
-        Some((format, relation, operands))
-    }
 
     pub(in crate::kernel) fn written_word32_equality_operands(
         &self,
@@ -52,25 +41,6 @@ impl StoredConditionTerm {
             .map(|(_, _, operands)| operands)
     }
 
-    /// Borrow the written operands for worklists over native machine terms.
-    /// A cold shared predicate retains only its operand pair.
-    pub(crate) fn written_machine_predicate_operands(
-        &self,
-    ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
-        if let Some(cached) = self.root().and_then(KernelTerm::cached_predicate_operands) {
-            return Some(cached);
-        }
-        let root = self.root()?;
-        let (op, operands) = BooleanOperandView::Shared(root).machine_predicate()?;
-        let MachineLeaf::PredicateOperands(op, operands) =
-            root.0.machine_leaf.0.get_or_init(|| {
-                MachineLeaf::PredicateOperands(op, export_machine_operands(operands))
-            })
-        else {
-            unreachable!("machine predicate operands");
-        };
-        Some((*op, operands.each_ref()))
-    }
 }
 
 impl<'a> BooleanOperandView<'a> {

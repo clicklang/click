@@ -376,83 +376,10 @@ impl KernelTerm {
 
     /// The machine output spelling of one Boolean conversion retains its
     /// original guard without traversing it.
-    pub(super) fn written_bool_cast(&self) -> Option<OldMachineTerm> {
-        let KernelTermNode::BoolCast {
-            destination,
-            operand,
-        } = self.node()
-        else {
-            return None;
-        };
-        Some(OldMachineTerm::BoolCast {
-            to: *destination,
-            value: StoredConditionTerm::from_root(operand.clone())?,
-        })
-    }
 
     /// An explicitly retained native leaf or the compatibility reading of a
     /// mathematical integer conversion. The surrounding machine DAG is never
     /// exported; conversion Integer payloads stay shared.
-    pub(crate) fn machine_conversion_leaf(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ApplicationCount(count) = self.node() {
-            return Some(
-                self.0.machine_leaf.get_or_init(|| {
-                    OldMachineTerm::PureApplicationCount(count.application.clone())
-                }),
-            );
-        }
-        if let KernelTermNode::IntegerAddress {
-            address,
-            object_class,
-            ..
-        } = self.node()
-        {
-            return Some(self.0.machine_leaf.get_or_init(|| {
-                OldMachineTerm::IntegerAddress(
-                    Box::new(address.export().expect("address observation")),
-                    AddressObjectClass::new(object_class.clone()),
-                )
-            }));
-        }
-        if let Some(operand) = self.retained_machine_input() {
-            return Some(operand);
-        }
-        if let KernelTermNode::Call { name, arguments } = self.node()
-            && matches!(self.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
-        {
-            // A bounded compatibility reading of this root. Machine arguments
-            // keep their shared handles; no surrounding prefix is exported.
-            return Some(self.0.machine_leaf.get_or_init(|| {
-                crate::instrumentation::record_deterministic_work(name.len() + arguments.len() + 1);
-                OldMachineTerm::ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: KernelTermExport::default().machine_call_arguments(arguments),
-                }
-            }));
-        }
-        if matches!(self.node(), KernelTermNode::BoolCast { .. }) {
-            return Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| self.written_bool_cast().expect("Boolean cast")),
-            );
-        }
-        let KernelTermNode::IntegerToMachine {
-            destination,
-            operand,
-        } = self.node()
-        else {
-            return None;
-        };
-        Some(self.0.machine_leaf.get_or_init(|| {
-            OldMachineTerm::IntegerToMachine {
-                destination: *destination,
-                value: KernelTermExport::default()
-                    .integer(operand)
-                    .expect("Integer conversion operand"),
-            }
-        }))
-    }
 
     /// Retain a legacy machine operator over shared children without folding.
     /// Child interpretation is supplied by the caller, as in the legacy node.
@@ -1538,95 +1465,6 @@ impl KernelTermExport {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
-    pub(crate) fn machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
-        use KernelTermNode as Node;
-        use OldMachineTerm as Old;
-        #[cfg(test)]
-        MACHINE_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
-        crate::instrumentation::record_deterministic_work(1);
-        Ok(match term.node() {
-            Node::FloatConvert { .. } => Self::float_to_machine(term)?,
-            Node::Fold(fold) => fold.export_machine()?,
-            Node::Match(matched) => matched.export_machine(&mut KernelTermExport::default())?,
-            Node::MachineWordCall { name, arguments } => Old::PureFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(Self::machine)
-                    .collect::<Result<_, _>>()?,
-            },
-            Node::Call { name, arguments } if matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()) =>
-            {
-                let mut export = Self::default();
-                Old::ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments
-                        .iter()
-                        .map(|arg| export.argument(arg))
-                        .collect::<Result<_, _>>()?,
-                }
-            }
-            Node::MachineIf { arguments } => Old::If {
-                condition: StoredConditionTerm::from_root(arguments[0].clone())
-                    .ok_or("machine conditional guard")?,
-                then_term: Box::new(Self::machine(&arguments[1])?),
-                else_term: Box::new(Self::machine(&arguments[2])?),
-            },
-            Node::IntegerAddress {
-                address,
-                object_class,
-                ..
-            } => Old::IntegerAddress(
-                Box::new(address.export()?),
-                AddressObjectClass::new(object_class.clone()),
-            ),
-            Node::ApplicationCount(count) => Old::PureApplicationCount(count.application.clone()),
-            Node::ThreadHandle(_) | Node::MachineLiteral(_) => {
-                term.retained_machine_leaf().expect("typed leaf")
-            }
-            Node::Variable(_) if term.is_machine_variable() => {
-                term.retained_machine_leaf().expect("machine variable")
-            }
-            Node::Variable(variable) => Old::var(*variable),
-            Node::MemoryLoad {
-                point,
-                address,
-                kind,
-                ..
-            } => {
-                if let Some(MachineLeaf::Old(value)) = term.0.machine_leaf.0.get() {
-                    value.clone()
-                } else {
-                    Old::read_named(point.clone(), address.export()?, *kind)
-                }
-            }
-            Node::BoolCast { .. } => term.written_bool_cast().ok_or("Boolean cast operand")?,
-            Node::IntegerToMachine {
-                destination,
-                operand,
-            } => Old::IntegerToMachine {
-                value: Self::default().integer(operand)?,
-                destination: *destination,
-            },
-            Node::MachineBinary { .. } | Node::MachineUnary { .. } => {
-                Self::check_written_operator(term)?;
-                term.written_operator().expect("machine operator")
-            }
-            Node::MachineCast {
-                encoding,
-                source,
-                destination,
-                operand,
-            } => Old::cast_node(*encoding, *source, *destination, Self::machine(operand)?),
-            Node::MachineObservationInput { observation, .. } => observation.value().clone(),
-            Node::WrittenMachine(value) => value.value().clone(),
-            Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => term
-                .written_machine_input()
-                .ok_or("expected a machine integer payload")?
-                .clone(),
-            _ => return Err("expected a machine kernel term"),
-        })
-    }
 }
 
 #[cfg(test)]

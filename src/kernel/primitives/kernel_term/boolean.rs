@@ -834,44 +834,6 @@ impl KernelTermExport {
         StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
     }
 
-    pub(in crate::kernel) fn condition_machine_operand(
-        term: &KernelTerm,
-    ) -> Result<OldMachineTerm, &'static str> {
-        // Fixed-size atoms have their exact written form already. Only a
-        // compound guard operand needs the remaining Boolean export boundary.
-        if let Some(written) = term.retained_machine_input() {
-            return Ok(written.clone());
-        }
-        if let Some(atom) = term.written_machine_atom() {
-            return Ok(atom);
-        }
-        match term.node() {
-            KernelTermNode::BoolCast { .. } => {
-                term.written_bool_cast().ok_or("Boolean cast operand")
-            }
-            KernelTermNode::MemoryLoad { .. } => {
-                Ok(term.machine_read_leaf().expect("read descriptor").clone())
-            }
-            KernelTermNode::MachineCast {
-                encoding: crate::kernel::MachineCastSpelling::Generic,
-                source,
-                destination,
-                operand,
-            } if crate::kernel::is_narrow_widening32(*source, *destination)
-                && let Some(read @ OldMachineTerm::MemoryLoad(_, _, kind)) =
-                    operand.machine_read_leaf()
-                && LoadKind::of_type(source.program_type()) == Some(*kind) =>
-            {
-                Ok(OldMachineTerm::cast_node(
-                    crate::kernel::MachineCastSpelling::Generic,
-                    *source,
-                    *destination,
-                    read.clone(),
-                ))
-            }
-            _ => Self::machine(term),
-        }
-    }
 }
 
 impl KernelTerm {
