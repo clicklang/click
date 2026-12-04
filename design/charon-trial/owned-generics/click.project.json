@@ -14,7 +14,8 @@
           "owned_generics::boxed_word",
           "owned_generics::unboxed",
           "owned_generics::unboxed_word",
-          "owned_generics::drop_nested"
+          "owned_generics::drop_nested",
+          "owned_generics::unwrap_nested"
         ],
         "files": [
           "owned.rs"
