@@ -54,6 +54,8 @@ pub(in crate::surface) mod program_termination;
 mod pure_theorems;
 pub(in crate::surface) use pure_theorems::kernel_law_index_types;
 mod raise_lower_audit;
+#[cfg(test)]
+pub(in crate::surface) use raise_lower_audit::capture as capture_raise_lower_audit;
 mod raise_lower_census;
 mod resources;
 mod selected_arithmetic;

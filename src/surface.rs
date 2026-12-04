@@ -4019,6 +4019,12 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// Names for reads only: a point no recording names, by the recorded
+    /// point the path reached from it keeping the same program bytes
+    /// ([`Self::name_same_bytes_predecessors`]). A read made there is read at
+    /// that recorded point; nothing else about the two points is the same.
+    read_point_names:
+        imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4136,6 +4142,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
+            read_point_names: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -5385,10 +5392,10 @@ impl RecordedStates {
             let Some(id) = before.id() else {
                 return;
             };
-            if self.point_names.contains_key(&id) {
+            if self.point_names.contains_key(&id) || self.read_point_names.contains_key(&id) {
                 return;
             }
-            self.point_names.insert(id, selector.clone());
+            self.read_point_names.insert(id, selector.clone());
             point = before;
         }
     }
@@ -5404,10 +5411,10 @@ impl RecordedStates {
             let Some(id) = before.id() else {
                 return;
             };
-            if self.point_names.get(&id) != Some(selector) {
+            if self.read_point_names.get(&id) != Some(selector) {
                 return;
             }
-            self.point_names.remove(&id);
+            self.read_point_names.remove(&id);
             point = before;
         }
     }
@@ -5420,6 +5427,18 @@ impl RecordedStates {
         id: crate::kernel::program_point::ProgramPointId,
     ) -> Option<&ProgramPointSelector> {
         self.point_names.get(&id)
+    }
+
+    /// The name a read made at a point is spelled at: the point's own
+    /// recorded name, or the recorded point reached from it with the same
+    /// program bytes.
+    fn read_point_name(
+        &self,
+        id: crate::kernel::program_point::ProgramPointId,
+    ) -> Option<&ProgramPointSelector> {
+        self.point_names
+            .get(&id)
+            .or_else(|| self.read_point_names.get(&id))
     }
 
     fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
@@ -5458,7 +5477,7 @@ impl RecordedStates {
         point: &crate::kernel::ProgramPoint,
     ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
         crate::instrumentation::record_deterministic_work(1);
-        let selector = self.point_name(point.id()?)?;
+        let selector = self.read_point_name(point.id()?)?;
         let state = self.get_exact(selector)?;
         state
             .program_point()
