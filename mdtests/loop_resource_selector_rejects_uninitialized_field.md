@@ -36,5 +36,5 @@ void probe(int32* data, int32 n) {
 }
 ```
 ```expect
-fail: could not establish that the memory location contains an initialized value
+fail: could not evaluate `h->data` while checking `owns cells(h->data, n)`: resource `cells` argument 1 left 1 proof obligation(s): undefined behavior: read of uninitialized storage
 ```
