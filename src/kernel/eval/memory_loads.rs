@@ -3062,6 +3062,19 @@ pub(crate) fn is_load_variable(variable: &Variable) -> bool {
 /// equations are true by construction, so path wrapping treats them as
 /// ambient truths rather than premises.
 pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
+    if let Proposition::ConditionIs(condition, true) = proposition
+        && let Some((BitvectorComparisonOp::Compare(_, CompareRelation::Equal), operands)) =
+            condition
+                .root()
+                .and_then(KernelTerm::machine_predicate_roots)
+        && operands
+            .iter()
+            .any(|operand| matches!(operand.node(), KernelTermNode::Match(_)))
+    {
+        // A match keeps its arms in its written form, so it cannot spell
+        // either the defining handle or the read in this equation.
+        return false;
+    }
     let Some(operands) = proposition.written_machine_equality() else {
         return false;
     };
