@@ -36,5 +36,5 @@ int32 read_first(size_t n, size_t k) {
 ```
 
 ```expect
-fail: `ensures result == 7` failed for `read_first.ensures_0`
+fail: `ensures result == 7` failed for `7:5 (in read_first)`
 ```

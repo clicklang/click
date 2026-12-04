@@ -634,6 +634,8 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     minted_by: crate::kernel::model_fields::ModelMint::ContractEntry {
                         owner: std::sync::Arc::clone(&owner),
                     },
+                    // The contract's entry, which `old(..)` names.
+                    minted_at: None,
                 },
             );
         }

@@ -7,6 +7,6 @@ theorem invalid(a: Nat, b: Nat) {
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```
 

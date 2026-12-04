@@ -515,7 +515,7 @@ mod certificate_tests {
         )
         .expect("goal should lower");
         let root = Proof::for_pure_surface_goal(
-            crate::surface::ClaimId::test("reflexive.ensures_0"),
+            crate::surface::ClaimId::test("ensures"),
             &context.requires,
             goal.clone(),
             surface_goal.clone(),
@@ -542,8 +542,7 @@ mod certificate_tests {
 
     #[test]
     fn direct_pure_solve_and_solve_retain_checked_simple_proofs() {
-        let file = parse(
-            r#"
+        let source = r#"
                 theorem required(x: int32) {
                     requires x >= 0;
                     ensures x >= 0;
@@ -592,25 +591,27 @@ mod certificate_tests {
                     requires not (x >= 0);
                     ensures x == 0 by close();
                 }
-            "#,
-        )
-        .expect("theorems should parse");
+            "#;
+        let file = parse(source).expect("theorems should parse");
         let predicate_environment = PredicateEnvironment::new(file.predicate_definitions())
             .with_contracts(file.contract_definitions(), &file.program_function_names);
         let click_function_environment =
             ClickFunctionEnvironment::new(file.click_function_definitions());
 
-        let verified = without_proof_search_for_claim("impossible.ensures_0", || {
-            verify_theorem_definitions(
-                TheoremEnvironment::new(&[]),
-                file.theorem_definitions(),
-                SpecDefinitions::new(&predicate_environment, &click_function_environment),
-                None,
-                &ResourceEnvironment::new(&[]),
-                std::sync::Arc::new(FunctionSourceRegistry::default()),
-            )
-            .map_err(|error| error.report())
-        })
+        let verified = without_proof_search_for_claim(
+            &crate::surface::claim_labels::claim(source, &[], "ensures x == 0"),
+            || {
+                verify_theorem_definitions(
+                    TheoremEnvironment::new(&[]),
+                    file.theorem_definitions(),
+                    SpecDefinitions::new(&predicate_environment, &click_function_environment),
+                    None,
+                    &ResourceEnvironment::new(&[]),
+                    std::sync::Arc::new(FunctionSourceRegistry::default()),
+                )
+                .map_err(|error| error.report())
+            },
+        )
         .expect("direct checked pure proofs should verify");
         assert_eq!(
             verified[0].proof_tactics().as_deref(),
@@ -1822,7 +1823,9 @@ fn bind_hosted_startup(
     function: &FunctionBlock,
     parsed: &crate::languages::interface::ImportedFunction,
 ) -> Result<ExecutionState, ClickError> {
-    use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, ResourceFieldType, ResourceInstance};
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, ResourceFieldType, ResourceInstance, StoredResourceField,
+    };
     let invalid = || {
         ClickError::new(
             "program-entry main currently requires no parameters or preconditions; ownership comes from startup",
@@ -1862,11 +1865,19 @@ fn bind_hosted_startup(
     if instance.name() != "stream" || !instance.resource_arguments().is_empty() {
         return Err(invalid_resource());
     }
-    let arguments = instance.arguments().native_values();
-    let [AlgebraicValue::Program(ProgramValue::Pointer(file))] = arguments.as_ref() else {
+    let arguments = instance.arguments();
+    if arguments.len() != 1 {
         return Err(invalid_resource());
-    };
-    if file.address() != stdout.address() {
+    }
+    let file = match arguments.stored_field(0) {
+        Some(StoredResourceField::Program(value)) => value.pointer_address(),
+        Some(StoredResourceField::Input(AlgebraicValue::Program(ProgramValue::Pointer(value)))) => {
+            Some(value.address().clone())
+        }
+        _ => None,
+    }
+    .ok_or_else(invalid_resource)?;
+    if &file != stdout.address() {
         return Err(ClickError::new(
             "program-entry stream ownership requires the hosted stdout handle",
         )

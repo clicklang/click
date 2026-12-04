@@ -142,7 +142,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     let mut bound_function_block = function_with_prior_loops
         .with_frontier_loop_clause(&scoped_template, loop_index)
         .with_bound_frontier_loop_clauses(&current_loop_clauses[1..]);
-    refuse_rebound_loop_labels(&bound_function_block, claim_label, tactic_index)?;
+    refuse_rebound_loop_labels(&bound_function_block, claim_label.printed(), tactic_index)?;
     // Each clause's check depends on it and the loop count alone, so the
     // clauses an earlier loop's check passed are not checked again.
     let loop_count = proof_context

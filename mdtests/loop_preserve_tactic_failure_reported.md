@@ -47,5 +47,5 @@ int32 count_down(int32 n) {
 ```
 
 ```expect
-fail: `count_down.contract` tactic 2 (`loop`), `maintain` tactic 0: `have` failed
+fail: `6:3 (in count_down)` tactic 2 (`loop`), `maintain` tactic 0: `have` failed
 ```

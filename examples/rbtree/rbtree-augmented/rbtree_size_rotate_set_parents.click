@@ -197,6 +197,12 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have separate(d, memory(new->__rb_parent_color)) by { close(); }
             have separate(memory(old->__rb_parent_color), memory(new->__rb_parent_color)) by { close(); }
             have separate(memory((old as (uint8 *) as (struct sized_node *))->size), memory(new->__rb_parent_color)) by { close(); }
+            have separate(statement(2).footprint, memory(new->__rb_parent_color)) by {
+                deduce(separate(memory(old->__rb_parent_color), memory(new->__rb_parent_color)));
+            }
+            have new->__rb_parent_color == at(s3, new->__rb_parent_color) by {
+                preserve(memory(new->__rb_parent_color), statement(2));
+            }
             mark words;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
@@ -275,6 +281,12 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have separate(d, memory(new->__rb_parent_color)) by { close(); }
             have separate(memory(old->__rb_parent_color), memory(new->__rb_parent_color)) by { close(); }
             have separate(memory((old as (uint8 *) as (struct sized_node *))->size), memory(new->__rb_parent_color)) by { close(); }
+            have separate(statement(2).footprint, memory(new->__rb_parent_color)) by {
+                deduce(separate(memory(old->__rb_parent_color), memory(new->__rb_parent_color)));
+            }
+            have new->__rb_parent_color == at(s3, new->__rb_parent_color) by {
+                preserve(memory(new->__rb_parent_color), statement(2));
+            }
             mark words;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
@@ -353,6 +365,12 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have separate(d, memory(new->__rb_parent_color)) by { close(); }
             have separate(memory(old->__rb_parent_color), memory(new->__rb_parent_color)) by { close(); }
             have separate(memory((old as (uint8 *) as (struct sized_node *))->size), memory(new->__rb_parent_color)) by { close(); }
+            have separate(statement(2).footprint, memory(new->__rb_parent_color)) by {
+                deduce(separate(memory(old->__rb_parent_color), memory(new->__rb_parent_color)));
+            }
+            have new->__rb_parent_color == at(s3, new->__rb_parent_color) by {
+                preserve(memory(new->__rb_parent_color), statement(2));
+            }
             mark words;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();

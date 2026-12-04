@@ -4572,7 +4572,7 @@ fn source_backed_call_requirement_surface(
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "smart retained-have call source",
         )
@@ -5976,8 +5976,18 @@ mod scaling_tests {
     mod product_identity {
         include!("../../scaling_tests/surface/proof/smart_closures/product_identity_tests.rs");
     }
+    mod literal_scaled_identity {
+        include!(
+            "../../scaling_tests/surface/proof/smart_closures/literal_scaled_identity_tests.rs"
+        );
+    }
     mod refuted_goal {
         include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
+    }
+    mod pointer_equality_rewrite {
+        include!(
+            "../../scaling_tests/surface/proof/smart_closures/pointer_equality_rewrite_tests.rs"
+        );
     }
 }
 

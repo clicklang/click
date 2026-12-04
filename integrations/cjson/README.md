@@ -18,8 +18,22 @@ It also verifies the static `parse_string` on its empty-string path:
   bytes as initialized under its null guard, since a guarded resource cannot
   hold `uninitialized(...)`; the proof only writes them.
 
-The proofs share a compiler import rooted at `cJSON_IsNumber` and
-`parse_string`. The script
+It also verifies the static `buffer_skip_whitespace`:
+
+- [Skip whitespace](cjson-buffer-skip-whitespace.click): with readable
+  `content[0..length]`, the result is `buffer`. When `offset < length` on entry,
+  the new `offset` stays in `[old offset, length)`, every byte it skipped is at
+  most 32, and it stops at a byte above 32 or at the last byte. Otherwise
+  `offset` is unchanged. The loop proof keeps the skipped bytes below 33 across
+  each `offset++` by preserving them over the store, and proves at the loop's
+  false-guard exit, in `otherwise`, that `offset` reached `length` or stopped at
+  a byte above 32. Each path through the final
+  `if (buffer->offset == buffer->length) buffer->offset--;` is proved to the
+  function exit on its own; the decrement path states the stored `uint64`
+  value and converts it with `integer::uint64_subtract_to_integer`.
+
+The proofs share a compiler import rooted at `cJSON_IsNumber`,
+`parse_string`, and `buffer_skip_whitespace`. The script
 extracts the pinned commit, runs the upstream CMake build, and constructs a
 Click project from the C89, visibility, code-generation, and macro switches
 used here. It supplies GCC's system include directories in their native order.

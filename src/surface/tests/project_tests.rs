@@ -662,9 +662,11 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
     )
     .expect("expand the contract with its remaining execution steps");
     assert!(!expanded.contains("normalize("), "{expanded}");
-    crate::surface::check_audit_claim("box_pipeline.contract", true, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    crate::surface::check_audit_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "have owner->data == data by {"),
+        true,
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
@@ -1149,8 +1151,17 @@ int32 caller(int32 x) {
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("caller solve should expand");
-    let expanded_position =
-        c_tactic_source_position(&expanded, &sources, "caller.contract", 0).unwrap();
+    let expanded_position = c_tactic_source_position(
+        &expanded,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &sources,
+            "int32 caller(int32 x) {\n    ‸ensures result == x;",
+        ),
+        0,
+    )
+    .unwrap();
     // Expansion verifies on fresh kernel tables, so it runs before the
     // session is built: a session's environment names its own tables.
     let (session, _) =
@@ -1193,8 +1204,17 @@ int32 caller(int32 x) {
     );
 
     let shifted = expanded.replacen("int32 caller", "\n\nint32 caller", 1);
-    let shifted_position =
-        c_tactic_source_position(&shifted, &sources, "caller.contract", 0).unwrap();
+    let shifted_position = c_tactic_source_position(
+        &shifted,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            &shifted,
+            &sources,
+            "int32 caller(int32 x) {\n    ‸ensures result == x;",
+        ),
+        0,
+    )
+    .unwrap();
     assert_ne!(shifted_position.line, position.line);
     session
         .verify_at(&shifted, shifted_position.line, shifted_position.column)
@@ -1233,7 +1253,13 @@ int32 same(int32 x) {
 }
 "#;
     let sources = [("same.c", c_source)];
-    let position = c_tactic_source_position(click_source, &sources, "same.contract", 0).unwrap();
+    let position = c_tactic_source_position(
+        click_source,
+        &sources,
+        &crate::surface::claim_labels::claim(click_source, &sources, "step_until(function.exit);"),
+        0,
+    )
+    .unwrap();
     let theorem_offset = click_source.find("close();").unwrap();
     let theorem_position = expansion::position_at_offset(click_source, theorem_offset);
     let (session, _) =
@@ -1619,10 +1645,12 @@ fn unfolding_composite_rejects_concretely_overlapping_owned_children() {
     let error = verify_c_sources(click_source, &[("preserve.c", c_source)])
         .expect_err("a composite fact must not authorize overlapping owned children");
     assert!(
-        error.message().contains("`preserve.contract` setup failed")
-            && error
-                .message()
-                .contains("overlapping owned memory resource facts"),
+        error.message().contains(&format!(
+            "`{} (in preserve)` setup failed",
+            crate::surface::claim_labels::claim(click_source, &[("preserve.c", c_source)], "by {")
+        )) && error
+            .message()
+            .contains("overlapping owned memory resource facts"),
         "{}",
         error.message()
     );

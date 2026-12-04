@@ -1784,6 +1784,22 @@ impl SharedMachineIntegerTerm {
     pub fn ty(&self) -> MachineIntegerType {
         self.0.ty
     }
+    /// An exact read can supply its atom directly before this observation
+    /// has a separate written spelling. Prefer an established spelling.
+    pub(in crate::kernel) fn unexported_read_leaf(&self) -> Option<&OldMachineTerm> {
+        match &self.0.operand {
+            MachineIntegerOperand::Shared {
+                term,
+                native_source,
+                structural,
+            } if native_source.get().is_none() && structural.get().is_none() => {
+                term.machine_read_leaf()
+            }
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.unexported_read_leaf(),
+            _ => None,
+        }
+    }
+
     /// Explicit legacy structural output. May expand shared arithmetic; checked
     /// consumers must use `operand_view` instead. The
     /// separate written-input cache can contain a registered read name.

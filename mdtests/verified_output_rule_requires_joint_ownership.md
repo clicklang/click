@@ -16,5 +16,5 @@ int32* identity(int32* p) {
 ```
 
 ```expect
-fail: must return `owns result[0..1]` to satisfy `identity.produces_0`
+fail: must return `owns result[0..1]` to satisfy `4:5 (in identity)`
 ```

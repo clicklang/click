@@ -25,5 +25,5 @@ int32 pass_wide(int32 y) {
 ```
 
 ```expect
-fail: `ensures result == y` failed for `pass_wide.ensures_0`
+fail: `ensures result == y` failed for `10:5 (in pass_wide)`
 ```

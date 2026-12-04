@@ -38,5 +38,5 @@ int32 first(int32 *a, int32 n) {
 ```
 
 ```expect
-fail: `apply(head_nonnegative(a, n))` was refused: `first.contract` proof step tactic 2: theorem `head_nonnegative` has an unproved obligation: `0 < n`
+fail: `apply(head_nonnegative(a, n))` was refused: `17:3 (in first)` proof step tactic 2: theorem `head_nonnegative` has an unproved obligation: `0 < n`
 ```

@@ -889,12 +889,15 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             pointer_result: None,
             result_object_class: None,
         };
+        // Both evaluations start from one state: an array argument names the
+        // point it reads at, and two fresh states are two points.
+        let state = ExecutionState::new();
         let evaluate = |disabled| {
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
             budget.machine_result_production_disabled = disabled;
             evaluate_spec_expression_paths_with_bindings_in(
-                &ExecutionState::new(),
+                &state,
                 &expression,
                 &PureFactContext::new(),
                 &BTreeMap::new(),

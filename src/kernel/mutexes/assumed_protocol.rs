@@ -159,7 +159,8 @@ impl AssumedMutexProtocol {
             epoch: Some(fresh_acquisition_epoch()?),
             mutex: self.mutex().clone(),
         }));
-        let (memory, payload) = self.acquire_payload(state, definition, output, budget)?;
+        let (memory, payload) =
+            self.acquire_payload(state, definition, output, acquired_from, budget)?;
         let resources = state
             .resources
             .clone()
@@ -229,6 +230,7 @@ impl AssumedMutexProtocol {
         state: &ExecutionState,
         definition: Option<&crate::kernel::CompositeResourceDefinition>,
         output: Option<crate::kernel::InstanceId>,
+        acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
         budget: &mut crate::kernel::ExecutionBudget,
     ) -> Result<
         (
@@ -251,7 +253,8 @@ impl AssumedMutexProtocol {
         // observation of the protected memory here and acquisition need not
         // change memory. Its footprint may then depend on memory and reach
         // named children.
-        let instance = mint_protected_instance(description, definition, output, budget)?;
+        let instance =
+            mint_protected_instance(description, definition, output, acquired_from, budget)?;
         Ok((state.memory().clone(), Some(instance)))
     }
 
@@ -623,11 +626,13 @@ pub(super) fn opaque_runtime_transition_with_selected_use(
 }
 
 /// A fresh instance of the protected resource with arbitrary fields, as an
-/// acquisition hands it out. SymbolicMemory is not changed here.
+/// acquisition hands it out, minted at the point the lock starts from,
+/// `acquired_from`. SymbolicMemory is not changed here.
 pub(super) fn mint_protected_instance(
     description: &crate::kernel::ResourceDescription,
     definition: Option<&crate::kernel::CompositeResourceDefinition>,
     output: Option<crate::kernel::InstanceId>,
+    acquired_from: Option<crate::kernel::program_point::ProgramPointId>,
     budget: &mut crate::kernel::ExecutionBudget,
 ) -> Result<crate::kernel::ResourceInstance, MutexTransitionError> {
     use crate::kernel::{ResourceInstance, functions::ModelFieldMintSite, model_fields::ModelMint};
@@ -652,14 +657,17 @@ pub(super) fn mint_protected_instance(
                 .map_err(|_| "protected resource identity allocation exceeded its budget")?,
         ),
     };
+    let site = ModelFieldMintSite {
+        identity,
+        minted_by: &ModelMint::Produced {
+            callee: Arc::from("pthread_mutex_lock"),
+        },
+        minted_at: acquired_from,
+    };
+    let introduction = site.introduction();
     let fields = crate::kernel::functions::arbitrary_resource_instance_fields(
         description.schema(),
-        ModelFieldMintSite {
-            identity,
-            minted_by: &ModelMint::Produced {
-                callee: Arc::from("pthread_mutex_lock"),
-            },
-        },
+        site,
         budget,
     )
     .map_err(|_| "protected resource model allocation exceeded its budget")?;
@@ -674,7 +682,8 @@ pub(super) fn mint_protected_instance(
         description.schema().clone(),
         fields,
     )
-    .ok_or("protected mutex type requires an exclusive resource")?)
+    .ok_or("protected mutex type requires an exclusive resource")?
+    .introduced(introduction))
 }
 
 /// SymbolicMemory after a thread releases `released` to its mutex. Other threads may
@@ -742,7 +751,13 @@ pub(super) fn fresh_protected_payload(
     if definition.is_some_and(|definition| !definition.children.is_empty()) {
         return Err("protected mutex acquisition requires an unconditional leaf resource".into());
     }
-    let instance = mint_protected_instance(description, definition, output, budget)?;
+    let instance = mint_protected_instance(
+        description,
+        definition,
+        output,
+        reads.program_point().id(),
+        budget,
+    )?;
     let definition = definition.expect("minting checked the declaration");
     let fact = ResourceFact::own(Resource::Instance(instance.clone()));
     let ranges = crate::kernel::functions::checked_owned_memory_ranges(
@@ -762,11 +777,13 @@ pub(super) fn fresh_protected_payload(
     );
     let other_fields = crate::kernel::functions::arbitrary_resource_instance_fields(
         description.schema(),
+        // A probe of the footprint, never held: no point names it.
         ModelFieldMintSite {
             identity: other_identity,
             minted_by: &ModelMint::Produced {
                 callee: Arc::from("pthread_mutex_lock"),
             },
+            minted_at: None,
         },
         budget,
     )

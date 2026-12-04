@@ -1927,7 +1927,7 @@ impl StoredProgramPayload {
             } => slot.written_leaf(),
             Self::Machine { .. } | Self::PointerInteger { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
-                MachineOperandView::Shared(root).written_leaf()
+                MachineOperandView::Shared(root.retained_observation_producer()).written_leaf()
             }
             Self::Value(ExecutionValue::Native(_)) => None,
         }
@@ -2044,6 +2044,25 @@ impl RetainedProgramValue {
 
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
+    }
+
+    pub(crate) fn pointer_address(&self) -> Option<Address> {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return None;
+        };
+        match value {
+            ExecutionValue::Native(ProgramValue::Pointer(pointer)) => {
+                Some(pointer.address().clone())
+            }
+            ExecutionValue::Shared(root) => Some(
+                root.pointer_payload()?
+                    .node()
+                    .address
+                    .export()
+                    .expect("retained pointer address"),
+            ),
+            _ => None,
+        }
     }
 
     pub(crate) fn pointer_object_class(

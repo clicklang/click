@@ -110,7 +110,7 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
 }
 
 #[test]
-fn pointer_spelling_skips_cyclic_offsets_and_tries_the_next_local() {
+fn pointer_spelling_probes_its_derivation_without_trying_other_locals() {
     std::thread::Builder::new()
         .stack_size(1792 * 1024)
         .spawn(|| {
@@ -119,6 +119,9 @@ fn pointer_spelling_skips_cyclic_offsets_and_tries_the_next_local() {
                     crate::kernel::AddressBase::ExternalArgument,
                     AddressOffset::constant(0),
                 );
+                // Locals into the same block whose offsets the pointer does
+                // not contain: none is its derivation, and raising one's
+                // displacement would recurse through the pointer itself.
                 let cyclic = pointer.with_offset(AddressOffset::scaled_int32_node(
                     OldMachineTerm::integer_address(pointer.clone()),
                     4,
@@ -141,22 +144,75 @@ fn pointer_spelling_skips_cyclic_offsets_and_tries_the_next_local() {
                 let (missing, work) =
                     crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
                 assert!(missing.is_none());
-                assert!(work >= size && work <= 4 * size + 64, "{size}: {work}");
+                assert!(work <= 64, "{size}: {work}");
                 state = state.with_local(
                     "z_pointer",
                     ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
                 );
-                for _ in 0..2 {
-                    let (found, work) =
-                        crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
-                    assert_eq!(found, Some(ProgramExpression::Variable("z_pointer".into())));
-                    assert!(work >= size && work <= 4 * size + 64, "{size}: {work}");
-                }
+                let (found, work) =
+                    crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
+                assert_eq!(found, Some(ProgramExpression::Variable("z_pointer".into())));
+                assert!(work <= 64, "{size}: {work}");
             }
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn pointer_spelling_names_the_local_it_was_derived_from() {
+    let mut samples = Vec::new();
+    for size in [1usize, 8, 32, 128] {
+        let block = Address::symbolic(Variable(985_000));
+        let index = OldMachineTerm::var(Variable(985_001));
+        // `z = a + i`, then the pointer `z + 1`.
+        let derived = block.with_offset(AddressOffset::scaled_int32_node(index.clone(), 4));
+        let pointer = derived.with_offset(AddressOffset::add(
+            derived.offset.clone(),
+            AddressOffset::constant(4),
+        ));
+        let mut state = ExecutionState::new()
+            .with_local("i", ProgramValue::Int32(index))
+            .with_local(
+                "a",
+                ProgramValue::typed_pointer(block.clone(), ProgramType::Int32Pointer),
+            )
+            .with_local(
+                "z",
+                ProgramValue::typed_pointer(derived.clone(), ProgramType::Int32Pointer),
+            );
+        // Other locals into the block, all before `z` in name order.
+        for other in 0..size {
+            state = state.with_local(
+                format!("a_{other:04}"),
+                ProgramValue::typed_pointer(
+                    block.offset_by_bytes(4 * (other as u32 + 1)),
+                    ProgramType::Int32Pointer,
+                ),
+            );
+        }
+        let (expression, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_surface_pointer(
+                &pointer,
+                ParameterBinding::default(),
+                &state,
+                &BTreeMap::new(),
+            )
+        });
+        assert_eq!(
+            expression,
+            Some(ProgramExpression::Add(
+                Box::new(ProgramExpression::Variable("z".into())),
+                Box::new(ProgramExpression::value(int32(1))),
+            ))
+        );
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
 }
 
 #[test]

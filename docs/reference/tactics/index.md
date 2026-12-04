@@ -80,8 +80,8 @@ remains supported.
   [Proposition reasoning](#proposition-reasoning).
 - `rewrite(from, to)`: rewrite the goal with an available equality. See
   [Proposition reasoning](#proposition-reasoning).
-  Use `close()` for an established `false` in a proposition proof, an
-  execution `match` arm, or a loop `maintain` path.
+  Use `close()` for an established `false` in a proposition proof or on an
+  execution path.
   See [Proposition reasoning](#proposition-reasoning).
 
 ## Which to use
@@ -124,13 +124,11 @@ Every proof script ends with an implicit tail, and an omitted proof clause is
 that tail alone. The tail runs the C the script leaves, splitting at each C
 branch the facts do not decide into paths that each run to function exit,
 and then closes every open claim on every path with the implicit closer, per
-claim or once for a grouped proof. A written `close()` closes the first open goal and runs no C, so
-`by close();` restates the omitted proof only where no C is left to run, as
-for a pure theorem or a `have`; with C left it is refused, since its goals
-exist only at function exit. An execution `match`, proof `if`, or
-`cases` arm can end with `close()` when its proof prefix establishes `false`
-at the split's program point. A loop `maintain` path holding `false` can
-also end at its current point with `close()`.
+claim or once for a grouped proof. A written `close()` runs no C. It can
+close a goal in a pure theorem or `have`, a claim at function exit, or an
+execution path whose checked facts already establish `false`. A live
+execution path with C left to run must advance to its exit before closing
+outcome claims.
 The implicit closer tries direct logical closure on each open claim,
 then bounded proof search. On a returned path that holds the body of a resource
 the contract produces, it first tries to fold the body, as `fold(R(...))` after the C
@@ -1650,6 +1648,11 @@ search. Checked-only verification reports
 the direct-check failure at the tactic. `click expand` emits the checked
 steps selected by either path, spelling direct goal closures `close()`.
 
+At an execution frontier where the checked facts establish `false`,
+`close()` finishes that path immediately. It owes no further steps or join
+obligations. Reachable siblings continue from their own facts.
+See [a refuted C branch](https://github.com/clicklang/click/blob/master/mdtests/close_contradictory_branch.md).
+
 <!-- verified-example: mdtests/close_tactic.md -->
 ```click
 theorem closes_by_search(x: int32) {
@@ -2157,7 +2160,11 @@ See `mdtests/recursive_call_footprint_containment.md` and
 `mdtests/recursive_call_pair_footprint_containment.md`.
 
 For one checked transition, establish each affected member's exact separation
-from `B`, then close `separate(region.footprint, B)` with `close()`.
+from `B`, then close `separate(region.footprint, B)` with `close()`. No simple
+tactic takes this step: `close()`'s direct check applies it
+([available facts](#available-facts)), and `click verify --checked-only` runs
+that check without search. A refusal there, with each member's exact
+separation written, is not a search miss.
 Restrict parent separations or rewrite aliases in preceding proof steps.
 Spatial ranges use byte coordinates and retain their range-validity
 conditions. Empty memory ranges, distinct storage blocks, and token/memory

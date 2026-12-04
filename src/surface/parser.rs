@@ -111,7 +111,7 @@ pub(super) fn has_valid_source_tokens(source: &str) -> bool {
 }
 
 use super::*;
-use claim_labels::{ClaimClauseKind, flattened_claim_ids};
+use claim_labels::ClaimClauseKind;
 
 /// Modules brought into scope by full library paths, before declaration
 /// parsing. Expansion can replace a qualified resource with its bare name,
@@ -422,6 +422,10 @@ pub(in crate::surface) struct ProofClauseSpan {
 /// not what it declares, so it never makes two declarations unequal.
 #[derive(Clone, Debug, Default)]
 pub struct DeclarationBody {
+    /// The first token of the declared name.
+    pub(in crate::surface) name: Option<SourcePosition>,
+    /// The `by` of a function's grouped proof.
+    pub(in crate::surface) grouped_proof: Option<SourcePosition>,
     pub(in crate::surface) open: Option<SourcePosition>,
     /// The brace that closes the clauses.
     pub(in crate::surface) close: Option<SourcePosition>,
@@ -1139,6 +1143,9 @@ struct Parser {
     /// follows directly, the parameters use Click's `name: type` spelling,
     /// and the implicit result is `void`.
     pending_tactic_signature: bool,
+    /// The first token of the name the last parsed function signature
+    /// declares.
+    signature_name: Option<SourcePosition>,
     /// Every user-defined tactic declared so far in this file, so a proof
     /// can tell `name(args)` applying one from other syntax.
     tactic_names: BTreeSet<String>,
@@ -2314,6 +2321,7 @@ impl Parser {
             qualified_functions: BTreeMap::new(),
             qualified_objects: None,
             pending_tactic_signature: false,
+            signature_name: None,
             tactic_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
             next_resource_identity: 0,
@@ -4921,6 +4929,7 @@ impl Parser {
         } else {
             self.expect_ident_spelling("theorem")?;
         }
+        let name_position = self.here();
         let name = self.expect_ident("theorem name")?;
         let type_parameters = self.parse_click_type_parameters()?;
         let previous_type_parameters = self.names.replace(
@@ -5260,7 +5269,6 @@ impl Parser {
                 expanded
             })
             .collect();
-        let ensure_claim_ids = flattened_claim_ids(&ensure_kinds, &ensure_source_clauses);
         if axiom {
             if ensure_kinds
                 .iter()
@@ -5310,6 +5318,8 @@ impl Parser {
                 .map(|parameter| parameter.name().to_owned())
                 .collect(),
             body: DeclarationBody {
+                name: name_position,
+                grouped_proof: None,
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
@@ -5326,7 +5336,7 @@ impl Parser {
             }),
             requires,
             ensures,
-            ensure_claim_ids,
+            ensure_source_clauses,
         })
     }
 
@@ -5435,6 +5445,7 @@ impl Parser {
             self.exact_long_rank = previous;
             signature?
         };
+        let name_position = self.signature_name.take();
         if self.verifies_cpp()
             && !written_instance
             && let Some(generic) = self.cpp_generic_instances.get(signature.name())
@@ -6278,6 +6289,7 @@ impl Parser {
         }
         let body_close = self.here();
         self.expect(Token::RBrace)?;
+        let grouped_proof_position = self.here();
         let grouped_proof = if self.peek_ident() == Some("by") {
             let proof = self.parse_by_clause()?;
             // The grouped proof proves every claim without its own `by`; one
@@ -6447,7 +6459,6 @@ impl Parser {
                 expanded
             })
             .collect();
-        let ensure_claim_ids = flattened_claim_ids(&ensure_kinds, &ensure_source_clauses);
 
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
@@ -6543,6 +6554,8 @@ impl Parser {
         }
         Ok(FunctionBlock {
             body: DeclarationBody {
+                name: name_position,
+                grouped_proof: grouped_proof.as_ref().and(grouped_proof_position),
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
@@ -6564,7 +6577,6 @@ impl Parser {
             ensures,
             exceptional_ensures,
             ensure_source_clauses,
-            ensure_claim_ids,
             grouped_proof: grouped_proof.map(std::sync::Arc::new),
             parameter_struct_casts,
             parameter_field_places,
@@ -6649,6 +6661,7 @@ impl Parser {
 
     fn parse_function_signature(&mut self) -> Result<ParsedFunctionSignature, ClickError> {
         if std::mem::take(&mut self.pending_tactic_signature) {
+            self.signature_name = self.here();
             let name = self.expect_ident("tactic name")?;
             self.expect(Token::LParen)?;
             let parsed_parameters = self.parse_click_parameters()?;
@@ -6730,6 +6743,7 @@ impl Parser {
             parsed_return_type.interface_type
         };
         let mut c_source = None;
+        self.signature_name = self.here();
         let (name, receiver) = if let Some(binding) = &self.current_reference_binding {
             (binding.to_string(), None)
         } else if self.verifies_cpp() {
@@ -13710,6 +13724,31 @@ impl Parser {
         let dereference = self.peek() == Some(&Token::Star);
         if dereference {
             self.position += 1;
+        }
+        // `*&e` and `*(&e)` name the place `e` itself.
+        if dereference && self.peek() == Some(&Token::Amp) {
+            self.position += 1;
+            return self.parse_current_contract_segments_inner(allow_aggregates);
+        }
+        if dereference
+            && self.peek() == Some(&Token::LParen)
+            && self.peek_next() == Some(&Token::Amp)
+        {
+            let saved = self.position;
+            self.position += 2;
+            let segments = self.parse_current_contract_segments_inner(allow_aggregates)?;
+            if self.peek() == Some(&Token::RParen)
+                && !matches!(
+                    self.tokens.get(self.position + 1),
+                    Some(Token::Arrow | Token::Dot | Token::LBracket)
+                )
+            {
+                self.position += 1;
+                return Ok(segments);
+            }
+            // A postfix after `(&e)` applies to the pointer `&e`, as in
+            // `*(&e)->f`; that is not the place `e`.
+            self.position = saved;
         }
         let (mut surface_base, mut base) = if dereference && self.peek() == Some(&Token::Star) {
             // `**b`, the object a pointer read through `b` points at: its

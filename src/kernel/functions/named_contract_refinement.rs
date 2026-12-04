@@ -814,6 +814,7 @@ pub(super) fn forced_refinement_instance_bindings(
                 ModelFieldMintSite {
                     identity,
                     minted_by: &ModelMint::Refinement,
+                    minted_at: None,
                 },
                 budget,
             )?;
@@ -972,6 +973,16 @@ pub(in crate::kernel) fn resource_instance_field_value(
 pub(in crate::kernel) struct ModelFieldMintSite<'a> {
     pub(in crate::kernel) identity: InstanceId,
     pub(in crate::kernel) minted_by: &'a ModelMint,
+    /// The point the mint starts from (`IntroducedAt::point`), where it
+    /// has one.
+    pub(in crate::kernel) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+}
+
+impl ModelFieldMintSite<'_> {
+    /// The introduction an instance minted here records.
+    pub(in crate::kernel) fn introduction(&self) -> crate::kernel::InstanceIntroduction {
+        crate::kernel::InstanceIntroduction::at(self.minted_at, self.minted_by)
+    }
 }
 
 /// Registers the fields just minted for one instance. One insert per field,
@@ -993,6 +1004,7 @@ pub(super) fn register_minted_model_fields(
                 field: std::sync::Arc::from(name.as_str()),
                 field_index,
                 minted_by: site.minted_by.clone(),
+                minted_at: site.minted_at,
             },
         );
     }
@@ -1033,6 +1045,7 @@ pub(crate) fn interface_join_instance_fields(
         ModelFieldMintSite {
             identity,
             minted_by: &ModelMint::Join,
+            minted_at: None,
         },
         &mut budget,
     )

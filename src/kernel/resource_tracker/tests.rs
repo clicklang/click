@@ -797,7 +797,11 @@ fn two_paths_to_equal_memory_name_a_cell_on_their_own_paths() {
     let start = start_with(&["slot", "other"]);
     let left = path_of_stores(&start, &[("slot", 1), ("other", 9)]);
     let right = path_of_stores(&start, &[("slot", 1), ("other", 9)]);
-    assert_eq!(left[1].program_point(), right[1].program_point());
+    assert_eq!(
+        left[1].program_point().seen_memory(),
+        right[1].program_point().seen_memory()
+    );
+    assert_ne!(left[1].program_point(), right[1].program_point());
     assert_eq!(
         version_on_path(&left[1], "slot"),
         left[0].program_point().id()

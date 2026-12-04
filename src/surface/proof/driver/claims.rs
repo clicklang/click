@@ -806,8 +806,16 @@ fn checked_driver_refusal(
             .join(", ");
         format!("these {} contract claims: {labels}", claim_labels.len())
     };
+    // A structural decline names the tactic it reached; a bare shape
+    // decline has no tactic to name.
+    let reached = match decline {
+        Decline::Unplaced { tactic, index } => format!(
+            ": the structural driver reached the `{tactic}` at tactic {index} and could not place what its arms or continuation hold there, and no driver reported a tactic it refused"
+        ),
+        _ => ", and none reported a tactic it refused. Click could not identify why verification stopped".to_string(),
+    };
     ClickError::new(format!(
-        "`{proof_label}`: no checked proof driver accepts this proof script's shape for {claim_description}, and none reported a tactic it refused. Click could not identify why verification stopped."
+        "`{proof_label}`: no checked proof driver accepts this proof script's shape for {claim_description}{reached}."
     )).with_kind(ClickErrorKind::Internal)
 }
 
@@ -926,7 +934,7 @@ fn prove_claims_by_checked_tactics(
     let _automation_scope = super::implicit_solve_scope::ClaimScope::enter(proof_label);
     let _local_layouts =
         super::surface_synthesis::LocalStructLayoutScope::enter(parsed_function, function_block);
-    let program = build_internal_proof_with_source(tactics, proof_label, tactic_source)?;
+    let program = build_internal_proof_with_source(tactics, proof_label.as_str(), tactic_source)?;
     let generated_by_source_index = match tactic_source {
         ProofTacticSource::SourceSyntax => None,
         ProofTacticSource::GeneratedBy { source_index } => Some(source_index),
@@ -949,7 +957,7 @@ fn prove_claims_by_checked_tactics(
                 parsed_function,
                 resource_environment,
                 spec_definitions,
-                proof_label,
+                proof_label.printed(),
                 Some(&caller_source_owner),
             )
         })
@@ -984,14 +992,14 @@ fn prove_claims_by_checked_tactics(
                 &function,
                 &arguments,
                 &pure_facts,
-                proof_label,
+                proof_label.printed(),
             )?;
             let state = install_borrowed_contract_inputs(
                 state,
                 &function,
                 &pure_facts,
                 ParameterBinding::new(parsed_function.parameters(), &arguments),
-                proof_label,
+                proof_label.printed(),
             )?;
             let entry = crate::kernel::proof::OpenedContractEntry::open(
                 &state,
@@ -1267,8 +1275,10 @@ fn prove_claims_by_checked_tactics(
         .map(|claim| diagnostic_claim_label(function_block, claim))
         .collect::<Vec<_>>();
     let decline = direct_proof.err().unwrap_or(Decline::Shape);
-    Err(checked_driver_refusal(proof_label, &claim_labels, decline)
-        .at_declaration(function_block.signature().name()))
+    Err(
+        checked_driver_refusal(proof_label.printed(), &claim_labels, decline)
+            .at_declaration(function_block.signature().name()),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1699,6 +1709,7 @@ fn contract_closing_goal<'a>(
     outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
     return_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'a>>>,
+    claim: Option<FunctionClaimRef<'_>>,
 ) -> Result<Option<crate::kernel::ContractClaimGoal>, ClickError> {
     // None denotes a structural claim or a proof-local clause of a function
     // without a reusable contract, not a failed postcondition construction.
@@ -1706,14 +1717,23 @@ fn contract_closing_goal<'a>(
     let Some(target) = target else {
         return Ok(None);
     };
-    let claim_label = match target {
-        FunctionContractClaimTarget::EnsureProposition(index) => {
-            format!("{}.ensures_{index}", function.name())
+    if !matches!(
+        target,
+        FunctionContractClaimTarget::EnsureProposition(_)
+            | FunctionContractClaimTarget::ExceptionalEnsureProposition(_)
+    ) {
+        return Ok(None);
+    }
+    // The clause as written names the claim; its position is the caller's
+    // claim, which messages around this one already print.
+    let claim_label = match claim {
+        Some(claim @ FunctionClaimRef::Ensure(..)) => {
+            format!("ensures {}", diagnostic_claim_statement(&claim))
         }
-        FunctionContractClaimTarget::ExceptionalEnsureProposition(index) => {
-            format!("{}.exceptional_ensures_{index}", function.name())
+        Some(claim @ FunctionClaimRef::ExceptionalEnsure(..)) => {
+            format!("exceptional ensures {}", diagnostic_claim_statement(&claim))
         }
-        _ => return Ok(None),
+        None => format!("a postcondition of `{}`", function.name()),
     };
     let mut goals = match target {
         FunctionContractClaimTarget::EnsureProposition(contract_index) => return_context
@@ -1749,12 +1769,7 @@ fn contract_closing_goal<'a>(
                 .with_kind(ClickErrorKind::Internal)
             })?
             .goals(*contract_index)
-            .map_err(|reason| {
-                closing_goal_error(
-                    &format!("`{}.ensures_{contract_index}`", function.name()),
-                    reason,
-                )
-            })?,
+            .map_err(|reason| closing_goal_error(&format!("`{claim_label}`"), reason))?,
         FunctionContractClaimTarget::ExceptionalEnsureProposition(contract_index) => {
             match retained_entry {
                 Some(entry) => crate::kernel::program_function_exceptional_ensure_goals_from_entry(
@@ -1773,7 +1788,7 @@ fn contract_closing_goal<'a>(
                     assumptions,
                 ),
             }
-            .map_err(|reason| closing_goal_error(&claim_label, reason))?
+            .map_err(|reason| closing_goal_error(&format!("`{claim_label}`"), reason))?
         }
         _ => return Ok(None),
     };
@@ -1848,6 +1863,7 @@ fn contract_closing_goal_forms<'a>(
     outcome: &FunctionOutcome,
     assumptions: &PureFactContext,
     return_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'a>>>,
+    claim: Option<FunctionClaimRef<'_>>,
 ) -> Result<Vec<Option<crate::kernel::ContractClaimGoal>>, ClickError> {
     crate::instrumentation::measure_operation(
         function.name(),
@@ -1863,6 +1879,7 @@ fn contract_closing_goal_forms<'a>(
                 outcome,
                 assumptions,
                 return_context,
+                claim,
             )
         },
     )
@@ -2002,6 +2019,7 @@ fn begin_outcome_claim_proof<'a>(
         outcome,
         outcome_root.facts().assumptions(),
         &mut None,
+        Some(claims[claim_index]),
     )?;
     let mut proof = focus_claim_goal(outcome_root, kernel_goal, &claim_key, surface_goal)?;
     for equality in &rewrite_claim_equalities[claim_index] {
@@ -2084,6 +2102,7 @@ fn close_claim_directly_from_outcome<'a>(
                 outcome,
                 root.facts().assumptions(),
                 &mut None,
+                Some(*claim),
             )
         })
         .transpose()?
@@ -2955,6 +2974,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             outcome,
             root.facts().assumptions(),
             &mut None,
+            Some(claims[0]),
         )
         && let Ok(proof) = focus_claim_goal(root, goal, &claims[0].key(), surface_goal)
         && let Some(goal) = proof.goal()
@@ -3343,7 +3363,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                                 outcome,
                                 surface_goal,
                                 equalities,
-                                &claim_label,
+                                claim_label.printed(),
                                 path_index,
                                 &*entry_pure_facts,
                                 execution.paths(),
@@ -3424,7 +3444,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                             outcome,
                             surface_goal,
                             equalities,
-                            &claim_label,
+                            claim_label.printed(),
                             path_index,
                             &*entry_pure_facts,
                             execution.paths(),
@@ -3481,7 +3501,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                             &assumptions_from_propositions(
                                 path_requirements,
                             ),
-                            &mut claim_goal_context,
+                            &mut claim_goal_context, Some(claims[*claim_index]),
                         ).map(|forms| forms.into_iter().flatten().collect())
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -3627,7 +3647,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                 outcome,
                 surface_goal,
                 &rewrite_claim_equalities[claim_index],
-                &claim_label,
+                claim_label.printed(),
                 path_index,
                 entry_pure_facts,
                 execution.paths(),
@@ -3704,7 +3724,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             outcome,
             surface_goal,
             &rewrite_claim_equalities[claim_index],
-            &claim_label,
+            claim_label.printed(),
             path_index,
             entry_pure_facts,
             execution.paths(),
@@ -4112,7 +4132,7 @@ pub(super) fn finish_ordered_proof<'a>(
         // the proof was valid.
         let completed_execution = crate::instrumentation::measure_operation(
             function_block.signature().name(),
-            &proof_label,
+            proof_label.as_str(),
             "proof completion",
             || {
                 proof_execution
@@ -4301,7 +4321,7 @@ pub(super) fn finish_ordered_proof<'a>(
         let provisional_checked_execution = std::sync::Arc::new(completed_execution.clone());
         crate::instrumentation::measure_operation(
             function_block.signature().name(),
-            &proof_label,
+            proof_label.as_str(),
             "execution path finishing",
             || -> Result<(), ClickError> {
                 'execution_path: for (path_index, path) in execution.paths().iter().enumerate() {
@@ -4329,11 +4349,11 @@ pub(super) fn finish_ordered_proof<'a>(
                             None
                         }
                     });
-                    let refuted_match =
+                    let refuted_path =
                         matches!(path.outcome(), FunctionOutcome::VerificationDiverges)
-                            && proof_execution.core.path_ends_in_refuted_match(path_index);
+                            && proof_execution.core.path_is_refuted(path_index);
                     let empty_post_tactics = PersistentSequence::default();
-                    let post_execution_tactics = if refuted_match {
+                    let post_execution_tactics = if refuted_path {
                         &empty_post_tactics
                     } else {
                         loop_return
@@ -4351,7 +4371,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         .map_or(pre_state, |entry| entry.caller_state());
                     let _path_preparation_timing = crate::instrumentation::OperationTiming::new(
                         function_block.signature().name(),
-                        &proof_label,
+                        proof_label.as_str(),
                         "execution path preparation",
                     );
                     let focused_outcome = if let Some(goal) = outcome_branches.get(&path_index) {
@@ -4394,7 +4414,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let (missing_obligations, refuted_obligations) =
                         crate::instrumentation::measure_operation(
                             function_block.signature().name(),
-                            &proof_label,
+                            proof_label.as_str(),
                             "path obligation lookup",
                             || {
                                 let assumptions = path_base_facts.assumptions();
@@ -4499,7 +4519,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut closures = claims
                         .iter()
                         .map(|claim| {
-                            if refuted_match || claim.is_vacuous_for(&outcome) {
+                            if refuted_path || claim.is_vacuous_for(&outcome) {
                                 ClaimClosure::vacuous(
                                     &completed_execution,
                                     path_index,
@@ -4549,7 +4569,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     drop(_path_preparation_timing);
                     let _post_execution_timing = crate::instrumentation::OperationTiming::new(
                         function_block.signature().name(),
-                        &proof_label,
+                        proof_label.as_str(),
                         "post-execution claim tactics",
                     );
                     let terminal_outcome_choice =
@@ -4775,7 +4795,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     crate::instrumentation::VerificationEvent::TacticStarted(
                                         crate::instrumentation::TacticEvent {
                                             source_tactic_path: None,
-                                            claim: proof_label.to_string(),
+                                            claim: proof_label.as_str().to_string(),
                                             tactic_index: *tactic_index,
                                             tactic_name: tactic_name.to_string(),
                                             class: tactic_class.to_string(),
@@ -4787,7 +4807,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             }
                             let timing_context = TimingTacticContext {
                                 source_tactic_path: None,
-                                claim_label: proof_label.to_string(),
+                                claim_label: proof_label.as_str().to_string(),
                                 tactic_index: *tactic_index,
                                 source_index: *source_index,
                                 tactic_name: tactic_name.to_string(),
@@ -4797,7 +4817,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             push_timing_tactic(timing_context.clone());
                             TacticTiming {
                                 source_tactic_path: None,
-                                claim_label: proof_label.to_string(),
+                                claim_label: proof_label.as_str().to_string(),
                                 tactic_index: *tactic_index,
                                 source_index: *source_index,
                                 tactic_name: tactic_name.to_string(),
@@ -4877,7 +4897,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     deferred,
                                     tactic_index,
                                     path_index,
-                                    &proof_label,
+                                    proof_label.printed(),
                                     require_explicit_closers,
                                     function_block,
                                     parsed_function,
@@ -5544,7 +5564,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let fixed_state_root = outcome_claim_root(
                                     &outcome_proof,
                                     &outcome,
-                                    &proof_label,
+                                    proof_label.printed(),
                                     path_index,
                                 )?;
                                 let mut retained_certificate = None;
@@ -5642,6 +5662,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                         &outcome,
                                         &assumptions_from_propositions(&path_requirements),
                                         &mut return_claim_context,
+                                        Some(*claim),
                                     )?;
                                     // Expansion can emit a checked `have` of
                                     // the original claim after rewriting it.
@@ -5855,6 +5876,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                             &outcome,
                                             &assumptions_from_propositions(&path_requirements),
                                             &mut None,
+                                            Some(*claim),
                                         )
                                     },
                                     |proof, _| Ok(proof.driver().apply_step(rewrite_step.clone())),
@@ -6011,7 +6033,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     drop(_post_execution_timing);
                     let _path_closing_timing = crate::instrumentation::OperationTiming::new(
                         function_block.signature().name(),
-                        &proof_label,
+                        proof_label.as_str(),
                         "path closure and theorem assembly",
                     );
 
@@ -6087,7 +6109,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     &outcome,
                                     surface_goal,
                                     &rewrite_claim_equalities[claim_index],
-                                    &claim_label,
+                                    claim_label.printed(),
                                     path_index,
                                     &*entry_pure_facts,
                                     execution.paths(),
@@ -6162,7 +6184,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         .map(|claim_index| (claim_index, &claims[claim_index]))
                     {
                         let claim_label = function_claim_label(function_block, claim);
-                        let subject = claim_failure_subject(claim, &claim_label);
+                        let subject = claim_failure_subject(claim, claim_label.printed());
                         let summary = format!(
                             "`{proof_label}` path {path_index} left {subject} unproved: the implicit closer could not close it at the end of the proof; establish the facts and resources it needs before then (claim index {claim_index})"
                         );
@@ -6959,8 +6981,7 @@ mod tests {
 
     #[test]
     fn unsupported_shape_diagnostic_blames_no_tactic() {
-        let error =
-            checked_driver_refusal("f.ensures_0", &["f.ensures_0".to_string()], Decline::Shape);
+        let error = checked_driver_refusal("3:5", &["3:5".to_string()], Decline::Shape);
 
         assert!(error.message().contains("no checked proof driver accepts"));
         assert!(
@@ -6973,6 +6994,28 @@ mod tests {
         // not called valid.
         assert!(!error.message().contains("It reached tactic"));
         assert!(!error.message().contains("proof script is valid"));
+    }
+
+    #[test]
+    fn unplaced_shape_diagnostic_names_the_tactic_it_reached() {
+        let error = checked_driver_refusal(
+            "f.ensures_0",
+            &["f.ensures_0".to_string()],
+            Decline::Unplaced {
+                tactic: "if",
+                index: 4,
+            },
+        );
+
+        assert!(
+            error
+                .message()
+                .contains("the structural driver reached the `if` at tactic 4"),
+            "{}",
+            error.message()
+        );
+        assert!(!error.message().contains("could not identify why"));
+        assert_eq!(error.kind(), ClickErrorKind::Internal);
     }
 
     #[test]
@@ -7221,6 +7264,7 @@ mod contract_closing_tests {
             &outcome,
             &PureFactContext::new(),
             &mut None,
+            None,
         )
         .unwrap_err();
         assert!(

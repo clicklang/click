@@ -67,7 +67,7 @@ Click refuses it:
 ```console
 $ click verify increment.click
 unsuccessful search:
-  `increment.ensures_0` tactic 0
+  `increment.click:4:5 (in increment)` tactic 0
   `step()` requires proof excluding signed overflow
   C statement at increment.c:2:5
   `return x + 1;`

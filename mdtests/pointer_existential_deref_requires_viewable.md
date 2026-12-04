@@ -25,5 +25,5 @@ int32 pointer_existential_deref_requires_loadable(int32* p) {
 ```
 
 ```expect
-fail: failed for `pointer_existential_deref_requires_loadable.dereference_is_not_implied`
+fail: failed for `5:5 (dereference_is_not_implied in pointer_existential_deref_requires_loadable)`
 ```

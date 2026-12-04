@@ -19,5 +19,5 @@ int32 invoke(void (*callback)(int32), int32 x) {
 ```
 
 ```expect
-fail: must return `Permit(x)` to satisfy `invoke.produces_0`
+fail: must return `Permit(x)` to satisfy `9:5 (in invoke)`
 ```

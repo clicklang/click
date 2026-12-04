@@ -767,6 +767,8 @@ int32 caller() {{
 /// work, and each other simple resource tactic's work in proof order by
 /// tactic. The steps execute `caller`'s statements in source order, one each.
 struct Run {
+    /// The positional name of `caller`'s contract claim.
+    caller_claim: String,
     statements: usize,
     steps: Vec<(String, usize)>,
     loops: Vec<usize>,
@@ -796,6 +798,19 @@ fn run(shape: impl FnOnce(usize) -> (String, String), n: usize) -> Run {
         verify_c_sources(&click, &[("hunt.c", c.as_str())])
     });
     result.unwrap_or_else(|error| panic!("size {n}: {}", error.message()));
+    // Point at the `by` of `caller`'s grouped proof: the text from the
+    // function name through it is unique in every shape.
+    let start = click.find("caller(").expect("the shape declares `caller`");
+    let by = start
+        + click[start..]
+            .find("} by {")
+            .expect("`caller` has a grouped proof")
+        + 2;
+    let caller_claim = crate::surface::claim_labels::claim(
+        &click,
+        &[("hunt.c", c.as_str())],
+        &format!("{}‸{}", &click[start..by], &click[by..by + 4]),
+    );
     let body = c
         .split("caller(")
         .nth(1)
@@ -833,7 +848,7 @@ fn run(shape: impl FnOnce(usize) -> (String, String), n: usize) -> Run {
         // index; the clause is the larger.
         let mut work = BTreeMap::<usize, usize>::new();
         for sample in samples.iter().filter(|sample| {
-            sample.tactic.claim.contains("caller") && sample.tactic.tactic_name == name
+            sample.tactic.claim == caller_claim && sample.tactic.tactic_name == name
         }) {
             let entry = work.entry(sample.tactic.tactic_index).or_default();
             *entry = (*entry).max(sample.work);
@@ -841,6 +856,7 @@ fn run(shape: impl FnOnce(usize) -> (String, String), n: usize) -> Run {
         work.into_values().collect::<Vec<_>>()
     };
     Run {
+        caller_claim: caller_claim.clone(),
         statements: roles.len(),
         steps: in_order("step")
             .into_iter()
@@ -1306,10 +1322,15 @@ void caller(int32* scratch, {parameters}) {{
             verify_c_sources(&click, &[("hunt.c", &c), ("ping.h", header)])
         });
         verified.unwrap_or_else(|error| panic!("{owners} owners: {}", error.message()));
+        let claim_caller_contract = crate::surface::claim_labels::claim(
+            &click,
+            &[("hunt.c", &c), ("ping.h", header)],
+            "ensures *scratch == 10",
+        );
         let calls: Vec<_> = samples
             .into_iter()
             .filter(|sample| {
-                sample.tactic.claim == "caller.contract" && sample.tactic.tactic_name == "step"
+                sample.tactic.claim == claim_caller_contract && sample.tactic.tactic_name == "step"
             })
             .map(|sample| sample.work)
             .collect();
@@ -1402,7 +1423,7 @@ fn a_partial_borrow_call_ignores_unrelated_owned_objects() {
                 Event::OperationFinished { name, work, .. }
                     if name == "prepare ownership footprint"
                         && active.last().is_some_and(|tactic| {
-                            tactic.claim.contains("caller")
+                            tactic.claim == run.caller_claim
                                 && tactic.tactic_name == "step"
                                 && tactic.tactic_index == step_index
                         }) =>

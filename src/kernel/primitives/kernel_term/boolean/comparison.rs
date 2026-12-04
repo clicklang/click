@@ -285,6 +285,47 @@ mod tests {
     }
 
     #[test]
+    fn written_promoted_read_predicates_keep_the_selected_read_atom() {
+        use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(971_115));
+        let destination = MachineIntegerType::Int32;
+        let baseline = KernelTermExport::machine_export_count();
+        for (source, kind) in [
+            (MachineIntegerType::Int16, LoadKind::Int16),
+            (MachineIntegerType::UInt16, LoadKind::UInt16),
+        ] {
+            let read = KernelTerm::scalar_read_descriptor(source, &point, &cell, kind)
+                .expect("retained narrow read");
+            let cast = read.checking_machine_cast(source, destination);
+            let predicate = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                destination,
+                CompareRelation::Equal,
+                [cast, KernelTerm::int32_literal(0)],
+            ))
+            .expect("promoted equality");
+            let (format, relation, [word, zero]) = predicate
+                .written_comparison_operands()
+                .expect("written promoted operands");
+            assert_eq!((format, relation), (destination, CompareRelation::Equal));
+            let (written_source, operand) = MachineOperandView::Old(word)
+                .narrow_widening32_operand()
+                .expect("generic narrow widening");
+            assert_eq!(written_source, source);
+            assert_eq!(zero.written_word32_bits(), Some(0));
+            let (selected, selected_cell, selected_kind) =
+                operand.written_read_point().expect("selected cell read");
+            assert!(selected.written_read_key() == point.written_read_key());
+            assert_eq!(selected_cell, cell);
+            assert_eq!(selected_kind, kind);
+            assert!(!read.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), baseline);
+    }
+
+    #[test]
     fn surface_word32_comparisons_keep_signed_relations_and_written_operands() {
         use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
         let _session = crate::kernel::VerificationSession::enter();

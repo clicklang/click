@@ -76,5 +76,5 @@ void retain_many(struct child* obj) {
 ```
 
 ```expect
-fail: `retain_many.contract` tactic 1: `step()` requires an explicit prerequisite proof (precondition clause 1 of `child_retain`)
+fail: `41:3 (in retain_many)` tactic 1: `step()` requires an explicit prerequisite proof (precondition clause 1 of `child_retain`)
 ```

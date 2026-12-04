@@ -17,5 +17,5 @@ theorem expose(left: int32, right: int32) {
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```

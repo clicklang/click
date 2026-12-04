@@ -9,6 +9,19 @@ pub(super) enum RewriteGoalKey {
     Identity(crate::kernel::proof::PropositionIdentityKey),
     Exact(Proposition),
 }
+/// Whether the connected chain search skips a rewrite whose predicted goal
+/// was already explored. Tests turn it off to compare the explored goals.
+fn skip_disabled() -> bool {
+    #[cfg(test)]
+    {
+        super::CHAIN_SEEN_SKIP_DISABLED.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 impl RewriteGoalKey {
     pub(super) fn new(goal: &Proposition) -> Self {
         crate::kernel::proof::proposition_identity_key(goal)
@@ -772,6 +785,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_connected_equality_chain_closure");
+        #[cfg(test)]
+        super::CHAIN_SEARCHES.with(|count| count.set(count.get() + 1));
         use crate::kernel::proof::equality_rewrite::{equality_rewrite_applies, reverse_equality};
         let Some(goal) = search_input.goal() else {
             return Ok(None);
@@ -1684,9 +1699,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // the search ends.
         let mut applies = Vec::with_capacity(candidates.len());
         let mut refutes = Vec::with_capacity(candidates.len());
+        // The goal each applicable rewrite leaves, as this scan computes it:
+        // a goal already explored at this depth is skipped without its
+        // checked step.
+        let mut predicted = Vec::with_capacity(candidates.len());
         for (index, forms) in candidates.iter().enumerate() {
             let mut form_applies = Vec::with_capacity(forms.len());
             let mut form_refutes = Vec::with_capacity(forms.len());
+            let mut form_predicted = Vec::with_capacity(forms.len());
             for (kernel, _) in forms {
                 check_verification_deadline()?;
                 let rewritten = (!used[index])
@@ -1705,9 +1725,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         }),
                 );
                 form_applies.push(rewritten.is_some());
+                form_predicted.push(rewritten.as_ref().map(RewriteGoalKey::new));
             }
             applies.push(form_applies);
             refutes.push(form_refutes);
+            predicted.push(form_predicted);
         }
         let refuted = refutes.iter().flatten().any(|refutes| *refutes);
         if refuted {
@@ -1717,7 +1739,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if used[index] {
                 continue;
             }
-            for ((_, surface), applies) in forms.iter().zip(&applies[index]) {
+            for (((_, surface), applies), predicted) in
+                forms.iter().zip(&applies[index]).zip(&predicted[index])
+            {
                 check_verification_deadline()?;
                 if !applies {
                     continue;
@@ -1726,6 +1750,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return Ok(None);
                 }
                 budget.attempts -= 1;
+                let left = depth - 1;
+                // The attempt is spent as before, so the search explores the
+                // same goals; only the repeated checked step is saved.
+                if !skip_disabled()
+                    && let Some(predicted) = predicted
+                    && seen.get(predicted).is_some_and(|&reached| reached >= left)
+                {
+                    continue;
+                }
                 let Ok(rewritten) = search_input
                     .driver()
                     .apply_step(ProofStep::Rewrite(surface.clone()))
@@ -1735,8 +1768,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let Some(goal) = rewritten.goal().cloned() else {
                     continue;
                 };
-                let left = depth - 1;
                 let goal = RewriteGoalKey::new(&goal);
+                #[cfg(test)]
+                {
+                    super::CHAIN_REWRITE_STEPS.with(|count| count.set(count.get() + 1));
+                    if predicted.as_ref() != Some(&goal) {
+                        super::CHAIN_PREDICTION_MISSES.with(|count| count.set(count.get() + 1));
+                    }
+                }
                 match seen.get(&goal) {
                     Some(&reached) if reached >= left => continue,
                     Some(_) => {}
@@ -1752,6 +1791,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         }
                     }
                 }
+                #[cfg(test)]
+                super::CHAIN_EXPLORED
+                    .with(|explored| explored.borrow_mut().push((goal.clone(), left)));
                 seen.insert(goal, left);
                 if depth > 1 && !refuted {
                     used[index] = true;
@@ -1825,9 +1867,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             allow_function_unfold,
         } = closers
         {
+            // The typed atomic closure decides the rewritten goal as `solve`
+            // does, so it shares the solve-closure allowance with the
+            // function-unfold solve below: one unit covers both decisions
+            // on one rewritten goal. Once the allowance is spent, only the
+            // direct and local checked closers still run.
+            let mut solved = false;
             if let Some(closed) =
                 crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
                     .or_else(|| {
+                        if budget.solve_closures == 0 {
+                            return None;
+                        }
+                        budget.solve_closures -= 1;
+                        solved = true;
+                        #[cfg(test)]
+                        super::CHAIN_SOLVE_DECISIONS.with(|count| count.set(count.get() + 1));
                         crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(
                             search_input,
                         )
@@ -1844,10 +1899,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 return Ok(Some(closed));
             }
-            if !allow_function_unfold || budget.solve_closures == 0 {
+            if !allow_function_unfold || !solved {
                 return Ok(None);
             }
-            budget.solve_closures -= 1;
             return crate::kernel::search::ProofSearch::try_function_unfold_solve_closure(
                 search_input,
                 &[],

@@ -2785,7 +2785,7 @@ impl<'p> FixedStateOperationView<'p> {
         fixed_state: FixedStateFrame<'p>,
     ) -> Self {
         Self {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: &context.effect_facts,
             parameter_binding: context.parameter_binding,
@@ -4026,7 +4026,7 @@ impl<'a> Proof<'a> {
     /// fact, execution state, or lineage node changes.
     pub(in crate::surface::proof) fn at_source_tactic(&self, index: usize) -> Self {
         if index != usize::MAX {
-            crate::surface::note_ambient_source_tactic(self.context.claim_label(), index);
+            crate::surface::note_ambient_source_tactic(self.context.claim_label().as_str(), index);
         }
         if self.site.addresses_source_tactic(index) {
             return self.clone();

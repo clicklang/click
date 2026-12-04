@@ -2031,6 +2031,60 @@ fn named_range_raises_a_retained_compound_constant_as_its_written_start() {
 }
 
 #[test]
+fn saved_footprint_index_raises_the_selected_read_without_export() {
+    use crate::kernel::{KernelTermExport, StoredMachineTerm, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let pointer = ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32Pointer);
+    let entry = ExecutionState::new()
+        .with_local("index_cell", pointer)
+        .begin_function_entry_memory();
+    let before = local_read_test_store(&entry, &cell, ProgramType::Int32, 7);
+    let current = local_read_test_store(&before, &cell, ProgramType::Int32, 9);
+    let mut points = RecordedStates::new();
+    points.insert(
+        ProgramPointSelector::Mark("before_write".into()),
+        before.clone(),
+    );
+    let _points = SynthesisRecordedPointsScope::enter(&points);
+
+    let read = StoredMachineTerm::read_at(&before, &cell, MachineIntegerType::Int32);
+    let base = Address::symbolic(Variable(1_090_001)).with_offset(AddressOffset::constant(12));
+    let displacement =
+        AddressOffset::int32_scaled(read.operand_view().retain(MachineIntegerType::Int32), 4);
+    let write = base.with_offset(AddressOffset::raw_add(base.offset.clone(), displacement));
+    let exports = KernelTermExport::machine_export_count();
+    let index = write
+        .shared_element_index_from_base_with_width(&base, 4)
+        .unwrap();
+    let binding = ParameterBinding::default();
+    let raised =
+        synthesize_surface_machine_operand_expression(index.operand_view(), binding, &current)
+            .expect("a saved footprint's selected index");
+    let text =
+        crate::surface::diagnostics::describe_click_proposition(&SyntaxProposition::Comparison {
+            left: raised.clone(),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::IntegerLiteral("0".into()),
+        });
+    assert!(text.contains("before_write"), "{text}");
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!read.root().unwrap().has_cached_machine_leaf());
+    assert!(
+        write
+            .shared_element_index_from_base_with_width(&base, 8)
+            .is_none()
+    );
+
+    let written = write.element_index_from_base_with_width(&base, 4).unwrap();
+    assert_eq!(
+        synthesize_surface_machine_expression(&written, binding, &current),
+        Some(raised)
+    );
+}
+
+#[test]
 fn strlen_quantified_element_range_requirement_round_trips() {
     let memory = SymbolicMemory::new().with_block("strlen:quantified-bytes", 16);
     let (parameters, arguments, state) = external_symbolic_element_context(memory.clone());
@@ -4283,6 +4337,7 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
                 field: field.into(),
                 field_index,
                 minted_by: ModelMint::ContractEntry { owner: "t".into() },
+                minted_at: None,
             },
         );
     }
@@ -4348,6 +4403,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field: "size".into(),
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
+                minted_at: None,
             },
         );
     }

@@ -51,7 +51,8 @@ int read(int* p) {
         expand_c_claim_source(source, &sources, "read", ContractProofClaim::Grouped).unwrap();
     assert!(expanded.contains("match c.model"), "{expanded}");
     assert!(!expanded.contains("step("), "{expanded}");
-    crate::surface::check_audit_claim("read.contract", true, || {
+    let claim = crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by {");
+    crate::surface::check_audit_claim(&claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();

@@ -166,7 +166,7 @@ types. `void` is not an object or parameter type. A `void` contract has
 no `result` binding; it may still state resource transfer and return-state
 propositions that do not mention a result.
 Unsigned `uint32` literals retain their nonnegative decimal value and `u32`
-suffix in failed claim labels, including values at and above `2147483648u32`;
+suffix in failed claim messages, including values at and above `2147483648u32`;
 see [`failed_uint32_claim_preserves_the_high_bit.md`](https://github.com/clicklang/click/blob/master/mdtests/failed_uint32_claim_preserves_the_high_bit.md).
 
 Character literals such as `'x'`, `'\n'`, and `'\0'` are `uint8` values.
@@ -4630,7 +4630,9 @@ pair of source-level `int32` fields. Use `owner->field` for one field and
 cells, wide integer fields take their own type while pointer fields are
 held as pointer-width words that read back as pointers; the field's source
 text is unaffected. Explicit ranges such as
-`p[0..count]` remain the usual syntax for array storage.
+`p[0..count]` remain the usual syntax for array storage. `*(&e)` and
+`*&e` name the place `e` itself: `owns *(&node->rb)` is `owns node->rb`
+(`mdtests/owning_an_addressed_place_is_owning_the_place.md`).
 
 `owns *p` and `views *p` cover every field of the object, including the
 padding after each field, an embedded struct's fields and an inline array

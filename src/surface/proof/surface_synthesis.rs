@@ -1524,8 +1524,16 @@ pub(in crate::surface) fn synthesize_surface_machine_expression(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
+    synthesize_surface_machine_operand_expression(term.into(), parameter_binding, state)
+}
+
+pub(super) fn synthesize_surface_machine_operand_expression(
+    operand: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
     let _scope = SurfaceSynthesisScope::enter();
-    synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
+    raise_written_word(operand, parameter_binding, state, &BTreeMap::new())
 }
 
 thread_local! {
@@ -1707,12 +1715,16 @@ pub(in crate::surface) fn synthesize_surface_value(
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
         }
-        ProgramValue::Pointer(pointer) => synthesize_surface_pointer_expression(
-            pointer.address(),
-            parameter_binding,
-            state,
-            &BTreeMap::new(),
-        ),
+        ProgramValue::Pointer(pointer) => proof_binder_pointer(pointer, &BTreeMap::new())
+            .map(SyntaxTerm::ProgramExpression)
+            .or_else(|| {
+                synthesize_surface_pointer_expression(
+                    pointer.address(),
+                    parameter_binding,
+                    state,
+                    &BTreeMap::new(),
+                )
+            }),
         crate::kernel::arithmetic_c_value!(word)
             if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
         {
@@ -5024,6 +5036,12 @@ fn raise_constructor_field(
         if pointer.is_wide() {
             return slices::raise_slice(pointer, parameter_binding, state, bound_variables);
         }
+        // A null pointer field is the literal `0` the field's pointer type
+        // reads, as source writes it and as a null call argument raises; an
+        // `int32` zero value does not fit the field.
+        if pointer.address() == &Address::null() {
+            return Some(SyntaxTerm::IntegerLiteral("0".into()));
+        }
         return raise_constructor_pointer(pointer, parameter_binding, state, bound_variables);
     }
     if term.ty() == &KernelType::Integer {
@@ -5050,13 +5068,47 @@ fn raise_constructor_field(
     )
 }
 
+/// A pointer that is exactly a proof binder's own value, such as a match
+/// arm's payload: the binder's address with the binder as provenance. It is
+/// spelled by the binder, ahead of any C local holding a pointer into the
+/// binder's block. Such a local can share the binder's address while
+/// carrying the provenance of the read that produced it, so naming it would
+/// lower to a different pointer. A pointer with any other provenance keeps
+/// the address routes.
+fn proof_binder_pointer(
+    pointer: &crate::kernel::Pointer,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<ProgramExpression> {
+    let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
+        (&pointer.base, pointer.offset.view())
+    else {
+        return None;
+    };
+    if pointer.provenance() != &**pointer {
+        return None;
+    }
+    let name = folds::binder_name(false, *variable)
+        .or_else(|| bound_variables.get(variable).cloned())
+        .or_else(|| proof_binder_name(*variable))?;
+    Some(ProgramExpression::Variable(name.into()))
+}
+
 fn raise_constructor_pointer(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
+    proof_binder_pointer(pointer, bound_variables)
+        .map(SyntaxTerm::ProgramExpression)
+        .or_else(|| {
+            synthesize_surface_pointer_expression(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
         .or_else(|| synthesize_loaded_pointer_value(pointer, parameter_binding, state))
         .map(|expression| {
             // Constructors implicitly retag object pointers
@@ -6328,12 +6380,18 @@ fn synthesize_surface_resource_argument(
         A::Program(ProgramValue::Pointer(pointer)) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, bound_variables)
         }
-        A::Program(ProgramValue::Pointer(pointer)) => synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        ),
+        A::Program(ProgramValue::Pointer(pointer)) => {
+            proof_binder_pointer(pointer, bound_variables)
+                .map(SyntaxTerm::ProgramExpression)
+                .or_else(|| {
+                    synthesize_surface_pointer_expression(
+                        pointer,
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )
+                })
+        }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
         }
@@ -6538,8 +6596,8 @@ pub(super) fn synthesize_surface_resource_subject(
     // A bare binder names the instance the state holds under that identity,
     // so it spells this instance only while the state holds this one: a
     // consumed, produced or remade instance is another value of the binder.
-    // Such an instance stays unraised for now; its spelling is `at(P, b)`,
-    // with `P` the point recorded where the instance was introduced.
+    // Such an instance is spelled `at(P, b)`, with `P` the point its mint
+    // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
         let name = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
@@ -6555,19 +6613,34 @@ pub(super) fn synthesize_surface_resource_subject(
             });
             return None;
         };
-        if !state
-            .resource_instance_at_path(identity, &[])
-            .is_some_and(|held| held.is_same_value(instance))
-        {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                "resource instance: its binder names another instance here".to_string()
-            });
-            return None;
-        }
-        return Some(ResourceSubject::Instance {
+        let current = ResourceSubject::Instance {
             name,
             identity,
             at: None,
+        };
+        if state
+            .resource_instance_at_path(identity, &[])
+            .is_some_and(|held| held.is_same_value(instance))
+        {
+            return Some(current);
+        }
+        if instance.introduction().is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
+            });
+            return None;
+        }
+        let selector = SYNTHESIS_RECORDED_POINTS
+            .with(|slot| slot.borrow().as_ref()?.introduced_instance_point(instance));
+        let Some(selector) = selector else {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: its mint point names no recorded state holding it".to_string()
+            });
+            return None;
+        };
+        return Some(ResourceSubject::At {
+            selector,
+            resource: Box::new(current),
         });
     }
     let Resource::Memory(range) = resource else {
@@ -10075,6 +10148,42 @@ fn named_element_pointer(
     Some(sum(SyntaxTerm::ProgramExpression(name), index))
 }
 
+/// The pointer local `pointer` was derived from, with its Surface name and
+/// stride as [`local_element_name`] gives them. Deriving a pointer from a
+/// local's adds a displacement to the local's offset, so the source's
+/// address is the pointer itself or an inner sum of its offset, and a
+/// pointer formed from its block's start has the block's start. Each of
+/// those addresses is one probe of the held-address index, outermost first;
+/// the first that a local holds is the derivation, and the first eligible
+/// holder there in name order names it. No other local is tried when its
+/// spelling fails.
+fn derivation_holder<'s>(
+    pointer: &Address,
+    state: &'s ExecutionState,
+) -> Option<(
+    ProgramExpression,
+    &'s crate::kernel::Pointer,
+    Result<u32, Option<ProgramExpression>>,
+)> {
+    let mut offset = pointer.offset.clone();
+    loop {
+        crate::instrumentation::record_deterministic_work(1);
+        let source = pointer.with_offset(offset.clone());
+        let mut holders = state.locals().pointer_objects_at(&source).peekable();
+        if holders.peek().is_some() {
+            return holders.find_map(|(name, base)| {
+                let (name, element_width) = local_element_name(pointer, name, base)?;
+                Some((name, base, element_width))
+            });
+        }
+        offset = match offset.view() {
+            OffsetView::Add(inner, _) => inner.clone(),
+            OffsetView::Constant(0) => return None,
+            _ => AddressOffset::constant(0),
+        };
+    }
+}
+
 /// How a pointer local names pointers into its block: its Surface name and
 /// element stride, or, for a symbolic struct with no stride, the spelling
 /// at its own address (`Err`).
@@ -10231,40 +10340,24 @@ fn synthesize_surface_pointer_in_frame(
     {
         return Some(expression);
     }
-    let mut unspellable_index: Option<(Address, u32)> = None;
-    if let Some(expression) = state
-        .locals()
-        .pointer_objects_in_block(&pointer.base)
-        .find_map(|(name, base)| {
-            crate::instrumentation::record_deterministic_work(1);
-            // Raising the displacement does not depend on the local name. Reuse a
-            // failed attempt only for the same address handle and stride.
-            let (name, element_width) = local_element_name(pointer, name, base)?;
-            let (name, element_width) = match element_width {
-                Ok(width) => (name, width),
-                Err(spelled) => return spelled,
-            };
-            if unspellable_index.as_ref().is_some_and(|(address, width)| {
-                *width == element_width && address.shared().same_handle(base.address().shared())
-            }) {
-                return None;
-            }
-            match named_element_pointer(
+    // The local the pointer was derived from names it: one decision, from
+    // the pointer's own offset, never a trial of each local in its block.
+    if let Some((name, base, element_width)) = derivation_holder(pointer, state)
+        && let Some(expression) = match element_width {
+            Ok(width) => match named_element_pointer(
                 pointer,
                 base.address(),
-                element_width,
+                width,
                 name,
                 parameter_binding,
                 state,
                 bound_variables,
             ) {
                 Some(SyntaxTerm::ProgramExpression(expression)) => Some(expression),
-                _ => {
-                    unspellable_index = Some((base.address().clone(), element_width));
-                    None
-                }
-            }
-        })
+                _ => None,
+            },
+            Err(spelled) => spelled,
+        }
     {
         return Some(expression);
     }
@@ -10444,6 +10537,9 @@ fn synthesize_pointer_equality_operand(
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
         )));
+    }
+    if let Some(binder) = proof_binder_pointer(value, bound_variables) {
+        return Some(SyntaxTerm::ProgramExpression(binder));
     }
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
@@ -10970,7 +11066,10 @@ fn synthesize_surface_pointer_expression_routes(
         {
             return Some(result);
         }
-        return Some(SyntaxTerm::ProgramExpression(pointer));
+        // `synthesize_surface_pointer` names a program parameter or local,
+        // never the contract result: one named like a Click value is
+        // `program::name`, as the load route above spells it.
+        return Some(program_operand(pointer));
     }
     // An element whose index only a recorded point names, `p + at(L, i)`,
     // has no program-expression spelling; it is the Surface sum.
@@ -10993,23 +11092,16 @@ fn synthesize_surface_pointer_expression_routes(
     }
     // The same through a pointer local, as the locals route above spells
     // it when the index is a program expression.
-    if let Some(sum) = state
-        .locals()
-        .pointer_objects_in_block(&pointer.base)
-        .find_map(|(name, base)| {
-            let (name, Ok(element_width)) = local_element_name(pointer, name, base)? else {
-                return None;
-            };
-            named_element_pointer(
-                pointer,
-                base.address(),
-                element_width,
-                name,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })
+    if let Some((name, base, Ok(element_width))) = derivation_holder(pointer, state)
+        && let Some(sum) = named_element_pointer(
+            pointer,
+            base.address(),
+            element_width,
+            name,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     {
         return Some(sum);
     }

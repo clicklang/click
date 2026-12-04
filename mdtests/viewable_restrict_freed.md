@@ -18,5 +18,5 @@ void dispose(int32 *p) {
 ```
 
 ```expect
-fail: `ensures viewable(memory(p[0..1]))` failed for `dispose.ensures_0` path 0
+fail: `ensures viewable(memory(p[0..1]))` failed for `5:5 (in dispose)` path 0
 ```

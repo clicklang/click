@@ -114,11 +114,9 @@ fn explicit_preservation_can_use_a_derived_source() {
     assert!(
         planning_transitions
             .iter()
-            .all(
-                |(claim, tactic, name)| claim != "set_third_return_second.contract"
-                    || *tactic != 1
-                    || name != "step"
-            ),
+            .all(|(claim, tactic, name)| claim != "unfold(ordered(p));"
+                || *tactic != 1
+                || name != "step"),
         "the selected raw-memory step must search on a checked Proof descendant: \
          {planning_transitions:#?}"
     );
@@ -880,9 +878,9 @@ fn execute_step_omits_materialization_only_transport() {
     });
     let verified = verified.expect("automatic state transport should verify");
     assert!(
-        planning_transitions.iter().all(|(claim, _, tactic)| claim
-            != "set_second_return_first.contract"
-            || tactic != "step"),
+        planning_transitions
+            .iter()
+            .all(|(claim, _, tactic)| claim != "unfold(first_is_seven(p));" || tactic != "step"),
         "resource-sensitive smart steps must search only on checked Proof descendants: \
          {planning_transitions:#?}"
     );

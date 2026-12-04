@@ -26,5 +26,5 @@ int32 f(int32 n) {
 ```
 
 ```expect
-fail: `ensures n == 0` failed for `f.ensures_0` path 0
+fail: `ensures n == 0` failed for `4:5 (in f)` path 0
 ```

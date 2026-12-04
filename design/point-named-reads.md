@@ -545,7 +545,8 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
 | 4c | Make `ProgramPointId` a dense session index with a token, and resolve ids by indexing | `point_lookup_ignores_unrelated_points` |
 | 4d | Make `ReadSelection::IndexedWrite` a tag that reads its store from the node | Gate |
 | 4e | `PathLink` becomes `(Option<ProgramPointId>, IndexedView)`, and nodes hold predecessor and split ids. The view tag stays until 4f. `PointMemory::OfPoint` carries its node's memory until 4f, because the process-global kernel term interner compares keys after their node's session ended or on another thread. | Gate; walk scaling tests; `an_interned_read_compares_after_its_session_ends` |
-| 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Before `PointMemory` goes, the kernel term interner's key comparison must be by point id and selection tag: interned keys outlive their node's session and thread (4e). Unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
+| 4f-1 | `PointMemory::OfPoint` holds its node memory's arena identity, not the memory; `seen_memory` reads the node from the session table and panics if it is missing. A read's key and a point's `Eq`, `Ord` and `Hash` come from the point alone, with no lookup. Unselected points compare by that key (id and view) instead of by memory. Unblocks F2: a state can hold reads named at its own node. | Gate; `interned_reads_compare_without_reading_the_node_table`; `an_interned_read_compares_after_its_session_ends`; fact-stability and raise-lower audits unchanged |
+| 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Interned keys outlive their node's session and thread (4e), so key comparison is by point id and view tag; 4f-1 made it so, and made unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
 | 4g | Reads become leaves for term walkers: a read's free variables are its address's; its point contributes none. Freshness ceilings take the read's state's remembered bound (below). | Gate; `read_variable_collection_does_not_walk_the_read_state` |
 | F1 | Steps that only name cells of the state a point already views reach no new point; the state keeps its point and views the extended memory (below). | Census below; `observations_fold_into_the_point_they_observe`; `observing_call_arguments_reach_the_call_from_the_point_before_them` |
 
@@ -559,8 +560,10 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
   back to its load. Integer reads still name their version through
   `read_version` and `point_for_read`; moving them to the same function is
   the next step, alongside 4f.
-- Unselected points compare by memory (`PartialEq for ProgramPoint`) until
-  4f, which makes them compare by id. A census on the full gate after
+- Unselected points compared by memory (`PartialEq for ProgramPoint`) until
+  4f-1, which makes them compare by id and view. On the gate at 4f-1, only
+  three comparisons had equal memory and different ids, one in each of the
+  three tests that assert the memory rule. A census on the full gate after
   clicklang/click#5374 found this viable:
   - `eq` ran 2,995 times, almost all from `CertifiedMemoryStore.after_point`.
   - `hash` ran 15,196 times; `cmp` never ran.

@@ -208,9 +208,15 @@ fn charon_canonical_basic_tools_agree() {
         &click::surface::ProgramInputs::program(&prepared),
     )
     .unwrap();
+    let choose = "ensures result == (if x < 7 { x + 1 } else { 7 });";
+    let choose_claim = claims::claim_in_project(
+        &project,
+        &click::surface::ProgramInputs::program(&prepared),
+        choose,
+    );
     let site = sites
         .iter()
-        .find(|site| site.claim_label == "choose.ensures_0")
+        .find(|site| site.claim_label.as_str() == choose_claim)
         .unwrap();
     let expanded = click::surface::expand_program_prepared_tactic_source_at(
         SIDECAR,
@@ -225,7 +231,7 @@ fn charon_canonical_basic_tools_agree() {
         &[
             "audit",
             "--claim",
-            "choose.ensures_0",
+            &p.claim(choose),
             "--start-at",
             &format!(
                 "{}:{}:{}",
@@ -237,9 +243,17 @@ fn charon_canonical_basic_tools_agree() {
             "1",
         ],
     );
-    assert_cli(&p, &["expand", "--claim", "choose.ensures_0", "--in-place"]);
+    assert_cli(&p, &["expand", "--claim", &p.claim(choose), "--in-place"]);
     assert_cli(&p, &["verify"]);
-    assert_cli(&p, &["expand", "--claim", "update.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures parent.left == 8;"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
     assert_cli(&p, &["audit", "--max-sites", "1"]);
 }

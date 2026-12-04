@@ -19,6 +19,14 @@ impl EqualityGraph {
     }
 }
 
+/// One evaluated term within a single `wide_constant` query.
+#[derive(Clone, Copy)]
+struct LocalConstant {
+    value: Option<u64>,
+    /// The miss depended on a cycle cut or the recursion bound.
+    incomplete: bool,
+}
+
 impl EqualityGraph {
     pub(in crate::kernel) fn wide_constant(
         &self,
@@ -29,7 +37,7 @@ impl EqualityGraph {
             context: &PureFactContext,
             term: V<'_>,
             active: &mut BTreeSet<(bool, u64)>,
-            memo: &mut BTreeMap<(bool, u64), Option<u64>>,
+            memo: &mut BTreeMap<(bool, u64), LocalConstant>,
         ) -> Option<u64> {
             let epoch = crate::kernel::assumptions::incomplete_reasoning_epoch();
             if !crate::kernel::assumptions::implicit_consulted_premises_capturing()
@@ -57,8 +65,14 @@ impl EqualityGraph {
                 V::Old(term) => (false, term as *const OldMachineTerm as usize as u64),
                 V::Shared(term) => (true, term.id()),
             };
-            if let Some(value) = memo.get(&identity) {
-                return *value;
+            if let Some(memoized) = memo.get(&identity) {
+                // A miss that a cycle cut produced is a miss only on the path
+                // that cut it. Reading it again repeats that incompleteness,
+                // so the reader's own miss is not recorded as complete either.
+                if memoized.incomplete {
+                    crate::kernel::assumptions::note_incomplete_reasoning();
+                }
+                return memoized.value;
             }
             // Preserve the existing contextual evaluator's bounded recursion.
             if active.len() >= 128 || !active.insert(identity) {
@@ -165,9 +179,11 @@ impl EqualityGraph {
                 }
             }
             active.remove(&identity);
-            memo.insert(identity, value);
+            let incomplete = value.is_none()
+                && epoch != crate::kernel::assumptions::incomplete_reasoning_epoch();
+            memo.insert(identity, LocalConstant { value, incomplete });
             if value.is_none()
-                && epoch == crate::kernel::assumptions::incomplete_reasoning_epoch()
+                && !incomplete
                 && let Some(key) = miss_key
             {
                 SHARED_WIDE_CONSTANT_MISSES.with(|memo| {
@@ -406,6 +422,52 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn a_cycle_cut_miss_does_not_become_a_recorded_miss_for_a_later_query() {
+        use crate::kernel::{
+            CompareRelation, MachineOperandView, Proposition, StoredConditionTerm, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::UInt64;
+        let p = OldMachineTerm::var(Variable(995_901));
+        let m = OldMachineTerm::var(Variable(995_902));
+        let one = OldMachineTerm::uint64_constant(1);
+        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison(
+                    ty,
+                    CompareRelation::Equal,
+                    [left, right].map(MachineOperandView::Old),
+                ),
+                true,
+            )
+        };
+        // p and m define each other; only p has a literal.
+        let facts = [
+            equal(&p, &OldMachineTerm::add_at(ty, m.clone(), one.clone())),
+            equal(&m, &OldMachineTerm::subtract_at(ty, p.clone(), one.clone())),
+            equal(&p, &OldMachineTerm::uint64_constant(3)),
+        ];
+        let context = || {
+            facts
+                .iter()
+                .cloned()
+                .fold(PureFactContext::new(), PureFactContext::assume_proposition)
+        };
+        let doubled =
+            OldMachineTerm::multiply_at(ty, m.clone(), OldMachineTerm::uint64_constant(2));
+        let query = OldMachineTerm::add_at(ty, doubled.clone(), one);
+        EqualityGraph::clear_constant_query_memos();
+        assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
+        EqualityGraph::clear_constant_query_memos();
+        // Evaluating p first reaches m through p's own definition, where the
+        // cycle back to p is cut; m's miss there is specific to that path.
+        let facts_context = context();
+        facts_context.wide_constant_from_equalities(&OldMachineTerm::add_at(ty, p, doubled));
+        assert_eq!(facts_context.wide_constant_from_equalities(&query), Some(5));
+        assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
     }
 }
 

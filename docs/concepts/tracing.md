@@ -115,6 +115,7 @@ that every current implementation meets the checking-cost contract.
 | Establish arithmetic | [Ordinary arithmetic proofs](../reference/tactics/index.md#ordinary-arithmetic-proofs) | Named laws, cited premises, and explicit intermediate facts |
 | Execute one program statement | [Single statements](../reference/tactics/index.md#single-statements), [one statement obligation](../reference/tactics/index.md#one-statement-obligation) | The statement, its preconditions, and resulting state/effect |
 | Preserve a fact across a state transition | [Preservation](../reference/tactics/index.md#preservation) | The source fact, before/after states, checked effect, and separation or other frame premises |
+| Separate a recorded footprint from a resource | [Preservation](../reference/tactics/index.md#preservation), [available facts](../reference/tactics/index.md#available-facts) | Either the published `contains(R, region.footprint)` with `separation::separate_restrict` and a separation from `R`, or one exact separation from `B` for each recorded member of one transition's footprint. No simple tactic takes the member route; `close()`'s direct check applies it, and `click verify --checked-only` runs that check without search |
 | Establish current live storage | [Observing resources](../reference/tactics/index.md#observing-resources) | One exact held memory range, named by `observe(p[lo..hi])`; this establishes liveness, not initialization or a stored value |
 | Manipulate ownership or open a resource definition | [Scoped resource opening](../reference/tactics/index.md#scoped-resource-opening), [tactic reference](../reference/tactics/index.md) | The selected resource instance, its definition, and required ownership quantities |
 
@@ -363,19 +364,19 @@ that the addition does not overflow. It ends with the goal and how to prove it
 
 ```text
 unsuccessful search:
-  `frame.ensures_0` tactic 0
-  `step()` produced undefined behavior
-  signed overflow
+  `tracing_a_nonlinear_bound_is_the_refused_goal.md:31:5 (in frame)` tactic 0
+  `step()` requires proof excluding signed overflow
   ...
   `return inner + 1;`
 
 tactic: step
   ...
-goal: inner <= 2147483646
+goal: to_integer(inner) + 1 <= 2147483647 and to_integer(inner) + 1 >= -2147483648
 help: to prove the goal explicitly, step to this statement and prove it there with `have <goal> by { ... }`
 ```
 
-1. **Goal.** `inner <= 2147483646` before `return inner + 1;`. The trace's
+1. **Goal.** `to_integer(inner) + 1 <= 2147483647` (the upper half) before
+   `return inner + 1;`. The trace's
    proof refusal lists the bounds on `w` and `h`, and the call step added
    `inner == w * h`.
 2. **True?** Yes: `w * h` is at most `1000 * 1000`.
