@@ -84,6 +84,20 @@ impl<'a> CallArgument<'a> {
         Some((ty, point, cell.shared(), kind))
     }
 
+    fn floating_literal(
+        self,
+    ) -> Option<(crate::kernel::KernelFloatType, (MachineIntegerType, u128))> {
+        use crate::kernel::FloatOperandView;
+
+        let (ty, operand) = self.retained().scalar_operand()?;
+        let format = crate::kernel::KernelFloatType::from_program_type(ty)?;
+        let literal = match operand {
+            Operand::Old(word) => FloatOperandView::Native(format, word).literal(),
+            Operand::Shared(root) => FloatOperandView::from_shared(root)?.literal(),
+        }?;
+        Some((format, literal))
+    }
+
     fn scalar_operand(self) -> Option<(ProgramType, Operand<'a>)> {
         match self {
             Self::Scalar(ty, word) => Some((ty, Operand::Old(word))),
@@ -541,6 +555,9 @@ impl Comparison {
         // requesting the other slot's value, even when it is a complete call.
         if left.is_mathematical_integer() || right.is_mathematical_integer() {
             return false;
+        }
+        if let (Some(left), Some(right)) = (left.floating_literal(), right.floating_literal()) {
+            return left == right;
         }
         if let (Some((at, ap, ac, ak)), Some((bt, bp, bc, bk))) =
             (left.floating_read(), right.floating_read())
@@ -1193,6 +1210,55 @@ mod tests {
             assert!(!selected.has_cached_native_argument());
         }
         assert_eq!(KernelTermExport::float_export_count(), before);
+    }
+
+    #[test]
+    fn compound_width_call_keeps_the_written_float_literal_cold() {
+        use crate::kernel::{KernelFloatType, KernelTermImport};
+
+        let _session = VerificationSession::enter();
+        for (format, carrier, other_carrier, bits) in [
+            (
+                KernelFloatType::Float32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::UInt32,
+                0x8000_0000,
+            ),
+            (
+                KernelFloatType::Float64,
+                MachineIntegerType::UInt64,
+                MachineIntegerType::Int64,
+                0x8000_0000_0000_0000,
+            ),
+        ] {
+            let word = OldMachineTerm::literal_word(carrier, bits);
+            let root = KernelTermImport::default().float(format, &word);
+            let native = |word| A::Value(format.value(word));
+            let written = native(word);
+            let compare = |value: &A| {
+                let retained = CallArgument::Shared(&root);
+                let old = CallArgument::Native(value);
+                let expected = Comparison::default().argument(&written, value);
+                assert_eq!(
+                    Comparison::default().width_call_argument(retained, old),
+                    expected
+                );
+                assert_eq!(
+                    Comparison::default().width_call_argument(old, retained),
+                    expected
+                );
+                expected
+            };
+            let exports = KernelTermExport::float_export_count();
+            assert!(compare(&written));
+            assert!(!compare(&native(OldMachineTerm::literal_word(
+                other_carrier,
+                bits
+            ))));
+            assert!(!compare(&native(OldMachineTerm::literal_word(carrier, 0))));
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(exports, KernelTermExport::float_export_count());
+        }
     }
 
     #[test]
