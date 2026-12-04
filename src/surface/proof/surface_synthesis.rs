@@ -5085,15 +5085,27 @@ fn binder_addressed_pointer(
     pointer: &crate::kernel::Pointer,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<BinderAddressed> {
+    binder_addressed_pointer_at_address(
+        pointer.address(),
+        || pointer.provenance() == pointer.address(),
+        bound_variables,
+    )
+}
+
+fn binder_addressed_pointer_at_address(
+    address: &Address,
+    address_is_provenance: impl FnOnce() -> bool,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<BinderAddressed> {
     let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
-        (&pointer.base, pointer.offset.view())
+        (&address.base, address.offset.view())
     else {
         return None;
     };
     let name = folds::binder_name(false, *variable)
         .or_else(|| bound_variables.get(variable).cloned())
         .or_else(|| proof_binder_name(*variable));
-    let own = pointer.provenance() == &**pointer;
+    let own = address_is_provenance();
     Some(match name {
         Some(name) if own => BinderAddressed::Own(ProgramExpression::Variable(name.into())),
         Some(_) => BinderAddressed::Foreign,
@@ -6410,6 +6422,50 @@ fn synthesize_unsigned_comparison(
     })
 }
 
+/// A local's storage is spelled by the local, such as `&pool`.
+fn synthesize_resource_local_address(
+    address: &Address,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let name = state.locals().name_for_slot(address)?;
+    let object = ProgramExpression::Variable(surface_local_name(name));
+    Some(SyntaxTerm::ProgramExpression(
+        if state.locals().array_object_element_type(name).is_some() {
+            object
+        } else {
+            ProgramExpression::AddressOf(Box::new(object))
+        },
+    ))
+}
+
+fn synthesize_resource_thin_pointer_argument(
+    address: &Address,
+    address_is_provenance: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+    written_argument: impl FnOnce() -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    synthesize_resource_local_address(address, state).or_else(|| {
+        match binder_addressed_pointer_at_address(
+            address,
+            || address_is_provenance,
+            bound_variables,
+        ) {
+            Some(BinderAddressed::Own(binder)) => Some(SyntaxTerm::ProgramExpression(binder)),
+            // The complete-value route can find an exact local, cast or read.
+            // An address alone can select the wrong provenance in these cases.
+            Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => written_argument(),
+            None => synthesize_surface_pointer_expression(
+                address,
+                parameter_binding,
+                state,
+                bound_variables,
+            ),
+        }
+    })
+}
+
 /// One argument of a declared resource, spelled by the value it carries.
 fn synthesize_surface_resource_argument(
     argument: crate::kernel::ResourceFieldValue<'_>,
@@ -6419,25 +6475,13 @@ fn synthesize_surface_resource_argument(
 ) -> Option<SyntaxTerm> {
     use crate::kernel::ResourceFieldValue as A;
     match argument {
-        // A local's storage is spelled by the local, `&pool`, as a memory
-        // range's base is.
-        A::Program(ProgramValue::Pointer(pointer))
-            if let Some(name) = state.locals().name_for_slot(pointer.address()) =>
-        {
-            let object = ProgramExpression::Variable(surface_local_name(name));
-            Some(SyntaxTerm::ProgramExpression(
-                if state.locals().array_object_element_type(name).is_some() {
-                    object
-                } else {
-                    ProgramExpression::AddressOf(Box::new(object))
-                },
-            ))
-        }
         A::Program(ProgramValue::Pointer(pointer)) if pointer.is_wide() => {
-            slices::raise_slice(pointer, parameter_binding, state, bound_variables)
+            synthesize_resource_local_address(pointer.address(), state)
+                .or_else(|| slices::raise_slice(pointer, parameter_binding, state, bound_variables))
         }
         A::Program(ProgramValue::Pointer(pointer)) => {
-            raise_whole_pointer(pointer, parameter_binding, state, bound_variables)
+            synthesize_resource_local_address(pointer.address(), state)
+                .or_else(|| raise_whole_pointer(pointer, parameter_binding, state, bound_variables))
         }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
@@ -6603,7 +6647,8 @@ pub(super) fn synthesize_surface_resource_subject(
         };
         let arguments = (0..arguments.len())
             .map(|index| {
-                if let Some(value) = arguments.retained_program_slot(index)
+                let retained = arguments.retained_program_slot(index);
+                if let Some(value) = retained
                     && MachineIntegerType::from_program_type(value.program_type())
                         .is_some_and(|format| format.format().bits() <= 64)
                     && let Some(root) = value.producer_root()
@@ -6616,14 +6661,30 @@ pub(super) fn synthesize_surface_resource_subject(
                 {
                     return Some(argument);
                 }
-                let raised = arguments.get(index).and_then(|argument| {
-                    synthesize_surface_resource_argument(
-                        argument,
+                let written_argument = || {
+                    arguments.get(index).and_then(|argument| {
+                        synthesize_surface_resource_argument(
+                            argument,
+                            parameter_binding,
+                            state,
+                            bound_variables,
+                        )
+                    })
+                };
+                let raised = if let Some((address, address_is_provenance)) =
+                    retained.and_then(|value| value.written_thin_pointer_address())
+                {
+                    synthesize_resource_thin_pointer_argument(
+                        &address,
+                        address_is_provenance,
                         parameter_binding,
                         state,
                         bound_variables,
+                        written_argument,
                     )
-                });
+                } else {
+                    written_argument()
+                };
                 if raised.is_none() {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!("resource `{name}`: argument {index} unspelled")

@@ -2089,6 +2089,21 @@ impl RetainedProgramValue {
         self.0.value.root()
     }
 
+    /// The thin pointer's written address and whether it is also its provenance.
+    pub(crate) fn written_thin_pointer_address(&self) -> Option<(Address, bool)> {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return None;
+        };
+        let pointer = value.shared_pointer()?.node();
+        if pointer.metadata.is_some() {
+            return None;
+        }
+        Some((
+            pointer.address.export().ok()?,
+            pointer.provenance == pointer.address,
+        ))
+    }
+
     pub(in crate::kernel) fn written_operand_root(&self) -> Option<&KernelTerm> {
         if let StoredProgramPayload::Machine {
             written: WrittenMachineProducer::Word(slot),
