@@ -508,11 +508,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         }
 
         let replays_bare = presents_bare_candidate
-            && bare_replay_requirements.as_ref().is_some_and(|requirements| {
-                requirements
-                    .iter()
-                    .all(|requirement| driver_proof.theorem_requirement_available(requirement))
-            });
+            && bare_replay_requirements
+                .as_ref()
+                .is_some_and(|requirements| {
+                    requirements
+                        .iter()
+                        .all(|requirement| driver_proof.theorem_requirement_available(requirement))
+                });
         let step = match step {
             ProofStep::ApplyPlannedTheorem { application, .. }
             | ProofStep::ApplyTheoremUsing { application, .. }
