@@ -14605,7 +14605,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .collect::<Vec<_>>();
             // A read through one side of a cited pointer equality may name a
             // store through the other side. The checked `rewrite` decides.
-            if let Ok(Some(closed)) = Self::try_pointer_equality_rewrite_using(&proof, &cited, &restricted) {
+            if let Ok(Some(closed)) =
+                Self::try_pointer_equality_rewrite_using(&proof, &cited, &restricted)
+            {
                 return Some(closed);
             }
             // Use the selected-context reduction only to choose a checked strategy.
