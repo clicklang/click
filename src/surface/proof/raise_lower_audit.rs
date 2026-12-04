@@ -1418,6 +1418,66 @@ pass
         }
     }
 
+    /// After `i++`, the store holds `at(.., i) + 1` under the name `i`, so
+    /// the C arithmetic in `i + 1 <= n` raises as the name. The kernel term
+    /// decides the spelling: `to_integer(i) <= to_integer(n)` lowers back to
+    /// the signed machine comparison, where `i <= n` would lower to an
+    /// Integer comparison of the names.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.7s in the parallel gate"]
+    fn named_signed_arithmetic_round_trips_as_observations() {
+        let text = r#"```c filename=count.c
+int32 count_to_n(int32 n) {
+    int32 i;
+    i = 0;
+    while (i < n) {
+        i++;
+    }
+    return i;
+}
+```
+```click
+verifying "count.c";
+int32 count_to_n(int32 n) {
+    requires n >= 0;
+    ensures result == n;
+} by {
+    step();
+    step();
+    loop {
+        decreases n - i;
+        invariant i >= 0;
+        invariant i <= n;
+        initialize by close();
+        maintain by {
+            step();
+        }
+    }
+    step();
+    close();
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("named_signed_arithmetic.md", text);
+        let named = |original: &str| {
+            original.starts_with("to_integer(at(") && original.ends_with(", i) + 1) <= n")
+        };
+        assert!(
+            lines.iter().any(|(_, original)| named(original)),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| !named(original) || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
