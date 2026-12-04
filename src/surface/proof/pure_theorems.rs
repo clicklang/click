@@ -2496,7 +2496,7 @@ fn verify_kernel_standard_theorem_axiom(
             )
         } else if theorem.name() == "click::separation::viewable_star" {
             crate::kernel::prove_viewable_star(
-                context.point.memory(),
+                context.point.seen_memory().memory(),
                 context.point.path_link().clone(),
                 args[0].clone(),
                 args[1].clone(),
