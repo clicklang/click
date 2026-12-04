@@ -862,7 +862,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     pub(in crate::surface::proof) fn try_address_words_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_address_words_using");
@@ -873,7 +873,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let mut selected = Vec::new();
             for premise in premises {
                 let premise =
-                    input.lower_cited_surface_proposition(premise, "alignment premise")?;
+                    premise.kernel.clone();
                 if !input.facts().listed_premise_available(&premise, &[], false) {
                     return Ok(None);
                 }
@@ -935,7 +935,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             active_aliases: std::collections::HashSet::new(),
         };
         for premise in premises {
-            let k = input.lower_cited_surface_proposition(premise, "address-word premise")?;
+            let k = premise.kernel.clone();
             if !input.facts().listed_premise_available(&k, &[], false) {
                 return Ok(None);
             }
@@ -943,19 +943,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left,
                 operator: ComparisonOperator::Equal,
                 right,
-            } = surface_comparison_with_anchored_operands(premise)
+            } = surface_comparison_with_anchored_operands(&premise.spelling)
                 && words.constant(&right)? == Some(0)
                 && let Some((base, mask)) = alignment_mask(&left)
                 && let Some(mask) = words.constant(mask)?
             {
-                words.alignments.push((base, mask, premise.clone()));
+                words.alignments.push((base, mask, premise.spelling.clone()));
             }
         }
         if words.alignments.is_empty() {
             return Ok(None);
         }
         for premise in premises {
-            let kernel = input.lower_cited_surface_proposition(premise, "address-word relation")?;
+            let kernel = premise.kernel.clone();
             if !matches!(&kernel, Proposition::ConditionIs(field, true) if is_wide_word(field)) {
                 continue;
             }
@@ -963,7 +963,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left,
                 operator: ComparisonOperator::Equal,
                 right,
-            } = premise
+            } = &premise.spelling
             {
                 if named_word(left) {
                     words.aliases.push((left.clone(), right.clone()));

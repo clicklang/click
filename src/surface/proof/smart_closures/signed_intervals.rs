@@ -400,7 +400,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let premises = pairs
             .into_iter()
-            .map(|(_, source)| source)
+            .map(|(kernel, spelling)| CitedPremise { kernel, spelling })
             .collect::<Vec<_>>();
         Self::try_bounded_observation_identity_using(input, &premises)
     }
@@ -409,7 +409,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// let known check the explicit operation or conversion.
     pub(in crate::surface::proof) fn try_bounded_observation_identity_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_bounded_observation_identity_using");
@@ -448,7 +448,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         for premise in premises {
             let kernel =
-                input.lower_cited_surface_proposition(premise, "observation identity premise")?;
+                premise.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(None);
             }
@@ -500,6 +500,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .driver()
                         .apply_step(have(source_bound.clone(), vec![ProofStep::CloseByFact]))?;
                     let scope = proof.driver().open_have(target)?;
+                    let source_bound =
+                        proof.cite_premise(source_bound, "observation source bound")?;
                     let Some(closed) = scope
                         .driver()
                         .try_integer_composition_using(&[source_bound])?
@@ -567,7 +569,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// All nonliteral endpoints come from the checked selected premises.
     pub(in crate::surface::proof) fn try_int32_add_sub_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_int32_add_sub_using");
@@ -636,7 +638,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut endpoints = operands.map(|operand| literal(operand));
         for source in premises {
             let premise =
-                input.lower_cited_surface_proposition(source, "addition or subtraction bound")?;
+                source.kernel.clone();
             if !input.facts().listed_premise_available(&premise, &[], false) {
                 return Ok(None);
             }
@@ -749,7 +751,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// A cast comparison asks for the uncast order over the same premises.
     pub(in crate::surface::proof) fn try_interval_fact_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_interval_fact_using");
@@ -758,7 +760,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let mut selected = Vec::with_capacity(premises.len());
         for source in premises {
-            let kernel = input.lower_cited_surface_proposition(source, "interval source")?;
+            let kernel = source.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(None);
             }
@@ -832,7 +834,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     operator,
                     right,
                 })?;
-                let Some(closed) = scope.driver().try_deduce(premises) else {
+                let Some(closed) = scope
+                    .driver()
+                    .try_deduce(&CitedPremise::spellings(premises))
+                else {
                     return Ok(None);
                 };
                 proof = closed.join()?;
@@ -861,7 +866,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// signed countdown bound. Keep both observations at their written points.
     pub(in crate::surface::proof) fn try_signed_countdown_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_countdown_using");
@@ -887,12 +892,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
         let mut selected = Vec::with_capacity(premises.len());
         for source in premises {
-            let Some(premise) = attempt::candidate_outcome(
-                input.lower_cited_surface_proposition(source, "signed countdown premise"),
-            )?
-            else {
-                return Ok(None);
-            };
+            let premise = source.kernel.clone();
             if !input.facts().listed_premise_available(&premise, &[], false) {
                 return Ok(None);
             }
@@ -905,7 +905,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return None;
             };
             let (written_left, ComparisonOperator::Equal, written_right) =
-                integer_surface_ordered_parts(source)?
+                integer_surface_ordered_parts(&source.spelling)?
             else {
                 return None;
             };
@@ -1012,24 +1012,35 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn ordinary_integer_fact(
         proof: &Proof<'a>,
         target: SyntaxProposition,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("ordinary_integer_fact");
         let mut atomic = Vec::new();
-        let mut pending = premises.iter().rev().collect::<Vec<_>>();
+        let mut pending = premises.iter().rev().cloned().collect::<Vec<_>>();
         while let Some(premise) = pending.pop() {
-            if let SyntaxProposition::And(a, b) = premise {
-                pending.push(b);
-                pending.push(a);
+            if let (SyntaxProposition::And(a, b), Proposition::And(ka, kb)) =
+                (&premise.spelling, &premise.kernel)
+            {
+                pending.push(CitedPremise {
+                    kernel: kb.as_ref().clone(),
+                    spelling: b.as_ref().clone(),
+                });
+                pending.push(CitedPremise {
+                    kernel: ka.as_ref().clone(),
+                    spelling: a.as_ref().clone(),
+                });
             } else {
-                atomic.push(premise.clone());
+                atomic.push(premise);
             }
         }
         let premises = atomic.as_slice();
         let scope = proof.driver().open_have(target.clone())?;
         let retained =
-            has_retained_read_source(&target) || premises.iter().any(has_retained_read_source);
+            has_retained_read_source(&target)
+                || premises
+                    .iter()
+                    .any(|premise| has_retained_read_source(&premise.spelling));
         let add_sub = retained && scope.body().goal().is_some_and(is_int32_add_sub_obligation);
         let driver = scope.driver();
         if add_sub
@@ -1051,14 +1062,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     goal.is_some_and(crate::surface::planning::solve::computes_with_known);
                 let mut sources = Vec::with_capacity(premises.len());
                 let all_available = premises.iter().all(|source| {
-                    body.lower_cited_surface_proposition(source, "interval source")
-                        .is_ok_and(|premise| {
-                            known |= goal == Some(&premise);
-                            let available =
-                                body.facts().listed_premise_available(&premise, &[], false);
-                            sources.push(premise);
-                            available
-                        })
+                    let premise = source.kernel.clone();
+                    known |= goal == Some(&premise);
+                    let available = body.facts().listed_premise_available(&premise, &[], false);
+                    sources.push(premise);
+                    available
                 });
                 if all_available && !known {
                     for source in &sources {
@@ -1087,7 +1095,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // arithmetic premises or using the read as a theorem argument.
         let mut prepared = proof.clone();
         for written in written_integer_observations_with_entry(
-            std::iter::once(&target).chain(premises.iter()),
+            std::iter::once(&target).chain(premises.iter().map(|premise| &premise.spelling)),
             false,
         ) {
             let Some(expression) = integer_composition::observed_argument(&written) else {
@@ -1122,12 +1130,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left: SyntaxTerm::Call { name, .. },
                 operator: ComparisonOperator::Equal,
                 ..
-            } = premise
+            } = &premise.spelling
                 && name == "to_integer"
             {
                 scope = scope
                     .driver()
-                    .apply_step(ProofStep::Rewrite(premise.clone()))?;
+                    .apply_step(ProofStep::Rewrite(premise.spelling.clone()))?;
                 if let Some(closed) = scope.driver().try_interval_fact_using(premises)? {
                     return Ok(Some(closed.join()?));
                 }
@@ -1430,14 +1438,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if let Some(claim) = claim {
                 if let Some(scope) =
                     attempt::candidate_outcome(proof.driver().open_have(claim.clone()))?
-                    && let Some(closed) = scope.driver().try_interval_fact_using(&inputs)?
+                    && let Some(closed) = scope.driver().try_interval_fact_using(&proof.cite_premises(&inputs, "interval premise")?)?
                 {
                     proof = closed.join()?;
                     values.push(Value::Claim(claim));
                     continue;
                 }
                 inputs.extend(identities.iter().cloned());
-                let Some(next) = Self::ordinary_integer_fact(&proof, claim.clone(), &inputs)?
+                let Some(next) = Self::ordinary_integer_fact(&proof, claim.clone(), &proof.cite_premises(&inputs, "interval premise")?)?
                 else {
                     return Ok(None);
                 };
@@ -1449,7 +1457,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
                         identity.clone(),
-                        &values[*operand].facts(),
+                        &proof.cite_premises(&values[*operand].facts(), "interval premise")?,
                     )?
                     else {
                         return Ok(None);
@@ -1480,7 +1488,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let Some(next) = Self::ordinary_integer_fact(
                             &proof,
                             bound.clone(),
-                            &values[*operand].facts(),
+                            &proof.cite_premises(&values[*operand].facts(), "interval premise")?,
                         )?
                         else {
                             return Ok(None);
@@ -1489,7 +1497,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                     let sum_identity = eq(observed(&sum), n.clone());
                     let Some(next) =
-                        Self::ordinary_integer_fact(&proof, sum_identity.clone(), &exact_bounds)?
+                        Self::ordinary_integer_fact(&proof, sum_identity.clone(), &proof.cite_premises(&exact_bounds, "interval premise")?)?
                     else {
                         return Ok(None);
                     };
@@ -1630,7 +1638,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ];
                     for guard in &guards[2..5] {
                         let Some(next) =
-                            Self::ordinary_integer_fact(&proof, guard.clone(), &inputs)?
+                            Self::ordinary_integer_fact(&proof, guard.clone(), &proof.cite_premises(&inputs, "interval premise")?)?
                         else {
                             return Ok(None);
                         };
@@ -1691,7 +1699,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 let scope = proof.driver().open_have(bound.clone())?;
                                 scope
                                     .driver()
-                                    .try_product_bound_using(&inputs)?
+                                    .try_product_bound_using(&proof.cite_premises(&inputs, "interval premise")?)?
                                     .filter(|closed| closed.is_complete())
                                     .map(|closed| closed.join())
                                     .transpose()
@@ -1702,7 +1710,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             }
                         }
                         let Some(next) =
-                            Self::ordinary_integer_fact(&proof, bound.clone(), &inputs)?
+                            Self::ordinary_integer_fact(&proof, bound.clone(), &proof.cite_premises(&inputs, "interval premise")?)?
                         else {
                             return Ok(None);
                         };
@@ -1710,7 +1718,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                     let identity = eq(observed(&term), exact);
                     let Some(next) =
-                        Self::ordinary_integer_fact(&proof, identity.clone(), &bounds)?
+                        Self::ordinary_integer_fact(&proof, identity.clone(), &proof.cite_premises(&bounds, "interval premise")?)?
                     else {
                         return Ok(None);
                     };
@@ -1725,7 +1733,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // from its children's bounds. Avoid publishing an unused
                 // pair of native endpoints and then restating that same goal.
                 if last_interval == Some(node_index)
-                    && let Some(closed) = Self::try_interval_fact_using(&proof, &inputs)?
+                    && let Some(closed) = Self::try_interval_fact_using(&proof, &proof.cite_premises(&inputs, "interval premise")?)?
                 {
                     return Ok(Some(closed));
                 }
@@ -1746,9 +1754,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 .driver()
                                 .apply_step(ProofStep::Rewrite(identity.clone()))?;
                             let closed = if retained_product {
-                                rewritten.driver().try_product_bound_using(&inputs)?
+                                rewritten.driver().try_product_bound_using(&proof.cite_premises(&inputs, "interval premise")?)?
                             } else {
-                                rewritten.driver().try_int32_add_sub_using(&inputs)?
+                                rewritten.driver().try_int32_add_sub_using(&proof.cite_premises(&inputs, "interval premise")?)?
                             };
                             closed
                                 .filter(|closed| closed.is_complete())
@@ -1760,7 +1768,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             continue;
                         }
                     }
-                    let Some(next) = Self::ordinary_integer_fact(&proof, bound.clone(), &inputs)?
+                    let Some(next) = Self::ordinary_integer_fact(&proof, bound.clone(), &proof.cite_premises(&inputs, "interval premise")?)?
                     else {
                         return Ok(None);
                     };
@@ -1791,7 +1799,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let mut premises = values[certificate.conclusion].facts();
         premises.extend(identities);
-        let scope = Self::ordinary_integer_fact(&proof, target, &premises)?;
+        let scope = Self::ordinary_integer_fact(&proof, target, &proof.cite_premises(&premises, "interval premise")?)?;
         let Some(scope) = scope else {
             return Ok(None);
         };

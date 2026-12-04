@@ -950,6 +950,64 @@ type SpellingCache = std::cell::RefCell<
     std::collections::BTreeMap<Proposition, Option<(Proposition, SyntaxProposition)>>,
 >;
 
+/// A premise cited by an arithmetic step: the checked fact the proof holds
+/// and the spelling a certificate writes for it. A written `deduce(...)`
+/// lowers its spelling once; a closer that holds the fact pairs it with its
+/// spelling directly, and nothing lowers that spelling again.
+#[derive(Clone, Debug)]
+pub(in crate::surface::proof) struct CitedPremise {
+    pub(in crate::surface::proof) kernel: Proposition,
+    pub(in crate::surface::proof) spelling: SyntaxProposition,
+}
+
+impl<'a> Proof<'a> {
+    /// Pair one premise spelling with the fact it lowers to here.
+    pub(in crate::surface::proof) fn cite_premise(
+        &self,
+        spelling: SyntaxProposition,
+        description: &str,
+    ) -> Result<CitedPremise, ClickError> {
+        Ok(CitedPremise {
+            kernel: self.lower_cited_surface_proposition(&spelling, description)?,
+            spelling,
+        })
+    }
+
+    /// Pair written premises with the facts they lower to here.
+    pub(in crate::surface::proof) fn cite_premises(
+        &self,
+        spellings: &[SyntaxProposition],
+        description: &str,
+    ) -> Result<Vec<CitedPremise>, ClickError> {
+        spellings
+            .iter()
+            .map(|spelling| {
+                Ok(CitedPremise {
+                    kernel: self.lower_cited_surface_proposition(spelling, description)?,
+                    spelling: spelling.clone(),
+                })
+            })
+            .collect()
+    }
+}
+
+impl CitedPremise {
+    pub(in crate::surface::proof) fn pairs(
+        kernels: Vec<Proposition>,
+        spellings: Vec<SyntaxProposition>,
+    ) -> Vec<Self> {
+        kernels
+            .into_iter()
+            .zip(spellings)
+            .map(|(kernel, spelling)| Self { kernel, spelling })
+            .collect()
+    }
+
+    pub(in crate::surface::proof) fn spellings(premises: &[Self]) -> Vec<SyntaxProposition> {
+        premises.iter().map(|premise| premise.spelling.clone()).collect()
+    }
+}
+
 /// A certificate node that cites no premise's spelling for its bound: a
 /// machine value's type range, an operation's bound from its operand, or
 /// the bound a cited disequality with a type endpoint gives.
