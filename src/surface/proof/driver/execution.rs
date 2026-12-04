@@ -16,6 +16,12 @@ thread_local! {
 pub(in crate::surface::proof) enum Decline {
     /// The driver does not check this proof shape.
     Shape,
+    /// The structural driver reached this tactic, named with its execution
+    /// index, and could not place what its arms or continuation hold there.
+    Unplaced {
+        tactic: &'static str,
+        index: usize,
+    },
     /// A C branch arm completed a loop-rule path instead of falling through.
     LoopArmTransfer,
     /// The arm that continues past a split, a `branch` or a proof `if` whose
@@ -56,6 +62,11 @@ macro_rules! driven {
 /// Declines the current shape.
 fn decline<T>() -> Driven<T> {
     Ok(Err(Decline::Shape))
+}
+
+/// Declines the shape the structural driver reached at `tactic`.
+fn decline_unplaced<T>(tactic: &'static str, index: usize) -> Driven<T> {
+    Ok(Err(Decline::Unplaced { tactic, index }))
 }
 
 /// Declines because a continuing arm stopped short of the function exit.
@@ -4240,7 +4251,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                     Err(Decline::LoopArmTransfer) => diagnostic
                                         .with_context("loop control leaves this checked tactic region")
                                         .with_kind(ClickErrorKind::Unsupported),
-                                    Ok(_) | Err(Decline::Shape) => {
+                                    Ok(_) | Err(Decline::Shape | Decline::Unplaced { .. }) => {
                                         diagnostic.with_kind(ClickErrorKind::Internal)
                                     }
                                 };
@@ -5977,7 +5988,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 let Some((split, record)) =
                     at_outcomes.split_focused_call_outcomes(payload_bindings.clone())?
                 else {
-                    return decline();
+                    return decline_unplaced("outcomes", *index);
                 };
                 let mut advanced = split;
                 let mut first_arm = None;
@@ -6022,7 +6033,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     let (Some(enclosing_record), Some(branch_continuation)) =
                         (enclosing_record, branch_continuation)
                     else {
-                        return decline();
+                        return decline_unplaced("outcomes", *index);
                     };
                     if !matches!(continuation.as_ref(), InternalProofNode::Done) {
                         return Ok(Err(execution_region_leading_tactic(continuation).map_or(
@@ -6040,7 +6051,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                             .check_named_sole_arm_interface("outcomes ensuring", assertions)?;
                     }
                     if !continuing.is_at_region_boundary() {
-                        return decline();
+                        return decline_unplaced("outcomes", *index);
                     }
                     let continuing =
                         continuing.continue_arm_into_parent_frontier(enclosing_record)?;
@@ -6059,7 +6070,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     advanced = continued;
                 }
                 if !advanced.is_at_function_exit() {
-                    return decline();
+                    return decline_unplaced("outcomes", *index);
                 }
                 let joined = advanced.join_focused_call_outcomes_terminal(&record)?;
                 proof = joined.restore_execution_tactic_attribution(&owner)?;
@@ -6351,7 +6362,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                                 continuation,
                             } = region
                             else {
-                                return decline();
+                                return decline_unplaced("if", *index);
                             };
                             let advanced = driven!(advance_focused_execution_arm(
                                 proof,
@@ -6365,9 +6376,23 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         }
                         if !matches!(continuation.as_ref(), InternalProofNode::Done) {
                             // The source-successor split already advanced the
-                            // C frontier through this arm's entry steps.
+                            // C frontier through this arm's entry steps. A
+                            // structured rest of the arm, such as a `with`
+                            // scope, runs to its own end before the split's
+                            // continuation, as a one-step arm's rest does.
                             if !matches!(region, InternalProofNode::Done) {
-                                return decline();
+                                proof = driven!(
+                                    advance_focused_execution_region_with_branch_continuation(
+                                        proof,
+                                        enclosing_record,
+                                        region,
+                                        expansion_capture.as_deref_mut(),
+                                        proof_site,
+                                        owning_source_index,
+                                        depth + 1,
+                                        None,
+                                    )
+                                );
                             }
                             region = continuation;
                         }
