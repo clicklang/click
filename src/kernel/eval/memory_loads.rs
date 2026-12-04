@@ -5792,15 +5792,15 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
         if leaf.call_name().is_some() {
             return true;
         }
-        if let Some((_, _, operands)) = leaf.overflow() {
-            return operands.into_iter().any(|operand| match operand {
-                crate::kernel::MachineOperandView::Old(written) => {
-                    term_mentions_a_memory_load(written)
-                }
-                crate::kernel::MachineOperandView::Shared(root) => {
-                    KernelTermExport::condition_machine_operand(root)
+        let BooleanOperandView::Shared(root) = leaf;
+        if let Some((BitvectorComparisonOp::Overflows(..), operands)) =
+            root.machine_predicate_roots()
+        {
+            return operands.into_iter().any(|operand| {
+                retained_call_may_read(operand).unwrap_or_else(|| {
+                    KernelTermExport::condition_machine_operand(operand)
                         .map_or(true, |written| term_mentions_a_memory_load(&written))
-                }
+                })
             });
         }
         if let Some(predicate) = leaf.float_predicate() {
@@ -5809,16 +5809,14 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
                 FloatOperandView::Native(_, term) => term_mentions_a_memory_load(term),
             });
         }
-        match leaf {
-            BooleanOperandView::Shared(root) => match root.node() {
-                KernelTermNode::AlgebraicEqual { .. } => true,
-                KernelTermNode::Variable(_)
-                | KernelTermNode::BoolLiteral(_)
-                | KernelTermNode::IntegerCompare { .. } => false,
-                _ => leaf
-                    .pointer_equality()
-                    .is_none_or(|pair| pair.with_written(predicate_mentions_a_memory_load)),
-            },
+        match root.node() {
+            KernelTermNode::AlgebraicEqual { .. } => true,
+            KernelTermNode::Variable(_)
+            | KernelTermNode::BoolLiteral(_)
+            | KernelTermNode::IntegerCompare { .. } => false,
+            _ => leaf
+                .pointer_equality()
+                .is_none_or(|pair| pair.with_written(predicate_mentions_a_memory_load)),
         }
     })
 }
@@ -11181,11 +11179,31 @@ mod structural_read_connective_tests {
                 operand_mentions_a_memory_load(MachineOperandView::Shared(&root))
             });
             assert!(found);
+            let guard = KernelTerm::boolean_overflow_raw(
+                format,
+                crate::kernel::OverflowOperation::Add,
+                [root.clone(), KernelTerm::machine_word(format, 1)],
+            );
+            let (guard_reads, guard_work) =
+                crate::instrumentation::measure_deterministic_work(|| {
+                    shared_condition_mentions_a_memory_load(&guard)
+                });
+            assert!(guard_reads);
             assert!(!root.node().written_call_has_native_output());
             assert!(!inner.has_native_output());
-            work
+            [work, guard_work]
         });
         assert_eq!(work[0], work[1]);
+
+        let bare = OldMachineTerm::var(Variable(989_039)).into();
+        let call = KernelTerm::written_word_call(format, "read_free".into(), [bare]);
+        let guard = KernelTerm::boolean_overflow_raw(
+            format,
+            crate::kernel::OverflowOperation::Add,
+            [call.clone(), KernelTerm::machine_word(format, 1)],
+        );
+        assert!(!shared_condition_mentions_a_memory_load(&guard));
+        assert!(!call.node().written_call_has_native_output());
     }
 
     #[test]
@@ -11228,6 +11246,12 @@ mod structural_read_connective_tests {
             assert!(operand_mentions_a_memory_load(MachineOperandView::Shared(
                 &sum
             )));
+            let guard = KernelTerm::boolean_overflow_raw(
+                format,
+                crate::kernel::OverflowOperation::Add,
+                [call.clone(), KernelTerm::machine_word(format, 1)],
+            );
+            assert!(shared_condition_mentions_a_memory_load(&guard));
         }
         assert!(!application.has_native_call_output());
         assert!(!typed.has_cached_machine_leaf());
