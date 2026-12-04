@@ -28,6 +28,7 @@ mod legend;
 mod range_collisions;
 mod surface;
 pub(in crate::surface) use surface::source_application_count;
+pub(in crate::surface) use surface::source_click_call;
 pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
@@ -3977,7 +3978,7 @@ mod tests {
         };
         assert_eq!(
             crate::surface::diagnostics::describe_bitvector(&word),
-            "(if guard(<typed Click arguments>) { false } else { true }) == (guard(<typed Click arguments>))"
+            "(if guard() { false } else { true }) == (guard())"
         );
     }
 
