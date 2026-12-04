@@ -26,6 +26,9 @@ pub(super) struct State {
     records: imbl::HashMap<Id, Record>,
     terms: imbl::HashMap<u64, Id>,
     latest: imbl::HashMap<(u64, Id), (ProgramPoint, Address)>,
+    /// The width a read's producer recorded, keyed by the read's identity
+    /// and tagged with the load-origin epoch it was recorded in.
+    widths: imbl::HashMap<Key, (u64, u32)>,
 }
 
 thread_local! {
@@ -165,6 +168,40 @@ fn refresh_record(record: &mut Record, origin: &ProgramPoint, epoch: u64, bytes:
         record.origin = origin.clone();
         record.epoch = epoch;
     }
+}
+
+/// Records that the read of `pointer` named at `point` accesses `bytes`
+/// bytes. One read recorded at two widths keeps the wider.
+pub(super) fn record_width(point: &ProgramPoint, pointer: &Address, kind: LoadKind, bytes: u32) {
+    // One insert, made as the read is built: part of building it. A point
+    // that selects no version names no read and records no width.
+    let Some(read) = point.selected_read_key() else {
+        return;
+    };
+    let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let key = (read, pointer.clone(), kind);
+        let width = match state.widths.get(&key) {
+            Some(&(recorded, known)) if recorded == epoch => known.max(bytes),
+            _ => bytes,
+        };
+        state.widths.insert(key, (epoch, width));
+    });
+}
+
+/// The width the producer of this read recorded in the current epoch.
+pub(super) fn width(point: &ProgramPoint, pointer: &Address, kind: LoadKind) -> Option<u32> {
+    crate::instrumentation::record_deterministic_work(1);
+    let read = point.selected_read_key()?;
+    let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
+    STATE.with(|state| {
+        state
+            .borrow()
+            .widths
+            .get(&(read, pointer.clone(), kind))
+            .and_then(|&(recorded, bytes)| (recorded == epoch).then_some(bytes))
+    })
 }
 
 pub(super) fn select(id: Id) {
@@ -320,7 +357,7 @@ pub(super) fn for_operand(
             point: point.clone(),
             pointer: pointer.clone(),
             kind,
-            bytes: load_term_access_width(pointer, kind),
+            bytes: load_term_access_width_at(point, pointer, kind),
             origin: Some(point.clone()),
         });
     };

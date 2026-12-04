@@ -6,7 +6,7 @@ gives facts about `uint8` reads through `char` pointers. A bare
 explicit byte view, `*(&dst[k] as (uint8 *))`, which a proof can
 copy and which lowers back to the same read. Restating the fact with the
 `char` reads `*&dst[0u64 + k]` is refused, and the refusal lists the byte
-view premise.
+view premise at the recorded copy effect.
 
 ```c filename=c.c
 #include <string.h>
@@ -35,5 +35,5 @@ void copy_c(char* dst, const char* src) {
 ```
 
 ```expect
-fail: forall (k: uint64) { true and k < 4u64 implies at(<state A>, *(&dst[k] as (uint8 *))) == old(*(&src[k] as (uint8 *))) }
+fail: forall (k: uint64) { true and k < 4u64 implies at(statement(0).effect, *(&dst[k] as (uint8 *))) == old(*(&src[k] as (uint8 *))) }
 ```

@@ -5,14 +5,12 @@ use crate::kernel::{ExecutionFactSource, StoredConditionTerm};
 use crate::surface::lowering::lower_resource_clause_at_current_locals_with_assumptions;
 use std::sync::Arc;
 
-pub(super) struct BranchInterfaceJoinInputs<'a, 'proof> {
+pub(super) struct BranchInterfaceJoinInputs<'a> {
     pub(super) sibling_states: &'a [&'a ExecutionState; 2],
     pub(super) arm_endpoints: [&'a ExecutionState; 2],
     pub(super) split_state: &'a ExecutionState,
     pub(super) other_abstraction: Option<&'a ExecutionState>,
     pub(super) recorded_states: &'a RecordedStates,
-    pub(super) proof: &'a Proof<'proof>,
-    pub(super) entry_facts: &'a PureFactStore,
 }
 
 /// Checks the assertions on one concrete arm, including a returned state.
@@ -131,7 +129,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &mut PureFactStore,
-    join_inputs: Option<BranchInterfaceJoinInputs<'_, '_>>,
+    join_inputs: Option<BranchInterfaceJoinInputs<'_>>,
     // `join_next_kernel_variable` is the counter every sibling arm abstracts
     // from: the highest of the arms' own. The arms' abstractions are compared
     // for equality, so they must count from one shared lower bound rather
@@ -173,28 +171,6 @@ pub(super) fn apply_branch_interface_with_proof_facts(
             "`{claim_label}` tactic {tactic_index}: could not abstract `branch` target state: {message}"
         ))
     })?;
-    if let Some(goal) = abstraction.unproved_memory_separation(join_inputs.entry_facts) {
-        let join_entry = join_inputs.proof;
-        let spelling = join_entry
-            .structural_goal_spelling(goal)
-            .as_ref()
-            .map(crate::surface::printing::source_click_proposition);
-        let detail = spelling
-            .as_ref()
-            .map(|source| format!("; prove `{source}` before the branch"))
-            .unwrap_or_default();
-        return Err(join_entry.step_error_with_requirement(
-            format!(
-                "branch memory join requires separation from active borrows at the split{detail}"
-            ),
-            None,
-            Some((
-                "branch memory join separation",
-                Box::new(goal.clone()),
-                spelling,
-            )),
-        ));
-    }
     let mut abstract_state = abstraction.state;
     let mut join_kernel_variable_mark = abstraction.next_kernel_variable;
 

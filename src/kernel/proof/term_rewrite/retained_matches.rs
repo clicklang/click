@@ -715,6 +715,90 @@ mod tests {
     }
 
     #[test]
+    fn algebraic_rewrite_preserves_a_simple_int32_comparison_match_after_an_iota_read() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(format.program_type());
+        let from =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let mut to = from.clone();
+        to.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                OldMachineTerm::constant(7),
+            ))],
+        };
+        let binding = KernelTerm::variable(ty.clone(), Variable(996_032));
+        let original = KernelMatch::new(
+            ty.clone(),
+            KernelTermImport::default().algebraic(&from),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![binding.clone()],
+                    binding_names: Default::default(),
+                },
+                binding.clone(),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let literal = KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 7)
+            .with_machine_observation_type(format);
+        let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [&original, &literal].map(MachineOperandView::Shared),
+        );
+        let before = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+
+        let mut rewrite = TermRewrite::new(&from, &to);
+        let reduced = rewrite
+            .shared_machine_operand(&original)
+            .expect("ordinary iota");
+        assert_eq!(
+            MachineOperandView::Shared(&reduced).word32_constant(),
+            Some(7)
+        );
+        let result = rewrite.rewrite_written_field(&comparison);
+        let (_, _, [MachineOperandView::Shared(left), right]) =
+            result.producer_view().comparison().unwrap()
+        else {
+            panic!("expected retained comparison operands");
+        };
+        let KernelTermNode::Match(matched) = left.node() else {
+            panic!("the proof rewrite keeps the written match");
+        };
+        assert!(matches!(
+            matched.arguments[0].node(),
+            KernelTermNode::Constructor(_)
+        ));
+        assert_eq!(matched.arms[0].bindings, [binding.clone()]);
+        assert_eq!(matched.arguments[1], binding);
+        assert_eq!(
+            right.written_literal_bits(),
+            Some((MachineIntegerType::UInt32, 7))
+        );
+
+        let replacement = KernelTerm::variable(ty, Variable(996_033));
+        let mut exact = TermRewrite::new(&from, &to);
+        exact.bitvector = Some((
+            MachineOperandView::Shared(&original),
+            MachineOperandView::Shared(&replacement),
+        ));
+        let result = exact.rewrite_written_field(&comparison);
+        assert_eq!(
+            result.producer_view().comparison().unwrap().2[0].variable(),
+            Some(&Variable(996_033))
+        );
+        assert!(!original.has_cached_machine_leaf());
+        assert!(!left.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+
+    #[test]
     fn int32_match_computation_uses_the_selected_arm_without_exporting_the_match() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;

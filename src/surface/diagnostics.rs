@@ -3484,33 +3484,6 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
     }
 }
 
-/// Only a program Bool word can name a scalar read or model-field variable.
-/// A logical Boolean's program spelling is a literal or a cast of its condition.
-fn diagnostic_bool_word(
-    value: &crate::kernel::RetainedProgramValue,
-) -> Option<MachineOperandView<'_>> {
-    if value.program_type() != ProgramType::Bool {
-        return None;
-    }
-    if let Some(root) = value.root() {
-        if root.ty() == &crate::kernel::KernelType::Bool {
-            return None;
-        }
-        if matches!(root.node(), crate::kernel::KernelTermNode::Variable(_)) {
-            return Some(MachineOperandView::Shared(root));
-        }
-        if let Some(crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word))) =
-            root.written_argument()
-        {
-            return Some(MachineOperandView::Old(word));
-        }
-    }
-    let ProgramValue::Bool(word) = value.old_form() else {
-        return None;
-    };
-    Some(MachineOperandView::Old(word))
-}
-
 /// Recover the written read across the narrow promotions used by diagnostics.
 fn unresolved_load(
     value: &StoredProgramValue,
@@ -3522,7 +3495,7 @@ fn unresolved_load(
     let numeric = value.retained().numeric_value();
     let mut word = match numeric.value().written_machine() {
         Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
-        _ => diagnostic_bool_word(&numeric)?,
+        _ => written_program_bool(numeric.value())?,
     };
     let signed_byte = if numeric.program_type() == ProgramType::Int8
         && let Some((MachineCastSpelling::Generic, T::UInt8, T::Int8, child)) = word.cast()
@@ -3608,7 +3581,7 @@ pub(super) fn unresolved_model_field(
     } else if let Some(float) = numeric.value().float() {
         float.variable()?
     } else {
-        *diagnostic_bool_word(&numeric)?.variable()?
+        *written_program_bool(numeric.value())?.variable()?
     };
     crate::kernel::model_fields::registered_model_field_origin(variable)
 }
@@ -6217,6 +6190,9 @@ pub(super) fn describe_execution_value(
     if let Some(spelling) = describe_retained_bool(root, parameter_binding) {
         return spelling;
     }
+    if let Some(word) = written_program_bool(value) {
+        return describe_program_bool_word(word, parameter_binding);
+    }
     if let Some(float) = value.float() {
         if let Some(spelling) = exact_float_operand_spelling(float) {
             return spelling;
@@ -6341,6 +6317,16 @@ fn describe_machine_word(
     crate::surface::proof_diagnostics::render::render_machine_word(word, format, names)
 }
 
+fn describe_program_bool_word(
+    word: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) = word.written_literal_bits() {
+        return (bits != 0).to_string();
+    }
+    typed_literal_spelling(describe_machine_operand(word, parameter_binding), "bool")
+}
+
 pub(super) fn describe_program_value(
     value: &ProgramValue,
     parameter_binding: ParameterBinding<'_>,
@@ -6349,12 +6335,6 @@ pub(super) fn describe_program_value(
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Parameter(term) => format!("{term:?}"),
         ProgramValue::Void => "void".to_string(),
-        ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
-            "false".to_string()
-        }
-        ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
-            "true".to_string()
-        }
         ProgramValue::Int128(value) => typed_literal_spelling(
             describe_bitvector_with_context(value, parameter_binding),
             "i128",
@@ -6363,10 +6343,9 @@ pub(super) fn describe_program_value(
             describe_bitvector_with_context(value, parameter_binding),
             "u128",
         ),
-        ProgramValue::Bool(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "bool",
-        ),
+        ProgramValue::Bool(value) => {
+            describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
+        }
         ProgramValue::Int8(value) => typed_literal_spelling(
             describe_bitvector_with_context(value, parameter_binding),
             "i8",
@@ -8889,6 +8868,11 @@ fn describe_machine_operand(
             )
         };
     }
+    if let MachineOperandView::Shared(root) = operand
+        && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
+    {
+        return "match <algebraic value> { ... }".to_string();
+    }
     let written;
     let term = match operand {
         MachineOperandView::Old(term) => term,
@@ -9433,6 +9417,54 @@ mod boolean_value_diagnostic_tests {
     use super::*;
     use crate::kernel::{ExecutionValue, KernelTerm, KernelType, StoredConditionTerm};
     use crate::languages::interface::{ImportedParameter, InterfaceType};
+
+    #[test]
+    fn unresolved_boolean_diagnostics_borrow_only_the_written_read() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, KernelMatch, KernelTermExport, KernelTermImport, LoadKind,
+            ProgramPoint, PureFunctionArgument, SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(985_404));
+        let written = OldMachineTerm::read_named(point, cell.clone(), LoadKind::UInt8);
+        let expected = crate::kernel::scalar_read_observation(MachineOperandView::Old(&written))
+            .expect("a written byte read");
+        let raw_bool = ProgramValue::Bool(written.clone());
+        let mut import = KernelTermImport::default();
+        let raw_read = import.argument(&PureFunctionArgument::Value(raw_bool.clone()));
+        let written_match = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: Vec::new(),
+                body: written,
+                binding_names: Default::default(),
+            }],
+        };
+        let raw_match = import.boolean_word_match(&written_match);
+        let stored = |root| StoredProgramValue::from(ExecutionValue::Shared(root));
+        let exports = KernelTermExport::machine_export_count();
+        let (actual, kind) = unresolved_load(&stored(raw_read.clone())).expect("the byte read");
+        assert_eq!(actual.point, expected.point);
+        assert_eq!(actual.pointer, cell);
+        assert_eq!(kind, Some(LoadKind::UInt8));
+        assert!(unresolved_load(&stored(raw_match.clone())).is_none());
+        assert!(unresolved_model_field(&stored(raw_match.clone())).is_none());
+        for (root, written) in [
+            (&raw_read, raw_bool),
+            (&raw_match, ProgramValue::Bool(written_match)),
+        ] {
+            let binding = ParameterBinding::default();
+            assert_eq!(
+                describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
+                describe_program_value(&written, binding)
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!raw_read.has_cached_native_argument());
+        assert!(!raw_match.has_cached_native_argument());
+    }
 
     #[test]
     fn retained_boolean_diagnostics_keep_the_declared_byte_and_guard_name() {

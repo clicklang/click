@@ -82,6 +82,72 @@ fn common_call_borrowing_scales_with_arity_and_reuses_the_reading() {
 }
 
 #[test]
+fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
+    use crate::kernel::LoadKind;
+
+    let mut work = Vec::new();
+    for arity in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let source = MachineIntegerType::Int32;
+        let destination = MachineIntegerType::Int64;
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let cell = Address::symbolic(Variable(995842));
+        let read = SharedMachineIntegerTerm::intern(
+            MachineIntegerType::UInt16,
+            OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+        );
+        let mut arguments = (1..arity)
+            .map(|n| PureFunctionArgument::Integer(IntegerTerm::constant_i64(n).into()))
+            .collect::<Vec<_>>();
+        arguments.push(PureFunctionArgument::SharedMachine(read));
+        let name = "cast_observed_call".to_string();
+        let original = OldMachineTerm::ClickFunctionApplication { name, arguments };
+        let value = SharedMachineIntegerTerm::intern(source, original.clone());
+        let application = value.captured_machine_application().unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let (cast, measured) =
+            crate::instrumentation::measure_deterministic_work(|| value.cast_operand(destination));
+        work.push(measured);
+        assert!(!application.has_native_call_output());
+        let (_, from, to, MachineOperandView::Shared(operand)) =
+            cast.operand_view().cast().unwrap()
+        else {
+            panic!("retained cast of an observed call");
+        };
+        assert_eq!((from, to), (source, destination));
+        let KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } = operand.node()
+        else {
+            panic!("exact call observation");
+        };
+        let call = observation.captured_machine_application().unwrap();
+        assert!(std::ptr::eq(call, application));
+        let PureFunctionArgument::SharedMachine(selected) = call.argument(call.arity() - 1) else {
+            panic!("selected read descriptor");
+        };
+        assert_eq!(selected.ty(), MachineIntegerType::UInt16);
+        let (at, address, kind) = selected.operand_view().written_read_point().unwrap();
+        assert!(at.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (cell, LoadKind::UInt16));
+        let numeric = cast
+            .operand_view_preserving_casts()
+            .observe(destination)
+            .unwrap();
+        assert_eq!(numeric.value_read(), &IntegerTerm::Machine(value.clone()));
+        assert!(!application.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(cast.value(), &OldMachineTerm::int64_from_32(original));
+    }
+    assert!(work.iter().all(|measured| *measured == work[0]), "{work:?}");
+}
+
+#[test]
 fn actual_nested_call_production_and_native_handoffs_scale_linearly() {
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
