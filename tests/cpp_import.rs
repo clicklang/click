@@ -21069,7 +21069,7 @@ fn diagnostics_print_record_types_by_their_cpp_paths() {
     let shown = click::surface::display_source_names(&error.to_string()).into_owned();
     assert!(
         shown.contains(
-            ".click has const Box<WeightTag, true>& left, C has const Box<SizeTag, true>& left"
+            ".click has `const Box<WeightTag, true>& left`, C has `const Box<SizeTag, true>& left`"
         ),
         "{shown}"
     );
