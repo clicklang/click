@@ -150,20 +150,20 @@ impl MemoryStateLabels {
             return "null pointer (0)".into();
         }
         if let Some(read) = pointer.as_loaded_value() {
-            let retained_state = self.memory_state_name(read.point.seen_memory().memory());
+            let retained_state = self.read_state_name(&read.point);
             let address = self.pointer_value_name(&read.defining_address);
             let displacement = self.legend_offset(&read.displacement, 4);
             return format!(
                 "pointer read at {retained_state}, address {address}, plus {displacement}"
             );
         }
-        if let Some(OldMachineTerm::MemoryLoad(memory, address, _)) =
-            crate::surface::proof_trace::pointer_definition(pointer)
+        if let Some(definition) = crate::surface::proof_trace::pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
             return format!(
                 "pointer read at {}, address {}",
-                self.memory_state_name(memory.seen_memory().memory()),
-                self.pointer_value_name(&address)
+                self.read_state_name(point),
+                self.pointer_value_name(address)
             );
         }
         // A source alias may name this immutable value, but its recorded

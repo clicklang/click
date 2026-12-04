@@ -1470,6 +1470,23 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         }
+        if let Some(root) = value.shared()
+            && matches!(root.node(), KernelTermNode::Match(_))
+            && let (Some(source), Some(destination)) = (
+                MachineIntegerType::from_program_type(value.program_type()),
+                MachineIntegerType::from_program_type(value_type),
+            )
+            && source != destination
+            && source.format().bits() == destination.format().bits()
+            && source.format().bits() <= 32
+        {
+            let root = root.checking_machine_cast_preserving_sign_pairs(source, destination);
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(root.into()),
+                facts,
+                obligations,
+            }];
+        }
         if let Some(format @ (MachineIntegerType::Int128 | MachineIntegerType::UInt128)) =
             MachineIntegerType::from_program_type(value_type)
             && value.program_type() == value_type
@@ -3793,10 +3810,12 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
     let [before] = read.point.path_link().predecessors() else {
         return None;
     };
+    // The call starts from the predecessor's state, or from a view of it
+    // that named more of its cells there (observing the call's arguments).
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id()).then(|| {
+    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)).then(|| {
         Address::loaded_value_at(
-            &ProgramPoint::of_fact(before_memory.memory(), before),
+            &ProgramPoint::of_fact(base.memory(), before),
             &read.defining_address,
         )
     })
