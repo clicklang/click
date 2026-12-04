@@ -3805,16 +3805,22 @@ fn kept_call_scalar_read_equality_work(
 /// facts.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: multi-size residual and fact construction"]
+#[ignore = "nightly: 3s multi-size residual and fact construction"]
 fn a_scalar_read_across_a_call_of_kept_memory_ignores_unrelated_members_and_facts() {
     let mut by_members = Vec::new();
     let mut by_facts = Vec::new();
     for size in HEAP_SIZES {
         let (equal, work) = kept_call_scalar_read_equality_work(size, 0, true);
-        assert!(equal, "a kept scalar read crosses the call with {size} members");
+        assert!(
+            equal,
+            "a kept scalar read crosses the call with {size} members"
+        );
         by_members.push((size, work));
         let (equal, work) = kept_call_scalar_read_equality_work(0, size, true);
-        assert!(equal, "a kept scalar read crosses the call beside {size} facts");
+        assert!(
+            equal,
+            "a kept scalar read crosses the call beside {size} facts"
+        );
         by_facts.push((size, work));
     }
     assert_constant_plus_log_growth(

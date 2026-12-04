@@ -1568,6 +1568,14 @@ permitted stores or a transition that drops the fact:
   addresses and typed union views continue through the ordinary rule.
   Opened-instance cells still lose their cached value and are named across
   the edge at their pre-call value using the checked kept ranges and premises.
+  Pointer and scalar reads ask one fact-free question for this,
+  `call_kept_read_source_point`: the read's version is a `CallHavoc` with a
+  kept member holding the cell, reached from one predecessor. A registered
+  read is then united with the same read at that predecessor, and the scalar
+  read-over-write authority continues there when the call's state stores
+  nothing (`call_kept_frame_read_crosses_call.md`,
+  `call_kept_scalar_read_crosses_call.md`,
+  `call_kept_scalar_store_crosses_call.md`).
   `CallKeptRanges` retains an immutable indexed state of *all* flat residual
   owners and surviving views, including uncached members, plus the opened
   ranges and placement premises. The write-set marker uses a canonical identity for the complete

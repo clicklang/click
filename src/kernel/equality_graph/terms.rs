@@ -2004,9 +2004,9 @@ impl TermClasses {
             // metadata, one indexed lookup, one read interned, one union.
             if let Some((id, point, pointer, kind, bytes)) = self.pending_call_kept_reads.pop() {
                 crate::instrumentation::record_deterministic_work(1);
-                let Some(source) =
-                    crate::kernel::eval::call_kept_scalar_read_source(&point, &pointer, kind, bytes)
-                else {
+                let Some(source) = crate::kernel::eval::call_kept_scalar_read_source(
+                    &point, &pointer, kind, bytes,
+                ) else {
                     continue;
                 };
                 let source = match bytes {
