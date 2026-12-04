@@ -1,4 +1,5 @@
 verifying "owned.rs";
+import click::separation;
 
 // A value of an unbounded type parameter owns what its type owns, `T(x)`:
 // `boxed` moves `x` in, consuming `T(x)` from its caller, and the box it
@@ -26,4 +27,48 @@ fn owned_generics::unboxed<T>(b: Box<T>) -> T {
 
 fn owned_generics::unboxed_word(x: u32) -> u32 {
     ensures result == x;
+}
+
+// `unwrap_nested` moves the inner box out of the outer one and frees the
+// outer one. The freed 8 bytes and the outer allocation token are separate
+// from the inner box, so the drop's footprint is too; restricted to the
+// inner box's cell, that footprint leaves `**b` unchanged.
+
+fn owned_generics::unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
+    consumes Box<Box<u32>>(b);
+    produces Box<u32>(result);
+    ensures result == old(*b);
+    ensures *result == old(**b);
+} by {
+    step_until(call(Box::drop<Box<u32>>, 0).entry);
+    have separate(memory((b as (uint8*))[0..8]), Box<u32>(old(*b)));
+    unfold(Box<Box<u32>>(b));
+    have separate(allocation(b, 8), Box<u32>(old(*b)));
+    // Unfolding the inner box publishes the cell it contains.
+    unfold(Box<u32>(old(*b)));
+    fold(Box<u32>(old(*b)));
+    step();
+    have separate(call(Box::drop<Box<u32>>, 0).footprint, Box<u32>(old(*b))) by {
+        deduce(
+            separate(memory((b as (uint8*))[0..8]), Box<u32>(old(*b))),
+            separate(allocation(b, 8), Box<u32>(old(*b)))
+        );
+    }
+    have contains(call(Box::drop<Box<u32>>, 0).footprint, call(Box::drop<Box<u32>>, 0).footprint) by {
+        apply(separation::contains_refl(call(Box::drop<Box<u32>>, 0).footprint));
+    }
+    have contains(Box<u32>(old(*b)), memory(old(*b)[0]));
+    have separate(call(Box::drop<Box<u32>>, 0).footprint, memory(old(*b)[0])) by {
+        apply(separation::separate_restrict(
+            call(Box::drop<Box<u32>>, 0).footprint,
+            Box<u32>(old(*b)),
+            call(Box::drop<Box<u32>>, 0).footprint,
+            memory(old(*b)[0])
+        ));
+    }
+    have at(call(Box::drop<Box<u32>>, 0).exit, statement(0).result[0])
+        == at(call(Box::drop<Box<u32>>, 0).entry, statement(0).result[0]) by {
+        preserve(memory(old(*b)[0]), call(Box::drop<Box<u32>>, 0));
+    }
+    step_until(function.exit);
 }

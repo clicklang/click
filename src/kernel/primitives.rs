@@ -211,6 +211,7 @@ impl KernelProposition {
 mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
+pub(crate) use contracts::{InterfaceDifference, InterfacePart};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
