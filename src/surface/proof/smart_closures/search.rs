@@ -22,14 +22,6 @@ impl Drop for PredicateSearchGuard {
     }
 }
 
-/// Premise citations must already be evaluable; a proposed `have` may
-/// carry evaluation requirements that its ordinary driver still must prove.
-#[derive(Clone, Copy)]
-enum SurfaceRaisingPurpose {
-    AvailablePremise,
-    ProposedGoal,
-}
-
 /// The region that last wrote the memory the goal comparison's one memory
 /// read is named in. The read's own point selects the newest recorded point
 /// with that memory by one index lookup (`RecordedStates::point_naming_read`);
@@ -10734,18 +10726,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn available_surface_fact_raw(
         search_input: &Proof<'a>,
         surface_facts: &SurfacePropositionMap,
-        premise_anchor: Option<&ProgramPointRef>,
+        _premise_anchor: Option<&ProgramPointRef>,
         kernel: &Proposition,
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("available_surface_fact_raw");
-        Self::surface_fact_raw_for_purpose(
-            search_input,
-            surface_facts,
-            premise_anchor,
-            kernel,
-            SurfaceRaisingPurpose::AvailablePremise,
-        )
+        Self::raise_fact(search_input, surface_facts, kernel)
     }
 
     pub(in crate::surface::proof) fn proposed_surface_goal(
@@ -10755,525 +10741,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("proposed_surface_goal");
-        Self::surface_fact_raw_for_purpose(
-            search_input,
-            surface_facts,
-            None,
-            kernel,
-            SurfaceRaisingPurpose::ProposedGoal,
-        )
+        Self::raise_fact(search_input, surface_facts, kernel)
     }
 
-    fn surface_fact_raw_for_purpose(
+    /// A fact's Surface spelling, raised recursively by the canonical raiser:
+    /// every name comes from a value the proof's states or binders name,
+    /// never from a candidate form checked by lowering it again.
+    fn raise_fact(
         search_input: &Proof<'a>,
         surface_facts: &SurfacePropositionMap,
-        premise_anchor: Option<&ProgramPointRef>,
         kernel: &Proposition,
-        purpose: SurfaceRaisingPurpose,
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("surface_fact_raw_for_purpose");
-        let _binder_names = search_input.induction_binder_name_scope();
-        // Option-based presentation misses must not restart work after a
-        // candidate exhausted the verifier's sticky budget/deadline.
+        crate::kernel::search::record_discovery("raise_fact");
         if crate::instrumentation::deadline_exceeded() {
-            return None;
-        }
-        // Store records and reflexive pointer equalities are internal
-        // metadata, with no useful source rewrite. Keep their retained source
-        // forms when present; do not invent spellings by searching history.
-        if (is_reflexive_pointer_equality(kernel)
-            || matches!(kernel, Proposition::ConditionIs(condition, value)
-                if crate::kernel::is_store_fact(condition.producer_view(), *value)))
-            && surface_facts.surfaces(kernel).next().is_none()
-            && search_input
-                .local_surface_facts()
-                .surfaces(kernel)
-                .next()
-                .is_none()
-            && surface_facts
-                .kernels_containing_conjunct(kernel)
-                .next()
-                .is_none()
-            && search_input
-                .local_surface_facts()
-                .kernels_containing_conjunct(kernel)
-                .next()
-                .is_none()
-        {
             return None;
         }
         let _qualified_sources =
             super::surface_synthesis::QualifiedSynthesisScope::enter(surface_facts);
-        // A refold moves a constructor equation: a proof `match` arm's case
-        // fact states the scrutinee's constructor at unchanged function entry,
-        // and once the arm has refolded its instance, `c.model == C(..)` reads
-        // the refolded field. Like a program point selector recorded again in a
-        // loop, that spelling may stop denoting its old checked fact.
-        // Re-lower those movable forms below; other live recorded pairs keep
-        // their indexed lookup without repeating proposition lowering.
-        let constructor_equation = matches!(&(
-            kernel), Proposition::Equal(
-                Term::Algebraic(_),
-                term_source_0 @ Term::Algebraic(_)
-            ) if matches!((term_source_0.algebraic_native(),), (Some(crate::kernel::AlgebraicTerm {
-                    node: crate::kernel::AlgebraicTermNode::Constructor { .. },
-                    ..
-                }),)));
-        let retained_branch_equality = match kernel.written_integer_comparison() {
-            Some((
-                crate::kernel::IntegerComparisonOperator::Equal
-                | crate::kernel::IntegerComparisonOperator::NotEqual,
-                operands,
-                _,
-            )) => operands.iter().any(|term| match term.as_ref() {
-                crate::kernel::IntegerTerm::Machine(value) => {
-                    value.shared_operand().is_some_and(|term| {
-                        term.has_machine_conditionals() || term.has_machine_matches()
-                    })
-                }
-                _ => false,
-            }),
-            _ => false,
-        };
-        let pointer_addresses = match kernel {
-            Proposition::ConditionIs(condition, _) => condition.compared_pointer_addresses(),
-            _ => None,
-        };
-        let pointer_read_equality = pointer_addresses.as_ref().is_some_and(|pair| {
-            pair.iter()
-                .any(|address| matches!(address.atom(), crate::kernel::AddressBase::Load(_)))
-        });
-        let matches_kernel = |candidate: &SyntaxProposition, allow_recorded_pair: bool| {
-            if crate::instrumentation::deadline_exceeded() {
-                return None;
-            }
-            // `result` exists only once the function returns: a state
-            // before the return that reads it lowers, but does not parse.
-            if reads_result_before_return(candidate) {
-                return None;
-            }
-            // Synthesized kernel literals can lower back to this fact yet
-            // print as diagnostic-only pointer placeholders. Such a form
-            // cannot be cited in an expandable proof; try another spelling.
-            let named = crate::kernel::search::ProofSearch::named_returned_pointer_surface_fact(
-                search_input,
-                candidate,
-                kernel,
-            );
-            if !crate::surface::parser::has_valid_source_tokens(
-                &crate::surface::printing::source_click_proposition(
-                    named.as_ref().unwrap_or(candidate),
-                ),
-            ) {
-                return None;
-            }
-            let lower = |candidate: &SyntaxProposition| {
-                let operation = || {
-                    search_input
-                        .lower_surface_proposition_direct(candidate, "typed solve premise form")
-                };
-                match purpose {
-                    SurfaceRaisingPurpose::AvailablePremise => {
-                        search_input.lower_proposition_spelling(candidate).ok()
-                    }
-                    SurfaceRaisingPurpose::ProposedGoal => {
-                        // This private probe checks only the candidate's term identity.
-                        // It publishes no proof/facts and cannot add debts to an outer
-                        // operation. The selected Surface form must be lowered again by
-                        // open_have, which proves and retains all its prerequisites.
-                        let (lowered, _requirements) =
-                            super::super::execution_planning::probe_open_obligations(operation);
-                        lowered.ok()
-                    }
-                }
-            };
-            if matches!(purpose, SurfaceRaisingPurpose::AvailablePremise)
-                && allow_recorded_pair
-                && search_input.focused_outcome_data().is_some()
-                && surface_facts
-                    .available_kernel_matching(candidate, |fact| {
-                        search_input.facts().contains(fact)
-                    })
-                    .is_some_and(|lowered| {
-                        lowered == kernel
-                            || condition_polarity_equivalent(lowered, kernel)
-                            || crate::kernel::fact_stability::same_integer_equality_alpha(
-                                lowered, kernel,
-                            )
-                    })
-            {
-                // A terminal path can retain a fact spelled through an
-                // automatic local that has since left scope. Its recorded
-                // pair remains a valid kernel fact, but the unanchored
-                // spelling cannot be used as a source `rewrite`.
-                // Only names in this candidate are queried. An outcome's
-                // recorded pair cannot make an out-of-scope temporary legal
-                // source, even when no call-outcome route was selected.
-                let names_a_dead_local =
-                    search_input.premise_fixed_state_view().is_some_and(|view| {
-                        let mut current_names = BTreeSet::new();
-                        crate::surface::collect_current_proposition_variables(
-                            candidate,
-                            &mut current_names,
-                        );
-                        current_names.iter().any(|name| {
-                            !(name == "result" && view.fixed_state.result.is_some())
-                                && !view.fixed_state.state.locals().contains_name(name)
-                                && !view.fixed_state.pre_state.locals().contains_name(name)
-                                && !premise_anchor
-                                    .and_then(|anchor| view.fixed_state.recorded_states.get(anchor))
-                                    .is_some_and(|retained_state| {
-                                        retained_state.locals().contains_name(name)
-                                    })
-                                && search_input.local_binding(name).is_none()
-                                && search_input.local_integer_values().get(name).is_none()
-                                && search_input.known_algebraic_value(name).is_none()
-                        })
-                    });
-                // A statement selector can be recorded again on a later
-                // iteration, and a store can change the value an unanchored
-                // pointer read names. Check that those spellings still name
-                // the fact here.
-                let state_spelling = proposition_contains_at_expression(candidate);
-                if !constructor_equation
-                    && !names_a_dead_local
-                    && !state_spelling
-                    && !pointer_read_equality
-                {
-                    // The recorded pair is authoritative for this shape.
-                    return Some(());
-                }
-                // A constructor equation's written spelling can have stopped
-                // lowering at all: the arm's instance was consumed and
-                // unfolded and never refolded under its name, so `t.model`
-                // names nothing here and the rechecked certificate would
-                // fail on it. Only the entry-anchored form below still
-                // denotes the fact.
-                let lowered = lower(candidate)?;
-                // The spelling lowers to some other fact, so it has stopped
-                // denoting this one: citing it would hand the rechecked proof
-                // the fact it now names instead.
-                return (lowered == *kernel
-                    || condition_polarity_equivalent(&lowered, kernel)
-                    || crate::kernel::fact_stability::same_integer_equality_alpha(
-                        &lowered, kernel,
-                    ))
-                .then_some(());
-            }
-            let lowered = lower(candidate)?;
-            (lowered == *kernel
-                || condition_polarity_equivalent(&lowered, kernel)
-                || crate::kernel::fact_stability::same_integer_equality_alpha(
-                    &lowered, kernel,
-                )
-                // A compound fact can quote cached cell values through their
-                // explicit state reads. Match at the same read-over-write
-                // boundary the exact fact index already checks. Atomic source
-                // selection keeps its existing arithmetic spelling policy.
-                || (matches!(kernel,
-                    Proposition::And(..) | Proposition::Or(..) | Proposition::Implies(..)
-                ) && {
-                    let lowered_reading = crate::kernel::comparison_form(&lowered);
-                    let selected_reading = crate::kernel::comparison_form(kernel);
-                    crate::kernel::proof::propositions_are_alpha_equal(
-                        lowered_reading.as_ref().unwrap_or(&lowered),
-                        selected_reading.as_ref().unwrap_or(kernel),
-                    )
-                })
-                // This candidate spells one already-selected premise. Admit
-                // its native/shared equality reading at the same explicit
-                // boundary used when the generated certificate cites it.
-                || (retained_branch_equality
-                    && crate::kernel::proof::fact_reasoning::listed_equality_fact_is_available(
-                        kernel, std::slice::from_ref(&lowered),
-                    ))
-                || quantified_equivalent_available_fact(kernel, std::slice::from_ref(&lowered))
-                    .is_some())
-            .then_some(())
-        };
-        // A store of an allocation result can retain the assignment's hidden
-        // temporary. The allocation's address has a source name at the
-        // producing region, which survives the temporary's scope.
-        let view = search_input.premise_fixed_state_view();
-        if let (Some(addresses), Some(view)) = (pointer_addresses, view)
-            && addresses.into_iter().any(|address| {
-                address.written().is_ok_and(|address| {
-                    view.fixed_state
-                        .recorded_states
-                        .allocation_result(address)
-                        .is_some()
-                })
-            })
-            && let Some(surface) = search_input.structural_proposition_candidate(kernel)
-            && matches_kernel(&surface, false).is_some()
-        {
-            return Some(surface);
-        }
-        if let Some(surface) = surface_facts.surfaces(kernel).find(|surface| {
-            (proposition_contains_at_expression(surface)
-                || proposition_contains_old_expression(surface))
-                && matches_kernel(surface, true).is_some()
-        }) {
-            return Some(surface.clone());
-        }
-        // A selected fact can instead name a fresh loop-head value in the
-        // current state. Recover it there before searching older states
-        // which cannot name that value at all.
-        let pointer_goal = matches!(search_input.goal(), Some(Proposition::ConditionIs(condition, _))
-            if condition.operand_view().pointer_addresses().is_some());
-        if pointer_goal
-            && let Some(surface) = surface_facts
-                .surfaces(kernel)
-                .find(|surface| matches_kernel(surface, true).is_some())
-        {
-            return Some(surface.clone());
-        }
-        if pointer_goal
-            && let Some(view) = view
-            && let Some(surface) = synthesize_surface_proposition(
-                kernel,
-                view.parameter_binding,
-                view.fixed_state.state,
-            )
-            && matches_kernel(&surface, true).is_some()
-        {
-            return Some(surface);
-        }
-        // Function requirements retain their original unanchored Surface
-        // form while their kernel fact is entry-relative. Probe that one
-        // canonical source form before the moving statement-entry anchor;
-        // the direct lowering check below rejects non-entry facts, and the
-        // lookup visits only forms indexed under this selected premise.
-        let function_entry = ProgramPointRef {
-            region: CodeRegionRef::Function,
-            kind: ProgramPointKind::Entry,
-        };
-        let requirement_surface = if let Some(data) = search_input.focused_outcome_data() {
-            data.requirement_surfaces.get(kernel).cloned()
-        } else {
-            // A judgment stated mid-execution selects its requirement
-            // spellings from the frontier's own contract, as an outcome
-            // outcome does from its recorded ones.
-            search_input
-                .execution_proposition_fixed_state_view()
-                .and_then(|view| {
-                    view.requirement_facts
-                        .propositions()
-                        .zip(view.original_requirements)
-                        .find(|(fact, _)| *fact == kernel)
-                        .and_then(|(_, requirement)| requirement.proposition().cloned())
-                })
-        };
-        if let Some(surface) = requirement_surface {
-            let anchored = SyntaxProposition::At {
-                selector: ProgramPointSelector::ProgramPoint(function_entry.clone()),
-                proposition: Box::new(surface.clone()),
-            };
-            if matches_kernel(&anchored, true).is_some() {
-                return Some(anchored);
-            }
-        }
-        if search_input.premise_fixed_state_view().is_some() {
-            if let Some(anchored) = surface_facts.surfaces(kernel).find_map(|surface| {
-                let anchored = surface_at_program_point(surface, &function_entry).ok()?;
-                matches_kernel(&anchored, true).map(|()| anchored)
-            }) {
-                return Some(anchored);
-            }
-            if let Some(view) = search_input.premise_fixed_state_view()
-                && let Some(surface) = synthesize_surface_proposition(
-                    kernel,
-                    view.parameter_binding,
-                    view.fixed_state.pre_state,
-                )
-                && let Ok(anchored) = surface_at_program_point(&surface, &function_entry)
-                && matches_kernel(&anchored, true).is_some()
-            {
-                return Some(anchored);
-            }
-        }
-        if let Some(anchor) = premise_anchor
-            && let Some(anchored) = surface_facts.surfaces(kernel).find_map(|surface| {
-                let anchored = surface_at_program_point(surface, anchor).ok()?;
-                matches_kernel(&anchored, true).map(|()| anchored)
-            })
-        {
-            return Some(anchored);
-        }
-        // A selected scalar fact may combine a current value with an entry
-        // read, which no single earlier state can spell. Try these named
-        // states before walking history. New scalar candidates lower directly: a
-        // recorded unanchored form may name an earlier value of the same local.
-        // The structural raiser: values the current state and the proof's
-        // binders name, entry reads as `old(..)`, and a read of any other
-        // recorded memory at the point that recorded it, found by its memory
-        // in one lookup.
-        let _recorded_points = view.map(|view| {
-            super::surface_synthesis::SynthesisRecordedPointsScope::enter(
-                view.fixed_state.recorded_states,
-            )
-        });
-        if let Some(view) = view {
-            let (bound_variable_names, binder_names) = search_input.binder_variable_names();
-            let surface = super::surface_synthesis::with_proof_binder_names(
-                std::sync::Arc::new(binder_names),
-                || {
-                    super::surface_synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                        kernel,
-                        view.parameter_binding,
-                        view.fixed_state.pre_state,
-                        view.fixed_state.state,
-                        &bound_variable_names,
-                    )
-                },
-            );
-            let matched = surface
-                .as_ref()
-                .is_some_and(|surface| matches_kernel(surface, false).is_some());
-            if matched {
-                return surface;
-            }
-        }
-        if crate::instrumentation::deadline_exceeded() {
-            return None;
-        }
-        if let Some(surface) = surface_facts
-            .surfaces(kernel)
-            .find(|surface| matches_kernel(surface, true).is_some())
-            .cloned()
-        {
-            return Some(surface);
-        }
-        // A proof `match` arm's case fact states the scrutinee's constructor at
-        // unchanged function entry, and the spelling recorded for it is the
-        // written, unanchored `c.model == C(..)`. Once the arm refolds its
-        // instance, that spelling denotes the fold's own equation, so the
-        // direct check above rejects it. The entry-anchored
-        // `old(c.model) == C(..)` still lowers to this exact fact. Offer it
-        // exactly where the recorded pair alone used to be taken as proof that
-        // the written form named this premise -- that acceptance is what let a
-        // certificate cite a spelling that is rechecked as a different fact --
-        // and nowhere else, so a lookup that found no spelling at all still
-        // finds none.
-        if constructor_equation
-            && search_input.focused_outcome_data().is_some()
-            && let Some(anchored) = surface_facts.surfaces(kernel).find_map(|surface| {
-                surface_facts
-                    .available_kernel_matching(surface, |fact| search_input.facts().contains(fact))
-                    .is_some_and(|recorded| {
-                        recorded == kernel || condition_polarity_equivalent(recorded, kernel)
-                    })
-                    .then(|| entry_anchored_constructor_equality(search_input, surface, kernel))
-                    .flatten()
-            })
-        {
-            return Some(anchored);
-        }
-        // Quantified execution facts may be retained in the canonical memory
-        // form used by the kernel while their recorded Surface form lowers to
-        // a term carrying a check-equivalent memory state. Probe only the
-        // persistent alpha/canonical-form bucket for this selected premise;
-        // `Instantiate` validates the same equivalence on check.
-        if matches!(kernel, Proposition::ForAll { .. }) {
-            for candidate in search_input.facts().matching_quantified_facts(kernel) {
-                for surface in surface_facts.surfaces(&candidate) {
-                    let lowered = search_input
-                        .lower_surface_proposition_direct(
-                            surface,
-                            "typed quantified solve premise form",
-                        )
-                        .ok()?;
-                    if quantified_equivalent_available_fact(kernel, std::slice::from_ref(&lowered))
-                        .is_some()
-                    {
-                        return Some(surface.clone());
-                    }
-                }
-            }
-        }
-        // Pure unfolding and induction can add a selected fact without a
-        // written requirement entry. Synthesize its presentation from retained
-        // binder names, then independently lower it back to this exact fact.
-        // This is candidate presentation only; it neither adds facts nor
-        // reconstructs a proof context.
-        if let ProofContext::Pure(context) = search_input.context.as_ref() {
-            // Include arguments of opaque applications: their variables still
-            // need names even though the bitvector collector treats the call
-            // as an atom.
-            let mut selected = BTreeSet::new();
-            crate::kernel::planning_api::collect_proposition_connection_variables(
-                kernel,
-                &mut selected,
-            );
-            let mut bindings = selected
-                .iter()
-                .filter_map(|variable| {
-                    context
-                        .source_names
-                        .get(variable)
-                        .map(|name| (*variable, name.clone()))
-                })
-                .collect::<BTreeMap<_, _>>();
-            let (intro_names, local_names) = search_input.binder_variable_names();
-            for (variable, name) in local_names.into_iter().chain(intro_names) {
-                if selected.contains(&variable) {
-                    bindings.insert(variable, name);
-                }
-            }
-            let synthesized = synthesize_surface_proposition_with_bound_variable_names(
-                kernel,
-                ParameterBinding::default(),
-                &context.source_state,
-                &bindings,
-            );
-            if let Some(surface) = synthesized
-                && matches_kernel(&surface, true).is_some()
-            {
-                return Some(surface);
-            }
-        }
-        // Branch-condition facts are checked execution outputs, but their
-        // arm-local Surface map entry need not survive at the shared outcome.
-        // Reconstruct only this derivation-selected premise at the current
-        // symbolic state and accept it only when ordinary lowering recovers
-        // the exact kernel fact. This is constant work per typed proof edge,
-        // not an ambient form search.
-        let synthesis_context = match search_input.context.as_ref() {
-            ProofContext::Pure(_) => None,
-            ProofContext::FixedState(context) => Some((
-                context.parameter_binding.parameters,
-                context.parameter_binding.arguments,
-                context.fixed_state.state,
-            )),
-            ProofContext::Execution(_) => search_input.premise_fixed_state_view().map(|view| {
-                (
-                    view.parameter_binding.parameters,
-                    view.parameter_binding.arguments,
-                    view.fixed_state.state,
-                )
-            }),
-        };
-        let (parameters, arguments, state) = synthesis_context?;
-        let (bound_variable_names, binder_names) = search_input.binder_variable_names();
-        if let Some(surface) = super::surface_synthesis::with_proof_binder_names(
-            std::sync::Arc::new(binder_names),
-            || {
-                synthesize_surface_proposition_with_bound_variable_names(
-                    kernel,
-                    ParameterBinding::new(parameters, arguments),
-                    state,
-                    &bound_variable_names,
-                )
-            },
-        ) && matches_kernel(&surface, true).is_some()
-        {
-            return Some(surface);
-        }
-        // The same recorded states and matcher already completed their
-        // search above. The intervening presentation candidates do not change
-        // this proof's state, so repeating that miss cannot find a new source.
-        None
+        search_input.structural_proposition_candidate(kernel)
     }
 
     /// A cheap indexed rewrite can close a goal without exploring its
@@ -14207,15 +13693,27 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        // A written endpoint is an untyped literal where a raised one is a
+        // typed constant; the same value is the same endpoint.
+        let constant = |term: &SyntaxTerm| match term {
+            SyntaxTerm::IntegerLiteral(text) => text.parse::<i128>().ok(),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                value.machine_literal()?.to_i128()
+            }
+            _ => None,
+        };
+        let same = |left: &SyntaxTerm, right: &SyntaxTerm| {
+            left == right || constant(left).is_some_and(|value| constant(right) == Some(value))
+        };
         for &(left_source, left, left_start, mid) in &ranges {
-            if left_start != lo {
+            if !same(left_start, lo) {
                 continue;
             }
             for &(right_source, right, right_start, right_end) in &ranges {
                 if crate::instrumentation::deadline_exceeded_with_work(1) {
                     return None;
                 }
-                if right_start != mid || right_end != hi {
+                if !same(right_start, mid) || !same(right_end, hi) {
                     continue;
                 }
                 let left = ResourceSubject::Memory(left.clone());

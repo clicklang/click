@@ -2823,11 +2823,6 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
     /// as the raw prefix of the drain's working set at derivation: `choose`
     /// selects its source by requirement index, which persistent
     /// deduplication would misalign.
-    /// Original proposition requirements keyed by their checked entry fact.
-    /// Typed outcome evidence uses this persistent index to recover an exact
-    /// function-entry Surface premise without scanning unrelated facts.
-    pub(in crate::surface::proof) requirement_surfaces:
-        Arc<PersistentMap<Proposition, SyntaxProposition>>,
     branch_decisions: ExecutionBranchDecisions,
     /// The checked call edges this outcome took, outermost `outcomes` first.
     /// `true` selects `returned`.
@@ -3493,6 +3488,12 @@ impl<'a> Proof<'a> {
                     .map(crate::surface::FixedStateResult::to_stored)
                     .as_ref()
                     .and_then(|value| diagnostic_result_variable(value))
+                    // A returned parameter value keeps the parameter's own
+                    // name, which also carries its declared type.
+                    && !view.parameter_binding.arguments.iter().any(|argument| {
+                        matches!(argument, ProgramExpression::Value(value)
+                            if diagnostic_value_variable(&ProgramValue::from(value.clone())) == Some(variable))
+                    })
                 {
                     bound_variable_names
                         .entry(variable)

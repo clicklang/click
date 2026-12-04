@@ -3419,7 +3419,9 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
             return Err(ExecutionLimit::Paths);
         }
         let mut lowered_arms = Vec::with_capacity(arms.len());
+        let binder_level = budget.match_binder_level();
         for arm in arms {
+            budget.restore_match_binder_level(binder_level);
             let schema = scrutinee_path
                 .value
                 .algebraic_type()
@@ -3493,6 +3495,7 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
                 &crate::kernel::BindingNames::bindings(&arm.bindings),
             ));
         }
+        budget.restore_match_binder_level(binder_level);
         let integer_fields = arms.iter().all(|arm| {
             arm.binding_types
                 .iter()
@@ -4199,7 +4202,9 @@ fn evaluate_spec_algebraic_non_call_in(
                     let mut lowered_arms = Vec::with_capacity(arms.len());
                     let facts = scrutinee_path.facts.clone();
                     let obligations = scrutinee_path.obligations.clone();
+                    let binder_level = budget.match_binder_level();
                     for arm in arms {
+                        budget.restore_match_binder_level(binder_level);
                         let Some(schema) = scrutinee_path
                             .value
                             .algebraic_type()
@@ -4260,6 +4265,7 @@ fn evaluate_spec_algebraic_non_call_in(
                             &crate::kernel::BindingNames::bindings(&arm.bindings),
                         ));
                     }
+                    budget.restore_match_binder_level(binder_level);
                     result.push(SpecAlgebraicPath {
                         value: AlgebraicResult::Shared(
                             crate::kernel::KernelMatch::new(
@@ -7605,7 +7611,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     let mut result_type = None;
                     let facts = scrutinee_path.facts.clone();
                     let mut obligations = scrutinee_path.obligations.clone();
+                    let binder_level = budget.match_binder_level();
                     for arm in arms {
+                        budget.restore_match_binder_level(binder_level);
                         let Some(schema) = scrutinee_path
                             .value
                             .algebraic_type()
@@ -7715,6 +7723,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                             &crate::kernel::BindingNames::bindings(&arm.bindings),
                         ));
                     }
+                    budget.restore_match_binder_level(binder_level);
                     let Some(result_type) = result_type else {
                         return Err(ExecutionLimit::Paths);
                     };

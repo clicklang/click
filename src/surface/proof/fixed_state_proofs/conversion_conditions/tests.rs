@@ -157,7 +157,7 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
     // The range premise over the same object is the one a reader believes
     // covers the cell, so the refusal has to name it as consulted.
     assert!(
-        message.contains("why that was not enough: `viewable((p as (int32 *))[0..index])`"),
+        message.contains("why that was not enough: `viewable(p[0..index])`"),
         "{message}"
     );
 }

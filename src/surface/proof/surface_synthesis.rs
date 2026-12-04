@@ -2276,6 +2276,37 @@ fn synthesize_zero_based_loadable_segment(
     } else {
         return None;
     };
+    // A named pointer whose elements are already these units names the base
+    // itself, as the source wrote `p[0..n]`; no cast is needed.
+    let width = if element_pointer_type == ProgramType::UInt8Pointer {
+        1
+    } else {
+        4
+    };
+    if let Some(named) = named_range_bases(parameter_binding, Some(state), state)
+        .into_iter()
+        .find(|named| {
+            named.width == width
+                && base
+                    .shared_element_index_from_base_with_width(&named.pointer, width)
+                    .is_some_and(|start| start.operand_view().word32_constant() == Some(0))
+        })
+    {
+        return Some(SyntaxProposition::Loadable {
+            segment: ContractSegment {
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: named.lowered,
+                start: ProgramExpression::value(int32(0)),
+                end: element_count.clone(),
+                surface: ContractSegmentSurface::Range {
+                    base: named.surface,
+                    start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                    end: SyntaxTerm::ProgramExpression(element_count),
+                },
+            },
+        });
+    }
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
             // Preserve the declaration that already names the origin.
@@ -2324,6 +2355,104 @@ fn synthesize_zero_based_loadable_segment(
                 start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
                 end: SyntaxTerm::ProgramExpression(element_count),
             },
+        },
+    })
+}
+
+/// `viewable(p[0..n])` with a 64-bit count, from a named pointer the range
+/// starts at exactly: the count is the byte count over the pointer's
+/// element width, read as written.
+fn synthesize_wide_zero_based_loadable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let named = named_range_bases(parameter_binding, Some(state), state)
+        .into_iter()
+        .find(|named| {
+            base.shared_element_index_from_base_with_width(&named.pointer, named.width)
+                .is_some_and(|start| start.operand_view().word32_constant() == Some(0))
+        })?;
+    let count = if named.width == 1 {
+        bytes
+    } else {
+        match bytes.binary()? {
+            (MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right])
+                if right.uint64_constant() == Some(u64::from(named.width)) =>
+            {
+                left
+            }
+            (MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right])
+                if left.uint64_constant() == Some(u64::from(named.width)) =>
+            {
+                right
+            }
+            _ => return None,
+        }
+    };
+    let end = contract_expression_to_program_expression(&raise_written_word(
+        count,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)?;
+    let start = ProgramExpression::value(crate::kernel::uint64(
+        crate::kernel::OldMachineTerm::uint64_constant(0),
+    ));
+    Some(SyntaxProposition::Loadable {
+        segment: ContractSegment {
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: named.lowered,
+            start: start.clone(),
+            end: end.clone(),
+            surface: ContractSegmentSurface::Range {
+                base: named.surface,
+                start: SyntaxTerm::ProgramExpression(start),
+                end: SyntaxTerm::ProgramExpression(end),
+            },
+        },
+    })
+}
+
+fn synthesize_loaded_base_viewable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let read = base.as_loaded_value()?;
+    if !read.identity.is_point_named()
+        || !matches!(read.displacement.view(), OffsetView::Constant(0))
+    {
+        return None;
+    }
+    let byte_count = bytes.word32_constant()?;
+    let (element_count, element_pointer_type) = if byte_count.is_multiple_of(4) {
+        (byte_count / 4, ProgramType::Int32Pointer)
+    } else {
+        (byte_count, ProgramType::UInt8Pointer)
+    };
+    let (pointer, _) = synthesize_spelled_point_read(
+        &read.point,
+        &read.defining_address,
+        ProgramType::Pointer,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    // The saved-memory spelling keeps the pointer read's selector inside
+    // the range base. An outer selector names the loadability state.
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
+            base: synthesize_observation_operand(pointer, element_pointer_type)?,
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+            end: Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(element_count),
+            ))),
         },
     })
 }
@@ -3568,19 +3697,41 @@ fn synthesize_surface_atomic_proposition(
         memory,
         base,
         bytes,
-        wide: false,
+        wide,
         ..
     } = proposition
     {
-        let loadable = synthesize_zero_based_loadable_segment(
-            base,
-            bytes.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )
+        let loadable = if *wide {
+            synthesize_wide_zero_based_loadable_segment(
+                base,
+                bytes.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        } else {
+            synthesize_zero_based_loadable_segment(
+                base,
+                bytes.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }
         .or_else(|| {
+            if *wide {
+                return None;
+            }
             synthesize_named_range_loadable_segment(
+                base,
+                bytes.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            synthesize_loaded_base_viewable_segment(
                 base,
                 bytes.operand_view(),
                 parameter_binding,
@@ -9708,11 +9859,26 @@ fn synthesize_parameter_field_load_matching(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    for (parameter, argument) in parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-    {
+    // A field load is a constant number of elements from its parameter's
+    // argument, so the naming index selects, in order, the arguments with the
+    // load's block and symbolic offset; without it, every parameter is tried.
+    let candidates: Box<
+        dyn Iterator<
+            Item = (
+                &crate::languages::interface::ImportedParameter,
+                &ProgramExpression,
+            ),
+        >,
+    > = match parameter_binding.naming {
+        Some(naming) => Box::new(naming.pointer_roots(pointer)),
+        None => Box::new(
+            parameter_binding
+                .parameters
+                .iter()
+                .zip(parameter_binding.arguments),
+        ),
+    };
+    for (parameter, argument) in candidates {
         // Once the function reassigns the parameter, its bare name points
         // elsewhere: `p->field` would read through the new pointer.
         if !parameter_names_its_argument(
@@ -10367,7 +10533,19 @@ fn local_element_name(
     };
     let element_width = match slice_element {
         Some(element) => element.thin_pointer_type().pointee_type()?.byte_width(),
-        None => base.program_type().pointee_type()?.byte_width(),
+        None => match base.program_type().pointee_type() {
+            Some(pointee) => pointee.byte_width(),
+            // A `void *` local has no element stride; it names exactly its
+            // own value.
+            None => {
+                let at_base = pointer
+                    .element_index_from_base_with_width(base, 1)?
+                    .as_const()
+                    == Some(0);
+                let surface = ProgramExpression::Variable(surface_local_name(name));
+                return Some((surface.clone(), Err(at_base.then_some(surface))));
+            }
+        },
     };
     // C pointer arithmetic on the local steps by its declared struct
     // (`PointerElement::of_name`), whatever its value's carrier, and a field

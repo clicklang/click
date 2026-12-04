@@ -883,31 +883,44 @@ impl Parser {
     /// A type argument as a diagnostic prints it, `u32`, `box_fields::Cell`
     /// or `Box<box_fields::Cell>`, as the importer names the type: its path
     /// and its own type arguments, nested to any depth.
-    fn expect_rust_nested_type_name(&mut self) -> Result<String, ClickError> {
+    /// Also whether its own list ended in `>>`, which closes the list around
+    /// it too.
+    fn expect_rust_nested_type_name(&mut self) -> Result<(String, bool), ClickError> {
         let path = self.expect_rust_path("type argument")?;
         let mut arguments = Vec::new();
+        let mut closes_enclosing = false;
         if self.peek() == Some(&Token::LessThan) {
             self.position += 1;
-            arguments = self.rust_nested_type_arguments()?;
+            (arguments, closes_enclosing) = self.rust_nested_type_arguments()?;
         }
-        Ok(rust_type_instance_name(&path, &arguments))
+        Ok((rust_type_instance_name(&path, &arguments), closes_enclosing))
     }
 
     /// The type arguments after a list's `<`, each as
     /// [`Self::expect_rust_nested_type_name`] reads it, with the closing `>`.
-    /// A `>>` closes this list and the one around it.
-    fn rust_nested_type_arguments(&mut self) -> Result<Vec<String>, ClickError> {
-        let mut arguments = vec![self.expect_rust_nested_type_name()?];
-        while self.peek() == Some(&Token::Comma) {
+    /// A `>>` closes this list and the one around it: it is consumed here and
+    /// reported, never rewritten, so a speculative parse that backtracks over
+    /// it reads it the same way again.
+    fn rust_nested_type_arguments(&mut self) -> Result<(Vec<String>, bool), ClickError> {
+        let mut arguments = Vec::new();
+        loop {
+            let (argument, closed) = self.expect_rust_nested_type_name()?;
+            arguments.push(argument);
+            if closed {
+                return Ok((arguments, false));
+            }
+            if self.peek() != Some(&Token::Comma) {
+                break;
+            }
             self.position += 1;
-            arguments.push(self.expect_rust_nested_type_name()?);
         }
-        match self.peek() {
-            Some(Token::GreaterThan) => self.position += 1,
-            Some(Token::ShiftRight) => self.tokens[self.position] = Token::GreaterThan,
+        let closes_enclosing = match self.peek() {
+            Some(Token::GreaterThan) => false,
+            Some(Token::ShiftRight) => true,
             _ => return Err(self.error("expected `,` or `>` after a type argument")),
-        }
-        Ok(arguments)
+        };
+        self.position += 1;
+        Ok((arguments, closes_enclosing))
     }
 
     /// The function a `call(f, j)` selector names, after its first segment
@@ -929,7 +942,10 @@ impl Parser {
             }
             if self.peek() == Some(&Token::LessThan) {
                 self.position += 1;
-                let arguments = self.rust_nested_type_arguments()?;
+                let (arguments, closes_enclosing) = self.rust_nested_type_arguments()?;
+                if closes_enclosing {
+                    return Err(self.error("unmatched `>` after type arguments"));
+                }
                 if self.peek() != Some(&Token::ColonColon) {
                     return Ok(trait_instance_name(&path, &arguments));
                 }

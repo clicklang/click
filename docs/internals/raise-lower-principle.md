@@ -840,7 +840,7 @@ names the first difference: `prune` (different numbers of cases: facts chose
 among them), `definedness` (a value against undefined behavior: facts decided
 that the read succeeds), `version-alias` (reads of different cells or
 versions: facts selected what the read names), `value-fold` (facts replaced
-the read by another value) and `id-only` (equal but for shared-term ids).
+the read by another value) and `id-only` (equal but for shared-term allocation ids; a shared term prints its content fingerprint, so different content is not id-only).
 Each is a failure, like a proposition's `differs`. A read's term may depend
 on the memory state, including the value a store left in the cell it reads,
 but not on facts about it. The observed read runs first, and the fact-free

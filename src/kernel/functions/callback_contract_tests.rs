@@ -1152,7 +1152,7 @@ fn check_executed_refinement_shape(return_type: ProgramType, alter_result: bool)
                     applied_tactics: Default::default(),
                 },
             )
-            .is_some(),
+            .is_ok(),
             valid && !alter_result
         );
     }

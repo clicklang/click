@@ -211,6 +211,7 @@ impl KernelProposition {
 mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
+pub(crate) use contracts::{InterfaceDifference, InterfacePart};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
@@ -14903,6 +14904,7 @@ impl Term {
             _ => None,
         }
     }
+    #[cfg(test)]
     pub(crate) fn algebraic_native(&self) -> Option<&AlgebraicTerm> {
         match self {
             Self::Algebraic(value) => Some(value.old_form()),
@@ -17781,13 +17783,20 @@ impl TypeParameterName {
     }
 
     pub(crate) fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+        let parameter = Self::intern(Self::size_operand_name(operand)?);
+        parameter.has_abstract_size().then_some(parameter)
+    }
+
+    pub(crate) fn matches_size_operand(self, operand: MachineOperandView<'_>) -> bool {
+        Self::size_operand_name(operand).is_some_and(|name| name == self.name())
+    }
+
+    fn size_operand_name(operand: MachineOperandView<'_>) -> Option<&str> {
         let (name, words) = operand.word_call()?;
-        let type_name = name.strip_prefix("sizeof<")?.strip_suffix('>')?;
         if words.len() != 0 {
             return None;
         }
-        let parameter = Self::intern(type_name);
-        parameter.has_abstract_size().then_some(parameter)
+        name.strip_prefix("sizeof<")?.strip_suffix('>')
     }
 
     fn size_call_name(self) -> String {

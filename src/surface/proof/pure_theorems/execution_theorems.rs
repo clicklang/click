@@ -383,9 +383,9 @@ pub(super) fn verify_execution_theorem(
                 .into_iter()
                 .collect(),
         );
-    // The target's binders, under the names the conclusion's `as` map gave
-    // them, are this proof's entry models: `old(k.revision)` names them as it
-    // names a verified function's own. One insert per field of each binder.
+    // The wrapper's binders are named by the conclusion's `as` map; their
+    // entry model fields read as `old(k.revision)` like a verified
+    // function's own binders.
     crate::surface::lowering::register_entry_model_fields(&block);
     let claims = function_claims(&block);
     let verified = prove_claims_by_grouped_script(
@@ -421,8 +421,11 @@ pub(super) fn verify_execution_theorem(
             &rule,
         ),
     }
-    .ok_or_else(|| {
-        error("the checked call does not establish the declared contract implication")
+    .map_err(|refusal| {
+        error(&format!(
+            "the checked call does not establish the declared contract implication: {}",
+            executed_refinement_detail(refusal, target_name, target.function_block())
+        ))
     })?;
     let certificate = verified
         .first()
@@ -443,4 +446,141 @@ pub(super) fn verify_execution_theorem(
         kernel_authority: Some(authority),
         checked_completion: None,
     })
+}
+
+/// What an execution theorem's refinement refusal says: which check failed,
+/// and for an interface difference, which part and clause of the target
+/// contract the checked wrapper's interface differs in, with the written
+/// clause and where it was written when the kernel retained its source.
+fn executed_refinement_detail(
+    refusal: crate::kernel::ExecutedRefinementRefusal,
+    target_name: &str,
+    target: &crate::surface::FunctionBlock,
+) -> String {
+    use crate::kernel::ExecutedRefinementRefusal::*;
+    match refusal {
+        MissingTarget => format!("contract `{target_name}` is not declared"),
+        MissingSource => "a source contract is not declared".to_string(),
+        MissingCallee => "the called function has no verified or external contract".to_string(),
+        ConclusionShape => format!(
+            "the conclusion is not contract `{target_name}` applied to the called function and \
+             one value per value parameter"
+        ),
+        ValuePins => {
+            "the wrapper's value parameters are not pinned to the conclusion's values".to_string()
+        }
+        CallShape => "the wrapper's body is not exactly one call passing every parameter in order"
+            .to_string(),
+        SourceRequirement => {
+            "the wrapper's requirements are not the source contracts, in order".to_string()
+        }
+        Interface {
+            difference,
+            source_requirement,
+        } => {
+            let written = source_requirement.and_then(|index| {
+                let proposition = target.requires().get(index)?.proposition()?;
+                Some((
+                    crate::surface::diagnostics::describe_click_proposition(proposition),
+                    target.requirement_position(index),
+                ))
+            });
+            match written {
+                Some((text, Some(position))) => format!(
+                    "the checked call's interface differs from contract `{target_name}` at its \
+                     requirement `{text}` ({position})"
+                ),
+                Some((text, None)) => format!(
+                    "the checked call's interface differs from contract `{target_name}` at its \
+                     requirement `{text}`"
+                ),
+                None => format!(
+                    "the checked call's interface differs from contract `{target_name}` at its {}",
+                    interface_part_label(difference)
+                ),
+            }
+        }
+    }
+}
+
+/// A contract interface part, numbered from 1 among the clauses of that part
+/// as the kernel lowered them.
+fn interface_part_label(difference: crate::kernel::InterfaceDifference) -> String {
+    use crate::kernel::InterfacePart::*;
+    let (part, numbered) = match difference.part {
+        Return => ("return type", false),
+        Exceptions => ("exception signature", false),
+        Parameters => ("parameter", true),
+        ProofParameters => ("proof parameter", true),
+        ValueParameters => ("value parameter", true),
+        ResourceRequires => ("resource requirement", true),
+        ResourceEnsures => ("resource ensures clause", true),
+        ResourceConstructors => ("`constructs` clause", true),
+        Requires => ("`requires` clause", true),
+        Ensures => ("`ensures` clause", true),
+        ExceptionalEnsures => ("`exceptional ensures` clause", true),
+        MutableFrame => ("write frame", false),
+        ResourceDefinitions => ("resource definitions", false),
+        Recursion => ("`decreases` measure", false),
+    };
+    match difference.clause {
+        Some(clause) if numbered => format!("{part} {}", clause + 1),
+        _ => part.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::executed_refinement_detail;
+    use crate::kernel::{ExecutedRefinementRefusal, InterfaceDifference, InterfacePart};
+
+    fn interface(
+        part: InterfacePart,
+        clause: usize,
+        source_requirement: Option<usize>,
+    ) -> ExecutedRefinementRefusal {
+        ExecutedRefinementRefusal::Interface {
+            difference: InterfaceDifference {
+                part,
+                clause: Some(clause),
+            },
+            source_requirement,
+        }
+    }
+
+    #[test]
+    fn refinement_refusal_names_the_written_clause_and_where_it_is() {
+        let file = crate::surface::parser::parse(
+            r#"
+resource marker(p: int32*) { field revision: int32; }
+contract int32 Read(int32* p) {
+    owns cell: marker(p);
+    requires p != 0;
+    requires cell.revision < 7;
+    ensures result == 0;
+    ensures cell.revision == old(cell.revision);
+}
+"#,
+        )
+        .unwrap();
+        let target = file.contract_definitions()[0].function_block();
+        let detail = |refusal| executed_refinement_detail(refusal, "Read", target);
+        // The kernel's source map indexes the written requirements, the
+        // `owns` clause among them.
+        assert_eq!(
+            detail(interface(InterfacePart::Requires, 1, Some(2))),
+            "the checked call's interface differs from contract `Read` at its requirement \
+             `cell.revision < 7` (line 6, column 5)"
+        );
+        // Without a source, the clause is numbered among the lowered clauses
+        // of its part.
+        assert_eq!(
+            detail(interface(InterfacePart::Ensures, 1, None)),
+            "the checked call's interface differs from contract `Read` at its `ensures` clause 2"
+        );
+        assert_eq!(
+            detail(ExecutedRefinementRefusal::CallShape),
+            "the wrapper's body is not exactly one call passing every parameter in order"
+        );
+    }
 }

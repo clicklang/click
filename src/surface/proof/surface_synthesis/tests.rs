@@ -324,6 +324,79 @@ fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
 }
 
 #[test]
+fn a_viewable_range_keeps_its_pointer_reads_selected_exit() {
+    use crate::kernel::{KernelTerm, Load, StoredMachineTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let function =
+        syntax::parse_function("struct Cursor { int32* data; }; void read(struct Cursor* c) {}")
+            .unwrap();
+    let cell = Address::symbolic(Variable(997_107));
+    let cursor = ProgramValue::pointer(cell.clone());
+    let arguments = [ProgramExpression::value(cursor.clone())];
+    let bindings = ParameterBinding::new(function.parameters(), &arguments);
+    let before = ExecutionState::new()
+        .with_local("c", cursor)
+        .begin_function_entry_memory();
+    let selected = before
+        .program_point()
+        .place_read_version(&cell, ProgramType::Int32Pointer)
+        .expect("the earlier read of the declared pointer field");
+    let saved_base = Load::at(selected.clone(), &cell).address();
+    let after = before.clone().with_memory(before.memory().clone().store(
+        cell.clone(),
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(997_108)),
+            ProgramType::Int32Pointer,
+        ),
+    ));
+    assert_ne!(
+        after
+            .program_point()
+            .place_read_version(&cell, ProgramType::Int32Pointer),
+        Some(selected),
+    );
+    let selector = ProgramPointSelector::Mark("before_store".into());
+    let mut recorded = RecordedStates::new();
+    recorded.insert(selector, before.clone());
+    let _recorded = SynthesisRecordedPointsScope::enter(&recorded);
+    for count in [4, 3] {
+        let bytes = KernelTerm::int32_literal(count);
+        let expected = Proposition::MemoryLoadable {
+            memory: after.memory().clone(),
+            point: after.program_point().path_link().clone(),
+            base: saved_base.clone(),
+            bytes: StoredMachineTerm::from_root(bytes.clone()).unwrap(),
+            wide: false,
+        };
+        let raised = synthesize_surface_proposition(&expected, bindings, &after)
+            .expect("the saved pointer and zero-based extent have source spellings");
+        let text = crate::surface::printing::source_click_proposition(&raised);
+        assert!(
+            matches!(
+                &raised,
+                SyntaxProposition::ResourceViewable {
+                    resource: ResourceSubject::SavedMemory {
+                        base: SyntaxTerm::At { selector: ProgramPointSelector::Mark(name), .. },
+                        ..
+                    },
+                } if name == "before_store"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("c->data"), "{text}");
+        assert!(
+            text.contains(if count == 4 { "[0..1]" } else { "[0..3]" }),
+            "{text}"
+        );
+        let lowered = relower_written_proposition_with_states(&raised, &before, &after, &recorded)
+            .expect("the saved pointer read lowers at its selected point");
+        assert_eq!(lowered, expected, "{text}");
+        assert!(!bytes.has_cached_native_argument());
+    }
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {
@@ -4800,6 +4873,83 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
         )
         .is_none()
     );
+}
+
+/// The parameter naming index selects the same parameter the scan over
+/// every parameter does: the first in order whose argument the read is a
+/// constant distance from and whose name still holds that argument. Two
+/// parameters passed one pointer spell its field by the first; once that
+/// one is reassigned, by the second. Two integer parameters passed one word
+/// name it by the first.
+#[test]
+fn parameter_naming_index_picks_the_scan_s_parameter() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let layout = crate::languages::interface::RecordLayout::from_explicit_fields(
+        vec![("side".into(), InterfaceType::Int32, 0, 4)],
+        4,
+        4,
+    )
+    .unwrap();
+    let pointer_parameter = |name: &str| {
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::UInt8Pointer,
+            name.into(),
+            None,
+        )
+        .with_pointee_struct_layout("Cell".into(), layout.clone())
+    };
+    let shared = Address::new(
+        AddressBase::Concrete("shared".into()),
+        AddressOffset::constant(0),
+    );
+    let unrelated = Address::new(
+        AddressBase::Concrete("unrelated".into()),
+        AddressOffset::constant(0),
+    );
+    let shared_value = ProgramValue::typed_pointer(shared.clone(), ProgramType::UInt8Pointer);
+    let unrelated_value = ProgramValue::typed_pointer(unrelated, ProgramType::UInt8Pointer);
+    let term = OldMachineTerm::var(Variable(1_204_771));
+    let word = MachineIntegerType::Int32.value_from_term(term.clone());
+    let parameters = [
+        pointer_parameter("r"),
+        pointer_parameter("p"),
+        pointer_parameter("q"),
+        crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "a".into(), None),
+        crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "b".into(), None),
+    ];
+    let arguments = [
+        ProgramExpression::value(unrelated_value.clone()),
+        ProgramExpression::value(shared_value.clone()),
+        ProgramExpression::value(shared_value.clone()),
+        ProgramExpression::value(word.clone()),
+        ProgramExpression::value(word.clone()),
+    ];
+    let naming = std::sync::Arc::new(crate::surface::ParameterNaming::new(
+        &parameters,
+        &arguments,
+    ));
+    let scan = ParameterBinding::new(&parameters, &arguments);
+    let indexed = scan.with_naming(&naming);
+    let entry = ExecutionState::new()
+        .with_local("r", unrelated_value.clone())
+        .with_local("p", shared_value.clone())
+        .with_local("q", shared_value);
+    let reassigned = entry.clone().with_local("p", unrelated_value);
+    let spelled = |binding, state: &ExecutionState| {
+        let load = synthesize_parameter_field_load(&shared, ProgramType::Int32, binding, state)
+            .expect("a pointer parameter names its field");
+        crate::surface::printing::source_click_proposition(&SyntaxProposition::Defined {
+            expression: load,
+        })
+    };
+    for binding in [scan, indexed] {
+        assert_eq!(spelled(binding, &entry), "defined(p->side)");
+        assert_eq!(spelled(binding, &reassigned), "defined(q->side)");
+        assert_eq!(
+            crate::surface::diagnostics::describe_parameter_bitvector(&term, binding).as_deref(),
+            Some("a")
+        );
+    }
 }
 
 #[test]

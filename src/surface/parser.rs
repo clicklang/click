@@ -430,6 +430,10 @@ pub struct DeclarationBody {
     /// The brace that closes the clauses.
     pub(in crate::surface) close: Option<SourcePosition>,
     pub(in crate::surface) clauses: Vec<Option<SourcePosition>>,
+    /// The first token of each written requirement clause (`requires`,
+    /// `owns`, `views`, `consumes`), in the order written: the clauses
+    /// `FunctionBlock::requirement_source_clauses` counts.
+    pub(in crate::surface) requirement_clauses: Vec<Option<SourcePosition>>,
     /// The `exceptional` token of each `exceptional ensures` clause.
     pub(in crate::surface) exceptional_clauses: Vec<Option<SourcePosition>>,
     /// The unbraced one-tactic proofs read inside the declaration.
@@ -5323,6 +5327,7 @@ impl Parser {
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
+                requirement_clauses: Vec::new(),
                 exceptional_clauses: Vec::new(),
                 implicit_proofs: self.implicit_proof_spans[first_implicit_proof..].to_vec(),
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),
@@ -5540,6 +5545,7 @@ impl Parser {
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
+        let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut shared_object_view = None;
         let mut decreases = None;
@@ -5802,6 +5808,7 @@ impl Parser {
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(requirement, &contract_lets)
                             .map_err(|message| self.error(message))?,
@@ -5835,6 +5842,7 @@ impl Parser {
                                 ));
                             }
                             self.expect(Token::Semicolon)?;
+                            requirement_positions.push(clause_start.clone());
                             requires.push(
                                 apply_contract_lets_to_requirement(
                                     Requirement::Resource(ResourceClause::Conditional {
@@ -5976,6 +5984,7 @@ impl Parser {
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource.clone()),
@@ -6033,6 +6042,7 @@ impl Parser {
                         }
                     }
                     self.expect(Token::Semicolon)?;
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource),
@@ -6069,6 +6079,7 @@ impl Parser {
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource),
@@ -6559,6 +6570,7 @@ impl Parser {
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
+                requirement_clauses: requirement_positions,
                 exceptional_clauses: exceptional_positions,
                 implicit_proofs: self.implicit_proof_spans[first_implicit_proof..].to_vec(),
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),

@@ -214,6 +214,29 @@ pub(crate) fn claim_with_inputs(
     super::expansion::claim_by_text(None, source, inputs, text)
 }
 
+/// `claim`, named in `source`, as the expansion `expanded` places it. A
+/// written proof moves every claim after its insertion point, so a test
+/// checks expanded text under this name, never under `claim` itself.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_after_expansion(
+    source: &str,
+    expanded: &str,
+    c_sources: &[(&str, &str)],
+    claim: &str,
+) -> String {
+    super::claim_in_rewritten_source(
+        None,
+        source,
+        expanded,
+        &super::ProgramInputs::Bundle(c_sources.to_vec()),
+        claim,
+    )
+    .unwrap_or_else(|error| panic!("{claim}: {}", error.report()))
+    .as_str()
+    .to_string()
+}
+
 /// As [`claim`], in `project`'s entry module.
 #[cfg(test)]
 #[track_caller]

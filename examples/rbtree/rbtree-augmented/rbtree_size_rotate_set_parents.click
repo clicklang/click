@@ -4,6 +4,22 @@ verifying "rbtree_size_compute.c";
 verifying "rbtree_size_copy.c";
 import "rbtree_size_link_distinct.click";
 
+theorem sized_aligned_parent_word_from_bit(p: void*, bit: int32) {
+    requires aligned(p, 8);
+    requires 0 <= bit;
+    requires bit <= 1;
+    ensures (address(p) | bit) == address(p) + bit by {
+        if bit == 0 { rewrite(bit, 0); close(); } else {
+            have 1 <= bit by { deduce(0 <= bit, not(bit == 0)); }
+            have bit == 1 by { deduce(1 <= bit, bit <= 1); }
+            rewrite(bit, 1);
+            have (address(p) & 7u64) == 0u64 by close();
+            apply(click::integer::uint64_mask_subset(address(p), 7u64, 1u64));
+            apply(click::integer::uint64_or_disjoint(address(p), 1u64));
+        }
+    }
+}
+
 theorem sized_word_matches_neither(word: uint64, first: uint64, second: uint64) {
     requires word != first;
     requires word != second;
@@ -184,11 +200,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color));
-                if color == 0 { rewrite(color, 0); close(); } else {
-                    have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
-                    rewrite(color, 1);
-                    deduce(aligned(new, 8));
-                }
+                apply(sized_aligned_parent_word_from_bit(new, color));
             }
             have parent == 0 or new != parent by {
                 rewrite(parent, sized_context_parent(d.model, 0));
@@ -268,11 +280,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color));
-                if color == 0 { rewrite(color, 0); close(); } else {
-                    have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
-                    rewrite(color, 1);
-                    deduce(aligned(new, 8));
-                }
+                apply(sized_aligned_parent_word_from_bit(new, color));
             }
             have parent == 0 or new != parent by {
                 rewrite(parent, sized_context_parent(d.model, 0));
@@ -352,11 +360,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color));
-                if color == 0 { rewrite(color, 0); close(); } else {
-                    have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
-                    rewrite(color, 1);
-                    deduce(aligned(new, 8));
-                }
+                apply(sized_aligned_parent_word_from_bit(new, color));
             }
             have parent == 0 or new != parent by {
                 rewrite(parent, sized_context_parent(d.model, 0));

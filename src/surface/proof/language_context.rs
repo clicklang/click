@@ -243,9 +243,6 @@ pub(in crate::surface::proof) struct ExecutionProofConstants {
     pub(in crate::surface::proof) proof_site: Option<ProofSite>,
     pub(in crate::surface::proof) source_layout: SourceExecutionLayout,
     pub(in crate::surface::proof) execution_start_facts: Arc<PureFactList>,
-    /// Construction-time origins aligned exactly with
-    /// `execution_start_facts`. It is presentation metadata only.
-    pub(in crate::surface::proof) entry_fact_origins: Arc<Vec<EntryFactOrigin>>,
     /// Bounded proof-local index of direct caller predicate requirements.
     /// This is presentation/planning metadata and is not proof authority.
     pub(in crate::surface::proof) caller_requirement_index: Arc<CallerRequirementIndex>,
@@ -284,7 +281,6 @@ impl Default for ExecutionProofConstants {
             proof_site: None,
             source_layout: SourceExecutionLayout::default(),
             execution_start_facts: Arc::new(PureFactList::default()),
-            entry_fact_origins: Arc::new(Vec::new()),
             caller_requirement_index: Arc::new(CallerRequirementIndex::default()),
             caller_source_owner: None,
             function_entry_state: None,
