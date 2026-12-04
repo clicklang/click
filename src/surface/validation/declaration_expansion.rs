@@ -3623,6 +3623,7 @@ fn expand_declared_resource_expression_children(
         SyntaxTerm::Field {
             base,
             field,
+            field_type,
             lowered,
             offset_bytes,
             pointee_struct,
@@ -3630,6 +3631,7 @@ fn expand_declared_resource_expression_children(
             pointee_struct,
             base: Box::new(recurse(*base)?),
             field,
+            field_type,
             lowered,
             offset_bytes,
         },

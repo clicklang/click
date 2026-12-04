@@ -202,6 +202,11 @@ impl Elaborator<'_> {
             },
 
             SyntaxTerm::ResourceField(access) => access.click_type.clone(),
+            // A field read has the type its declaration gives the field.
+            SyntaxTerm::Field {
+                field_type: Some(field_type),
+                ..
+            } => Some(ClickType::Program(*field_type)),
             SyntaxTerm::IntegerLiteral(_) => None,
             SyntaxTerm::Binding(name) => {
                 if let Some((_, click_type)) = lexical_bindings

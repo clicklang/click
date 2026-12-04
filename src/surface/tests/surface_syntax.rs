@@ -3004,6 +3004,39 @@ fn parses_struct_object_segments_without_exposing_layout_cells() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
+fn a_range_through_a_loaded_pointer_prints_its_base_parenthesized() {
+    // `*slot[0..2]` does not parse: a postfix range binds tighter than `*`.
+    let c_source = "void put(int32 **slot) {}";
+    let click_source = |segment: &str| {
+        format!(
+            r#"
+            verifying "put.c";
+            void put(int32** slot) {{
+                owns *slot;
+                owns {segment};
+            }}
+            "#
+        )
+    };
+    let segment_of = |source: &str| {
+        let file = parse_click_file_with_c_sources(source, &[("put.c", c_source)])
+            .expect("a range on a loaded pointer should parse");
+        let function = &file.function_blocks()[0];
+        let Requirement::Resource(ResourceClause::OwnMemory(segment)) = &function.requires()[1]
+        else {
+            panic!("expected an owned range")
+        };
+        segment.clone()
+    };
+    let segment = segment_of(&click_source("(*slot)[0..2]"));
+    let printed = super::diagnostics::describe_contract_segment(&segment);
+    assert_eq!(printed, "(*slot)[0..2]");
+    let reparsed = segment_of(&click_source(&printed));
+    assert_eq!(reparsed, segment);
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_22")]
 fn an_embedded_struct_is_viewed_as_a_place() {
     let c_source = r#"
         struct inner {
@@ -5696,6 +5729,7 @@ test_batches! {
         nested_field_segments_keep_the_terminal_field_offset,
         parses_struct_object_segments_without_exposing_layout_cells,
         an_embedded_struct_is_viewed_as_a_place,
+        a_range_through_a_loaded_pointer_prints_its_base_parenthesized,
     ],
     surface_syntax_batch_23: [
         parses_pilot_struct_field_owned_segment,

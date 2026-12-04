@@ -3608,6 +3608,10 @@ pub enum SyntaxTerm {
         pointee_struct: Option<String>,
         base: Box<SyntaxTerm>,
         field: String,
+        /// The field's declared C type, as the front end resolved it. A
+        /// read of the field has this type, so elaboration types it from
+        /// the term alone.
+        field_type: Option<InterfaceType>,
         lowered: ProgramExpression,
         /// Byte offset of `field` from the address denoted by `base`.
         /// Keeping this separately lets lowering rebuild the field load when
@@ -9579,6 +9583,9 @@ struct ReportDetail {
     written_goal: Option<String>,
     /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
     live_view_write_overlap: Option<bool>,
+    /// The step a proof search planned that the checker refused, as
+    /// `click expand` writes it.
+    planned_step: Option<proof::PlannedStep>,
 }
 
 impl ReportDetail {
@@ -11847,6 +11854,11 @@ impl ClickError {
         if missing_classification {
             report.push_str("\n  Click did not classify this verifier failure.");
         }
+        if self.kind == ClickErrorKind::Internal && self.planned_step().is_some() {
+            report.push_str(
+                "\n  proof search planned a step that Click's own check refused; this is a Click defect, not an error in the proof",
+            );
+        }
         for (nested, line) in concise_reason_lines(reason) {
             report.push_str(if nested { "\n    " } else { "\n  " });
             report.push_str(line);
@@ -11867,6 +11879,9 @@ impl ClickError {
         }
         if let Some(tactic) = self.failed_tactic {
             context.push(format!("tactic: {tactic}"));
+        }
+        if let Some(step) = self.planned_step() {
+            context.push(format!("planned step: {}", step.text()));
         }
         if let Some(required) = self.missing_tactic_requirement() {
             context.push(format!("requires: {required}"));
@@ -12286,6 +12301,19 @@ impl ClickError {
         self.diagnostic
             .as_ref()
             .map(|diagnostic| diagnostic.claim_label.as_str())
+    }
+
+    /// The step a proof search planned that the checker refused, if this
+    /// failure is that refusal.
+    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+        self.report_detail.as_ref()?.planned_step.as_ref()
+    }
+
+    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
+            Some(step);
+        self.rendered = std::sync::OnceLock::new();
+        self
     }
 
     pub(crate) fn with_kind(mut self, kind: ClickErrorKind) -> Self {

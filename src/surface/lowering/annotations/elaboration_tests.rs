@@ -692,6 +692,7 @@ fn a_field_of_a_pointer_parameter_is_the_read_the_front_end_resolved() {
         pointee_struct: None,
         base: Box::new(c_variable("pool")),
         field: "capacity".into(),
+        field_type: None,
         lowered: read.clone(),
         offset_bytes: 4.into(),
     };
@@ -725,6 +726,7 @@ fn a_field_of_a_type_parameter_value_is_the_read_the_front_end_resolved() {
         pointee_struct: None,
         base: Box::new(c_variable("x")),
         field: "value".into(),
+        field_type: None,
         lowered: read.clone(),
         offset_bytes: 0.into(),
     };
