@@ -108,16 +108,16 @@ fn at_back_edge(proof: &Proof<'_>) -> Result<bool, ClickError> {
     }
     if frontier.is_at_region_boundary() {
         if frontier.loop_control.is_exit() {
-            return Err(proof.step_error(
-                "`loop.back_edge` reached a loop exit instead of the back edge",
-            ));
+            return Err(
+                proof.step_error("`loop.back_edge` reached a loop exit instead of the back edge")
+            );
         }
         return Ok(true);
     }
     if frontier.is_at_function_exit() {
-        return Err(proof.step_error(
-            "`loop.back_edge` reached function exit instead of the back edge",
-        ));
+        return Err(
+            proof.step_error("`loop.back_edge` reached function exit instead of the back edge")
+        );
     }
     Ok(false)
 }
