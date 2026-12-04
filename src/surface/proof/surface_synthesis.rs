@@ -9944,6 +9944,17 @@ fn synthesize_surface_pointer(
 ) -> Option<ProgramExpression> {
     let _pointer_frame =
         SurfacePointerFrame::enter(pointer, parameter_binding, state, bound_variables)?;
+    synthesize_surface_pointer_in_frame(pointer, parameter_binding, state, bound_variables)
+}
+
+/// [`synthesize_surface_pointer`] for a caller that already holds
+/// `pointer`'s [`SurfacePointerFrame`].
+fn synthesize_surface_pointer_in_frame(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<ProgramExpression> {
     let _frame = SurfaceSynthesisFrame::enter("pointer")?;
     if pointer == &Address::null() {
         return Some(ProgramExpression::value(int32(0)));
@@ -10564,6 +10575,10 @@ fn synthesize_surface_pointer_expression_routes(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // One frame per pointer across both pointer routes: an offset that
+    // asks for this pointer again, through either route, is refused.
+    let _pointer_frame =
+        SurfacePointerFrame::enter(pointer, parameter_binding, state, bound_variables)?;
     let _frame = SurfaceSynthesisFrame::enter("pointer-expression")?;
     // A slice's data pointer is `s.as_ptr()` of the slice that names it.
     if let Some(data) =
@@ -10741,7 +10756,7 @@ fn synthesize_surface_pointer_expression_routes(
         });
     }
     if let Some(pointer) =
-        synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)
+        synthesize_surface_pointer_in_frame(pointer, parameter_binding, state, bound_variables)
     {
         if let ProgramExpression::Variable(name) = &pointer
             && let Some(result) = synthesize_call_capture(state, name)
