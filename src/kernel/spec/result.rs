@@ -513,8 +513,8 @@ impl SpecValue {
             let condition = StoredConditionTerm::from_root(root).expect("logical float comparison");
             return Ok(Some(Proposition::condition_is(condition, true)));
         }
-        let left = self.native();
-        let right = right.native();
+        let left = native_comparison_operand(self);
+        let right = native_comparison_operand(right);
         if let (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) =
             (left.numeric_value(), right.numeric_value())
             && a == b
@@ -546,6 +546,21 @@ impl SpecValue {
         }
         Ok(proposition)
     }
+}
+
+/// Borrow a machine read's written atom for the native comparison rules.
+fn native_comparison_operand(value: &SpecValue) -> std::borrow::Cow<'_, ProgramValue> {
+    if let Some(root) = value.shared()
+        && let KernelType::Program(ty) = root.ty()
+        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+        && let Some(read) = root.machine_read_leaf()
+    {
+        return std::borrow::Cow::Owned(crate::kernel::wrap_exact_machine_value(
+            format,
+            read.clone(),
+        ));
+    }
+    value.native()
 }
 
 /// The undecided native comparison of two machine words of one 32- or
@@ -1124,6 +1139,51 @@ mod condition_output_tests {
         assert!(retained_point.written_read_key() == point.written_read_key());
         assert_eq!(retained_cell, &cell);
         assert_eq!(kind, LoadKind::UInt16);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn symbolic_narrow_comparisons_use_the_selected_read_atom() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt16;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(1_099_397));
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::UInt16)
+            .expect("retained UInt16 read");
+        let read = SpecValue::Shared(root.clone());
+        let written = ProgramValue::UInt16(OldMachineTerm::read_named(
+            point.clone(),
+            cell.clone(),
+            LoadKind::UInt16,
+        ));
+        let peer = ProgramValue::UInt16(OldMachineTerm::var(Variable(1_099_398)));
+        let other = SpecValue::Native(peer.clone());
+        let exports = KernelTermExport::machine_export_count();
+        for op in [ComparisonOperator::LessEqual, ComparisonOperator::NotEqual] {
+            for (left, right, written_left, written_right) in [
+                (&read, &other, &written, &peer),
+                (&other, &read, &peer, &written),
+            ] {
+                let proposition = left.comparison(op, right).unwrap();
+                assert_eq!(
+                    proposition,
+                    program_value_comparison_proposition(written_left, op, written_right)
+                );
+                let Some(Proposition::ConditionIs(condition, _)) = proposition else {
+                    panic!("expected the symbolic comparison");
+                };
+                let (carrier, _, operands) = condition.producer_view().comparison().unwrap();
+                assert_eq!(carrier, format);
+                let (selected, selected_cell, kind) = operands
+                    .into_iter()
+                    .find_map(MachineOperandView::written_read_point)
+                    .expect("selected read");
+                assert!(selected.written_read_key() == point.written_read_key());
+                assert_eq!(selected_cell, cell);
+                assert_eq!(kind, LoadKind::UInt16);
+            }
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
     }
