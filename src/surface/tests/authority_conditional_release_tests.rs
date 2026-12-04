@@ -153,11 +153,7 @@ fn authority_conditional_release_expansion_roundtrips_every_smart_site() {
         let position = project_tactic_source_position(
             &project,
             &ProgramInputs::Bundle(c.to_vec()),
-            &crate::surface::claim_in_project(
-                &project,
-                &ProgramInputs::Bundle(c.to_vec()),
-                &site.claim_label,
-            ),
+            &site.claim_label,
             site.source_index,
         )
         .unwrap();
@@ -313,11 +309,7 @@ fn authority_nonterminal_detach_keeps_folded_named_output_once() {
             let position = project_tactic_source_position(
                 &project,
                 &ProgramInputs::Bundle(c.to_vec()),
-                &crate::surface::claim_in_project(
-                    &project,
-                    &ProgramInputs::Bundle(c.to_vec()),
-                    &site.claim_label,
-                ),
+                &site.claim_label,
                 site.source_index,
             )
             .unwrap();

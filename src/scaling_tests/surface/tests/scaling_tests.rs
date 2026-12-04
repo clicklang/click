@@ -589,10 +589,16 @@ fn refusing_a_false_literal_result_after_calls_scales_with_the_true_result() {
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn expanded_loop_claims_preserve_the_audit_work_bound() {
     for (fixture, claim) in [
-        ("c_decreases_recursive_in_loop", "loop {"),
-        ("later_loop_preserve", "decreases 1 - i;"),
-        ("loop_exit_program_point", "decreases n - i;"),
-        ("nested_loop_preserve", "decreases 1 - i;"),
+        (
+            "c_decreases_recursive_in_loop",
+            "    ensures result == 0;\n} ‸by",
+        ),
+        ("later_loop_preserve", "    ensures result == 2;\n} ‸by"),
+        (
+            "loop_exit_program_point",
+            "    ensures advance_to_loop_exit: result == n;\n} ‸by",
+        ),
+        ("nested_loop_preserve", "    ensures result == 1;\n} ‸by"),
     ] {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{fixture}.md"));
@@ -604,20 +610,16 @@ fn expanded_loop_claims_preserve_the_audit_work_bound() {
             .iter()
             .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect::<Vec<_>>();
-        let expanded = crate::surface::expand_c_claim_source_by_label(
-            source,
-            &sources,
-            &crate::surface::claim_labels::claim(source, &sources, claim),
-        )
-        .unwrap();
-        let samples = [source, expanded.as_str()].map(|source| {
-            let position = crate::surface::c_tactic_source_position(
-                source,
-                &sources,
-                &crate::surface::claim_labels::claim(source, &sources, claim),
-                0,
-            )
-            .unwrap();
+        let selected = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded =
+            crate::surface::expand_c_claim_source_by_label(source, &sources, &selected).unwrap();
+        let samples = [source, expanded.as_str()].map(|rewritten| {
+            let claim = crate::surface::claim_labels::claim_after_expansion(
+                source, rewritten, &sources, &selected,
+            );
+            let source = rewritten;
+            let position =
+                crate::surface::c_tactic_source_position(source, &sources, &claim, 0).unwrap();
             let (result, sample) = scaling_sample(0, || {
                 crate::surface::verify_c_sources_at(
                     source,
@@ -4605,7 +4607,7 @@ struct holder {
         let one = crate::surface::claim_labels::claim(
             &click_source,
             &[("order.c", &c_source)],
-            "let { len: l } = unfold(st);",
+            "r.start + i < st.len;\n    ensures st.len == old(st.len);\n} ‸by",
         );
         events
             .into_iter()

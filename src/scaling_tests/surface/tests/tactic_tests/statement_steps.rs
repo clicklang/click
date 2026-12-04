@@ -924,7 +924,12 @@ void make(int32* p, int32 n) {
     verify_c_sources(source, &sources).unwrap();
     let expanded = expand_function_proof_source(source, &sources, "make").unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "step();"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            source,
+            &expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, "step();"),
+        ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();
