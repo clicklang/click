@@ -6858,7 +6858,11 @@ pub(in crate::kernel) fn subobject_paths(
             {
                 facts.push(ExecutionPureFact::new(coverage));
             }
-        } else {
+        } else if !crate::kernel::eval::SpecificationAccessScope::is_active() {
+            // A specification's member selection names an address, as its
+            // pointer offsets do (`subobject_formation_guards`); the read it
+            // makes is checked against the memory held. Only the C program's
+            // own selections must show the bytes lie in the designated object.
             if !context.opaque_pointer_covers(&pointer, pointer.address(), width)
                 && !resources.permits_designated_storage_read(
                     pointer.address(),
