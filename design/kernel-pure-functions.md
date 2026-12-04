@@ -50,7 +50,7 @@ So the implicit closer, and `unfold` itself, work on Syntax:
   value.
 
 Two spellings of one kernel goal can therefore succeed and fail
-differently. Example: printf's requirement
+differently. Example: printf's former requirement
 `literal_format(format, 0u64, n as int32)` at `printf("hi\n")`. Spelled as
 `literal_format((lit as (uint8 *)), 0u64, 3)` the closer proves it. Spelled
 from its source clause as `literal_format(lit, 0u64, (3u64 as int32))`,

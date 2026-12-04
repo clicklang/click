@@ -6897,6 +6897,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         &[],
                     )
                     .and_then(|mut spelled| spelled.pop())
+                    // A fact that a `Bool` function holds, such as a
+                    // precondition's `format_accepts(..)`, evaluates to
+                    // `true` and relates nothing the goal names.
+                    && !is_bare_application(&surface)
                 {
                     surfaces.push(surface);
                 }
@@ -15648,4 +15652,46 @@ fn upper_bound_split_fact(
         ),
         truth,
     )
+}
+
+/// Whether `proposition` states that one function application holds:
+/// `f(..)`, `at(p, f(..))`, or either `== true`.
+fn is_bare_application(proposition: &SyntaxProposition) -> bool {
+    fn unanchored(mut term: &SyntaxTerm) -> &SyntaxTerm {
+        while let SyntaxTerm::At { expression, .. } = term {
+            term = expression;
+        }
+        term
+    }
+    fn application(term: &SyntaxTerm) -> bool {
+        matches!(unanchored(term), SyntaxTerm::Call { .. })
+    }
+    fn truth(term: &SyntaxTerm) -> bool {
+        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = unanchored(term)
+        else {
+            return false;
+        };
+        match value.value() {
+            crate::kernel::ExecutionValue::Native(ProgramValue::Bool(word)) => {
+                word.bool_constant_value() == Some(true)
+            }
+            crate::kernel::ExecutionValue::Shared(term) => {
+                matches!(
+                    term.node(),
+                    crate::kernel::KernelTermNode::BoolLiteral(true)
+                )
+            }
+            _ => false,
+        }
+    }
+    match proposition {
+        SyntaxProposition::At { proposition, .. } => is_bare_application(proposition),
+        SyntaxProposition::Value(term) => application(term),
+        SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        } => (application(left) && truth(right)) || (truth(left) && application(right)),
+        _ => false,
+    }
 }

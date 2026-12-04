@@ -4599,6 +4599,12 @@ mod function_candidate_tests {
 fn constant_guard_value(proposition: &SyntaxProposition) -> Option<bool> {
     match proposition {
         SyntaxProposition::Not(body) => constant_guard_value(body).map(|value| !value),
+        SyntaxProposition::And(left, right) => {
+            Some(constant_guard_value(left)? && constant_guard_value(right)?)
+        }
+        SyntaxProposition::Or(left, right) => {
+            Some(constant_guard_value(left)? || constant_guard_value(right)?)
+        }
         SyntaxProposition::Comparison {
             left,
             operator,
@@ -4727,17 +4733,25 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             let (value, ty) = constant_integer(inner)?;
             in_range(-value, ty)
         }
-        SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
+        // A machine constant read as an `Integer`, as an elaborated guard
+        // compares it: `to_integer(10u64)`.
+        SyntaxTerm::Call { name, arguments } if name == "to_integer" && arguments.len() == 1 => {
+            let (value, _) = constant_integer(&arguments[0])?;
+            Some((value, None))
+        }
+        SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right) => {
             let (left_value, left_type) = constant_integer(left)?;
             let (right_value, right_type) = constant_integer(right)?;
             let ty = match (left_type, right_type) {
                 (Some(left), Some(right)) if left != right => return None,
                 (left, right) => left.or(right),
             };
-            let value = if matches!(expression, SyntaxTerm::Add(..)) {
-                left_value + right_value
-            } else {
-                left_value - right_value
+            let value = match expression {
+                SyntaxTerm::Add(..) => left_value.checked_add(right_value)?,
+                SyntaxTerm::Subtract(..) => left_value.checked_sub(right_value)?,
+                _ => left_value.checked_mul(right_value)?,
             };
             in_range(value, ty)
         }
@@ -4844,11 +4858,7 @@ fn with_constant_arguments(application: &ClickFunctionApplication) -> ClickFunct
         arguments: application
             .arguments
             .iter()
-            .map(|argument| {
-                constant_integer(argument)
-                    .and_then(|(value, ty)| constant_expression(value, ty))
-                    .unwrap_or_else(|| argument.clone())
-            })
+            .map(with_constant_fields)
             .collect(),
     }
 }
@@ -4887,18 +4897,26 @@ pub(super) fn ground_recursion_level(
         &substitutions,
     )
     .ok()?;
-    while let SyntaxTerm::If {
-        condition,
-        then_branch,
-        else_branch,
-    } = arm
-    {
-        arm = if constant_guard_value(&condition)? {
-            *then_branch
-        } else {
-            *else_branch
+    // Constant `if` guards and constructor scrutinees select the arm.
+    let arm = loop {
+        arm = match arm {
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                if constant_guard_value(&condition)? {
+                    *then_branch
+                } else {
+                    *else_branch
+                }
+            }
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                constructor_arm(&with_constant_fields(&scrutinee), &arms)?
+            }
+            arm => break arm,
         };
-    }
+    };
     let calls = click_function_applications(&SyntaxProposition::Value(arm.clone()), &[])
         .into_iter()
         .filter(|call| call.name == application.name)
@@ -4906,16 +4924,67 @@ pub(super) fn ground_recursion_level(
     let arm = with_constant_fields(&arm);
     match calls.as_slice() {
         [] => Some((arm, None)),
-        [next] => Some((arm, Some(with_constant_arguments(next)))),
+        [next] => {
+            // The evaluation is over constants: arithmetic that does not
+            // fold, such as a count plus a symbolic field's length, leaves
+            // the next level's value unknown and owes its definedness.
+            let next = with_constant_arguments(next);
+            if next.arguments.iter().any(has_arithmetic) {
+                return None;
+            }
+            Some((arm, Some(next)))
+        }
         _ => None,
     }
 }
 
-/// `expression` with each constant field of its constructors written as its
-/// value, such as a string literal's byte, so the equality closure compares
-/// it with a written list.
+/// Whether `term` holds integer arithmetic outside any call or constructor
+/// field it passes through unchanged.
+fn has_arithmetic(term: &SyntaxTerm) -> bool {
+    match term {
+        SyntaxTerm::Add(..)
+        | SyntaxTerm::Subtract(..)
+        | SyntaxTerm::Multiply(..)
+        | SyntaxTerm::Negate(..) => true,
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments.iter().any(has_arithmetic),
+        SyntaxTerm::IntegerContext(inner) => has_arithmetic(inner),
+        _ => false,
+    }
+}
+
+/// The body of the arm of `arms` that the constructor `scrutinee` selects,
+/// with the arm's bindings replaced by the constructor's fields. `None` when
+/// the scrutinee is not a constructor.
+fn constructor_arm(scrutinee: &SyntaxTerm, arms: &[AlgebraicMatchArm]) -> Option<SyntaxTerm> {
+    let SyntaxTerm::AlgebraicConstructor {
+        variant, arguments, ..
+    } = scrutinee
+    else {
+        return None;
+    };
+    let arm = arms.iter().find(|arm| arm.variant == *variant)?;
+    if arm.bindings.len() != arguments.len() {
+        return None;
+    }
+    let fields = arm
+        .bindings
+        .iter()
+        .map(|binding| binding.kernel_name())
+        .zip(arguments.iter().cloned())
+        .collect::<BTreeMap<_, _>>();
+    crate::surface::lowering::substitute_contract_expression(&arm.body, &fields).ok()
+}
+
+/// `expression` with each constant field of its constructors, and each
+/// constant argument of its calls, written as its value, such as a string
+/// literal's byte, so the equality closure compares it with a written list
+/// and an arm's recursive call with the next level's call.
 fn with_constant_fields(expression: &SyntaxTerm) -> SyntaxTerm {
     match expression {
+        SyntaxTerm::Call { name, arguments } if name != "to_integer" => SyntaxTerm::Call {
+            name: name.clone(),
+            arguments: arguments.iter().map(with_constant_fields).collect(),
+        },
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -4944,7 +5013,8 @@ pub(super) fn ground_recursion_value(
     for (_, arm) in rest.iter().rev() {
         value = with_call_replaced(arm, name, &value)?;
     }
-    Some(value)
+    // A count the levels add to is one constant: `0 + 1 + 1` is `2`.
+    Some(with_constant_fields(&value))
 }
 
 /// `expression` with its one call of `name` replaced by `value`, through
@@ -4964,6 +5034,13 @@ fn with_call_replaced(
         } => SyntaxTerm::AlgebraicConstructor {
             algebraic_type: algebraic_type.clone(),
             variant: variant.clone(),
+            arguments: arguments.iter().map(replace).collect::<Option<_>>()?,
+        },
+        SyntaxTerm::Call {
+            name: called,
+            arguments,
+        } => SyntaxTerm::Call {
+            name: called.clone(),
             arguments: arguments.iter().map(replace).collect::<Option<_>>()?,
         },
         SyntaxTerm::Add(left, right) => {

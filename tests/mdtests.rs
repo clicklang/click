@@ -823,7 +823,7 @@ const NIGHTLY: &[&str] = &[
     "forall_viewable_range.md",                              // 2.0s
     "forward_goto_from_summarized_loop.md",                  // 0.8s
     "fprintf_ignores_arguments_its_format_does_not_convert.md", // 2.4s
-    "fprintf_refuses_a_format_that_converts.md",             // 1.0s
+    "fprintf_refuses_an_argument_its_conversion_does_not_read.md", // 1.0s
     "freeing_call_keeps_a_caller_owned_descriptor_beside_the_array.md", // 0.6s
     "frontier_have_execute_until_and_mark.md",               // 2.2s
     "full_width_pointer_association.md",                     // 0.5s
@@ -1084,7 +1084,7 @@ const NIGHTLY: &[&str] = &[
     "preserve_empty_arm_reports_frontier.md",                // 0.6s
     "preserve_runs_the_rest_of_the_body.md",                 // 1.4s
     "printf_and_fprintf_share_the_streams_write_history.md", // 7.9s
-    "printf_refuses_a_format_that_converts.md",              // 0.9s
+    "printf_refuses_a_conversion_it_does_not_model.md",      // 0.9s
     "private_state_mutation_reset.md",                       // 1.3s
     "produced_population_count_in_ensured_predicate.md",     // 0.6s
     "proof_branch_continuation.md",                          // 0.6s
