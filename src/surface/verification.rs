@@ -833,7 +833,7 @@ fn parse_click_file_with_program_sources(
 /// termination checks every C function has, and the packaged rule is what an
 /// application of the tactic applies. The tactic's own script runs first;
 /// then the one `return` is stepped, and every claim and contract-closing
-/// goal is closed by `known`, so the script must already have established
+/// goal is closed by `close()`, so the script must already have established
 /// each produced instance and each `ensures` as an available fact. The
 /// ending does not depend on the implicit closer, so a tactic's expansion,
 /// which leaves it out, is checked the same way with that closer off.
@@ -880,7 +880,7 @@ fn with_tactic_procedures(
         }
         let mut suffix = vec![ProofTactic::Synthetic(Box::new(ProofTactic::Step))];
         suffix.extend(std::iter::repeat_n(
-            ProofTactic::Synthetic(Box::new(ProofTactic::Known)),
+            ProofTactic::Synthetic(Box::new(ProofTactic::CloseByFact)),
             tactic_procedure_ending_len(&block) - 1,
         ));
         append_on_every_path(&mut script, &suffix);
@@ -935,7 +935,7 @@ fn append_on_every_path(script: &mut Vec<ProofTactic>, suffix: &[ProofTactic]) {
 }
 
 /// How many tactics the checker appends where each path of a tactic's proof
-/// ends: one `step` over the procedure's `return`, then a `known` per
+/// ends: one `step` over the procedure's `return`, then a `close()` per
 /// claim and per contract-closing goal. With no written `ensures`, verification
 /// checks one implicit body-safety claim.
 pub(in crate::surface) fn tactic_procedure_ending_len(block: &FunctionBlock) -> usize {
@@ -7955,7 +7955,7 @@ pub(in crate::surface) fn validate_loop_initialization_tactics(
             | ProofTactic::ApplyTheorem(_)
             | ProofTactic::ApplyTheoremUsing { .. }
             | ProofTactic::Have(_)
-            | ProofTactic::Known
+            | ProofTactic::CloseByFact
             | ProofTactic::Close
             | ProofTactic::Rewrite(_)
             | ProofTactic::Solve => {}

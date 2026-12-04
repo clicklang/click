@@ -42,7 +42,7 @@ fn checker_refusal(error: &ClickError) -> bool {
 }
 
 /// A step a search planned, kept for its report. Theorem and fact
-/// applications and `known` are retained whole and written as `click expand`
+/// applications and `close()` are retained whole and written as `click expand`
 /// writes them; any other step is named by its tactic, since a refused step
 /// need not be well formed (a refused `rewrite` may carry no equality).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,7 +60,7 @@ impl PlannedStep {
                 | ProofStep::ApplyTheoremUsing { .. }
                 | ProofStep::ApplyPlannedTheorem { .. }
                 | ProofStep::ApplyFact(_)
-                | ProofStep::Known
+                | ProofStep::CloseByFact
         );
         Self {
             tactic,
@@ -118,7 +118,7 @@ mod tests {
     fn an_escaped_refusal_of_a_planned_step_is_an_internal_error() {
         let error = classify_escaped(record_refused_step(
             refused(),
-            PlannedStep::of(&ProofStep::Known, "known"),
+            PlannedStep::of(&ProofStep::CloseByFact, "close"),
         ));
         assert_eq!(error.kind(), ClickErrorKind::Internal);
         assert_eq!(
@@ -137,7 +137,7 @@ mod tests {
             ClickError::new("no proof found").with_proof_refusal(ProofRefusal::UnsuccessfulSearch);
         let miss = classify_escaped(record_refused_step(
             miss,
-            PlannedStep::of(&ProofStep::Known, "known"),
+            PlannedStep::of(&ProofStep::CloseByFact, "close"),
         ));
         assert_eq!(
             miss.verification_diagnostic().outcome(),

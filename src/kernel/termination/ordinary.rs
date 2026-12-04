@@ -771,7 +771,7 @@ mod tests {
             "facts do not complete the root goal"
         );
         proof = proof
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .unwrap_or_else(|_| panic!("checked termination facts close the root"));
         assert!(
             proof

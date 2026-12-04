@@ -2329,7 +2329,6 @@ pub(crate) struct LoadedPointerView {
     /// The load itself. It has no category or pointee type: both belong
     /// to the `Pointer` term that decodes it (`design/loads.md`).
     pub(crate) identity: Load,
-    pub(crate) defining_memory: SharedMemory,
     pub(crate) point: ProgramPoint,
     pub(crate) defining_address: Address,
     pub(crate) displacement: AddressOffset,
@@ -2630,7 +2629,7 @@ impl Pointer {
     /// The read that introduced this complete pointer's opaque domain when
     /// its numeric address alone names a different read version. This is
     /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<(SharedMemory, Address)> {
+    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
         if self.bounds_owner() != Some(self.provenance())
             || self.address().object_identity() == *self.provenance()
         {
@@ -2644,7 +2643,7 @@ impl Pointer {
         {
             return None;
         }
-        Some((origin.defining_memory, origin.defining_address))
+        Some(origin)
     }
 
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {
@@ -2854,7 +2853,15 @@ impl Pointer {
         map: impl FnMut(&Address) -> Address,
         count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        let mapped = self.map_pointers(map, count);
+        self.map_addresses_only(map).map_element_count(count)
+    }
+
+    /// Re-spell physical addresses while keeping the selected count intact.
+    pub(in crate::kernel) fn map_addresses_only(
+        &self,
+        map: impl FnMut(&Address) -> Address,
+    ) -> Self {
+        let mapped = self.map_address_fields(map);
         let array = mapped
             .array_object()
             .with_owner(self.array_object().owner().cloned());
@@ -9695,24 +9702,22 @@ impl AllocationSize {
         (self.kind == AllocationSizeKind::Int32).then(|| self.bytes.old_form())
     }
 
-    /// A constant byte count in this size's format.
-    pub(crate) fn constant(&self, bytes: u32) -> OldMachineTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => OldMachineTerm::constant(bytes),
-            AllocationSizeKind::UInt64 => OldMachineTerm::uint64_constant(u64::from(bytes)),
-        }
-    }
-
-    /// `left <= right` over unsigned values of this size's format.
-    pub(crate) fn unsigned_less_equal(
-        &self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> crate::kernel::StoredConditionTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(left, right),
-            AllocationSizeKind::UInt64 => StoredConditionTerm::uint64_less_equal(left, right),
-        }
+    /// Compare an object's minimum byte count with this stored allocation size.
+    pub(crate) fn contains_at_least(&self, bytes: u32) -> StoredConditionTerm {
+        let (format, minimum) = match self.kind {
+            AllocationSizeKind::Int32 => {
+                (MachineIntegerType::UInt32, OldMachineTerm::constant(bytes))
+            }
+            AllocationSizeKind::UInt64 => (
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(u64::from(bytes)),
+            ),
+        };
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::LessEqual,
+            [MachineOperandView::Old(&minimum), self.byte_operand()],
+        )
     }
 
     /// The range `base[0..count]` of `element_width`-byte elements in this

@@ -140,7 +140,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proof = if facts.pure_known_available(&kernel)
                         || crate::kernel::proof::fact_reasoning::computes_leaf(&kernel)
                     {
-                        scope.driver().apply_step(ProofStep::Known)?.join()?
+                        scope.driver().apply_step(ProofStep::CloseByFact)?.join()?
                     } else if let Some(closed) =
                         scope.driver().try_integer_composition_using(premises)?
                     {
@@ -162,7 +162,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .driver()
                         .apply_step(super::super::wide_arithmetic::have(
                             guard.clone(),
-                            vec![ProofStep::Known],
+                            vec![ProofStep::CloseByFact],
                         ))?;
                     guards.push(guard);
                 }
@@ -183,7 +183,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .driver()
                     .apply_step(super::super::wide_arithmetic::have(
                         d_identity.clone(),
-                        vec![ProofStep::Known],
+                        vec![ProofStep::CloseByFact],
                     ))?;
                 let shifted = eq(
                     quotient(n, d.clone()),
@@ -201,19 +201,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 },
                                 premises: guards,
                             },
-                            ProofStep::Known,
+                            ProofStep::CloseByFact,
                         ],
                     ))?;
                 if proof.focused_discharged() {
                     return Ok(Some(proof));
                 }
-                if let Ok(closed) = proof.driver().apply_step(ProofStep::Known) {
+                if let Ok(closed) = proof.driver().apply_step(ProofStep::CloseByFact) {
                     return Ok(Some(closed));
                 }
                 proof = proof.driver().apply_step(ProofStep::Rewrite(identity))?;
                 proof = proof.driver().apply_step(ProofStep::Rewrite(d_identity))?;
                 proof = proof.driver().apply_step(ProofStep::Rewrite(shifted))?;
-                return proof.driver().apply_step(ProofStep::Known).map(Some);
+                return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
             }
         }
         Ok(None)

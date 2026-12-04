@@ -304,7 +304,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             && let Some(proof) = attempt::candidate_outcome(
                 search_input
                     .driver()
-                    .apply_ordinary_transport_steps(target, vec![ProofStep::Known]),
+                    .apply_ordinary_transport_steps(target, vec![ProofStep::CloseByFact]),
             )?
         {
             return Ok(Some(proof));

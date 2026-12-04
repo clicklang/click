@@ -805,6 +805,69 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// The records `fixture` keeps, as `(outcome, original, reasons)`.
+    fn round_trip_reasons(name: &str, text: &str) -> Vec<(String, String, String)> {
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (
+                fields[0].to_string(),
+                fields[6].to_string(),
+                fields[10].trim_end().to_string(),
+            )
+        })
+        .collect()
+    }
+
+    #[test]
+    fn an_unraised_resource_kind_is_named_as_the_reason() {
+        let lines = round_trip_reasons(
+            "an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md",
+            include_str!(
+                "../../../mdtests/an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md"
+            ),
+        );
+        assert!(
+            lines.contains(&(
+                "unraised".to_string(),
+                "separate(box(child), slot[0])".to_string(),
+                "resource: no Surface route for a `Instance` resource".to_string(),
+            )),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn an_unspelled_memory_range_base_is_named_as_the_reason() {
+        let lines = round_trip_reasons(
+            "by_value_parameter_entry_range_separation.md",
+            include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
+        );
+        let unraised = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unraised")
+            .collect::<Vec<_>>();
+        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(
+            unraised.iter().all(|(_, _, reasons)| reasons
+                .split("; ")
+                .any(|reason| reason == "memory range: base unspelled")),
+            "{unraised:#?}"
+        );
+    }
+
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
@@ -1110,6 +1173,50 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             rewrites.iter().all(|fields| fields[0] == "same"),
             "{rewrites:#?}"
         );
+    }
+
+    /// A signed machine comparison over C arithmetic raises as an Integer
+    /// comparison of observations, `to_integer(y + z) == to_integer(y + z)`,
+    /// which lowers back to the same fact. The C cast `(y + z) as int32`
+    /// lowers to a different term.
+    #[test]
+    fn a_signed_arithmetic_comparison_round_trips_as_observations() {
+        let text = r#"```c filename=defined.c
+int32 f(int32 x, int32 y, int32 z) { return y + z; }
+int32 g(int32 y) { return y; }
+```
+```click
+verifying "defined.c";
+int32 f(int32 x, int32 y, int32 z) {
+  requires x == y;
+  requires defined(x + z);
+  ensures to_integer(result) == to_integer(y + z);
+}
+int32 g(int32 y) {
+  requires y < 100;
+  ensures to_integer(result) < to_integer(y + 1);
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("signed_arithmetic_comparison.md", text);
+        for fact in [
+            "to_integer(y + z) == to_integer(y + z)",
+            "y < to_integer(y + 1)",
+        ] {
+            assert!(
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|(result, original)| original != fact || result == "same"),
+                "{fact}: {lines:#?}"
+            );
+        }
     }
 
     /// An Integer comparison over a C conditional raises with machine

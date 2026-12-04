@@ -660,7 +660,7 @@ mod tests {
         proof
             .focus_source_contract_claim(key, fact, ())
             .unwrap()
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .unwrap_or_else(|_| panic!("the selected source clause is an exact root fact"))
             .completed_proposition()
             .unwrap()

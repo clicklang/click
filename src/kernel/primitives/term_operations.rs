@@ -4155,7 +4155,8 @@ impl Address {
 
     /// The pointer read at this point, or the complete pointer already stored there.
     pub(crate) fn canonical_loaded_value(at: &ProgramPoint, address: &Address) -> Self {
-        if let Some(ProgramValue::Pointer(stored)) = at.memory().known_value(address) {
+        if let Some(ProgramValue::Pointer(stored)) = at.seen_memory().memory().known_value(address)
+        {
             return stored.address().clone();
         }
         Self::loaded_value_at(at, address)
@@ -4170,7 +4171,6 @@ impl Address {
         };
         Some(LoadedPointerView {
             identity: load.clone(),
-            defining_memory: load.point().shared_memory().clone(),
             point: load.point().clone(),
             defining_address: load.cell().clone(),
             displacement: self.offset.clone(),

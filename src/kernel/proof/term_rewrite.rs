@@ -303,7 +303,7 @@ impl CarrierVariables {
     fn record_read(&mut self, point: &ProgramPoint, address: &Address, kind: LoadKind) {
         if let Some(terms) = &mut self.read_terms {
             terms
-                .entry((point.shared_memory().arena_id(), address.clone(), kind))
+                .entry((point.seen_memory().arena_id(), address.clone(), kind))
                 .or_insert_with(|| KernelMemoryRead::at(point.clone(), address));
         }
     }
@@ -2844,7 +2844,7 @@ impl<'a> TermRewrite<'a> {
                 };
                 reads.insert(
                     (
-                        memory.shared_memory().arena_id(),
+                        memory.seen_memory().arena_id(),
                         Address::from(pointer),
                         kind,
                     ),
@@ -3115,7 +3115,7 @@ impl<'a> TermRewrite<'a> {
                 return None;
             };
             // A cell holding a stored read of the same kind reads as it.
-            let stored = match at.memory().known_value(&rewritten) {
+            let stored = match at.seen_memory().memory().known_value(&rewritten) {
                 Some(
                     ProgramValue::Int32(OldMachineTerm::RetainedVariable(stored))
                     | ProgramValue::UInt32(OldMachineTerm::RetainedVariable(stored)),
@@ -5294,7 +5294,11 @@ impl<'a> TermRewrite<'a> {
                 }
                 let mapped = if let Some(MachineOperandView::Shared(root)) =
                     v.shared().element_count_operand()
-                    && matches!(root.node(), KernelTermNode::ApplicationCount(_))
+                    && (matches!(root.node(), KernelTermNode::ApplicationCount(_))
+                        || matches!(
+                            root.node().written_word_slot(),
+                            Some(WrittenWordSlot::Count(..))
+                        ))
                     && let Some(count) = self.shared_machine_operand(root)
                 {
                     v.map_address_fields(|address| self.pointer(address))
@@ -6969,10 +6973,9 @@ impl<'a> TermRewrite<'a> {
         let canonical = |value: Pointer| {
             // The value rewrite handles the count. Only the addresses need
             // their offsets canonicalized here.
-            value.map_addresses(
-                |p| p.with_offset(crate::kernel::eval::canonical_offset_term(&p.offset)),
-                OldMachineTerm::clone,
-            )
+            value.map_addresses_only(|p| {
+                p.with_offset(crate::kernel::eval::canonical_offset_term(&p.offset))
+            })
         };
         [canonical(left), canonical(right)]
     }
@@ -8172,7 +8175,7 @@ impl<'a> TermRewrite<'a> {
                         .written_read_parts()
                         .expect("read descriptor");
                     if view.read().is_some_and(|(m, p, k)| {
-                        m == memory.shared_memory() && p == address && k == kind
+                        m == memory.seen_memory() && p == address && k == kind
                     }) {
                         continue;
                     }
@@ -8432,7 +8435,7 @@ impl<'a> TermRewrite<'a> {
             // observation was registered later.
             if self.comparison_arithmetic
                 && let Some(value) = memory
-                    .shared_memory()
+                    .seen_memory()
                     .memory()
                     .known_value(&rewritten)
                     .and_then(|value| kind.read_cell(&value))
@@ -8454,7 +8457,7 @@ impl<'a> TermRewrite<'a> {
         // lookup, independent of facts and memory-history length.
         if !use_origin
             && crate::kernel::prelude::canonical_load_projection_source(
-                memory.shared_memory(),
+                memory.seen_memory(),
                 pointer,
             )
             .is_some()
@@ -8471,7 +8474,7 @@ impl<'a> TermRewrite<'a> {
             .filter(|_| use_origin)
             .and_then(|read| read.origin)
             .unwrap_or_else(|| memory.clone());
-        let memory = source_point.shared_memory().clone();
+        let memory = source_point.seen_memory().clone();
         if self.resolve_registered_loads
             && let Some(value) = memory
                 .memory()
@@ -8541,7 +8544,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(OldMachineTerm::MemoryLoad(memory, pointer, kind)) =
                 crate::kernel::eval::viewed_as_memory_load(v)
             && let Some((replacement, variables)) = reads.get(&(
-                memory.shared_memory().arena_id(),
+                memory.seen_memory().arena_id(),
                 Address::from(pointer),
                 kind,
             ))
@@ -9749,7 +9752,7 @@ mod tests {
             };
             assert_eq!(pointer.address(), &expected_pointer);
             assert_eq!(*element_type, ProgramType::UInt8);
-            let memory = point.as_ref().unwrap().memory();
+            let memory = point.as_ref().unwrap().seen_memory().memory();
             assert!(std::sync::Arc::ptr_eq(
                 &memory.blocks,
                 &original_memory.blocks

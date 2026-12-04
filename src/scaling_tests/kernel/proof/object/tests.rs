@@ -49,8 +49,9 @@ fn close_on_exact_contradiction_uses_bounded_work() {
         let consistent = known_computation_proof(goal.clone(), facts.clone());
         let inconsistent_facts = facts.with_fact(negative.clone());
         let inconsistent = known_computation_proof(goal.clone(), inconsistent_facts.clone());
-        let (closed, work) =
-            measure_deterministic_work(|| inconsistent.apply_known(PropositionKnownContext::Exact));
+        let (closed, work) = measure_deterministic_work(|| {
+            inconsistent.apply_close_by_fact(PropositionKnownContext::Exact)
+        });
         assert!(closed.is_ok(), "fact count {size}");
         assert_eq!(work, *baseline.get_or_insert(work), "fact count {size}");
         let dead_frontier = frontier(inconsistent_facts);
@@ -71,7 +72,7 @@ fn close_on_exact_contradiction_uses_bounded_work() {
         assert!(frontier(facts).close_unreachable_frontier().is_none());
         assert!(
             consistent
-                .apply_known(PropositionKnownContext::Exact)
+                .apply_close_by_fact(PropositionKnownContext::Exact)
                 .is_err()
         );
     }
@@ -154,7 +155,7 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
         );
         // Even the same exact goal and premises in a fresh root are not this scope.
         let unrelated = TestProof::root((), body.state.open_branches.root_branch().clone())
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .ok()
             .unwrap();
         assert!(
@@ -163,7 +164,7 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
                 .is_err()
         );
         let complete = body
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .ok()
             .unwrap();
         let (closed, closing_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -336,7 +337,7 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
             )
             .unwrap();
         let completed = body
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .ok()
             .unwrap();
         let prepared = unprepared.retain_invariant_body(scope, &completed).unwrap();
@@ -494,7 +495,10 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
                 let field = refined.apply_intro(|_, _, _| ()).ok().unwrap();
                 let case = field.apply_intro(|_, _, _| ()).ok().unwrap();
                 assert_eq!(case.state.added_facts.len(), 1);
-                assert!(case.apply_known(PropositionKnownContext::Exact).is_ok());
+                assert!(
+                    case.apply_close_by_fact(PropositionKnownContext::Exact)
+                        .is_ok()
+                );
             })
         });
         costs.push((work, map_work));
@@ -657,7 +661,7 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
             let proof =
                 known_computation_proof(Proposition::condition_is(condition, true), facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), expected);
             costs.push(work);
@@ -745,7 +749,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
             {
                 let proof = known_computation_proof(goal.clone(), facts.clone());
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    proof.apply_known(PropositionKnownContext::Exact)
+                    proof.apply_close_by_fact(PropositionKnownContext::Exact)
                 });
                 assert_eq!(result.is_ok(), expected);
                 costs.push(work);
@@ -816,7 +820,7 @@ fn computed_negations_known_work_scales_with_the_goal() {
             {
                 let proof = known_computation_proof(goal(tail), facts.clone());
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    proof.apply_known(PropositionKnownContext::Exact)
+                    proof.apply_close_by_fact(PropositionKnownContext::Exact)
                 });
                 assert_eq!(result.is_ok(), expected);
                 costs.push(work);
@@ -881,7 +885,7 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
             let goal = strict_bound(remainder.clone(), OldMachineTerm::uint64_constant(bound));
             let proof = known_computation_proof(goal, facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), expected);
             costs.push(work);
@@ -951,7 +955,7 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
             };
             let proof = known_computation_proof(goal.clone(), facts);
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), expected);
             costs.push(work);
@@ -1019,7 +1023,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
             };
             let proof = known_computation_proof(goal.clone(), facts);
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), expected);
             costs.push(work);
@@ -1076,7 +1080,7 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
             let goal = comparison(CompareRelation::Equal, fold, seed.clone());
             let proof = known_computation_proof(goal, facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), body == accumulator);
             work
@@ -1145,7 +1149,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
             );
             let proof = known_computation_proof(goal, facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), bound == 2);
             work
@@ -1178,7 +1182,7 @@ fn known_computation_work_is_linear_in_shared_integer_terms() {
             PureFactStore::default(),
         );
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            proof.apply_known(PropositionKnownContext::Exact)
+            proof.apply_close_by_fact(PropositionKnownContext::Exact)
         });
         assert!(result.is_ok());
         costs.push(work);
@@ -1325,13 +1329,13 @@ fn known_quantified_identity_uses_selected_keys() {
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
-                    hit.apply_known(PropositionKnownContext::Materialized)
+                    hit.apply_close_by_fact(PropositionKnownContext::Materialized)
                         .ok()
                         .unwrap()
                         .is_complete()
                 );
                 assert!(
-                    miss.apply_known(PropositionKnownContext::Materialized)
+                    miss.apply_close_by_fact(PropositionKnownContext::Materialized)
                         .is_err()
                 );
             })
@@ -1410,7 +1414,7 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
                     .unwrap();
                 assert!(!successor.is_complete());
                 let successor = successor
-                    .apply_known(PropositionKnownContext::Pure)
+                    .apply_close_by_fact(PropositionKnownContext::Pure)
                     .unwrap_or_else(|_| {
                         panic!("the applied existential must be available up to binder renaming")
                     });
@@ -1479,7 +1483,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
         let proof = known_computation_proof(goal, facts);
         let exports = KernelTermExport::machine_export_count();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            proof.apply_known(PropositionKnownContext::Exact)
+            proof.apply_close_by_fact(PropositionKnownContext::Exact)
         });
         assert!(result.is_ok());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1560,7 +1564,7 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
             for (proof, (_, expected)) in proofs.iter().zip(&goals) {
                 assert_eq!(
                     proof
-                        .apply_known(PropositionKnownContext::Materialized)
+                        .apply_close_by_fact(PropositionKnownContext::Materialized)
                         .is_ok_and(|closed| closed.is_complete()),
                     *expected
                 );
@@ -1628,7 +1632,7 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
             );
             let proof = known_computation_proof(goal, facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), guard_value == &payload);
             work
@@ -1762,7 +1766,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
         let known_work = [9, 8].map(|upper| {
             let proof = known_computation_proof(bound(matched.clone(), upper), facts.clone());
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                proof.apply_known(PropositionKnownContext::Exact)
+                proof.apply_close_by_fact(PropositionKnownContext::Exact)
             });
             assert_eq!(result.is_ok(), upper == 9);
             work

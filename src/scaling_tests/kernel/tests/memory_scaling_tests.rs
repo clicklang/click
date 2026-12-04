@@ -1202,7 +1202,7 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
         .expect("the walk has an answer");
         assert!(
             matches!(
-                named.shared_memory().derivation().as_deref(),
+                named.seen_memory().derivation().as_deref(),
                 Some(MemoryDerivation::CallHavoc { .. })
             ),
             "the field is named at the last call's havoc"

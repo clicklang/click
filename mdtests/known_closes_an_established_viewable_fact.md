@@ -6,7 +6,7 @@ same exact indexed lookup it uses for any other goal. The DFS proofs once
 reported
 
 ```text
-`known` requires the current goal as an available semantic fact: current
+`close()` requires the current goal as an available semantic fact: current
 goal is a memory-viewability fact
 ```
 

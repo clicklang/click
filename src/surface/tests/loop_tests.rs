@@ -438,7 +438,7 @@ fn lexicographic_ranking_bundle_prints_its_pivot_arm() {
     );
     assert!(
         expanded.contains("close();"),
-        "each pivot is proved in a `have` and closed by `known`: {expanded}"
+        "each pivot is proved in a `have` and closed by `close()`: {expanded}"
     );
     verify_c_sources(&expanded, &sources).unwrap_or_else(|error| {
         panic!(
@@ -2500,7 +2500,7 @@ fn changed_break_exit_does_not_label_head_invariants_as_exit_facts() {
         assert_ne!(source, false_have);
         let error = verify_c_sources(&false_have, &sources).unwrap_err();
         assert!(
-            error.message().contains("`known` requires"),
+            error.message().contains("`close()` requires"),
             "{}",
             error.message()
         );
@@ -3023,6 +3023,45 @@ fn recorded_states_find_the_point_reading_a_memory() {
         Some(mark("again"))
     );
     assert!(retained_states.point_reading_memory(&memory(100)).is_none());
+}
+
+/// A pointer field read at a loop head is named at the head's point, which
+/// no recording names; the loop body's entry is reached from it through cell
+/// observations alone, and the point after the loop through no step at all.
+/// Both recordings name the head too, so a fact about the field at its entry
+/// value raises at a recorded point and lowers back to the same read.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.7s in a debug build; verifies a whole loop mdtest"]
+fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/loop_frame_keeps_a_two_hop_map_beside_a_written_array.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let records = |fact: &str| {
+        lines
+            .iter()
+            .filter(|line| line.split('\t').nth(6) == Some(fact))
+            .map(|line| line.split('\t').next().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    for fact in [
+        "arena->data == old(arena->data)",
+        "arena->occupied == old(arena->occupied)",
+    ] {
+        let outcomes = records(fact);
+        assert!(!outcomes.is_empty(), "`{fact}` is raised");
+        assert!(
+            outcomes.iter().all(|outcome| outcome == "same"),
+            "`{fact}` round-trips: {outcomes:?}"
+        );
+    }
 }
 
 /// The indexed clause list binds, orders and answers label, scope and

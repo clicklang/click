@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType, RangeIndexKind};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
 fn written_order_operand(
@@ -213,6 +213,42 @@ fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<St
         MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
         MachineOperandView::Old(word) => Some(word.clone().into()),
     }
+}
+
+/// The provisional read range supplied by an entry loadability premise.
+pub(crate) fn entry_loadability_read_range(
+    base: &Address,
+    bytes: &StoredMachineTerm,
+) -> MemoryRange {
+    let producer = bytes.producer_root();
+    let bytes = producer
+        .as_ref()
+        .map(MachineOperandView::Shared)
+        .unwrap_or_else(|| bytes.operand_view());
+    let word_width = ProgramType::Int32.byte_width();
+    let (end, element_width) = match element_count_operand(bytes, word_width) {
+        Some(count) => (count, word_width),
+        None => (
+            element_count_operand(bytes, 1).expect("machine byte count"),
+            1,
+        ),
+    };
+    // The provisional range uses signed 32-bit coordinates even when a
+    // written operand inside its byte count has a different carrier.
+    let end = match end.root() {
+        Some(root) if end.format() != MachineIntegerType::Int32 => StoredMachineTerm::from_root(
+            root.with_machine_observation_type(MachineIntegerType::Int32),
+        )
+        .expect("signed range coordinate"),
+        _ => end,
+    };
+    MemoryRange::from_bound_operands(
+        base.clone(),
+        0u32.into(),
+        end,
+        element_width,
+        RangeIndexKind::Int32,
+    )
 }
 
 /// The value of an element-count term that is a constant, including the
@@ -6828,6 +6864,59 @@ mod shared_range_index_tests {
             result.structural_value(),
             &OldMachineTerm::uint64_add(wide, OldMachineTerm::uint64_constant(1))
         );
+    }
+
+    #[test]
+    fn entry_loadability_read_range_keeps_the_selected_byte_count() {
+        use crate::kernel::{KernelMemoryRead, KernelTermExport, VerificationSession};
+
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(1_031_858));
+        let count = KernelMemoryRead::at(point, &cell)
+            .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
+        let base = Address::symbolic(Variable(1_031_859));
+        let four = KernelTerm::int32_literal(4);
+        let multiply = |children| {
+            KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Multiply,
+                children,
+            )
+        };
+        let unsigned_factor = KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 4);
+        let unrecognized = multiply([count.clone(), unsigned_factor]);
+        let wide = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 13);
+        let signed_coordinate = wide.with_machine_observation_type(MachineIntegerType::Int32);
+        let cases = [
+            (multiply([count.clone(), four.clone()]), count.clone(), 4),
+            (multiply([four, count.clone()]), count.clone(), 4),
+            (unrecognized.clone(), unrecognized, 1),
+            (
+                KernelTerm::int32_literal(12),
+                KernelTerm::int32_literal(3),
+                4,
+            ),
+            (
+                KernelTerm::int32_literal(13),
+                KernelTerm::int32_literal(13),
+                1,
+            ),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        for (producer, expected, width) in cases {
+            let bytes = StoredMachineTerm::from_root(producer.clone()).unwrap();
+            let range = entry_loadability_read_range(&base, &bytes);
+            assert_eq!(range.kind(), RangeIndexKind::Int32);
+            assert_eq!(range.element_width(), width);
+            let (start, end) = range.retained_bounds();
+            assert_eq!(start.as_const(), Some(0));
+            assert_eq!(end.root(), Some(&expected));
+            assert!(!producer.has_cached_native_argument());
+            assert!(!producer.has_cached_machine_leaf());
+        }
+        assert!(!count.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

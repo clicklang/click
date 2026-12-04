@@ -126,14 +126,14 @@ fn retain_bounds<'a>(
     for link in premises.iter().map(Link::from_surface) {
         let link = link?;
         if let Some(gap) = Link::gap(&cursor, &link.left) {
-            proof = retain(proof, gap.surface(), ProofStep::Known).ok()?;
+            proof = retain(proof, gap.surface(), ProofStep::CloseByFact).ok()?;
             links.push(gap);
         }
         cursor = link.right.clone();
         links.push(link);
     }
     if let Some(gap) = Link::gap(&cursor, &requested.right) {
-        proof = retain(proof, gap.surface(), ProofStep::Known).ok()?;
+        proof = retain(proof, gap.surface(), ProofStep::CloseByFact).ok()?;
         links.push(gap);
     }
 
@@ -224,7 +224,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .map(|(_, surface)| surface)
             .collect::<Vec<_>>();
         let proof = retain_bounds(frontier, goal, &premises)?;
-        retain(proof, goal.clone(), ProofStep::Known).ok()
+        retain(proof, goal.clone(), ProofStep::CloseByFact).ok()
     }
 
     pub(super) fn close_selected_signed_order(
@@ -237,7 +237,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if proof.is_complete() {
             Some(proof)
         } else {
-            proof.driver().apply_step(ProofStep::Known).ok()
+            proof.driver().apply_step(ProofStep::CloseByFact).ok()
         }
     }
 }

@@ -949,7 +949,7 @@ mod tests {
         address: &Address,
         ty: ProgramType,
     ) -> ProgramValue {
-        let value = observe(point.memory(), address, ty);
+        let value = observe(point.seen_memory().memory(), address, ty);
         typed_reads::record_at(point, address, &value);
         value
     }

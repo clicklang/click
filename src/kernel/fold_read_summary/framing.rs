@@ -314,7 +314,7 @@ pub(crate) fn frame_fold_applications(
     let Some(right_memory) = right_memory else {
         return Err(differ());
     };
-    let right_state = right_memory.shared_memory().clone();
+    let right_state = right_memory.seen_memory().clone();
     if left_state == right_state {
         return Ok(0);
     }

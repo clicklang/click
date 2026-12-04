@@ -359,3 +359,57 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
         );
     }
 }
+
+// Observing a plain int32 value has one path with no restriction, so its
+// domain holds outright and is no requirement. A retained requirement of
+// `true` is never stated, and checking it built the stated-proposition
+// index over every ambient fact.
+#[test]
+fn an_unrestricted_integer_observation_owes_no_domain_over_ambient_facts() {
+    fn sample(unrelated: u64) -> (usize, usize) {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut context = PureFactContext::new();
+        for i in 0..unrelated {
+            context = context.assume_condition_field(
+                StoredConditionTerm::signed_less_than(
+                    OldMachineTerm::var(Variable(698_100 + i)),
+                    1000u32.into(),
+                ),
+                true,
+            );
+        }
+        let context = context.retaining_argument_obligations();
+        let observed = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
+            ProgramValue::Int32(OldMachineTerm::var(Variable(698_000))),
+        )));
+        let paths = evaluate_spec_integer_expression_paths_in(
+            SpecScope::unbound(&ExecutionState::new(), None),
+            &observed,
+            &context,
+            &mut SpecEvaluation::logical(&mut ExecutionBudget::default()),
+        )
+        .unwrap();
+        let obligations = paths
+            .iter()
+            .flat_map(|path| path.obligations.iter())
+            .collect::<Vec<_>>();
+        let before = crate::persistent::persistent_node_allocations();
+        for obligation in &obligations {
+            assert!(ProofObligation::evaluation_requirement_is_established(
+                &context,
+                obligation.proposition()
+            ));
+        }
+        (
+            obligations.len(),
+            crate::persistent::persistent_node_allocations() - before,
+        )
+    }
+    let samples = [16, 64, 256, 1024].map(sample);
+    assert!(
+        samples
+            .iter()
+            .all(|(_, allocations)| *allocations <= samples[0].1 + 16),
+        "checking the observation's requirements: {samples:?}"
+    );
+}

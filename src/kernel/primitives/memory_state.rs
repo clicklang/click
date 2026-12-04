@@ -9081,7 +9081,7 @@ impl ProgramPoint {
     ) -> ProgramValue {
         // A cell holding its own read (a materialization), as a named read or
         // as the load variable of its word, reads as that read.
-        match self.memory().known_value(pointer) {
+        match self.seen_memory().memory().known_value(pointer) {
             Some(ProgramValue::Pointer(stored))
                 if stored.address().as_loaded_value().is_some_and(|read| {
                     read.defining_address == *pointer
@@ -11243,7 +11243,7 @@ impl ExecutionState {
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = if steps.is_none() && base.shared_memory() == &shared {
+        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == &shared {
             base.path_link().clone()
         } else {
             base.path_link().after(shared, steps)
@@ -11282,7 +11282,7 @@ impl ExecutionState {
     /// a callee frame) starts here, so its reads stay on the point's path.
     pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
         let mut state = Self::blank();
-        state.install_memory(point.memory().clone());
+        state.install_memory(point.seen_memory().memory().clone());
         state.state_at_mut().point = point.path_link().clone();
         state
     }

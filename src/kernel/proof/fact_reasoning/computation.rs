@@ -371,6 +371,7 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<&OldMachineTerm> {
     };
     crate::instrumentation::record_deterministic_work(1);
     let ProgramValue::Int32(value) = point
+        .seen_memory()
         .memory()
         .indexed_union_value(pointer, ProgramType::Int32)?
     else {
@@ -386,7 +387,8 @@ fn stored_int32_literal(term: &OldMachineTerm) -> Option<MachineIntegerConstant>
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::Int32(stored) = point.memory().indexed_scalar_value(pointer)? else {
+    let ProgramValue::Int32(stored) = point.seen_memory().memory().indexed_scalar_value(pointer)?
+    else {
         return None;
     };
     MachineIntegerType::Int32.constant_from_term(stored)
@@ -418,7 +420,8 @@ fn stored_uint8_literal(
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::UInt8(stored) = point.memory().indexed_stored_value(pointer)? else {
+    let ProgramValue::UInt8(stored) = point.seen_memory().memory().indexed_stored_value(pointer)?
+    else {
         return None;
     };
     let value = MachineIntegerType::UInt8.constant_from_term(stored)?;
@@ -1512,7 +1515,7 @@ pub(super) fn integer_distribution_step([left, right]: [&SharedIntegerTerm; 2]) 
 }
 
 /// Explicit `normalize` also distributes constant Integer coefficients.
-/// `known` continues to use `integer_affine_comparison`: adding this rule to
+/// `close()` continues to use `integer_affine_comparison`: adding this rule to
 /// explicit normalization does not expand its computational leaf. Calls,
 /// reads, folds, and products of two symbolic values remain opaque.
 pub(super) fn integer_linear_comparison(

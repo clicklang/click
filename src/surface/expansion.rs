@@ -918,7 +918,7 @@ fn expand_loop_phase_claim(
     // A phase with nothing to prove is checked by `close();`, as its
     // expansion by location writes it: a `by` block holds at least one tactic.
     let tactics = if tactics.is_empty() && phase != "otherwise" {
-        vec![ProofTactic::Known]
+        vec![ProofTactic::CloseByFact]
     } else {
         tactics
     };
@@ -1998,7 +1998,7 @@ fn claim_expansion_source(
         ));
     }
     // A tactic's proof is checked with a fixed ending on every live path: one
-    // step over the empty procedure's `return`, then an `known` per
+    // step over the empty procedure's `return`, then a `close()` per
     // claim, followed by the ordinary contract-closing proofs. The ending is
     // supplied by the checker and cannot be written in
     // a tactic's proof, which runs no code, so the expansion leaves it out.
@@ -2346,7 +2346,7 @@ fn remove_tactic_procedure_ending(tactics: &mut Vec<ProofTactic>, ending: usize)
     let supplied = matches!(tactics[kept], ProofTactic::Step)
         && tactics[kept + 1..]
             .iter()
-            .all(|tactic| matches!(tactic, ProofTactic::Known));
+            .all(|tactic| matches!(tactic, ProofTactic::CloseByFact));
     if !supplied {
         return Err(());
     }

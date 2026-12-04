@@ -2094,7 +2094,10 @@ mod condition_premise_tests {
     }
 
     #[test]
-    fn condition_component_keeps_load_address_and_state_variables() {
+    /// A read connects premises through its address only: the state at its
+    /// point holds `70`, but a point names a place, not a term
+    /// (`design/point-named-reads.md`, 4g), so `70 <= 71` is not selected.
+    fn condition_component_keeps_load_address_variables() {
         let pointer = Address::new("cell".into(), AddressOffset::scaled_int32_node(term(40), 4));
         let memory = SymbolicMemory::new().with_block("cell", 64).store(
             Address::new("cell".into(), AddressOffset::constant(0)),
@@ -2125,7 +2128,7 @@ mod condition_premise_tests {
         );
         let selected = connected_condition_premises(&context, &goal, false).unwrap();
         assert_eq!(selected, scanned_component(&context, &goal).0);
-        assert_eq!(selected.len(), 3);
+        assert_eq!(selected.len(), 2);
     }
 
     #[test]
