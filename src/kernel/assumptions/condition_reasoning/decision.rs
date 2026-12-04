@@ -4787,7 +4787,8 @@ mod recovered_word_cast_tests {
             cell.clone(),
             LoadKind::of_type(ProgramType::UInt64).unwrap(),
         );
-        let cast = Pointer::from_read_at(Address::from_integer_address(bits), pointee, &point, &cell);
+        let cast =
+            Pointer::from_read_at(Address::from_integer_address(bits), pointee, &point, &cell);
         let other = Pointer::new(Address::from_integer_address(other.clone()), pointee)
             .with_provenance(other_object.clone());
         (cast, other)
@@ -4815,7 +4816,10 @@ mod recovered_word_cast_tests {
                 .equality_graph
                 .are_equal(cast.address(), other.address())
         );
-        assert_eq!(known.decide_boolean_operand(equal.producer_view()), Some(true));
+        assert_eq!(
+            known.decide_boolean_operand(equal.producer_view()),
+            Some(true)
+        );
     }
 
     #[test]
@@ -4829,7 +4833,10 @@ mod recovered_word_cast_tests {
         let (cast, other) = recovered_cast_and(&a, &object, &b, &elsewhere);
         let known = PureFactContext::new().assume_proposition(words_equal(a, b));
         let equal = StoredConditionTerm::written_pointer_equal(&cast, &other);
-        assert_ne!(known.decide_boolean_operand(equal.producer_view()), Some(true));
+        assert_ne!(
+            known.decide_boolean_operand(equal.producer_view()),
+            Some(true)
+        );
     }
 
     mod scaling_tests {
