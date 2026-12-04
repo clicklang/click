@@ -1300,7 +1300,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut atoms = BTreeMap::new();
         let mut nodes: BTreeMap<usize, Node> = BTreeMap::new();
         let mut steps = Vec::new();
-        let native = native_plan(plan, &used, uses_negated_goal, contradictory);
+        let native =
+            goal_surface.is_some() && native_plan(plan, &used, uses_negated_goal, contradictory);
         for index in used {
             check_verification_deadline()?;
             if native {
@@ -1310,7 +1311,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return Ok(None);
                 };
                 let claim = compare(left.clone(), equal, right.clone());
-                steps.push(have(claim.clone(), body));
+                // A premise used as written is already a fact.
+                let written_premise = matches!(
+                    &plan.nodes[index],
+                    IntegerArithmeticNode::Premise { index: premise, .. }
+                        if pairs[*premise].1 == claim
+                ) && matches!(body.as_slice(), [ProofStep::Known]);
+                if !written_premise {
+                    steps.push(have(claim.clone(), body));
+                }
                 nodes.insert(
                     index,
                     Node {
@@ -1614,31 +1623,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 },
             );
         }
-        // A native conclusion `left <= right` moves to difference form once,
-        // for the goal's restoration below.
-        if let Some(node) = nodes.get_mut(&plan.conclusion)
-            && let Some((left, right)) = node.native.take()
-        {
-            let value = expression(&node.form, &atoms);
-            let identity = compare(
-                value.clone(),
-                true,
-                SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
-            );
-            let claim = compare(value.clone(), false, zero());
-            steps.push(have(
-                claim.clone(),
-                vec![
-                    computational_fact(identity.clone()),
-                    application(
-                        "le_difference",
-                        vec![left, right, value],
-                        vec![node.claim.clone(), identity],
-                    ),
-                ],
-            ));
-            node.claim = claim;
-        }
+        // A native conclusion `left <= right` reaches the goal's written
+        // order in one rearrangement below; it never passes through `F <= 0`.
+        let native_conclusion = nodes
+            .get_mut(&plan.conclusion)
+            .and_then(|node| node.native.take());
         let conclusion = &nodes[&plan.conclusion];
         let refuted_fact = if contradictory {
             Some(conclusion.claim.clone())
@@ -1654,8 +1643,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let (left, _, right) =
                 integer_surface_non_strict_parts(&canonical).expect("ordered goal");
-            let non_strict = compare(left, relation.equal, right);
-            steps.extend(restore(&canonical, conclusion, &atoms));
+            let non_strict = compare(left.clone(), relation.equal, right.clone());
+            if let Some((native_left, native_right)) = native_conclusion {
+                // The plan's conclusion and the goal have one affine form, so
+                // their differences agree as an Integer identity.
+                if (&native_left, &native_right) != (&left, &right) {
+                    let identity = compare(
+                        SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
+                        true,
+                        SyntaxTerm::Subtract(
+                            Box::new(native_left.clone()),
+                            Box::new(native_right.clone()),
+                        ),
+                    );
+                    steps.push(computational_fact(identity.clone()));
+                    steps.push(application(
+                        "le_rearrange",
+                        vec![native_left, native_right, left, right],
+                        vec![conclusion.claim.clone(), identity],
+                    ));
+                }
+            } else {
+                steps.extend(restore(&canonical, conclusion, &atoms));
+            }
             if relation.strict {
                 let (left, _, right) =
                     integer_surface_ordered_parts(&canonical).expect("strict goal");
@@ -1668,7 +1678,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if uses_negated_goal {
                 Some(surface_goal.clone())
             } else {
-                steps = vec![have(canonical.clone(), steps), ProofStep::Known];
+                // A goal written in its canonical spelling is the steps' own
+                // conclusion; only another spelling needs the closing bridge.
+                if &canonical != surface_goal {
+                    steps = vec![have(canonical.clone(), steps), ProofStep::Known];
+                }
                 None
             }
         };
