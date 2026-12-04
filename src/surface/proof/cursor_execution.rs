@@ -5,14 +5,12 @@ use crate::kernel::{ExecutionFactSource, StoredConditionTerm};
 use crate::surface::lowering::lower_resource_clause_at_current_locals_with_assumptions;
 use std::sync::Arc;
 
-pub(super) struct BranchInterfaceJoinInputs<'a, 'proof> {
+pub(super) struct BranchInterfaceJoinInputs<'a> {
     pub(super) sibling_states: &'a [&'a ExecutionState; 2],
     pub(super) arm_endpoints: [&'a ExecutionState; 2],
     pub(super) split_state: &'a ExecutionState,
     pub(super) other_abstraction: Option<&'a ExecutionState>,
     pub(super) recorded_states: &'a RecordedStates,
-    pub(super) proof: &'a Proof<'proof>,
-    pub(super) entry_facts: &'a PureFactStore,
 }
 
 /// Checks the assertions on one concrete arm, including a returned state.
@@ -131,7 +129,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &mut PureFactStore,
-    join_inputs: Option<BranchInterfaceJoinInputs<'_, '_>>,
+    join_inputs: Option<BranchInterfaceJoinInputs<'_>>,
     // `join_next_kernel_variable` is the counter every sibling arm abstracts
     // from: the highest of the arms' own. The arms' abstractions are compared
     // for equality, so they must count from one shared lower bound rather
@@ -173,34 +171,21 @@ pub(super) fn apply_branch_interface_with_proof_facts(
             "`{claim_label}` tactic {tactic_index}: could not abstract `branch` target state: {message}"
         ))
     })?;
-    if let Some(goal) = abstraction.unproved_memory_separation(join_inputs.entry_facts) {
-        let join_entry = join_inputs.proof;
-        let spelling = join_entry
-            .structural_goal_spelling(goal)
-            .as_ref()
-            .map(crate::surface::printing::source_click_proposition);
-        let detail = spelling
-            .as_ref()
-            .map(|source| format!("; prove `{source}` before the branch"))
-            .unwrap_or_default();
-        return Err(join_entry.step_error_with_requirement(
-            format!(
-                "branch memory join requires separation from active borrows at the split{detail}"
-            ),
-            None,
-            Some((
-                "branch memory join separation",
-                Box::new(goal.clone()),
-                spelling,
-            )),
-        ));
-    }
     let mut abstract_state = abstraction.state;
     let mut join_kernel_variable_mark = abstraction.next_kernel_variable;
 
     execution.presentation.case_assumptions.clear();
     execution.core.execution_abstraction = true;
 
+    // An observation at the abstract successor names the same point in both
+    // arms, even when their concrete memory histories ended at different
+    // points. Name it before the interface's resources are read there, so
+    // each arm reads their arguments at that one point.
+    abstract_state.prepare_interface_join_point(
+        join_inputs.arm_endpoints,
+        join_inputs.split_state,
+        join_inputs.other_abstraction,
+    );
     let mut exported_resources = ResourceContext::new();
     // Extend one indexed context as the interface publishes each fact.
     // Rebuilding the growing prefix for every assertion is quadratic even
@@ -309,13 +294,6 @@ pub(super) fn apply_branch_interface_with_proof_facts(
         }
     }
     abstract_state = abstract_state.with_resource_context(exported_resources.clone());
-    // An observation at the abstract successor names the same point in both
-    // arms, even when their concrete memory histories ended at different points.
-    abstract_state.prepare_interface_join_point(
-        join_inputs.arm_endpoints,
-        join_inputs.split_state,
-        join_inputs.other_abstraction,
-    );
     let interface_records = execution.presentation.recorded_states.for_branch_interface(
         join_inputs.recorded_states,
         target,
@@ -2551,7 +2529,20 @@ fn execute_step_from_frontier_position_selecting_path(
                 for fact in case_facts {
                     completed_execution_facts.push(ExecutionPureFact::new(fact));
                 }
-                terminal_cases.push(transition.path_facts.clone());
+                // A load's address case keeps only its offsets; its
+                // producer kept the two addresses it compared beside it.
+                let compared_addresses = transition
+                    .native_step
+                    .facts()
+                    .iter()
+                    .filter_map(|fact| {
+                        Some((
+                            fact.proposition().clone(),
+                            fact.compared_addresses()?.clone(),
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                terminal_cases.push((transition.path_facts.clone(), compared_addresses));
                 completed_outcomes.push((
                     outcome,
                     completed_execution_facts,

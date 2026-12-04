@@ -228,10 +228,9 @@ Review frontend and lowering changes against these checks.
   each integer a memory cell came to hold by the point that recorded it there
   (`cell_points`, filled from the cells each memory changed). The structural
   raiser writes `at(point, ...)` from these indexes for a value no nearer
-  state names. A read names the canonical projection of the memory it
-  reads (`reasoning::memory_resolution`); the kernel records the memory each
-  projection was built from when it builds it (`load_projection_source`), so
-  the read is raised at the point recording that source, in one lookup.
+  state names. A read names its version point, so it is raised at the
+  recorded point with that point's name (`RecordedStates::point_naming_read`),
+  in one lookup.
   The raiser never tries recorded states, nearby memories or candidate
   forms in turn.
   A local that keeps one value in memory, a borrowed Rust enum or

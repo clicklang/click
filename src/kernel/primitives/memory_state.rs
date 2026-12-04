@@ -7073,7 +7073,6 @@ impl SymbolicMemory {
             &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
-            true,
         );
         match value {
             Some(value) => self.materialize_named_cell(pointer, value),
@@ -8955,6 +8954,7 @@ impl ProgramPoint {
         let point = self
             .point_for_read(pointer, kind)
             .unwrap_or_else(|| self.clone().for_exact_read());
+        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
         crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind)
     }
 
@@ -9004,10 +9004,11 @@ impl ProgramPoint {
         parameter: crate::kernel::TypeParameterName,
     ) -> ProgramValue {
         crate::kernel::AlgebraicTermNode::parameter_load_at(
-            AccessExtent::of_algebraic(&parameter.algebraic_type())
-                .bytes()
-                .and_then(|bytes| self.unchanged_since(pointer, bytes))
-                .unwrap_or_else(|| self.clone().for_exact_read()),
+            self.unchanged_since_extent(
+                pointer,
+                AccessExtent::of_algebraic(&parameter.algebraic_type()),
+            )
+            .unwrap_or_else(|| self.clone().for_exact_read()),
             pointer.clone(),
             parameter,
         )

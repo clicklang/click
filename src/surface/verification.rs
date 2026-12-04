@@ -2643,13 +2643,7 @@ fn verify_program_in_context(
             function_block.signature.name(),
             Some(function_block.signature()),
         )?
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "`{}` is not defined by any `verifying` source",
-                function_block.signature.name()
-            ))
-            .with_kind(ClickErrorKind::Type)
-        })?;
+        .ok_or_else(|| undefined_contract_function(function_block.signature.name()))?;
         check_signature(
             &function_block.signature,
             function_block.witness_count(),
@@ -2675,7 +2669,7 @@ fn verify_program_in_context(
                     )));
                 }
                 record_sorry_admission(
-                    function_block.contract_claim_label(),
+                    function_block.contract_claim_label().to_string(),
                     source_path.to_string(),
                 );
                 continue;
@@ -3105,9 +3099,7 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
         Some(function_block.signature()),
     )?
     else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(&function_name));
     };
     let mut required = BTreeSet::new();
     // Expansion checks exactly the selected proof unit. Called-function
@@ -3152,7 +3144,7 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .map(FunctionBlock::signature),
     )?
     .map(|(kernel_name, _, _)| kernel_name.clone())
-    .ok_or_else(|| ClickError::new(format!("no C source defines `{function_name}`")))?;
+    .ok_or_else(|| undefined_contract_function(function_name))?;
     let mut paths = BTreeMap::from([(root_kernel_name.clone(), vec![function_name.clone()])]);
     let mut pending = vec![root_kernel_name];
     let mut cursor = 0;
@@ -3226,6 +3218,23 @@ struct AssumptionWalk<'a> {
     virtual_methods: &'a mut BTreeSet<String>,
 }
 
+/// A contract whose function no verified source defines. A body-less
+/// function, such as a C function with only a prototype, is outside the
+/// verified sources, so its contract is an `extern` one, trusted at each call.
+fn undefined_contract_function(name: &str) -> ClickError {
+    ClickError::new(format!(
+        "`{name}` is not defined by any `verifying` source, so its contract has no body to verify; a contract for a function outside the verified sources, such as a C function with only a prototype, is written `extern`, and Click trusts it at each call instead of verifying it"
+    ))
+    .with_kind(ClickErrorKind::Type)
+}
+
+/// A call to a function that no verified C source defines and no `extern`
+/// contract describes.
+fn undefined_callee(name: &str) -> ClickError {
+    ClickError::new(super::diagnostics::unknown_function_message(name))
+        .with_kind(ClickErrorKind::Type)
+}
+
 /// The closure [`verification_required_functions_with_blocks`] computes.
 /// With `report`, the walk also records the built-in operations the closure
 /// uses and follows the calls of a body a typed frontend lowered itself, so
@@ -3261,9 +3270,7 @@ fn required_functions(
     {
         vec![function_name.to_string()]
     } else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(function_name));
     };
     while let Some(name) = pending.pop() {
         if !required.insert(name.clone()) {
@@ -3287,7 +3294,7 @@ fn required_functions(
                     "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
                 )));
             }
-            return Err(ClickError::new(format!("no C source defines `{name}`")));
+            return Err(undefined_callee(&name));
         };
         let Some(report) = report.as_mut() else {
             pending.extend(c_statement_calls(parsed).into_iter().flatten());
@@ -7657,7 +7664,7 @@ pub(in crate::surface) fn resource_access_to_kernel(
 pub(in crate::surface) fn function_claim_label(
     function_block: &FunctionBlock,
     claim: &FunctionClaimRef<'_>,
-) -> String {
+) -> crate::surface::ClaimId {
     match claim {
         FunctionClaimRef::Ensure(index, _) => function_block.ensure_claim_label(*index),
         FunctionClaimRef::ExceptionalEnsure(index, _) => {
@@ -7729,8 +7736,8 @@ pub(in crate::surface) fn check_signature(
         return Err(ClickError::new(format!(
             "signature mismatch for `{}` in `{source_path}`: .click return type is `{}`, C return type is `{}`",
             signature.name(),
-            signature.return_type().ranked_diagnostic_name(),
-            parsed_function.return_type().ranked_diagnostic_name()
+            signature.return_type().c_spelling(),
+            parsed_function.return_type().c_spelling()
         ))
         .with_kind(ClickErrorKind::Type));
     }
@@ -7784,29 +7791,43 @@ pub(in crate::surface) fn check_signature(
             || expected.function_pointer_signature() != actual.function_pointer_signature()
         {
             return Err(ClickError::new(format!(
-                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has {} {}, C has {} {}",
+                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
                 signature.name(),
                 index + 1,
-                describe_parameter_type(
-                    expected.interface_type(),
-                    expected.struct_name(),
-                    expected.pointee_is_constant(),
-                    expected.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        expected.interface_type(),
+                        expected.struct_name(),
+                        expected.pointee_is_constant(),
+                        expected.is_reference(),
+                    ),
+                    written_parameter_name(expected.name(), expected.is_reference()),
                 ),
-                written_parameter_name(expected.name(), expected.is_reference()),
-                describe_parameter_type(
-                    actual.interface_type(),
-                    actual.struct_name(),
-                    actual.pointee_is_constant(),
-                    actual.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        actual.interface_type(),
+                        actual.struct_name(),
+                        actual.pointee_is_constant(),
+                        actual.is_reference(),
+                    ),
+                    written_parameter_name(actual.name(), actual.is_reference()),
                 ),
-                written_parameter_name(actual.name(), actual.is_reference())
             ))
             .with_kind(ClickErrorKind::Type));
         }
     }
 
     Ok(())
+}
+
+/// A parameter declared as C writes it: a pointer's `*` binds to the name,
+/// `int *p`, and any other type is followed by a space, `int n`, `int& r`.
+fn declaration_spelling(parameter_type: &str, name: &str) -> String {
+    if parameter_type.ends_with('*') {
+        format!("{parameter_type}{name}")
+    } else {
+        format!("{parameter_type} {name}")
+    }
 }
 
 /// A parameter's name as a signature writes it: a reference is written by
@@ -7827,13 +7848,13 @@ pub(in crate::surface) fn describe_parameter_type(
             format!("struct {name}")
         }
         Some(name) if reference => format!("struct {name}&"),
-        Some(name) => format!("struct {name}*"),
+        Some(name) => format!("struct {name} *"),
         None if matches!(interface_type, InterfaceType::FunctionPointer(_)) => {
             describe_interface_type(interface_type)
         }
         None => match interface_type.pointee_type().filter(|_| reference) {
-            Some(referent) => format!("{}&", referent.ranked_diagnostic_name()),
-            None => interface_type.ranked_diagnostic_name(),
+            Some(referent) => format!("{}&", referent.c_spelling()),
+            None => interface_type.c_spelling(),
         },
     };
     if pointee_constant {

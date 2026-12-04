@@ -366,7 +366,7 @@ fn expand_selection(
             ) {
                 Some(selected) => {
                     let selected = selected?;
-                    (selected.label, Some(selected.position))
+                    (selected.label.to_string(), Some(selected.position))
                 }
                 None => (requested.clone(), None),
             };
@@ -1682,7 +1682,7 @@ int32 bad(int32 x) {
         let path = click_path.display();
         assert!(
             ambiguous.contains(&format!(
-                "{path}:9: 2 smart tactics start on this line; add the column of one of them:\n  {path}:9:37 `close` in `identity.contract`\n  {path}:9:46 `close` in `identity.contract`"
+                "{path}:9: 2 smart tactics start on this line; add the column of one of them:\n  {path}:9:37 `close` in `identity.contract`\n  {path}:9:46 `deduce` in `identity.contract`"
             )),
             "{ambiguous}"
         );

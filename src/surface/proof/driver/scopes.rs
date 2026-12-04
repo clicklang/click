@@ -842,6 +842,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         self.open_have_with_presentation(proposition, true)
     }
 
+    /// Open a generated have on a kernel proposition the closer built. It
+    /// lowers nothing, so it has no lowering requirements to prove.
+    pub(in crate::surface::proof) fn open_have_kernel(
+        &self,
+        kernel: Proposition,
+        spelling: SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        self.proof.begin_have_kernel(kernel, spelling)
+    }
+
     pub(in crate::surface::proof) fn open_source_have(
         &self,
         have: &ProofHave,
@@ -882,6 +892,14 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         proposition: SyntaxProposition,
     ) -> Result<ProofScope<'a>, ClickError> {
         self.proof.body.driver().open_have(proposition)
+    }
+
+    pub(in crate::surface::proof) fn open_have_kernel(
+        &self,
+        kernel: Proposition,
+        spelling: SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        self.proof.body.driver().open_have_kernel(kernel, spelling)
     }
 
     pub(in crate::surface::proof) fn open_source_have(

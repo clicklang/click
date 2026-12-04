@@ -292,7 +292,6 @@ impl SharedPointer {
 
     /// The thin part (`s.as_ptr()`): the same address, provenance and array
     /// object with no metadata. A thin pointer is its own thin part.
-    #[allow(dead_code)] // Read by step 2b's `s.as_ptr()` (`design/rust-slice-values.md`).
     pub(crate) fn as_ptr(&self) -> Self {
         if self.node().metadata.is_none() {
             return self.clone();

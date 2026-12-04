@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise scripts/nightly-report.py on a small synthetic nightly."""
+import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -92,6 +94,7 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
          "--previous", str(previous), "--out", str(out), "--commit", "f" * 40,
          "--date", "2026-11-17", "--run-url", "https://example.invalid/run"],
         capture_output=True, text=True,
+        env={**os.environ, "GITHUB_STEP_SUMMARY": str(root / "summary.md")},
     )
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads((out / "report.json").read_text())
@@ -135,6 +138,8 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
     assert "1 new" not in markdown and "7 new, 1 persisting; 1 fixed" in markdown, markdown
     assert "## New failures" in markdown and "## Fixed since the previous night" in markdown
     assert "&lt;state A&gt;" in markdown and "<state A>" not in markdown, markdown
+    # A summary within GitHub's limit is the whole report.
+    assert (root / "summary.md").read_text() == markdown
 
     # A job that failed without recording a check is reported as such.
     (jobs / "jobs.tsv").write_text("slow-tests\tsuccess\nexpansion-audit\tcancelled\n")
@@ -228,4 +233,17 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
     markdown = (out / "report.md").read_text()
     assert "### New tonight" in markdown and "### By shape" in markdown, markdown
     assert "`click audit raise-lower --claim g.contract mdtests/b.md`" in markdown, markdown
+
+# A report over GitHub's step-summary limit is cut at a line, within the
+# limit, and links to the full report.
+spec = importlib.util.spec_from_file_location("nightly_report", Path(__file__).with_name("nightly-report.py"))
+nightly_report = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nightly_report)
+long_report = "".join(f"| row {index} | é |\n" for index in range(100))
+cut = nightly_report.step_summary(long_report, "https://example.invalid/report.md", limit=500)
+assert len(cut.encode()) <= 500, len(cut.encode())
+kept, note = cut.split("\n\n**Summary truncated**")
+assert long_report.startswith(kept + "\n") and kept.endswith("|"), kept
+assert note.endswith("[report.md](https://example.invalid/report.md)."), note
+assert nightly_report.step_summary("short", "x") == "short"
 print("nightly report: synthetic run summarized")

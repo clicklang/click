@@ -3,8 +3,8 @@
 //! A load is the bytes of a cell at a version point. Its identity is the
 //! point's read key (`Memory`, `Point` or `View`) and the cell, and nothing
 //! else: not the type it is decoded at, not whether its point was selected
-//! exactly or as an indexed version, and never the whole `ProgramPoint`,
-//! whose `IndexedWrite` selection holds a derivation. Interning gives one
+//! exactly or as an indexed version, and never the whole `ProgramPoint`.
+//! Interning gives one
 //! [`Load`] per identity, so equality, hashing and ordering compare one
 //! number.
 //!

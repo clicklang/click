@@ -125,17 +125,11 @@ fn rust_shift_resource_arguments_retain_width_and_count_obligations() {
         .replace("    owns *total;", "    owns total[0..(1i32 << 0u32)];");
     fs::write(p.root.join("borrow.click"), &source).unwrap();
     let prepared = p.prepared().unwrap();
-    // A UInt32 endpoint is independently unsupported by the existing range
-    // representation, even without a shift. Keep that failure separate from
-    // the Rust count domain this regression exercises.
+    // A UInt32 endpoint widens to the range index by zero extension, so the
+    // direct literal bound verifies without a shift.
     let literal_control = source.replace("total[0..(1i32 << 0u32)]", "total[0..1u32]");
-    let literal_error = verify_rust_function(&literal_control, &prepared, "split")
-        .err()
-        .unwrap_or_else(|| panic!("the direct UInt32 index control unexpectedly verified"));
-    assert!(
-        literal_error.to_string().contains("integer index"),
-        "{literal_error}"
-    );
+    verify_rust_function(&literal_control, &prepared, "split")
+        .unwrap_or_else(|error| panic!("the direct UInt32 index control: {error:?}"));
     ProgramVerificationSession::new_program_prepared(&source, &prepared)
         .unwrap_or_else(|error| panic!("Rust shifts in resource arguments and bounds: {error:?}"));
     let narrow_span = source.replace(

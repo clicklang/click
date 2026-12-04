@@ -1334,7 +1334,7 @@ pub(super) fn describe_unverified_contract_claims(
 ) -> String {
     use crate::kernel::FunctionContractClaimKey;
     let function_name = function_block.signature().name();
-    let describe_clause = |label: String, clause: &EnsureClause| {
+    let describe_clause = |label: crate::surface::ClaimId, clause: &EnsureClause| {
         format!("{label} `{}`", describe_ensure_clause(clause))
     };
     let item_limit = diagnostic_item_limit();
@@ -1350,14 +1350,14 @@ pub(super) fn describe_unverified_contract_claims(
                 let label = function_block.ensure_claim_label(*index);
                 match function_block.ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
             FunctionContractClaimKey::ExceptionalEnsure(index) => {
                 let label = function_block.exceptional_ensure_claim_label(*index);
                 match function_block.exceptional_ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
         })
@@ -1737,6 +1737,14 @@ pub(super) fn describe_function_outcome(
     }
 }
 
+/// A call to a function that no verified source defines and no contract
+/// describes, wherever verification first meets it.
+pub(super) fn unknown_function_message(name: &str) -> String {
+    format!(
+        "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
+    )
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1752,11 +1760,7 @@ pub(super) fn describe_runtime_error(
                 "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
             )
         }
-        crate::kernel::RuntimeError::UnknownFunction(name) => {
-            format!(
-                "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
-            )
-        }
+        crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
         crate::kernel::RuntimeError::TypeMismatch => "type mismatch".to_string(),
         crate::kernel::RuntimeError::HeapAllocationSize => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_MESSAGE.to_string()
@@ -3484,33 +3488,6 @@ fn describe_load_kind(kind: crate::kernel::LoadKind) -> &'static str {
     }
 }
 
-/// Only a program Bool word can name a scalar read or model-field variable.
-/// A logical Boolean's program spelling is a literal or a cast of its condition.
-fn diagnostic_bool_word(
-    value: &crate::kernel::RetainedProgramValue,
-) -> Option<MachineOperandView<'_>> {
-    if value.program_type() != ProgramType::Bool {
-        return None;
-    }
-    if let Some(root) = value.root() {
-        if root.ty() == &crate::kernel::KernelType::Bool {
-            return None;
-        }
-        if matches!(root.node(), crate::kernel::KernelTermNode::Variable(_)) {
-            return Some(MachineOperandView::Shared(root));
-        }
-        if let Some(crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word))) =
-            root.written_argument()
-        {
-            return Some(MachineOperandView::Old(word));
-        }
-    }
-    let ProgramValue::Bool(word) = value.old_form() else {
-        return None;
-    };
-    Some(MachineOperandView::Old(word))
-}
-
 /// Recover the written read across the narrow promotions used by diagnostics.
 fn unresolved_load(
     value: &StoredProgramValue,
@@ -3522,7 +3499,7 @@ fn unresolved_load(
     let numeric = value.retained().numeric_value();
     let mut word = match numeric.value().written_machine() {
         Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
-        _ => diagnostic_bool_word(&numeric)?,
+        _ => written_program_bool(numeric.value())?,
     };
     let signed_byte = if numeric.program_type() == ProgramType::Int8
         && let Some((MachineCastSpelling::Generic, T::UInt8, T::Int8, child)) = word.cast()
@@ -3608,7 +3585,7 @@ pub(super) fn unresolved_model_field(
     } else if let Some(float) = numeric.value().float() {
         float.variable()?
     } else {
-        *diagnostic_bool_word(&numeric)?.variable()?
+        *written_program_bool(numeric.value())?.variable()?
     };
     crate::kernel::model_fields::registered_model_field_origin(variable)
 }
@@ -3656,9 +3633,7 @@ pub(super) fn describe_unseparated_write(
     let explanation = resource_tracker::explain_last_same(
         resource_tracker::TrackedResource::Cell {
             pointer: &read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(read.bytes),
         },
         origin,
     );
@@ -3945,7 +3920,7 @@ pub(super) fn describe_read_memory(
         return Some(name);
     }
     let (selector, state) =
-        recorded.and_then(|recorded| recorded.point_reading_load(&read.point, &read.pointer))?;
+        recorded.and_then(|recorded| recorded.point_naming_read(&read.point))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }
@@ -4008,9 +3983,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     let explanation = resource_tracker::explain(
         resource_tracker::TrackedResource::Cell {
             pointer: &left_read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &left_read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(left_read.bytes),
         },
         left_origin,
         right_origin,
@@ -6217,6 +6190,9 @@ pub(super) fn describe_execution_value(
     if let Some(spelling) = describe_retained_bool(root, parameter_binding) {
         return spelling;
     }
+    if let Some(word) = written_program_bool(value) {
+        return describe_program_bool_word(word, parameter_binding);
+    }
     if let Some(float) = value.float() {
         if let Some(spelling) = exact_float_operand_spelling(float) {
             return spelling;
@@ -6341,6 +6317,16 @@ fn describe_machine_word(
     crate::surface::proof_diagnostics::render::render_machine_word(word, format, names)
 }
 
+fn describe_program_bool_word(
+    word: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) = word.written_literal_bits() {
+        return (bits != 0).to_string();
+    }
+    typed_literal_spelling(describe_machine_operand(word, parameter_binding), "bool")
+}
+
 pub(super) fn describe_program_value(
     value: &ProgramValue,
     parameter_binding: ParameterBinding<'_>,
@@ -6349,12 +6335,6 @@ pub(super) fn describe_program_value(
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Parameter(term) => format!("{term:?}"),
         ProgramValue::Void => "void".to_string(),
-        ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
-            "false".to_string()
-        }
-        ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
-            "true".to_string()
-        }
         ProgramValue::Int128(value) => typed_literal_spelling(
             describe_bitvector_with_context(value, parameter_binding),
             "i128",
@@ -6363,10 +6343,9 @@ pub(super) fn describe_program_value(
             describe_bitvector_with_context(value, parameter_binding),
             "u128",
         ),
-        ProgramValue::Bool(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "bool",
-        ),
+        ProgramValue::Bool(value) => {
+            describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
+        }
         ProgramValue::Int8(value) => typed_literal_spelling(
             describe_bitvector_with_context(value, parameter_binding),
             "i8",
@@ -6433,6 +6412,28 @@ pub(super) fn describe_program_value(
         }
         ProgramValue::Pointer(pointer) => describe_pointer(pointer, parameter_binding),
     }
+}
+
+/// Whether `rendered` is wholly one parenthesized group, `(a as (T *))`.
+fn is_parenthesized(rendered: &str) -> bool {
+    let Some(inner) = rendered
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for character in inner.chars() {
+        match character {
+            '(' => depth += 1,
+            ')' => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    depth == 0
 }
 
 /// Whether a rendered pointer reads as one operand under a prefix `*`.
@@ -6540,10 +6541,12 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
                 describe_contract_expression(start),
                 describe_contract_expression(end),
             );
-            // The same place once its base is an address value.
-            match rendered_base.strip_prefix('&') {
-                Some(_) => format!("({rendered_base})[{start}..{end}]"),
-                _ => format!("{rendered_base}[{start}..{end}]"),
+            // A postfix range binds tighter than a prefix operator: a base
+            // that is not one operand, `&a` or `*slot`, is parenthesized.
+            if is_place_spelling(&rendered_base) || is_parenthesized(&rendered_base) {
+                format!("{rendered_base}[{start}..{end}]")
+            } else {
+                format!("({rendered_base})[{start}..{end}]")
             }
         }
         ContractSegmentSurface::Field {
@@ -8889,6 +8892,11 @@ fn describe_machine_operand(
             )
         };
     }
+    if let MachineOperandView::Shared(root) = operand
+        && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
+    {
+        return "match <algebraic value> { ... }".to_string();
+    }
     let written;
     let term = match operand {
         MachineOperandView::Old(term) => term,
@@ -9433,6 +9441,54 @@ mod boolean_value_diagnostic_tests {
     use super::*;
     use crate::kernel::{ExecutionValue, KernelTerm, KernelType, StoredConditionTerm};
     use crate::languages::interface::{ImportedParameter, InterfaceType};
+
+    #[test]
+    fn unresolved_boolean_diagnostics_borrow_only_the_written_read() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, KernelMatch, KernelTermExport, KernelTermImport, LoadKind,
+            ProgramPoint, PureFunctionArgument, SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(985_404));
+        let written = OldMachineTerm::read_named(point, cell.clone(), LoadKind::UInt8);
+        let expected = crate::kernel::scalar_read_observation(MachineOperandView::Old(&written))
+            .expect("a written byte read");
+        let raw_bool = ProgramValue::Bool(written.clone());
+        let mut import = KernelTermImport::default();
+        let raw_read = import.argument(&PureFunctionArgument::Value(raw_bool.clone()));
+        let written_match = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: Vec::new(),
+                body: written,
+                binding_names: Default::default(),
+            }],
+        };
+        let raw_match = import.boolean_word_match(&written_match);
+        let stored = |root| StoredProgramValue::from(ExecutionValue::Shared(root));
+        let exports = KernelTermExport::machine_export_count();
+        let (actual, kind) = unresolved_load(&stored(raw_read.clone())).expect("the byte read");
+        assert_eq!(actual.point, expected.point);
+        assert_eq!(actual.pointer, cell);
+        assert_eq!(kind, Some(LoadKind::UInt8));
+        assert!(unresolved_load(&stored(raw_match.clone())).is_none());
+        assert!(unresolved_model_field(&stored(raw_match.clone())).is_none());
+        for (root, written) in [
+            (&raw_read, raw_bool),
+            (&raw_match, ProgramValue::Bool(written_match)),
+        ] {
+            let binding = ParameterBinding::default();
+            assert_eq!(
+                describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
+                describe_program_value(&written, binding)
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!raw_read.has_cached_native_argument());
+        assert!(!raw_match.has_cached_native_argument());
+    }
 
     #[test]
     fn retained_boolean_diagnostics_keep_the_declared_byte_and_guard_name() {

@@ -3,6 +3,8 @@
 ```c filename=release.c
 void package(int *p);
 
+void inspect(int *p) { package(p); }
+
 void update(int *p) {
     package(p);
     int value = p[1];
@@ -33,6 +35,16 @@ void update(int32* p) {
     release_view(p[1..2]);
     step();
     step_until(function.exit);
+}
+
+void inspect(int32* p) {
+    owns p[0..2];
+} by {
+    step();
+    unfold(pair(p));
+    release_view(p[0..1]);
+    step_until(function.exit);
+    release_view(p[1..2]);
 }
 ```
 

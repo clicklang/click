@@ -12,5 +12,5 @@ int32 apply(uint32 (*f)(uint32), int32 x) {
 ```
 
 ```expect
-fail: .click has uint32 (*)(uint32) f, C has int32 (*)(int32) f
+fail: .click has `uint32 (*)(uint32) f`, C has `int32 (*)(int32) f`
 ```

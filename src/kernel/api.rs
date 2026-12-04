@@ -1707,20 +1707,6 @@ pub fn loop_invariants_hold_at_entry(
 pub struct StateJoinAbstraction {
     pub state: ExecutionState,
     pub next_kernel_variable: u64,
-    memory_requirements: Vec<Proposition>,
-}
-
-impl StateJoinAbstraction {
-    /// The abstraction may be published only if every changed span separates
-    /// from the live borrow footprint at the split, before any arm runs.
-    pub(crate) fn unproved_memory_separation(
-        &self,
-        entry_facts: &crate::kernel::proof::PureFactStore,
-    ) -> Option<&Proposition> {
-        self.memory_requirements
-            .iter()
-            .find(|goal| !crate::kernel::proof::checked_branch_fact_is_available(entry_facts, goal))
-    }
 }
 
 /// Builds a branch-independent symbolic state for a proof join.
@@ -2165,16 +2151,10 @@ fn abstract_execution_state_for_join_across_with_policy(
                 .memory()
                 .differs_only_within(&sibling.memory(), preserved)
         });
-    let mut memory_requirements = BTreeSet::new();
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
-                branch_memory_delta_requirements(
-                    &abstract_state.memory(),
-                    &sibling.memory(),
-                    ledger,
-                    &mut memory_requirements,
-                )?;
+                branch_memory_delta_supported(&abstract_state.memory(), &sibling.memory(), ledger)?;
             }
         }
         if preserve_exact_common_memory {
@@ -2263,7 +2243,6 @@ fn abstract_execution_state_for_join_across_with_policy(
         // separately by the checked interface, not inserted into this placeholder.
         state: abstract_state.with_resource_context(ResourceContext::new()),
         next_kernel_variable: budget.next_kernel_variable(),
-        memory_requirements: memory_requirements.into_iter().collect(),
     })
 }
 
@@ -2280,11 +2259,17 @@ fn join_variable(
     })
 }
 
-fn branch_memory_delta_requirements(
+/// A join with an active stable-view borrow keeps every cell the borrow
+/// protects (`borrow_preserving_havoc_keeps_cell`) and forgets the others.
+/// It generates no obligation: each arm's writes were checked against the
+/// borrow footprint when they ran, so the arms cannot disagree about a
+/// protected byte. Joining still needs the arms' allocations and blocks to
+/// agree, and each changed cell's width, which decides what the borrow
+/// protects; both are structural checks of the arms' states.
+fn branch_memory_delta_supported(
     base: &SymbolicMemory,
     sibling: &SymbolicMemory,
     ledger: &crate::kernel::borrows::BorrowLedger,
-    requirements: &mut BTreeSet<Proposition>,
 ) -> Result<(), String> {
     if !ledger.has_active_memory_borrows() {
         return Ok(());
@@ -2305,13 +2290,6 @@ fn branch_memory_delta_requirements(
                 "branch memory join has an unknown changed cell width while a stable-view borrow is active".to_string(),
             );
         }
-        let range = MemoryRange::new_with_element_width(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(byte_width),
-            1,
-        );
-        requirements.extend(ledger.memory_access_requirement(&range));
     }
     Ok(())
 }
@@ -6287,39 +6265,6 @@ mod proof_case_evidence_tests {
             CheckedProofCasePartition::check(root, then_fact.clone(), else_fact.clone())
                 .expect("complementary facts should create a checked partition");
         (partition, then_fact, else_fact)
-    }
-
-    #[test]
-    fn branch_memory_delta_uses_the_full_changed_cell_width() {
-        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let escrow = ResourceFact::own_memory(MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ));
-        let support = ResourceContext::new()
-            .unchecked_with_fact(escrow.clone())
-            .unique_owned_occurrence_for_fact(&escrow)
-            .expect("the test escrow has one backing occurrence")
-            .0;
-        let ledger = crate::kernel::borrows::BorrowLedger::new();
-        let owner = ledger.fresh_participant().unwrap();
-        let opening = ledger.lend(owner, owner, support, escrow).unwrap();
-        let ledger = ledger.apply(&opening.transition).unwrap();
-        let base = SymbolicMemory::new()
-            .with_block("arg", 8)
-            .store(pointer.clone(), int32(0));
-        let later_byte = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(1));
-        let changed = base.clone().store(later_byte, int32(1));
-        let mut requirements = BTreeSet::new();
-        branch_memory_delta_requirements(&base, &changed, &ledger, &mut requirements).unwrap();
-        let changed_range = MemoryRange::new_with_element_width(
-            Address::new(AddressBase::ExternalArgument, AddressOffset::constant(1)),
-            0u32.into(),
-            4u32.into(),
-            1,
-        );
-        assert!(requirements.contains(&ledger.memory_access_requirement(&changed_range).unwrap()));
     }
 
     #[test]

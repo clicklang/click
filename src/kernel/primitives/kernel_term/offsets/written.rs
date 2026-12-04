@@ -50,6 +50,26 @@ impl SharedAddressOffset {
             .map_err(|error| *error)
     }
 
+    /// One offset node with the index carrier selected for written syntax.
+    pub(crate) fn written_offset_view(&self) -> OffsetView<'_, Self> {
+        match self.node() {
+            KernelAddressOffset::Int32Scaled { byte_width, .. } => OffsetView::Int32Scaled {
+                index: self.written_index().expect("written offset index").clone(),
+                byte_width: *byte_width,
+            },
+            KernelAddressOffset::Int64Scaled {
+                byte_width,
+                unsigned,
+                ..
+            } => OffsetView::Int64Scaled {
+                index: self.written_index().expect("written offset index").clone(),
+                byte_width: *byte_width,
+                unsigned: *unsigned,
+            },
+            _ => self.view(),
+        }
+    }
+
     pub(super) fn numeric_index(&self) -> Result<&SharedMachineIntegerTerm, &'static str> {
         let producer = self.written_index()?;
         let Some(root) = producer

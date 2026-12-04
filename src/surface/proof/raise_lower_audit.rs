@@ -219,6 +219,69 @@ mod tests {
     }
 
     #[test]
+    fn a_match_arm_binder_is_reported_by_its_name() {
+        let c = "struct cell { int v; };\nvoid touch(struct cell *p) { }\n";
+        let source = r#"verifying "anchor.c";
+spec enum Tree { Leaf, Node(Tree) }
+resource boxed(p: struct cell*) { field model: Tree; owns p->v; }
+
+void touch(struct cell* p) {
+    owns b: boxed(p);
+    ensures b.model == old(b.model);
+} by {
+    match b.model {
+        Tree::Leaf => { step_until(function.exit); close(); },
+        Tree::Node(sub) => {
+            have b.model == Tree::Node(sub);
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
+        });
+        // The fact column renders the arm's payload by its binder, as the
+        // raised form spells it, never as a report-local placeholder.
+        let fact = lines
+            .iter()
+            .find(|line| line.contains("\thave\t") && line.contains("Tree::Node("))
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(
+            fact.split('\t').nth(6),
+            Some("b.model == Tree::Node(sub)"),
+            "{fact}"
+        );
+        assert!(
+            lines.iter().all(|line| !line.contains("<unnamed")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn an_execution_theorem_reports_its_returned_value_as_result() {
+        let source = r#"contract int32 Raw(int32 x) { ensures result == x; }
+contract int32 Target(int32 x) { ensures result == x; }
+theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
+    requires Raw(callback);
+    ensures Target(callback) by { step(Raw); have result == x; close(); }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        // After the callback returns, its retained value raises as
+        // `result`, which lowers back to that same value.
+        assert!(
+            lines.iter().any(|line| line.starts_with("same\t")
+                && line.contains("\thave\t")
+                && line.split('\t').nth(6) == Some("result == x")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -499,6 +562,28 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    #[test]
+    fn boolean_field_round_trips_its_entry_and_exit_reads() {
+        let lines = round_trips(
+            "caller_boolean_field_keeps_the_entry_read.md",
+            include_str!("../../../mdtests/caller_boolean_field_keeps_the_entry_read.md"),
+        );
+        for original in [
+            "(old(p->enabled) != 0) as int32 >= 0",
+            "(old(p->enabled) != 0) as int32 <= 1",
+            "old(p->enabled) != 0 == p->enabled != 0",
+        ] {
+            assert!(
+                lines.contains(&("same".to_owned(), original.to_owned())),
+                "{original}: {lines:#?}"
+            );
+        }
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// A quantifier raises with the name it was written with, `forall (k:
     /// int32)`, rather than a generated `binder(N)`, when nothing its body
     /// names is spelled `k`; the named form still lowers back to the fact.
@@ -555,6 +640,24 @@ int32 short_sum(int32 seed) {
             lines.contains(&(
                 "same".to_string(),
                 "contains(p[0], region(0).footprint)".to_string()
+            )),
+            "{lines:#?}"
+        );
+    }
+
+    /// A region that makes no transition enters and exits at one point,
+    /// recorded under its exit; its footprint still raises as
+    /// `region(2).footprint`.
+    #[test]
+    fn a_zero_transition_region_footprint_round_trips() {
+        let lines = round_trips(
+            "preserve_defined_pointer_through_return_cleanup.md",
+            include_str!("../../../mdtests/preserve_defined_pointer_through_return_cleanup.md"),
+        );
+        assert!(
+            lines.contains(&(
+                "same".to_string(),
+                "separate(region(2).footprint, link[0])".to_string()
             )),
             "{lines:#?}"
         );
@@ -722,6 +825,41 @@ int32 short_sum(int32 seed) {
             (fields[0].to_string(), fields[6].to_string())
         })
         .collect()
+    }
+
+    /// A pure proof's `match` arm binds a pointer, an Integer and an
+    /// algebraic payload. Each raises by the name the arm gives it, as in a
+    /// program proof, so every fact about them round-trips.
+    #[test]
+    fn pure_match_payloads_raise_by_their_arm_names() {
+        let lines = round_trips(
+            "pure_match_payloads.md",
+            "```click\n\
+             spec enum Shade { Red, Black }\n\
+             spec enum Link { Empty, Hold(int32*, Integer, Shade) }\n\
+             theorem link_self(item: Link) {\n\
+             ensures item == item by {\n\
+             match item {\n\
+             Link::Empty => { close(); },\n\
+             Link::Hold(pointer, count, shade) => {\n\
+             rewrite(item, Link::Hold(pointer, count, shade)); close();\n\
+             },\n\
+             }\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(_, fact)| fact.contains("Link::Hold(pointer, count, shade)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]

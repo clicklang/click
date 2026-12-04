@@ -144,8 +144,6 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let pointer = |name: &str| Address::new(name.into(), AddressOffset::constant(0));
         let shared = pointer("shared-counter");
         let private = pointer("private-cell");
-        crate::kernel::eval::declare_load_access_width(&shared, 4);
-        crate::kernel::eval::declare_load_access_width(&private, 4);
         let range = |pointer: &Address| {
             MemoryRange::new(
                 pointer.clone(),

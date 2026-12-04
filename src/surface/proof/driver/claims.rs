@@ -774,6 +774,9 @@ fn checked_driver_refusal(
     if matches!(decline, Decline::TerminalMatchContinuation(_)) {
         return super::checked_drivers::terminal_match_continuation_error();
     }
+    if matches!(decline, Decline::OutcomesContinuationInBranchArm(_)) {
+        return super::checked_drivers::outcomes_branch_arm_continuation_error();
+    }
     if decline == Decline::OutcomesAfterExit {
         return ClickError::new(format!(
             "`{proof_label}`: `outcomes` requires a maybe-throwing call at the execution frontier"
@@ -814,7 +817,7 @@ pub(in crate::surface) fn prove_claim_by_tactics(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
@@ -910,7 +913,7 @@ fn prove_claims_by_checked_tactics(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     claims: &[FunctionClaimRef<'_>],
-    proof_label: &str,
+    proof_label: &crate::surface::ClaimId,
     grouped: bool,
     function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
@@ -4565,6 +4568,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::FoldResource(_)
+                                        | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
@@ -4747,7 +4751,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     crate::instrumentation::VerificationEvent::TacticStarted(
                                         crate::instrumentation::TacticEvent {
                                             source_tactic_path: None,
-                                            claim: proof_label.clone(),
+                                            claim: proof_label.to_string(),
                                             tactic_index: *tactic_index,
                                             tactic_name: tactic_name.to_string(),
                                             class: tactic_class.to_string(),
@@ -4759,7 +4763,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             }
                             let timing_context = TimingTacticContext {
                                 source_tactic_path: None,
-                                claim_label: proof_label.clone(),
+                                claim_label: proof_label.to_string(),
                                 tactic_index: *tactic_index,
                                 source_index: *source_index,
                                 tactic_name: tactic_name.to_string(),
@@ -4769,7 +4773,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             push_timing_tactic(timing_context.clone());
                             TacticTiming {
                                 source_tactic_path: None,
-                                claim_label: proof_label.clone(),
+                                claim_label: proof_label.to_string(),
                                 tactic_index: *tactic_index,
                                 source_index: *source_index,
                                 tactic_name: tactic_name.to_string(),
@@ -4786,6 +4790,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::CloseOpen { .. }
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::FoldResource(_)
+                                        | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
@@ -5923,6 +5928,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 if matches!(
                                     tactic,
                                     ProofTactic::FoldResource(_)
+                                        | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }

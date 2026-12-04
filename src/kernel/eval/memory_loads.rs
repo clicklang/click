@@ -435,7 +435,6 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
             // this load; the stored value is the read's value at its type.
             stored.clone().with_type(value_type)
         });
-        record_load_access_width(&pointer, value_type.byte_width());
         let read = Pointer::from_point_read(version, value_type, &pointer);
         if let Some(stored) = stored {
             facts.push(ExecutionPureFact::logical_pointer_value_equation(
@@ -479,6 +478,10 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
     read_observations::record_at(&version, &pointer, kind, origin, value_type.byte_width());
     let cell = crate::kernel::KernelMemoryRead::at(version, &pointer);
     let read = cell.scalar_operand(format, kind);
+    // The read term names its own point: its width is recorded there.
+    if let Some((point, address, kind)) = read.written_read_descriptor() {
+        record_read_access_width(point, &address, kind, value_type.byte_width());
+    }
     // Retain the read and publish its exact store equation separately.
     if let Some(stored) = stored {
         let equation = match value_type {
@@ -572,7 +575,6 @@ fn exact_logical_read_value(
         return None;
     }
     if value_type.is_pointer() {
-        record_load_access_width(pointer, value_type.byte_width());
         return Some(
             ProgramValue::Pointer(Pointer::from_point_read(
                 point.for_exact_read(),
@@ -583,7 +585,6 @@ fn exact_logical_read_value(
         );
     }
     let point = point.for_exact_read();
-    record_load_access_width(pointer, value_type.byte_width());
     if value_type == ProgramType::Bool {
         return Some(
             ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
@@ -635,7 +636,6 @@ fn point_named_symbolic_float_read(
 ) -> Option<ProgramValue> {
     let origin = origin?;
     let read = point_named_float_load(origin, pointer, value_type)?;
-    record_load_access_width(pointer, value_type.byte_width());
     ProgramValue::from_bitvector_term(value_type, read)
 }
 
@@ -1637,11 +1637,6 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             )];
         }
-        if !prefers_symbolic {
-            // Preserve the width at the actual access spelling, as the
-            // reduction path did before naming the value at the written state.
-            record_load_access_width(&pointer, value_type.byte_width());
-        }
         let Some(value) = symbolic_value(
             if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
                 written
@@ -1669,12 +1664,6 @@ fn evaluate_retained_memory_load_case(
     }
 
     let mut memory = memory.clone();
-    // The access width belongs to the state the load is read at, not only
-    // to the projection of it that the term ends up carrying. Recording it
-    // here as well as inside `symbolic_load_value` is what lets a later
-    // caller holding the unreduced state ask how many bytes this load
-    // reads instead of assuming the widest scalar.
-    record_load_access_width(&pointer, value_type.byte_width());
     let reduction_base = Some(crate::kernel::primitives::intern_derivation_base(
         &mut memory,
     ));
@@ -1876,11 +1865,11 @@ fn evaluate_retained_memory_load_case(
 
         let mut equal_facts = facts.clone();
         if known_equal
-            || add_address_offset_equality_execution_pure_facts(
+            || add_address_equality_case_execution_pure_facts(
                 &mut equal_facts,
                 assumptions,
-                pointer.offset.clone(),
-                stored_pointer.offset.clone(),
+                &pointer,
+                &stored_pointer,
                 true,
             )
             .is_some()
@@ -1917,11 +1906,11 @@ fn evaluate_retained_memory_load_case(
         }
 
         let mut distinct_facts = facts;
-        if add_address_offset_equality_execution_pure_facts(
+        if add_address_equality_case_execution_pure_facts(
             &mut distinct_facts,
             assumptions,
-            pointer.offset.clone(),
-            stored_pointer.offset.clone(),
+            &pointer,
+            &stored_pointer,
             false,
         )
         .is_some()
@@ -2656,7 +2645,6 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         return Some(value.into());
     }
     let value = if names_version {
-        record_load_access_width(&address, value_type.byte_width());
         read.site
             .symbolic_pointer_version_load(&address, value_type)
     } else {
@@ -2970,10 +2958,9 @@ thread_local! {
     static LOAD_VARIABLE_CACHE: std::cell::RefCell<
         std::collections::HashMap<(Load, LoadKind), Variable>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
-    // The flag retains whether version selection used an observed width.
-    // Such hits need no second metadata lookup; widening clears this cache.
+    // Selection is a function of the read alone, so a hit is the answer.
     static SCALAR_READ_IDENTITY_CACHE: std::cell::RefCell<
-        std::collections::HashMap<(Load, LoadKind), (ScalarReadComparisonIdentity, bool)>,
+        std::collections::HashMap<(Load, LoadKind), ScalarReadComparisonIdentity>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
         std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, crate::kernel::WrittenWordSlot>,
@@ -3013,7 +3000,6 @@ pub(crate) struct LoadRegistryState {
     read_observations: read_observations::State,
     loads: crate::kernel::LoadInternerState,
     pointer_sources: std::collections::HashMap<Load, read_observations::Id>,
-    widths_at_address: std::collections::HashMap<Address, u32>,
     origin_epoch: u64,
     logical_pointer_reads: crate::kernel::equality_graph::LogicalPointerReadsState,
 }
@@ -3033,7 +3019,6 @@ pub(crate) fn capture_load_variable_registry() -> LoadRegistryState {
         read_observations: read_observations::capture(),
         loads: crate::kernel::capture_load_interner(),
         pointer_sources: POINTER_LOAD_SOURCES.with(|sources| sources.borrow().clone()),
-        widths_at_address: LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| widths.borrow().clone()),
         origin_epoch: LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get),
         logical_pointer_reads: crate::kernel::equality_graph::capture_logical_pointer_reads(),
     }
@@ -3051,8 +3036,6 @@ pub(crate) fn restore_load_variable_registry(state: &LoadRegistryState) {
     read_observations::restore(&state.read_observations);
     crate::kernel::restore_load_interner(&state.loads);
     POINTER_LOAD_SOURCES.with(|sources| *sources.borrow_mut() = state.pointer_sources.clone());
-    LOAD_ACCESS_WIDTH_AT_ADDRESS
-        .with(|widths| *widths.borrow_mut() = state.widths_at_address.clone());
     LOAD_ORIGIN_EPOCH.with(|epoch| epoch.set(state.origin_epoch));
 }
 
@@ -3066,10 +3049,6 @@ pub(crate) fn clear_load_variable_registry() {
     read_observations::clear();
     crate::kernel::clear_load_interner();
     POINTER_LOAD_SOURCES.with(|sources| sources.borrow_mut().clear());
-    // Access widths are scoped to the verification that observed them. A
-    // `local:` address is spelled the same in the next function, so a width
-    // left behind would answer for an unrelated cell there.
-    LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| widths.borrow_mut().clear());
     LOAD_ORIGIN_EPOCH.with(|epoch| epoch.set(0));
 }
 
@@ -3085,12 +3064,6 @@ pub(crate) fn clear_load_variable_registry() {
 /// and its proof cost would depend on what was verified before it.
 pub(crate) fn begin_load_origin_epoch() {
     LOAD_ORIGIN_EPOCH.with(|epoch| epoch.set(epoch.get() + 1));
-    // The C type at an address is fixed within one function, not across
-    // functions: an earlier function's symbolic address can name a cell of
-    // another type here, `uint64` there and `uint32` in this one, and a
-    // state interned there can recur here. Each function records the widths
-    // its own loads read.
-    LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| widths.borrow_mut().clear());
     clear_load_canonicalization_caches();
 }
 
@@ -3647,7 +3620,7 @@ fn stored_slice_at(point: &ProgramPoint, cell: &Address) -> Option<ExecutionValu
         });
     let stored = indexed
         .or_else(|| memory_shown_cell_value(point, cell, crate::kernel::WIDE_POINTER_BYTE_WIDTH))?;
-    stored.shared_pointer()?.len()?;
+    stored.shared_pointer()?.element_count_operand()?;
     Some(stored)
 }
 
@@ -3674,18 +3647,39 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
     if side.as_ptr() != read.as_ptr() {
         return None;
     }
-    let stored = stored_slice_of_load(load)?;
-    if side.same_metadata_as(&read) {
-        return Some(stored.with_type(side.program_type()));
-    }
-    let data = stored.as_ptr();
-    let resolved = if let Some(application) = side.counted_application() {
-        data.with_application_count(application)
+    let stored = stored_slice_at(load.point(), load.cell())?;
+    let count = side.shared().element_count_operand()?;
+    let source = if count.counted_application().is_some() {
+        None
     } else {
-        let count = side.written_element_count()?;
-        data.with_element_count(read_over_write_value(count).unwrap_or_else(|| count.clone()))
+        count.read_source()
     };
-    Some(resolved.with_type(side.program_type()))
+    if let Some(source) = &source
+        && Some(source.as_ref())
+            == read
+                .shared()
+                .element_count_operand()?
+                .read_source()
+                .as_deref()
+    {
+        return Some(stored.pointer()?.clone().with_type(side.program_type()));
+    }
+    let data = stored.shared_pointer()?.as_ptr().export().ok()?;
+    let combined = data.with_element_count_of(side);
+    let Some(source) = source else {
+        return Some(combined);
+    };
+    let resolved = with_read_over_write_operand(&source, |operand| {
+        Some(match operand {
+            MachineOperandView::Old(word) => {
+                combined.clone().with_replaced_element_count(word.clone())
+            }
+            MachineOperandView::Shared(root) => {
+                combined.clone().with_replaced_typed_count(root.clone())
+            }
+        })
+    });
+    Some(resolved.unwrap_or(combined))
 }
 
 /// A symbolic read of the slice cell at `address`
@@ -3701,7 +3695,6 @@ fn symbolic_slice_read(
     facts: &mut ExecutionFacts,
 ) -> ProgramValue {
     let bytes = crate::kernel::WIDE_POINTER_BYTE_WIDTH;
-    record_load_access_width(address, bytes);
     let point = site
         .unchanged_since(address, bytes)
         .unwrap_or_else(|| site.clone().for_exact_read());
@@ -3805,7 +3798,8 @@ pub(crate) fn pointer_read_over_write_decoded_value(
         if !matches!(pointer.offset.view(), OffsetView::Constant(0)) {
             return None;
         }
-        let data = stored_slice_of_load(load)?.as_ptr();
+        let stored = stored_slice_at(load.point(), load.cell())?;
+        let data = stored.shared_pointer()?.as_ptr().export().ok()?;
         return decodes_as(&data, category).then_some(data);
     }
     let read = pointer.as_loaded_value()?;
@@ -4150,6 +4144,7 @@ pub(in crate::kernel) fn select_exact_scalar_cell(
 ) -> crate::kernel::KernelMemoryRead {
     let id = read_observations::record_at(point, pointer, kind, point, bytes);
     read_observations::select(id);
+    record_read_access_width(point, pointer, kind, bytes);
     crate::kernel::KernelMemoryRead::new(point.clone(), pointer.shared().clone())
 }
 
@@ -4254,104 +4249,37 @@ pub(crate) fn loaded_pointer_stored_address(
     (!matches!(&address.base, AddressBase::Load(own) if own == load)).then_some(address)
 }
 
-thread_local! {
-    /// `address` -> the widest C load seen at it, in any state of the
-    /// function being verified.
-    ///
-    /// A `MemoryLoad` term carries its own read's kind, but one address may
-    /// be read at several widths, and a framing walk about the address has to
-    /// cover all of them; without this a caller has to assume the widest
-    /// scalar, and an `int32` load stops being separable from a store four
-    /// bytes away. The entry is written by [`symbolic_load_value`], the one
-    /// typed entry point every C load passes through, before any naming can
-    /// happen.
-    ///
-    /// How wide the access at an address is comes from the C type being
-    /// loaded, which does not vary with the state. It does vary across
-    /// functions, so the table starts empty in each load-origin epoch.
-    ///
-    /// Widening on conflict, so a `char` view and a `long` view of one
-    /// address answer with the `long`: over-stating a width can only shrink
-    /// the separated set.
-    static LOAD_ACCESS_WIDTH_AT_ADDRESS: std::cell::RefCell<
-        std::collections::HashMap<Address, u32>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+/// Records the width of the read of `pointer` named at `point`: the
+/// producer that builds a read from its C type says how many bytes it
+/// accesses.
+pub(in crate::kernel) fn record_read_access_width(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+    bytes: u32,
+) {
+    read_observations::record_width(point, pointer, kind, bytes);
 }
 
-/// Remembers that a load of `bytes` bytes happens at this address.
-/// Widening on conflict: the entry has to cover every access that resolves
-/// through it. A declared array element counts as already recorded at its
-/// declared width.
-pub(in crate::kernel) fn record_load_access_width(pointer: &Address, bytes: u32) {
-    // A recorded width can only ever widen, and a name computed under the
-    // narrower one is stale: the version walk a narrow access takes crosses
-    // stores the wider one stops at, so it names the load at an older
-    // state. `LOAD_VARIABLE_CACHE` is keyed by the term alone — a term
-    // carries its own kind, not the widest access recorded at its address —
-    // so widening has to drop the names that were derived before it.
-    // Widening is rare; a name being the answer to a question this
-    // table has since changed is not something a later reader can detect.
-    let mut widened = false;
-    let mut widen = |known: &mut u32| {
-        if bytes > *known {
-            *known = bytes;
-            widened = true;
-        }
-    };
-    LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| {
-        let mut widths = widths.borrow_mut();
-        if widths.len() >= 100_000 {
-            widths.clear();
-        }
-        match widths.get_mut(pointer) {
-            Some(known) => widen(known),
-            None => {
-                widths.insert(pointer.clone(), bytes);
-            }
-        }
-    });
-    if widened {
-        LOAD_VARIABLE_CACHE.with(|cache| cache.borrow_mut().clear());
-        SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow_mut().clear());
-    }
+/// The width the producer of this read recorded, if one did.
+pub(crate) fn read_access_width(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> Option<u32> {
+    read_observations::width(point, pointer, kind)
 }
 
-/// Says that a load of `bytes` bytes happens at this address, the way
-/// [`symbolic_load_value`] says it for a typed C load.
-///
-/// Kernel tests build `MemoryLoad` terms by hand, without the C load that
-/// records its address's width. Without a declaration such an address stands
-/// in the widest scalar, which no store four bytes away can be separated
-/// from. A test that means "the `int32` at this address" says so here.
-#[cfg(test)]
-pub(in crate::kernel) fn declare_load_access_width(pointer: &Address, bytes: u32) {
-    LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| {
-        widths
-            .borrow_mut()
-            .entry(pointer.clone())
-            .and_modify(|known| *known = (*known).max(bytes))
-            .or_insert(bytes);
-    });
-}
-
-/// The widest C load recorded at this address in any state of the function
-/// being verified, when one was. `None` means no typed load was seen here,
-/// and the caller stands in
-/// [`crate::kernel::resource_tracker::widest_scalar_access_bytes`].
-pub(crate) fn recorded_load_access_width(pointer: &Address) -> Option<u32> {
-    LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| widths.borrow().get(pointer).copied())
-}
-
-/// The access width to use for a load named only by a term.
-pub(crate) fn load_access_width_or_widest(pointer: &Address) -> u32 {
-    recorded_load_access_width(pointer)
-        .unwrap_or_else(crate::kernel::resource_tracker::widest_scalar_access_bytes)
-}
-
-/// The access width a framing walk uses for a `kind` read at this address:
-/// the width recorded there, never narrower than the read itself.
-pub(crate) fn load_term_access_width(pointer: &Address, kind: LoadKind) -> u32 {
-    recorded_load_access_width(pointer)
+/// How many bytes the `kind` read of `pointer` named at `point` accesses,
+/// for a framing walk: the width its producer recorded, never narrower than
+/// the read itself. A read no producer recorded takes the kind's
+/// conservative width: over-stating a width only shrinks what is separated.
+pub(crate) fn load_term_access_width_at(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> u32 {
+    read_access_width(point, pointer, kind)
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
 }
@@ -4663,9 +4591,21 @@ pub(crate) fn canonical_form_of_load_at(
     pointer: Address,
     kind: LoadKind,
 ) -> OldMachineTerm {
+    canonical_form_of_load_at_width(site, pointer, kind, kind.byte_width())
+}
+
+/// [`canonical_form_of_load_at`] for a read known to access `bytes` bytes,
+/// as a read moved to a new address keeps its original access width.
+pub(crate) fn canonical_form_of_load_at_width(
+    site: &ProgramPoint,
+    pointer: Address,
+    kind: LoadKind,
+    bytes: u32,
+) -> OldMachineTerm {
     let point = site
         .point_for_read(&pointer, kind)
         .unwrap_or_else(|| site.clone().for_exact_read());
+    record_read_access_width(&point, &pointer, kind, bytes);
     OldMachineTerm::read_named(point, pointer, kind)
 }
 
@@ -4750,6 +4690,7 @@ pub(in crate::kernel) fn expected_point_named_cell_read(
         .or_else(|| {
             let kind = LoadKind::of_type(ty)?;
             let point = source.entry_cell_version(pointer, ty)?;
+            record_read_access_width(&point, pointer, kind, ty.byte_width());
             Some(crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind))
         })
 }
@@ -4771,6 +4712,7 @@ fn record_indexed_cell_read(source: &ProgramPoint, read: &OldMachineTerm) {
         unreachable!("indexed resource read")
     };
     read_observations::record_at(version, pointer, kind, source, kind.byte_width());
+    record_read_access_width(version, pointer, kind, kind.byte_width());
 }
 
 /// The test-only audit of the creation-time invariant (see
@@ -4953,15 +4895,29 @@ fn canonical_address(address: &Address) -> Address {
 pub(crate) fn canonical_machine_condition(
     view: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
+    use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm};
     let (operator, operands) = view.machine_predicate()?;
+    if operands.iter().any(|operand| {
+        matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MachineWordCall { .. } | KernelTermNode::Call { .. }))
+    }) {
+        let canonical = |operand| {
+            let MachineOperandView::Shared(root) = operand else {
+                return None;
+            };
+            let KernelType::Program(ty) = root.ty() else {
+                return None;
+            };
+            let format = MachineIntegerType::from_program_type(*ty)?;
+            let term = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
+            crate::kernel::proof::equality_rewrite::canonical_pointer_index(&term)
+        };
+        if let [Some(left), Some(right)] = operands.map(canonical) {
+            return Some(operator.build_written([left.operand_view(), right.operand_view()]));
+        }
+    }
     let operands = operands.map(|operand| canonical_term(&operand.written_predicate_operand()));
-    Some(
-        operator.build_written(
-            operands
-                .each_ref()
-                .map(crate::kernel::MachineOperandView::Old),
-        ),
-    )
+    Some(operator.build_written(operands.each_ref().map(MachineOperandView::Old)))
 }
 
 fn canonical_float_condition(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
@@ -5691,7 +5647,13 @@ pub(crate) fn load_variable_for_cell(
     pointer: &Address,
     kind: LoadKind,
 ) -> Variable {
-    load_variable_for_cell_with_origin(at, pointer, kind, load_term_access_width(pointer, kind), at)
+    load_variable_for_cell_with_origin(
+        at,
+        pointer,
+        kind,
+        load_term_access_width_at(&at, pointer, kind),
+        at,
+    )
 }
 
 /// Mint the load identity for exactly this state and pointer.
@@ -6308,22 +6270,15 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
         return crate::kernel::KernelMemoryRead::at(version, descriptor.address());
     }
     let key = descriptor.lookup_key();
-    if let Some((identity, typed)) =
+    if let Some(identity) =
         SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(&key).cloned())
     {
-        // Preserve master's intrinsic byte/halfword width on cache hits.
+        // Preserve the intrinsic byte/halfword width on cache hits.
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
-            read_observations::produced(&identity, descriptor);
-            return identity.cell_at(descriptor.address());
         }
-        // A conservative, untyped selection is not an observed access width.
-        // Once a producer supplies the width, select its version with that
-        // width instead of treating the earlier guess as an eight-byte load.
-        if typed || recorded_load_access_width(descriptor.address()).is_none() {
-            read_observations::produced(&identity, descriptor);
-            return identity.cell_at(descriptor.address());
-        }
+        read_observations::produced(&identity, descriptor);
+        return identity.cell_at(descriptor.address());
     }
     let (identity, observed_bytes) = scalar_reads::select_comparison_identity(descriptor);
     scalar_reads::record_comparison_observation(&identity, descriptor.point(), observed_bytes);
@@ -6333,7 +6288,7 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
         if cache.len() >= 100_000 {
             cache.clear();
         }
-        cache.insert(key, (identity.clone(), observed_bytes.is_some()));
+        cache.insert(key, identity.clone());
     });
     identity.cell_at(descriptor.address())
 }
@@ -6430,9 +6385,8 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
                 memory,
                 pointer,
                 *kind,
-                // The address's recorded width.
-                recorded_load_access_width(pointer)
-                    .unwrap_or_else(|| kind.unrecorded_access_byte_width()),
+                // The read's recorded width.
+                load_term_access_width_at(memory, pointer, *kind),
                 origin,
             ),
             canonical.clone(),
@@ -6577,25 +6531,10 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
     facts.push(defining);
 }
 
+/// Every C load reaches the kernel through here with its type. Each read it
+/// builds records its own access width where the read is named.
 #[cfg_attr(test, track_caller)]
 pub(in crate::kernel) fn symbolic_load_value(
-    site: &ProgramPoint,
-    pointer: &Address,
-    value_type: ProgramType,
-) -> Option<ProgramValue> {
-    // Every C load reaches the kernel through here with its type. The
-    // `MemoryLoad` term built below carries the read's kind; the address's
-    // recorded width, which every read there shares, is kept beside it.
-    // Recording it here is what lets an `int32` load keep being separated
-    // from a store one element away.
-    record_load_access_width(pointer, value_type.byte_width());
-    symbolic_load_value_unrecorded(site, pointer, value_type)
-}
-
-/// [`symbolic_load_value`] without recording the access width, for a caller
-/// that has already said how wide the access is.
-#[cfg_attr(test, track_caller)]
-pub(in crate::kernel) fn symbolic_load_value_unrecorded(
     site: &ProgramPoint,
     pointer: &Address,
     value_type: ProgramType,
@@ -6726,18 +6665,13 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
     )))
 }
 
-/// Read a symbolic storage cell at its producer's point. A caller that
-/// already declared the width of the array passes `false` for `record_width`.
+/// Read a symbolic storage cell at its producer's point.
 pub(in crate::kernel) fn symbolic_storage_cell_value(
     site: &ProgramPoint,
     pointer: &Address,
     program_type: ProgramType,
-    record_width: bool,
 ) -> Option<ProgramValue> {
     if program_type.is_object_pointer() {
-        if record_width && pointer.base.is_local_block() {
-            record_load_access_width(pointer, program_type.byte_width());
-        }
         let version = site
             .unchanged_since(pointer, program_type.byte_width())
             .unwrap_or_else(|| site.clone().for_exact_read());
@@ -6748,12 +6682,7 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
         )));
     }
     // Entry cells and contract reads select the same structural descriptor.
-    let value = if record_width {
-        symbolic_load_value(site, pointer, program_type)
-    } else {
-        symbolic_load_value_unrecorded(site, pointer, program_type)
-    };
-    value.map(|value| match value {
+    symbolic_load_value(site, pointer, program_type).map(|value| match value {
         ProgramValue::Int8(bits) => ProgramValue::Int8(canonical_scalar_read(&bits)),
         ProgramValue::Int16(bits) => ProgramValue::Int16(canonical_scalar_read(&bits)),
         ProgramValue::Int32(bits) => ProgramValue::Int32(canonical_scalar_read(&bits)),
@@ -7395,7 +7324,6 @@ mod tests {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let point = ProgramPoint::at(&memory);
         let pointer = Address::symbolic(Variable(993151));
-        record_load_access_width(&pointer, 8);
         for (kind, bytes) in [
             (LoadKind::Int8, 1),
             (LoadKind::UInt8, 1),
@@ -10211,11 +10139,14 @@ mod tests {
         );
         // Each read is made at a point on a path, where the touch index
         // names the step that last changed its cell.
+        // The read's producer records how many bytes it accesses.
         let read = |memory: SymbolicMemory, address: &Address, variable, width| {
-            record_load_access_width(address, width);
             let value = Address::symbolic(Variable(variable));
             let state = crate::kernel::ExecutionState::new().with_memory(memory);
             empty.register_pointer_read_at(&value, &state.program_point(), address);
+            let cell = crate::kernel::equality_graph::logical_pointer_read_cell(&value)
+                .expect("registered pointer read");
+            record_read_access_width(&cell.parts().0, address, LoadKind::Int32, width);
             value
         };
         let value = read(memory.clone(), &address, 99_103, 8);
@@ -10542,6 +10473,95 @@ mod pointer_read_value_definition_tests {
     }
 
     #[test]
+    fn slice_comparison_keeps_the_selected_count_when_resolving_data() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let count = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1_006_491)),
+                KernelTerm::written_machine_literal(format, 4),
+                KernelTerm::written_machine_literal(format, 6),
+            ],
+        );
+        let data = Pointer::new(
+            Address::symbolic(Variable(1_006_492)),
+            ProgramType::UInt8Pointer,
+        );
+        let data_cell = Address::new("slice_data_cell".into(), AddressOffset::constant(0));
+        let count_cell = Address::new("slice_count_cell".into(), AddressOffset::constant(0));
+        let stored_count = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::UInt64From32,
+            MachineIntegerType::UInt32,
+            format,
+            KernelTerm::variable(
+                KernelType::Program(ProgramType::UInt32),
+                Variable(1_006_493),
+            ),
+        );
+        let stored_data = KernelTerm::shared_pointer_value(
+            data.shared().with_element_count(stored_count.clone()),
+        );
+        let slice_type = data
+            .clone()
+            .with_element_count(OldMachineTerm::uint64_constant(0))
+            .program_type();
+        let counted =
+            KernelTerm::shared_pointer_value(data.shared().with_element_count(count.clone()));
+        let state = ExecutionState::new();
+        let state = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .with_block("slice_data_cell", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
+                .with_block("slice_count_cell", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
+                .store_retained(data_cell.clone(), stored_data.into())
+                .store_retained(count_cell.clone(), counted.into()),
+        );
+        let point = state.program_point();
+        let read = Pointer::slice_read(point.clone(), &data_cell, slice_type);
+        let replacements = [
+            read.clone().with_replaced_typed_count(count.clone()),
+            read.clone()
+                .with_replaced_element_count(OldMachineTerm::read_named(
+                    point,
+                    count_cell.clone(),
+                    LoadKind::SliceCount,
+                )),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let count_read = Pointer::slice_read(state.program_point(), &count_cell, slice_type);
+        assert_eq!(
+            pointer_read_over_write_program_value(count_read.address()),
+            Some(data.clone()),
+        );
+        for side in replacements {
+            let resolved = slice_read_side_over_write_value(&side).expect("selected slice data");
+            assert_eq!(resolved.as_ptr(), data);
+            assert_eq!(resolved.program_type(), read.program_type());
+            assert_eq!(resolved.len(), Some(&count));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let whole = slice_read_side_over_write_value(&read).unwrap();
+        assert_eq!(whole.as_ptr(), data);
+        assert_eq!(whole.len(), Some(&stored_count));
+        let sibling = state.clone().with_memory(state.memory().clone().store(
+            count_cell.clone(),
+            ProgramValue::Pointer(data.with_element_count(OldMachineTerm::uint64_constant(9))),
+        ));
+        let sibling_count = read.with_replaced_element_count(OldMachineTerm::read_named(
+            sibling.program_point(),
+            count_cell,
+            LoadKind::SliceCount,
+        ));
+        let resolved = slice_read_side_over_write_value(&sibling_count).unwrap();
+        assert_eq!(
+            resolved.len(),
+            Some(&KernelTerm::written_machine_literal(format, 9)),
+        );
+    }
+
+    #[test]
     fn named_pointer_reads_retain_complete_stored_values_in_the_graph() {
         let _session = crate::kernel::VerificationSession::enter();
         let slot = Address::symbolic(Variable(981_301));
@@ -10630,6 +10650,104 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
 mod structural_read_connective_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn canonical_machine_conditions_keep_pure_and_mixed_call_producers() {
+        use crate::kernel::{
+            PureFunctionArgument, SharedMachineIntegerTerm, SharedPureApplication,
+        };
+
+        let _session = VerificationSession::enter();
+        let cell = SymbolicMemory::global_pointer("canonical-call-cell");
+        let narrow = MachineIntegerType::UInt16;
+        let memory = SymbolicMemory::new()
+            .with_block("canonical-call-cell", 4)
+            .store(
+                cell.clone(),
+                ProgramValue::UInt16(OldMachineTerm::narrow_constant(narrow, 6)),
+            );
+        let point = ProgramPoint::of_memory(&memory);
+        let read = KernelTermImport::default().machine(
+            narrow,
+            &OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+        );
+        let format = MachineIntegerType::Int32;
+        let sibling =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(989_044));
+        let word_call = KernelTerm::machine_word_call(
+            format,
+            "canonical_word_call".into(),
+            vec![read.clone(), sibling.clone()],
+        );
+        let mixed_call = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "canonical_mixed_call".into(),
+            vec![
+                read.clone(),
+                KernelTerm::variable(KernelType::Integer, Variable(989_045)),
+            ],
+        );
+        let application = SharedPureApplication::intern(
+            "canonical_captured_call".into(),
+            vec![
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::from_shared(narrow, read).unwrap(),
+                ),
+            ],
+        );
+        let captured =
+            KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
+        let canonical = |call| {
+            let constant = OldMachineTerm::constant(9);
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(call),
+                    MachineOperandView::Old(&constant),
+                ],
+            );
+            canonical_machine_condition(condition.producer_view()).unwrap()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let result = canonical(&word_call);
+        let (_, _, operands) = result.producer_view().comparison().unwrap();
+        let (name, slots) = operands
+            .into_iter()
+            .find_map(MachineOperandView::word_call)
+            .unwrap();
+        assert_eq!(name, "canonical_word_call");
+        let (read_format, resolved) = slots.argument(0).unwrap();
+        assert_eq!(read_format, Some(narrow));
+        assert_eq!(resolved.written_literal_bits(), Some((narrow, 6)));
+        let (sibling_format, retained) = slots.argument(1).unwrap();
+        assert_eq!(sibling_format, Some(MachineIntegerType::UInt64));
+        assert!(matches!(retained, MachineOperandView::Shared(root) if root == &sibling));
+
+        for call in [&mixed_call, &captured] {
+            let result = canonical(call);
+            let (_, _, operands) = result.producer_view().comparison().unwrap();
+            assert!(operands.iter().any(
+                |operand| matches!(operand, MachineOperandView::Shared(root) if *root == call)
+            ));
+        }
+        let producer = captured.captured_machine_application().unwrap();
+        assert_eq!(producer.name(), "canonical_captured_call");
+        let PureFunctionArgument::SharedMachine(selected) = producer.argument(1) else {
+            panic!("selected read descriptor");
+        };
+        assert_eq!(selected.ty(), narrow);
+        let (at, address, kind) = selected.operand_view().written_read_point().unwrap();
+        assert!(at.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (cell, LoadKind::UInt16));
+        assert!(!producer.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!word_call.has_cached_native_argument());
+        assert!(!mixed_call.has_cached_native_argument());
+        assert!(!word_call.has_cached_machine_leaf());
+        assert!(!mixed_call.has_cached_machine_leaf());
+    }
 
     #[test]
     fn memory_load_presence_stops_at_a_nested_pure_call_read() {

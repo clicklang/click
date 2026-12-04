@@ -3053,7 +3053,7 @@ int32 read_first(int32 m) {
         fs::remove_dir_all(&root).unwrap();
         assert!(error.starts_with("unsuccessful search"), "{error}");
         assert!(
-            error.contains("tactic `close`") && error.contains("smart work budget"),
+            error.contains("tactic `deduce`") && error.contains("smart work budget"),
             "{error}"
         );
         assert!(error.contains("goal: result == x"), "{error}");

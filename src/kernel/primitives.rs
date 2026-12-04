@@ -2364,6 +2364,17 @@ pub(in crate::kernel) struct RetainedPointerMetadata<'a> {
     evidence: Option<&'a ObjectTypeEvidence>,
 }
 
+impl<'a> RetainedPointerMetadata<'a> {
+    pub(in crate::kernel) fn object_class(
+        &self,
+    ) -> Option<&'a crate::kernel::effective_type::CAccessClass> {
+        self.evidence
+            .filter(|evidence| evidence.checked)
+            .map(|evidence| &evidence.class)
+            .or(self.declared_class)
+    }
+}
+
 impl SubobjectBounds {
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
@@ -2687,9 +2698,7 @@ impl Pointer {
     }
 
     pub(crate) fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        self.object_type_evidence()
-            .map(|evidence| evidence.class.clone())
-            .or_else(|| self.qualifiers()?.object_class.clone())
+        self.retained_nonaddress_metadata().object_class().cloned()
     }
 
     pub(crate) fn object_origin_evidence(&self) -> Option<&ObjectTypeEvidence> {
@@ -4992,9 +5001,8 @@ impl AlgebraicTermNode {
         // A value is named by the point after which nothing changed its
         // bytes, so a read after unrelated stores is the read before them.
         let extent = AccessExtent::of_algebraic(&parameter.algebraic_type());
-        let version = extent
-            .bytes()
-            .and_then(|bytes| site.unchanged_since(&pointer, bytes))
+        let version = site
+            .unchanged_since_extent(&pointer, extent)
             .unwrap_or_else(|| site.clone().for_exact_read());
         Self::parameter_load_at(version, pointer, parameter)
     }
@@ -9986,7 +9994,8 @@ pub struct SharedMemory {
 }
 
 /// Record that `memory` is the state at `node`'s point, unless an earlier
-/// point already holds it. O(1); identity is unchanged.
+/// point of this session already holds it. O(1); identity is unchanged. The
+/// session's node table owns every node, so the earlier point still exists.
 pub(in crate::kernel::primitives) fn record_memory_occurrence(
     memory: &SharedMemory,
     node: &std::sync::Arc<program_point::PointNode>,
@@ -9998,9 +10007,9 @@ pub(in crate::kernel::primitives) fn record_memory_occurrence(
             return;
         }
         if let Some(slot) = arena.occurrences.get_mut(memory.id as usize)
-            && slot.as_ref().is_none_or(|weak| weak.strong_count() == 0)
+            && slot.is_none()
         {
-            *slot = Some(std::sync::Arc::downgrade(node));
+            *slot = Some(node.id());
         }
     });
 }
@@ -10023,12 +10032,11 @@ impl SharedMemory {
                     .1
                     .occurrences
                     .get(memory.id as usize)
-                    .cloned()
+                    .copied()
                     .flatten()
-                    .and_then(|weak| weak.upgrade())
             });
-            if found.is_some() {
-                return found;
+            if let Some(id) = found {
+                return program_point::session_nodes::node(id);
             }
             let Some(MemoryConstructionKind::Transform {
                 operation: "project memory for pointer read" | "canonicalize embedded reads",
@@ -10710,7 +10718,7 @@ struct MemoryArena {
     /// Indexed by arena id: the first program point whose state this memory
     /// was, set when the point is made. Weak, because a point holds its
     /// memory. Only metadata: it changes no identity.
-    occurrences: Vec<Option<std::sync::Weak<program_point::PointNode>>>,
+    occurrences: Vec<Option<program_point::ProgramPointId>>,
     /// Immutable load-congruence keys. Producers reuse the base's key only
     /// for an unconditional byte-preserving transition. No history is queried.
     read_identities: Vec<u32>,
@@ -16719,6 +16727,11 @@ pub struct ExecutionPureFact {
     /// A checked pointer read: its value, the point it was read at, and the
     /// cell it read.
     pub(super) checked_pointer_read: Option<Box<(Address, ProgramPoint, Address)>>,
+    /// The two addresses an address case compared, when the fact is a load's
+    /// alias case `AddressOffsetEqual(left.offset, right.offset)` over one
+    /// block. The condition keeps only the offsets; a raiser spells the case
+    /// as the written address comparison from these.
+    pub(super) compared_addresses: Option<Box<[Address; 2]>>,
     pub(super) generated_load_source_events: GeneratedLoadSourceEvents,
     pub(super) reference_observation: super::source_access::ReferenceObservationSource,
 }

@@ -14,8 +14,6 @@
 //! fact-stable. A read named at an older point than another read of the same
 //! cell may still be equal to it; checking decides that.
 
-use std::sync::Weak;
-
 use super::{
     AddressBase, AddressOffset, MemoryDerivation, MemoryRange, PathLink, PointNode, indexed_local,
     read_bucket, read_displacement, read_origin,
@@ -27,16 +25,13 @@ use crate::persistent::PersistentMap;
 /// without walking.
 #[derive(Clone, Debug)]
 pub(super) struct Touch {
-    point: Weak<PointNode>,
+    point: super::ProgramPointId,
     depth: u32,
 }
 
 impl Touch {
-    pub(super) fn at(point: &Weak<PointNode>, depth: u32) -> Self {
-        Self {
-            point: point.clone(),
-            depth,
-        }
+    pub(super) fn at(point: super::ProgramPointId, depth: u32) -> Self {
+        Self { point, depth }
     }
 
     /// The newer of two points on one path to a point. Every entry an index
@@ -50,11 +45,11 @@ impl Touch {
     }
 
     fn same(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.point, &other.point)
+        self.point == other.point
     }
 
     pub(super) fn node(&self) -> Option<std::sync::Arc<PointNode>> {
-        self.point.upgrade()
+        super::session_nodes::node(self.point)
     }
 }
 
@@ -424,10 +419,15 @@ impl TouchIndex {
             }
             | MemoryDerivation::ContractAllocationRetired {
                 allocation_base, ..
-            } if read_bucket(&allocation_base.base).is_some() => {
-                let bucket = read_bucket(&allocation_base.base).expect("indexed lifetime bucket");
-                self.stamp(bucket, touch);
-            }
+            } => match touch_bucket(&allocation_base.base) {
+                Some(bucket) => self.stamp(bucket, touch),
+                // A free ends one block's lifetime and changes no byte of
+                // any other. A block of no bucket, such as one a caller's
+                // pointer names, is among the unbucketed objects, so only
+                // their history moves; a later read of the freed block itself
+                // is refused by ownership, not by this index.
+                None => self.latest = touch.clone(),
+            },
             _ => self.reset(touch),
         }
     }

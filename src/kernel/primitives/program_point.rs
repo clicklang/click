@@ -193,6 +193,34 @@ fn step_preserves_external_storage(step: &MemoryDerivation, names_existing_cells
     }
 }
 
+impl std::fmt::Debug for PointNode {
+    /// The point's identity and its neighbours' ids, never their contents.
+    /// Each predecessor holds its own predecessors and memory, and a join's
+    /// two arms share their ancestors, so printing them in full repeats every
+    /// ancestor once per path to it: one memory fact's rendering in
+    /// `examples/string-get-size` reached 9 GB.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ids = |links: &[PathLink]| {
+            links
+                .iter()
+                .map(|link| link.0.as_ref().map(|node| node.id))
+                .collect::<Vec<_>>()
+        };
+        f.debug_struct("PointNode")
+            .field("id", &self.id)
+            .field("depth", &self.depth)
+            .field("predecessors", &ids(&self.predecessors))
+            .field(
+                "split",
+                &self
+                    .split
+                    .as_ref()
+                    .map(|link| ids(std::slice::from_ref(link))),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for StepLog {
     /// A count, not the steps: a log can be long and its memories large.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -253,19 +281,21 @@ impl PartialEq for PointReadObject {
 #[derive(Clone, Debug)]
 struct PointReadWrite {
     end: i64,
-    version: Weak<PointNode>,
+    version: ProgramPointId,
     source: Arc<MemoryDerivation>,
+    /// Where `source` stands in the version point's own step log, counted
+    /// from its newest step.
+    step: u32,
 }
 
 impl PartialEq for PointReadWrite {
     fn eq(&self, other: &Self) -> bool {
         self.end == other.end
-            && Weak::ptr_eq(&self.version, &other.version)
+            && self.version == other.version
             && Arc::ptr_eq(&self.source, &other.source)
     }
 }
 
-#[derive(Debug)]
 pub(super) struct PointNode {
     id: ProgramPointId,
     /// The number of points before this one on its longest path from the
@@ -303,6 +333,12 @@ pub(super) struct PointNode {
     /// loop's exit, what its iterations wrote; after a thread create, what
     /// the worker wrote of the creator's memory.
     point_writes: Option<PointWrites>,
+}
+
+impl PointNode {
+    pub(in crate::kernel::primitives) fn id(&self) -> ProgramPointId {
+        self.id
+    }
 }
 
 /// Writes made by steps on no path to the point holding them.
@@ -359,21 +395,24 @@ impl PointWrites {
 
 #[derive(Clone, Debug)]
 struct ReadVersionPoint {
-    point: Weak<PointNode>,
+    point: ProgramPointId,
     view: IndexedView,
     memory: SharedMemory,
 }
 
 impl ReadVersionPoint {
+    /// The anchor's node as a read point. The anchor's view is a verified
+    /// view of that node's state, so the point reads the node's recorded
+    /// state; the view stays in the anchor for the checks that need it.
     fn read(&self, read: ReadSelection) -> Option<ProgramPoint> {
-        Some(
-            ProgramPoint {
-                memory: PointMemory::Snapshot(self.memory.clone()),
-                path: PathLink(Some(self.point.upgrade()?), self.view.clone()),
-                read,
-            }
-            .settled(),
-        )
+        Some(ProgramPoint {
+            memory: PointMemory::OfPoint,
+            path: PathLink(
+                Some(session_nodes::node(self.point)?),
+                IndexedView::Recorded,
+            ),
+            read,
+        })
     }
 }
 
@@ -384,7 +423,7 @@ impl ReadVersionPoint {
 /// its entry value, so it keeps the entry version whatever else was written.
 #[derive(Clone, Debug)]
 struct ExternalEntryWrites {
-    entry: Weak<PointNode>,
+    entry: ProgramPointId,
     /// The view the first step after entry started from.
     entry_view: SharedMemory,
     /// The one origin all writes since entry used; none before the first.
@@ -405,7 +444,7 @@ impl ExternalEntryWrites {
         let node = from.0.as_ref()?;
         if node.function_entry {
             return Some(Self {
-                entry: Arc::downgrade(node),
+                entry: node.id,
                 entry_view: source.clone(),
                 origin: None,
                 written: PersistentSet::default(),
@@ -492,7 +531,7 @@ impl ExternalEntryWrites {
         for point in rest {
             crate::instrumentation::record_deterministic_work(1);
             let other = at(point)?;
-            if !Weak::ptr_eq(&record.entry, &other.entry) || record.generation != other.generation {
+            if record.entry != other.entry || record.generation != other.generation {
                 return None;
             }
         }
@@ -524,7 +563,7 @@ impl ExternalEntryWrites {
                 return None;
             }
         }
-        let entry = self.entry.upgrade()?;
+        let entry = session_nodes::node(self.entry)?;
         if entry.memory.memory() != &SymbolicMemory::default()
             || (!allow_materialized_entry && self.entry_view.memory() != &SymbolicMemory::default())
         {
@@ -549,7 +588,7 @@ struct ArrayBlockVersions {
 
 #[derive(Clone, Debug)]
 struct ArrayBlockWrite {
-    point: Weak<PointNode>,
+    point: ProgramPointId,
     /// Bytes written since the entry anchor. None means this block had an
     /// effect without a known footprint, or diverging branch versions.
     static_writes: Option<StaticPointWrites>,
@@ -563,7 +602,7 @@ struct StaticPointWrites {
 
 impl PartialEq for ArrayBlockWrite {
     fn eq(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.point, &other.point)
+        self.point == other.point
     }
 }
 
@@ -576,7 +615,7 @@ impl ArrayBlockVersions {
         Some(Self {
             generation: node.id,
             static_entry: Some(ReadVersionPoint {
-                point: Arc::downgrade(node),
+                point: node.id,
                 view: path.1.clone(),
                 memory: memory.clone(),
             }),
@@ -586,7 +625,7 @@ impl ArrayBlockVersions {
 
     /// Walk only changed keys between maps with the same lineage. An array
     /// with different versions on different arms receives the join's version.
-    fn joining(points: &[ProgramPoint], joined: &Weak<PointNode>) -> Option<Self> {
+    fn joining(points: &[ProgramPoint], joined: ProgramPointId) -> Option<Self> {
         let versions_at = |point: &ProgramPoint| {
             if !point.path.matches_indexed_view(point.shared_memory()) {
                 return None;
@@ -609,7 +648,7 @@ impl ArrayBlockVersions {
                     result.writes.insert(
                         block.clone(),
                         ArrayBlockWrite {
-                            point: joined.clone(),
+                            point: joined,
                             static_writes: None,
                         },
                     );
@@ -627,7 +666,6 @@ impl ArrayBlockVersions {
         predecessors: &[PathLink],
         steps: Option<&StepLog>,
         memory: &SharedMemory,
-        point: &Weak<PointNode>,
         id: ProgramPointId,
         transition: PointTransition,
     ) -> Option<Self> {
@@ -655,19 +693,19 @@ impl ArrayBlockVersions {
         });
         if let Some(log) = steps {
             if log.previous.is_none() {
-                versions.record(&log.step, point)?;
+                versions.record(&log.step, id)?;
             } else {
                 let effects =
                     std::iter::successors(steps, |log| log.previous.as_deref()).collect::<Vec<_>>();
                 for effect in effects.into_iter().rev() {
-                    versions.record(&effect.step, point)?;
+                    versions.record(&effect.step, id)?;
                 }
             }
         }
         (versions.static_entry.is_some() || !versions.writes.is_empty()).then_some(versions)
     }
 
-    fn record(&mut self, step: &MemoryDerivation, point: &Weak<PointNode>) -> Option<()> {
+    fn record(&mut self, step: &MemoryDerivation, point: ProgramPointId) -> Option<()> {
         use crate::kernel::resource_tracker::step_effect::{
             BlockSeparation, BlockVersionEffect, block_version_effect,
         };
@@ -706,7 +744,7 @@ impl ArrayBlockVersions {
                 self.writes.insert(
                     block.clone(),
                     ArrayBlockWrite {
-                        point: point.clone(),
+                        point,
                         static_writes,
                     },
                 );
@@ -728,6 +766,78 @@ impl ArrayBlockVersions {
             BlockVersionEffect::Unchanged => Some(()),
             _ => None,
         }
+    }
+}
+
+/// The session's path graph: every node a path reached in the current
+/// verification session, owned here until the session ends or a reusable
+/// session restores an earlier capture (`design/point-named-reads.md`,
+/// "Step 4: the path-graph context"). Nodes are registered when built; the
+/// table is the owner terms will reach their point's node through by id.
+pub(in crate::kernel) mod session_nodes {
+    use super::{PointNode, ProgramPointId};
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    /// The nodes in the order they were built, and each one's position by
+    /// its id.
+    #[derive(Clone, Default)]
+    pub(in crate::kernel) struct PointNodes(
+        Vec<Arc<PointNode>>,
+        std::collections::HashMap<ProgramPointId, usize>,
+    );
+
+    impl Drop for PointNodes {
+        /// Newest first: each node then releases only itself, since every
+        /// predecessor is still held by an older entry.
+        fn drop(&mut self) {
+            while self.0.pop().is_some() {}
+        }
+    }
+
+    thread_local! {
+        static NODES: RefCell<PointNodes> = RefCell::new(PointNodes::default());
+    }
+
+    pub(super) fn register(node: &Arc<PointNode>) {
+        NODES.with(|nodes| {
+            let mut nodes = nodes.borrow_mut();
+            let position = nodes.0.len();
+            nodes.0.push(node.clone());
+            nodes.1.insert(node.id, position);
+        });
+    }
+
+    /// The node `id` names in this session: one indexed lookup. `None` for an
+    /// id this session did not build, or built after a restored capture.
+    pub(in crate::kernel::primitives) fn node(id: ProgramPointId) -> Option<Arc<PointNode>> {
+        NODES.with(|nodes| {
+            let nodes = nodes.borrow();
+            nodes.1.get(&id).map(|&position| nodes.0[position].clone())
+        })
+    }
+
+    /// Empties the table for a fresh session.
+    pub(in crate::kernel) fn clear() {
+        let released = NODES.with(|nodes| std::mem::take(&mut *nodes.borrow_mut()));
+        drop(released);
+    }
+
+    /// The table as it stands, for a session capture: one handle per node.
+    pub(in crate::kernel) fn capture() -> PointNodes {
+        NODES.with(|nodes| nodes.borrow().clone())
+    }
+
+    /// Reinstalls a capture; nodes built since are released.
+    pub(in crate::kernel) fn restore(captured: &PointNodes) {
+        let released =
+            NODES.with(|nodes| std::mem::replace(&mut *nodes.borrow_mut(), captured.clone()));
+        drop(released);
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn len() -> usize {
+        NODES.with(|nodes| nodes.borrow().0.len())
     }
 }
 
@@ -755,8 +865,19 @@ impl Drop for PointNode {
 ///
 /// It is not part of a state's equality, hashing or order: two states are
 /// equal when they hold the same things, wherever each was reached.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct PathLink(Option<Arc<PointNode>>, IndexedView);
+
+impl std::fmt::Debug for PathLink {
+    /// The linked point's id and the link's view: bounded, unlike the node
+    /// it links to ([`PointNode`]'s `Debug`).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(node) => write!(f, "PathLink({:?}, {:?})", node.id, self.1),
+            None => write!(f, "PathLink(None, {:?})", self.1),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointTransition {
@@ -1058,44 +1179,40 @@ impl PathLink {
             {
                 return None;
             }
-            let anchor = predecessor.parameter_read_start(&AddressBase::ExternalArgument);
-            Some(ReadVersionPoint {
-                point: Arc::downgrade(anchor.path.0.as_ref()?),
-                view: anchor.path.1.clone(),
-                memory: anchor.shared_memory().clone(),
-            })
+            predecessor
+                .parameter_read_anchor(&AddressBase::ExternalArgument)
+                .or_else(|| predecessor.as_read_anchor())
         });
-        Self(
-            Some(Arc::new_cyclic(|joined| PointNode {
-                id,
-                touch_index: {
-                    let touch = touches::Touch::at(joined, path_depth(&predecessors));
-                    // An arm without a recorded view restarts history.
-                    match points
-                        .iter()
-                        .map(ProgramPoint::recorded_touch_index)
-                        .collect::<Option<Vec<_>>>()
-                    {
-                        Some(arms) => touches::TouchIndex::joining(&arms, &touch),
-                        None => touches::TouchIndex::starting(&touch),
-                    }
-                },
-                depth: path_depth(&predecessors),
-                function_entry: false,
-                call_effect: false,
-                memory,
-                steps: None,
-                predecessors,
-                split: split.filter(|point| point.0.is_some()).cloned(),
-                point_read_index,
-                external_read_start,
-                array_version_after_call: None,
-                array_block_versions: ArrayBlockVersions::joining(points, joined),
-                external_entry_writes: ExternalEntryWrites::joining(points),
-                point_writes: None,
-            })),
-            IndexedView::Recorded,
-        )
+        let node = Arc::new(PointNode {
+            id,
+            touch_index: {
+                let touch = touches::Touch::at(id, path_depth(&predecessors));
+                // An arm without a recorded view restarts history.
+                match points
+                    .iter()
+                    .map(ProgramPoint::recorded_touch_index)
+                    .collect::<Option<Vec<_>>>()
+                {
+                    Some(arms) => touches::TouchIndex::joining(&arms, &touch),
+                    None => touches::TouchIndex::starting(&touch),
+                }
+            },
+            depth: path_depth(&predecessors),
+            function_entry: false,
+            call_effect: false,
+            memory,
+            steps: None,
+            predecessors,
+            split: split.filter(|point| point.0.is_some()).cloned(),
+            point_read_index,
+            external_read_start,
+            array_version_after_call: None,
+            array_block_versions: ArrayBlockVersions::joining(points, id),
+            external_entry_writes: ExternalEntryWrites::joining(points),
+            point_writes: None,
+        });
+        session_nodes::register(&node);
+        Self(Some(node), IndexedView::Recorded)
     }
 
     fn reached_from(
@@ -1114,16 +1231,10 @@ impl PathLink {
         let external_read_start = external_read_start(&predecessors, steps.as_deref(), &memory);
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
-        let node = Arc::new_cyclic(|version| {
+        let node = Arc::new({
             let id = ProgramPointId::fresh();
-            let point_read_index = point_read_index(
-                &predecessors,
-                steps.as_deref(),
-                &memory,
-                version,
-                id,
-                transition,
-            );
+            let point_read_index =
+                point_read_index(&predecessors, steps.as_deref(), &memory, id, transition);
             let depth = path_depth(&predecessors);
             // A loop's iteration writes come before its head point, whose
             // step already stands for them, so recording them at an exit
@@ -1133,17 +1244,11 @@ impl PathLink {
             let touch_index = touches::after_steps(
                 &predecessors,
                 steps.as_deref(),
-                &touches::Touch::at(version, depth),
+                &touches::Touch::at(id, depth),
                 replayable,
             );
-            let array_block_versions = ArrayBlockVersions::after(
-                &predecessors,
-                steps.as_deref(),
-                &memory,
-                version,
-                id,
-                transition,
-            );
+            let array_block_versions =
+                ArrayBlockVersions::after(&predecessors, steps.as_deref(), &memory, id, transition);
             let external_entry_writes = ExternalEntryWrites::after(
                 &predecessors,
                 steps.as_deref(),
@@ -1169,6 +1274,7 @@ impl PathLink {
                 point_writes,
             }
         });
+        session_nodes::register(&node);
         super::record_memory_occurrence(&node.memory, &node);
         Self(Some(node), IndexedView::Recorded)
     }
@@ -1346,7 +1452,7 @@ fn external_read_start(
     }
     point.external_read_start.clone().or_else(|| {
         Some(ReadVersionPoint {
-            point: Arc::downgrade(point),
+            point: point.id,
             view: view.clone(),
             memory: source.clone(),
         })
@@ -1396,13 +1502,13 @@ fn external_array_anchor(path: &PathLink, memory: &SharedMemory) -> Option<ReadV
     let node = path.0.as_ref()?;
     if is_external_array_origin(node) {
         return Some(ReadVersionPoint {
-            point: Arc::downgrade(node),
+            point: node.id,
             view: path.1.clone(),
             memory: memory.clone(),
         });
     }
     if let Some(anchor) = &node.external_read_start {
-        let origin = anchor.point.upgrade()?;
+        let origin = session_nodes::node(anchor.point)?;
         return if is_external_array_origin(&origin) {
             Some(anchor.clone())
         } else {
@@ -1417,15 +1523,13 @@ fn external_array_anchor(path: &PathLink, memory: &SharedMemory) -> Option<ReadV
 fn joined_external_entry(points: &[ProgramPoint]) -> Option<ReadVersionPoint> {
     let (first, rest) = points.split_first()?;
     let entry = external_array_anchor(&first.path, first.shared_memory())?;
-    if !entry.point.upgrade()?.function_entry {
+    if !session_nodes::node(entry.point)?.function_entry {
         return None;
     }
     for point in rest {
         crate::instrumentation::record_deterministic_work(1);
         let other = external_array_anchor(&point.path, point.shared_memory())?;
-        if !Weak::ptr_eq(&entry.point, &other.point)
-            || entry.memory.arena_id() != other.memory.arena_id()
-        {
+        if entry.point != other.point || entry.memory.arena_id() != other.memory.arena_id() {
             return None;
         }
     }
@@ -1458,7 +1562,6 @@ fn point_read_index(
     predecessors: &[PathLink],
     steps: Option<&StepLog>,
     memory: &SharedMemory,
-    version: &Weak<PointNode>,
     id: ProgramPointId,
     transition: PointTransition,
 ) -> PointReadIndex {
@@ -1482,12 +1585,13 @@ fn point_read_index(
     let mut index = before.point_read_index.clone();
     let record_writes = transition != PointTransition::LoopHead;
     if step.previous.is_none() {
-        record_point_read_effect(&mut index, &step.step, version, id, record_writes);
+        record_point_read_effect(&mut index, &step.step, 0, id, record_writes);
     } else {
         let effects =
             std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
-        for effect in effects.into_iter().rev() {
-            record_point_read_effect(&mut index, &effect.step, version, id, record_writes);
+        for (position, effect) in effects.into_iter().enumerate().rev() {
+            let position = u32::try_from(position).expect("a point's step log fits a u32");
+            record_point_read_effect(&mut index, &effect.step, position, id, record_writes);
         }
     }
     index
@@ -1496,7 +1600,7 @@ fn point_read_index(
 fn record_point_read_effect(
     index: &mut PointReadIndex,
     step: &Arc<MemoryDerivation>,
-    version: &Weak<PointNode>,
+    position: u32,
     id: ProgramPointId,
     record_writes: bool,
 ) {
@@ -1566,8 +1670,9 @@ fn record_point_read_effect(
                     start,
                     PointReadWrite {
                         end,
-                        version: version.clone(),
+                        version: id,
                         source: step.clone(),
+                        step: position,
                     },
                 );
             }
@@ -1735,7 +1840,24 @@ enum ReadSelection {
     Entry,
     CallOutput,
     IndexedCell,
-    IndexedWrite(Arc<MemoryDerivation>),
+    /// Selected by the write at this position in the version point's own
+    /// step log, counted from its newest step. The tag holds no step: the
+    /// point's node holds it ([`ProgramPoint::indexed_write`]).
+    IndexedWrite(u32),
+}
+
+impl ReadSelection {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Unselected => "Unselected",
+            Self::Exact => "Exact",
+            Self::CellVersion => "CellVersion",
+            Self::Entry => "Entry",
+            Self::CallOutput => "CallOutput",
+            Self::IndexedCell => "IndexedCell",
+            Self::IndexedWrite(_) => "IndexedWrite",
+        }
+    }
 }
 
 impl std::fmt::Debug for ProgramPoint {
@@ -1744,11 +1866,13 @@ impl std::fmt::Debug for ProgramPoint {
         if let Some(version) = self.read_version_id() {
             point.field("version", &version);
         } else {
+            // The memory's arena identity, not its cells: a memory can hold
+            // every cell of a large program state.
             point
-                .field("memory", self.shared_memory())
+                .field("memory", &self.shared_memory().arena_id())
                 .field("path", &self.path);
         }
-        point.finish()
+        point.field("read", &self.read.name()).finish()
     }
 }
 
@@ -1996,11 +2120,17 @@ impl ProgramPoint {
         )
     }
 
+    /// The key of the read this point names, or none for a point that
+    /// selects no version.
+    pub(in crate::kernel) fn selected_read_key(&self) -> Option<ReadKey> {
+        self.read_version_id().map(|id| self.read_key_at(id))
+    }
+
     /// A retained read can be raised back into a proof with its producer's
     /// view, place and selection. Two such reads can still name the same value.
     pub(in crate::kernel) fn written_read_key(&self) -> impl Eq + std::hash::Hash + '_ {
         let write = match &self.read {
-            ReadSelection::IndexedWrite(source) => Some(Arc::as_ptr(source)),
+            ReadSelection::IndexedWrite(step) => Some(*step),
             _ => None,
         };
         (
@@ -2089,15 +2219,7 @@ impl ProgramPoint {
     /// snapshot is known to hold can supply the cell's version.
     pub(crate) fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let node = self.memory_node()?;
-        // A cell reached through a pointer read is in the object that read's
-        // defining store pointed at: the store's value names the object.
-        let stored = pointer.as_loaded_value().and_then(|read| {
-            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
-            let OffsetView::Constant(bytes) = read.displacement.view() else {
-                return None;
-            };
-            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
-        });
+        let stored = Self::stored_cell(pointer);
         let version = node
             .touch_index
             .last_change(stored.as_ref().unwrap_or(pointer), bytes)
@@ -2106,6 +2228,36 @@ impl ProgramPoint {
             memory: PointMemory::OfPoint,
             path: PathLink(Some(version), IndexedView::Recorded),
             read: ReadSelection::CellVersion,
+        })
+    }
+
+    /// [`Self::unchanged_since`] for a read of `extent`. A value of an
+    /// abstract type has no fixed width, `sizeof(T)` bytes, so it is named
+    /// after the last change to any byte of its object: coarser than its own
+    /// bytes, never later than they last changed, and one lookup.
+    pub(crate) fn unchanged_since_extent(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+    ) -> Option<Self> {
+        match extent {
+            crate::kernel::AccessExtent::Bytes(bytes) => self.unchanged_since(pointer, bytes),
+            crate::kernel::AccessExtent::Object(_) => {
+                let stored = Self::stored_cell(pointer);
+                self.block_unchanged_since(&stored.as_ref().unwrap_or(pointer).base)
+            }
+        }
+    }
+
+    /// A cell reached through a pointer read is in the object that read's
+    /// defining store pointed at: the store's value names the object.
+    fn stored_cell(pointer: &Address) -> Option<Address> {
+        pointer.as_loaded_value().and_then(|read| {
+            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
+            let OffsetView::Constant(bytes) = read.displacement.view() else {
+                return None;
+            };
+            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
         })
     }
 
@@ -2183,26 +2335,35 @@ impl ProgramPoint {
     /// Skip the recorded suffix that is already known to leave the entire
     /// parameter storage alone. An unverified view cannot use the suffix.
     pub(in crate::kernel) fn parameter_read_start(&self, block: &AddressBase) -> Self {
+        self.parameter_read_anchor(block)
+            .and_then(|anchor| anchor.read(ReadSelection::Unselected))
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// The recorded start of the suffix that left `block` alone, with the
+    /// view it was recorded in. An unverified view cannot use the suffix.
+    fn parameter_read_anchor(&self, block: &AddressBase) -> Option<ReadVersionPoint> {
         if !external_storage(block) {
-            return self.clone();
+            return None;
         }
         let anchor = self
             .path
             .0
             .as_ref()
-            .filter(|_| self.path.matches_indexed_view(self.shared_memory()))
-            .and_then(|point| point.external_read_start.as_ref());
-        if let Some(anchor) = anchor
-            && let Some(point) = anchor.point.upgrade()
-        {
-            return Self {
-                memory: PointMemory::Snapshot(anchor.memory.clone()),
-                path: PathLink(Some(point), anchor.view.clone()),
-                read: ReadSelection::Unselected,
-            }
-            .settled();
-        }
-        self.clone()
+            .filter(|_| self.path.matches_indexed_view(self.shared_memory()))?
+            .external_read_start
+            .as_ref()?;
+        session_nodes::node(anchor.point)?;
+        Some(anchor.clone())
+    }
+
+    /// This point as an anchor: its node, with the view it holds.
+    fn as_read_anchor(&self) -> Option<ReadVersionPoint> {
+        Some(ReadVersionPoint {
+            point: self.path.0.as_ref()?.id,
+            view: self.path.1.clone(),
+            memory: self.shared_memory().clone(),
+        })
     }
 
     /// A recorded version for an array in automatic, static, heap, or caller storage.
@@ -2214,18 +2375,15 @@ impl ProgramPoint {
             return None;
         }
         let anchor = external_array_anchor(&self.path, self.shared_memory())?;
-        let origin = anchor.point.upgrade()?;
+        let origin = session_nodes::node(anchor.point)?;
         if !origin.function_entry && *block != AddressBase::ExternalArgument {
             return None;
         }
-        Some(
-            Self {
-                memory: PointMemory::Snapshot(anchor.memory),
-                path: PathLink(Some(origin), anchor.view),
-                read: ReadSelection::Exact,
-            }
-            .settled(),
-        )
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(origin), IndexedView::Recorded),
+            read: ReadSelection::Exact,
+        })
     }
 
     fn indexed_block_array_version(&self, block: &AddressBase) -> Option<Self> {
@@ -2238,7 +2396,7 @@ impl ProgramPoint {
         }
         let versions = current.array_block_versions.as_ref()?;
         if let Some(write) = versions.writes.get(block) {
-            let version = write.point.upgrade()?;
+            let version = session_nodes::node(write.point)?;
             return Some(Self {
                 memory: PointMemory::OfPoint,
                 path: PathLink(Some(version), IndexedView::Recorded),
@@ -2315,22 +2473,30 @@ impl ProgramPoint {
         pointer: &Address,
         allow_materialized_entry: bool,
     ) -> Option<Self> {
-        let mut entry = self.parameter_read_start(&pointer.base);
-        let node = entry.path.0.as_ref()?;
+        let anchor = self
+            .parameter_read_anchor(&pointer.base)
+            .or_else(|| self.as_read_anchor())?;
+        let node = session_nodes::node(anchor.point)?;
         // Entry setup can attach a proof view to the root without executing
         // a write. Its selected reads name the original entry bytes, including
         // when a symbolic index does not pick one of its materialized cells.
+        let view_matches = match &anchor.view {
+            IndexedView::Recorded => node.memory.arena_id() == anchor.memory.arena_id(),
+            IndexedView::Materialized(view) => *view == anchor.memory.arena_id(),
+            IndexedView::Unverified => false,
+        };
         if !node.function_entry
-            || !entry.path.matches_indexed_view(entry.shared_memory())
+            || !view_matches
             || node.memory.memory() != &SymbolicMemory::default()
-            || (!allow_materialized_entry && entry.memory() != &SymbolicMemory::default())
+            || (!allow_materialized_entry && anchor.memory.memory() != &SymbolicMemory::default())
         {
             return None;
         }
-        entry.memory = PointMemory::OfPoint;
-        entry.path.1 = IndexedView::Recorded;
-        entry.read = ReadSelection::Entry;
-        Some(entry)
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(node), IndexedView::Recorded),
+            read: ReadSelection::Entry,
+        })
     }
 
     pub(crate) fn is_entry_read(&self) -> bool {
@@ -2657,7 +2823,7 @@ impl ProgramPoint {
         if write.end != end || !matches_source(&write.source) {
             return None;
         }
-        let version = write.version.upgrade()?;
+        let version = session_nodes::node(write.version)?;
         Some(Self {
             memory: PointMemory::OfPoint,
             path: PathLink(Some(version), IndexedView::Recorded),
@@ -2670,7 +2836,7 @@ impl ProgramPoint {
             ) {
                 ReadSelection::CallOutput
             } else {
-                ReadSelection::IndexedWrite(write.source.clone())
+                ReadSelection::IndexedWrite(write.step)
             },
         })
     }
@@ -2701,7 +2867,7 @@ impl ProgramPoint {
         if written != pointer || value.byte_width() != bytes || !matches_source(source) {
             return None;
         }
-        version.read = ReadSelection::IndexedWrite(source.clone());
+        version.read = ReadSelection::IndexedWrite(0);
         Some(version)
     }
 
@@ -2757,15 +2923,21 @@ impl ProgramPoint {
         (pointer == cell).then_some(value)
     }
 
+    /// The write that selected this indexed read: the step at the tag's
+    /// position in the version point's own step log.
     fn indexed_write(&self) -> Option<&MemoryDerivation> {
-        match &self.read {
-            ReadSelection::IndexedWrite(store)
-                if self.path.matches_indexed_view(self.shared_memory()) =>
-            {
-                Some(store)
-            }
-            _ => None,
+        let ReadSelection::IndexedWrite(position) = self.read else {
+            return None;
+        };
+        if !self.path.matches_indexed_view(self.shared_memory()) {
+            return None;
         }
+        let mut log = self.path.0.as_ref()?.steps.as_deref()?;
+        for _ in 0..position {
+            crate::instrumentation::record_deterministic_work(1);
+            log = log.previous.as_deref()?;
+        }
+        Some(log.step.as_ref())
     }
 
     /// The identities of the points this one was reached from.
@@ -2829,6 +3001,32 @@ mod tests {
             panic!("a read term");
         };
         assert!(read_point.point().is_point_only());
+    }
+
+    /// A point's `Debug` names the point, not the path behind it: formatting
+    /// a point after many joins stays as short as formatting the first one.
+    /// A derived `Debug` walked every predecessor and memory, unshared, and
+    /// one fact's rendering grew to 9 GB in `examples/string-get-size`.
+    #[test]
+    fn a_points_debug_is_bounded_by_the_point_not_its_path() {
+        let start = ExecutionState::default().with_memory(memory_holding(0));
+        let first = format!("{:?}", start.program_point()).len();
+        let mut state = start;
+        for value in 1..=64 {
+            let left = stored(&state, value);
+            let right = stored(&state, value + 1000);
+            let mut joined = left.clone();
+            joined.join_program_points(&left, &right, state.path_link());
+            state = joined;
+        }
+        let debug = format!("{:?}", state.program_point());
+        assert!(
+            debug.len() <= first + 64,
+            "{} bytes after 64 joins, {first} at the start: {debug}",
+            debug.len()
+        );
+        let link = format!("{:?}", state.path_link());
+        assert!(link.len() < 256, "{link}");
     }
 
     /// Two paths store different values and then the same one, so they end
@@ -2901,6 +3099,45 @@ mod tests {
             joined.path_link().split().and_then(PathLink::id),
             start.program_point().id()
         );
+    }
+
+    /// A value of an abstract type is `sizeof(T)` bytes, a width Click does
+    /// not know. Its read is named after the last change to its object, so a
+    /// store to another object leaves it one read, and a store into its own
+    /// object starts a new one.
+    #[test]
+    fn an_abstract_value_read_is_named_by_its_object() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = TypeParameterName::of(&AlgebraicType::parameter("T".into()));
+        assert!(parameter.has_abstract_size());
+        let extent = AccessExtent::Object(parameter);
+        let value = Address::new("local:value".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block("local:slot", 4)
+                .with_block("local:value", 8),
+        );
+        let written = start.clone().with_memory(start.memory().clone().store(
+            value.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
+        ));
+        let named = |state: &ExecutionState| {
+            state
+                .program_point()
+                .unchanged_since_extent(&value, extent)
+                .expect("an indexed object")
+                .id()
+        };
+        let elsewhere = stored(&written, 7);
+        assert_ne!(elsewhere.program_point_id(), written.program_point_id());
+        assert_eq!(named(&elsewhere), named(&written));
+        let own = elsewhere
+            .clone()
+            .with_memory(elsewhere.memory().clone().store(
+                value.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(2)),
+            ));
+        assert_ne!(named(&own), named(&written));
     }
 
     #[test]
@@ -3393,6 +3630,34 @@ mod tests {
         let (address, value) = store(second, 9);
         let detached = start.with_memory(gap.store(address, value));
         assert!(version(&detached, &first).is_none());
+    }
+
+    #[test]
+    fn each_write_of_a_batch_names_its_own_store() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cells = [slot(), slot().offset_by_bytes(4), slot().offset_by_bytes(8)];
+        let start = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(cells[0].base.clone(), 12));
+        let mut memory = start.memory().clone();
+        for (value, cell) in (7..).zip(&cells) {
+            memory = memory.store(
+                cell.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(value)),
+            );
+        }
+        let batch = start.with_memory(memory);
+        let point = batch.program_point();
+        for (value, cell) in (7..).zip(&cells) {
+            let version = point
+                .indexed_integer_version(cell, LoadKind::Int32)
+                .expect("each write of the batch is indexed");
+            assert_eq!(version.read_version_id(), batch.program_point_id());
+            assert_eq!(
+                version.indexed_integer_store_bits(),
+                Some(&OldMachineTerm::constant(value))
+            );
+            assert!(version.indexed_stored_value_for_cell(cell).is_some());
+        }
     }
 
     #[test]

@@ -417,7 +417,9 @@ test module would have lost every gate test, its fastest stayed.
 
 The nightly workflow's `report` job writes a short report of each run to the
 `nightly-reports` branch, which shares no history with `master`, and to the
-run's summary page. Read it with:
+run's summary page. GitHub drops a summary over 1024 KiB whole, so a longer
+report is cut there at a line and ends with a link to the branch's
+`report.md`. Read the full report with:
 
 ```console
 git fetch origin nightly-reports && git show FETCH_HEAD:report.md
@@ -2201,7 +2203,7 @@ fixed-point, work-budget, or performance failure and prints a copy-pasteable
 continuation command carrying every current limit:
 
 ```console
-click audit --session-work-limit 100000000 --expansion-work-limit 50000000 \
+click audit expansion --session-work-limit 100000000 --expansion-work-limit 50000000 \
   --verification-work-limit 50000000 --performance-slack 10000 \
   --session-time-limit 10m --expansion-time-limit 10m \
   --verification-time-limit 10m --time-limit 10m \
