@@ -2677,7 +2677,7 @@ fn evaluate_resource_argument_with_state(
                     result,
                     recorded_states: &RecordedStates::new(),
                 },
-                SpecDefinitions::new(
+                SpecDefinitions::without_structs(
                     &PredicateEnvironment::new(&[]),
                     &ClickFunctionEnvironment::new(&[]),
                 ),

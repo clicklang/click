@@ -19,8 +19,6 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
     let function = proof_context.function;
     let parsed_function = proof_context.parsed_function;
     let arguments = proof_context.arguments;
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let claim_label = proof_context.claim_label;
     let tactic_index = proof_context.tactic_index;
 
@@ -73,7 +71,7 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
                 assumptions,
                 ParameterBinding::new(parsed_function.parameters(), arguments),
                 FixedStateFrame::new(&pre_state, state, None, &execution.presentation.recorded_states),
-                SpecDefinitions::new(predicate_environment, click_function_environment),
+                proof_context.spec_definitions.without_termination(),
             )
             .map_err(|message| {
                 ClickError::new(format!(

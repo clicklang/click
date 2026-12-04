@@ -8747,11 +8747,11 @@ impl PointerElement {
     }
 }
 
-/// The pure definitions a specification is lowered against: its predicates
-/// and its Click functions.
+/// The pure definitions a specification is lowered against: its predicates,
+/// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
-    struct_sizes: Option<&'a BTreeMap<String, u32>>,
+    struct_sizes: &'a BTreeMap<String, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
     termination_tactics: Option<&'a BTreeSet<String>>,
     termination_source_names: Option<&'a proof::program_termination::TerminationSourceNames>,
@@ -8759,12 +8759,44 @@ struct SpecDefinitions<'a> {
     functions: &'a ClickFunctionEnvironment,
 }
 
+/// The struct sizes of a context that declares no C structs.
+static NO_STRUCT_SIZES: BTreeMap<String, u32> = BTreeMap::new();
+
 impl<'a> SpecDefinitions<'a> {
+    /// Definitions for a file whose C structs have `struct_sizes`. Every
+    /// construction names its layouts, so a pointer to a struct always steps
+    /// by its struct's size; derive narrower definitions from these ones
+    /// ([`Self::without_termination`]) rather than rebuilding them.
+    fn of_file(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+        struct_sizes: &'a BTreeMap<String, u32>,
+    ) -> Self {
+        Self {
+            predicates,
+            functions,
+            struct_sizes,
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+        }
+    }
+
+    /// Definitions for a context with no C structs: the standard library
+    /// and pure Click checks.
+    fn without_structs(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+    ) -> Self {
+        Self::of_file(predicates, functions, &NO_STRUCT_SIZES)
+    }
+
+    #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             predicates,
             functions,
-            struct_sizes: None,
+            struct_sizes: &NO_STRUCT_SIZES,
             termination_scope: None,
             termination_tactics: None,
             termination_source_names: None,
@@ -8788,9 +8820,11 @@ impl<'a> SpecDefinitions<'a> {
             .map_or(Ok(written), |names| names.resolve(written))
     }
 
-    fn with_struct_sizes(mut self, sizes: &'a BTreeMap<String, u32>) -> Self {
-        self.struct_sizes = Some(sizes);
-        self
+    /// These definitions without the termination scope, for lowering that
+    /// checks no calls. Struct layouts stay: C pointer arithmetic steps a
+    /// struct pointer by its struct's size wherever it lowers.
+    fn without_termination(self) -> Self {
+        Self::of_file(self.predicates, self.functions, self.struct_sizes)
     }
 
     fn pointer_element_width(&self, pointer: &crate::kernel::Pointer) -> Result<u32, String> {
@@ -8802,7 +8836,7 @@ impl<'a> SpecDefinitions<'a> {
         match element {
             PointerElement::Struct(tag) => self
                 .struct_sizes
-                .and_then(|sizes| sizes.get(tag))
+                .get(tag)
                 .copied()
                 .ok_or_else(|| format!("struct `{tag}` has no known layout")),
             PointerElement::Pointee(pointee) => pointee

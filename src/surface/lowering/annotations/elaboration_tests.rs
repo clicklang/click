@@ -1087,3 +1087,52 @@ fn a_c_pointer_local_steps_by_its_declared_struct_in_every_scope() {
         assert_eq!(typing.bound_pointer_element(&name), expected);
     });
 }
+
+/// A pointer to a struct steps by the struct's size, read from the layouts
+/// the definitions carry. With no layout for the struct, the width refuses
+/// rather than stepping by the pointer's four-byte carrier.
+#[test]
+fn a_struct_pointer_steps_by_its_layout_or_refuses() {
+    let owner = crate::kernel::LocalFunctionId::new(None, "insert".into());
+    let gparent = crate::kernel::LocalBindingId::new(owner, false, 3, Some("gparent".into()));
+    gparent.initialize_program_type(ProgramType::Int32Pointer);
+    gparent.initialize_struct_name("rb_node");
+    let pointer = ProgramExpression::Variable(crate::kernel::BindingName::Local(gparent));
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![],
+    };
+    let context = SpecElaborationContext::default();
+    declared.run_in_context(&context, |elaborator, typing| {
+        assert!(
+            elaborator
+                .program_expression_array_element_width(&pointer, typing)
+                .unwrap_err()
+                .contains("rb_node"),
+            "no layout for the struct refuses"
+        );
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let sizes = BTreeMap::from([("rb_node".to_string(), 24)]);
+        let laid_out = Elaborator {
+            declarations: elaborator.declarations.clone(),
+            definitions: SpecDefinitions::of_file(&predicates, &functions, &sizes),
+            retained_states: None,
+            capture_referenced_names: None,
+            type_inference_failure: Default::default(),
+        };
+        assert_eq!(
+            laid_out.program_expression_array_element_width(&pointer, typing),
+            Ok(Some(24))
+        );
+        // Narrowing the definitions for a fixed-state step keeps the layouts.
+        let narrowed = Elaborator {
+            definitions: laid_out.definitions.without_termination(),
+            ..laid_out
+        };
+        assert_eq!(
+            narrowed.program_expression_array_element_width(&pointer, typing),
+            Ok(Some(24))
+        );
+    });
+}

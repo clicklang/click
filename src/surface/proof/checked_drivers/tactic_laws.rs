@@ -45,8 +45,6 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     let function_block = proof_context.function_block;
     let parsed_function = proof_context.parsed_function;
     let function_environment = proof_context.function_environment;
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let resource_environment = proof_context.resource_environment;
     let theorem_environment = proof_context.theorem_environment;
     let arguments = proof_context.arguments;
@@ -217,7 +215,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             parsed_function,
             &initial_state,
             arguments,
-            SpecDefinitions::new(predicate_environment, click_function_environment),
+            proof_context.spec_definitions.without_termination(),
             frame_entry,
             loop_index,
             &source_layout,
@@ -231,7 +229,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             parsed_function,
             &initial_state,
             arguments,
-            SpecDefinitions::new(predicate_environment, click_function_environment),
+            proof_context.spec_definitions.without_termination(),
             resource_environment,
             frame_entry,
             Some(pointer_element_types),
@@ -247,7 +245,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
                 parsed_function,
                 &initial_state,
                 arguments,
-                SpecDefinitions::new(predicate_environment, click_function_environment),
+                proof_context.spec_definitions.without_termination(),
                 resource_environment,
                 frame_entry,
                 Some(pointer_element_types),
@@ -340,7 +338,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         function_block: &bound_function_block,
         parsed_function,
         function_environment,
-        spec_definitions: SpecDefinitions::new(predicate_environment, click_function_environment),
+        spec_definitions: proof_context.spec_definitions.without_termination(),
         resource_environment,
         theorem_environment,
         function: &annotated,
@@ -561,7 +559,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             available_pure_facts,
             proof_context.parameter_binding(),
             FixedStateFrame::new(&initial_state, state, None, &execution.presentation.recorded_states),
-            SpecDefinitions::new(predicate_environment, click_function_environment),
+            proof_context.spec_definitions.without_termination(),
         )
         .map_err(|message| {
             ClickError::new(format!(

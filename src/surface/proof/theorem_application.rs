@@ -959,7 +959,7 @@ pub(in crate::surface::proof) fn instantiate_generic_theorem_application_definit
         let width = match parameter.struct_name().filter(|_| !element.is_pointer()) {
             Some(name) => spec_definitions
                 .struct_sizes
-                .and_then(|sizes| sizes.get(name))
+                .get(name)
                 .copied()
                 .ok_or_else(|| format!("struct `{name}` has no known layout"))?,
             None => element.to_kernel_type().byte_width(),
@@ -1493,10 +1493,7 @@ pub(super) fn theorem_application_pointer_element_widths(
                         .pointee_type()
                         .map(|ty| ty.to_kernel_type().byte_width())
                 } else {
-                    spec_definitions
-                        .struct_sizes
-                        .and_then(|sizes| sizes.get(name))
-                        .copied()
+                    spec_definitions.struct_sizes.get(name).copied()
                 }
             });
             declared_width

@@ -28,8 +28,6 @@ pub(super) fn check_concrete_branch_interface(
     assert_eq!(assertions.len(), written_assertions.len());
     let tactic_index = proof_context.tactic_index;
     let parameter_binding = proof_context.parameter_binding();
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let resource_environment = proof_context.resource_environment;
     let claim_label = proof_context.claim_label;
 
@@ -48,7 +46,7 @@ pub(super) fn check_concrete_branch_interface(
                         concrete_facts.assumptions(),
                         parameter_binding,
                         FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
-                        SpecDefinitions::new(predicate_environment, click_function_environment),
+                        proof_context.spec_definitions.without_termination(),
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
@@ -147,8 +145,6 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     )?;
     let tactic_index = proof_context.tactic_index;
     let parameter_binding = proof_context.parameter_binding();
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let claim_label = proof_context.claim_label;
     let state: &mut ExecutionState = &mut execution.core.state;
     let Some(join_inputs) = join_inputs else {
@@ -310,7 +306,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     &exported_pure_facts,
                     parameter_binding,
                     FixedStateFrame::new(&old_reference, &abstract_state, None, &interface_records),
-                    SpecDefinitions::new(predicate_environment, click_function_environment),
+                    proof_context.spec_definitions.without_termination(),
                 )
                 .map_err(|message| {
                     ClickError::new(format!(

@@ -2035,7 +2035,7 @@ fn synthesized_surface_matches_proposition(
             &PureFactContext::new(),
             ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
             FixedStateFrame::new(state, state, None, &RecordedStates::default()),
-            SpecDefinitions::new(
+            SpecDefinitions::without_structs(
                 &PredicateEnvironment::new(&[]),
                 &ClickFunctionEnvironment::new(&[]),
             ),

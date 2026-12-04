@@ -7580,8 +7580,6 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
     let tactic_index = proof_context.tactic_index;
     let parameters = proof_context.parsed_function.parameters();
     let arguments = proof_context.arguments;
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let claim_label = proof_context.claim_label;
 
     if execution.core.frontier.is_at_function_exit()
@@ -7604,7 +7602,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
                 None,
                 &execution.presentation.recorded_states,
             ),
-            SpecDefinitions::new(predicate_environment, click_function_environment),
+            proof_context.spec_definitions.without_termination(),
         ) {
             let surface_fact = if value {
                 condition.clone()
@@ -7669,7 +7667,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
             None,
             &execution.presentation.recorded_states,
         ),
-        SpecDefinitions::new(predicate_environment, click_function_environment),
+        proof_context.spec_definitions.without_termination(),
     )
     .map_err(|message| {
         ClickError::new(format!(
