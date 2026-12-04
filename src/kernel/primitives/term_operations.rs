@@ -460,7 +460,7 @@ impl MachineBinaryOp {
     }
 
     /// Narrow ring operations reduce the result modulo the written width.
-    pub(in crate::kernel) fn evaluate_narrow(
+    pub(crate) fn evaluate_narrow(
         self,
         format: MachineIntegerType,
         left: u128,
