@@ -13309,6 +13309,68 @@ pub struct ResourceInstance {
     pub(super) schema: ResourceFieldSchema,
     pub(super) fields: ResourceFieldValues,
     pub(super) resource_arguments: Arc<[super::ResourceReference]>,
+    /// Where this instance's model was minted. Provenance, not value: it
+    /// takes no part in equality, hashing or order.
+    pub(super) introduction: InstanceIntroduction,
+}
+
+/// Where a resource instance's model was minted, and by which kind of mint,
+/// recorded where the mint allocates it. A fact can name an instance that its
+/// binder no longer holds; the surface names it as it was at this point.
+/// Provenance only: two instances compare, hash and order alike whatever
+/// their introductions.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InstanceIntroduction(Option<Arc<IntroducedAt>>);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct IntroducedAt {
+    /// The point the mint starts from: a call's entry for a call mint, the
+    /// loop head for a loop-head mint. Its meaning for the instance's
+    /// spelling depends on `minted_by`.
+    pub(crate) point: crate::kernel::program_point::ProgramPointId,
+    pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+}
+
+impl InstanceIntroduction {
+    pub(crate) fn at(
+        point: Option<crate::kernel::program_point::ProgramPointId>,
+        minted_by: &crate::kernel::model_fields::ModelMint,
+    ) -> Self {
+        Self(point.map(|point| {
+            Arc::new(IntroducedAt {
+                point,
+                minted_by: minted_by.clone(),
+            })
+        }))
+    }
+
+    pub(crate) fn get(&self) -> Option<&IntroducedAt> {
+        self.0.as_deref()
+    }
+}
+
+impl PartialEq for InstanceIntroduction {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for InstanceIntroduction {}
+
+impl Hash for InstanceIntroduction {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+impl PartialOrd for InstanceIntroduction {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for InstanceIntroduction {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 impl ResourceInstance {
@@ -13363,7 +13425,18 @@ impl ResourceInstance {
             schema,
             fields,
             resource_arguments: resource_arguments.into(),
+            introduction: InstanceIntroduction::default(),
         })
+    }
+
+    /// This instance, recorded as minted at `introduction`.
+    pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+        self.introduction = introduction;
+        self
+    }
+
+    pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
+        self.introduction.get()
     }
 
     pub fn identity(&self) -> InstanceId {

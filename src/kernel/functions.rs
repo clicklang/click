@@ -4276,17 +4276,15 @@ fn execute_verified_function_applications_with_suspension(
                     )]);
                 }
             };
-            let fields = fresh_resource_instance_fields(
-                schema,
-                ModelFieldMintSite {
-                    identity: produced,
-                    minted_by: &ModelMint::Produced {
-                        callee: std::sync::Arc::from(application.name),
-                    },
+            let site = ModelFieldMintSite {
+                identity: produced,
+                minted_by: &ModelMint::Produced {
+                    callee: std::sync::Arc::from(application.name),
                 },
-                &mut variables,
-                budget,
-            )?;
+                minted_at: caller_state.program_point().id(),
+            };
+            let introduction = site.introduction();
+            let fields = fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
                     Ok(references) => references,
@@ -4308,7 +4306,8 @@ fn execute_verified_function_applications_with_suspension(
                     fields,
                     references,
                 )
-                .expect("fresh symbolic fields have their declared types"),
+                .expect("fresh symbolic fields have their declared types")
+                .introduced(introduction),
             );
         }
         let callee_resources = if produced_instances.is_empty() {
@@ -4340,18 +4339,17 @@ fn execute_verified_function_applications_with_suspension(
                         "returned resource parameter is not owned at call entry",
                     )]);
                 };
-                let fields = fresh_resource_instance_fields(
-                    before.schema(),
-                    ModelFieldMintSite {
-                        identity: before.identity,
-                        minted_by: &ModelMint::CallReturn {
-                            callee: std::sync::Arc::from(application.name),
-                        },
+                let site = ModelFieldMintSite {
+                    identity: before.identity,
+                    minted_by: &ModelMint::CallReturn {
+                        callee: std::sync::Arc::from(application.name),
                     },
-                    &mut variables,
-                    budget,
-                )?;
-                let mut after = before.clone();
+                    minted_at: caller_state.program_point().id(),
+                };
+                let introduction = site.introduction();
+                let fields =
+                    fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
+                let mut after = before.clone().introduced(introduction);
                 after.fields = fields;
                 after
             };

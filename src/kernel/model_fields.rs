@@ -95,6 +95,9 @@ pub(crate) struct ModelFieldOrigin {
     pub(crate) field: Arc<str>,
     pub(crate) field_index: usize,
     pub(crate) minted_by: ModelMint,
+    /// The point the mint starts from, as its instance records it
+    /// (`crate::kernel::IntroducedAt::point`).
+    pub(crate) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
 }
 
 impl ModelFieldOrigin {

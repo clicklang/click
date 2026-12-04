@@ -68,6 +68,15 @@ impl Bounds {
             (own.operand_view(), other.operand_view(), *strict, *forward)
         })
     }
+
+    /// The stored endpoint keys of each bound, as admission built them. A
+    /// walk follows these rather than rebuilding a key from each endpoint's
+    /// view, which would re-intern the endpoint's whole term at every edge.
+    pub(in crate::kernel) fn stored_keys(&self) -> impl Iterator<Item = (&Key, &Key, bool, bool)> {
+        self.entries
+            .keys()
+            .map(|(own, other, strict, forward)| (own, other, *strict, *forward))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -81,6 +90,16 @@ impl OrderBoundIndex {
     }
     pub(in crate::kernel) fn get_operand(&self, term: V<'_>) -> Option<&Bounds> {
         self.endpoints.get(&Key::for_format(self.format?, term))
+    }
+    /// The bounds filed under a key built for `format`, without rebuilding
+    /// it from a view. `None` when this index holds another format.
+    pub(in crate::kernel) fn get_key(
+        &self,
+        format: MachineIntegerType,
+        key: &Key,
+    ) -> Option<&Bounds> {
+        (self.format? == format).then_some(())?;
+        self.endpoints.get(key)
     }
     /// Select the original source of exactly this edge, without walking the
     /// endpoint's other bounds or materializing either operand.

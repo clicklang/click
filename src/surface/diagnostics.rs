@@ -10227,6 +10227,7 @@ mod wide_pointer_description_tests {
                 minted_by: ModelMint::ContractEntry {
                     owner: "counter".into(),
                 },
+                minted_at: None,
             },
         );
         let stored = |root: &KernelTerm| {

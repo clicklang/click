@@ -4096,6 +4096,7 @@ mod tests {
                     field: "count".into(),
                     field_index: 0,
                     minted_by,
+                    minted_at: None,
                 },
             )
         };
