@@ -1707,12 +1707,16 @@ pub(in crate::surface) fn synthesize_surface_value(
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
         }
-        ProgramValue::Pointer(pointer) => synthesize_surface_pointer_expression(
-            pointer.address(),
-            parameter_binding,
-            state,
-            &BTreeMap::new(),
-        ),
+        ProgramValue::Pointer(pointer) => proof_binder_pointer(pointer, &BTreeMap::new())
+            .map(SyntaxTerm::ProgramExpression)
+            .or_else(|| {
+                synthesize_surface_pointer_expression(
+                    pointer.address(),
+                    parameter_binding,
+                    state,
+                    &BTreeMap::new(),
+                )
+            }),
         crate::kernel::arithmetic_c_value!(word)
             if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
         {
@@ -5044,13 +5048,47 @@ fn raise_constructor_field(
     )
 }
 
+/// A pointer that is exactly a proof binder's own value, such as a match
+/// arm's payload: the binder's address with the binder as provenance. It is
+/// spelled by the binder, ahead of any C local holding a pointer into the
+/// binder's block. Such a local can share the binder's address while
+/// carrying the provenance of the read that produced it, so naming it would
+/// lower to a different pointer. A pointer with any other provenance keeps
+/// the address routes.
+fn proof_binder_pointer(
+    pointer: &crate::kernel::Pointer,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<ProgramExpression> {
+    let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
+        (&pointer.base, pointer.offset.view())
+    else {
+        return None;
+    };
+    if pointer.provenance() != &**pointer {
+        return None;
+    }
+    let name = folds::binder_name(false, *variable)
+        .or_else(|| bound_variables.get(variable).cloned())
+        .or_else(|| proof_binder_name(*variable))?;
+    Some(ProgramExpression::Variable(name.into()))
+}
+
 fn raise_constructor_pointer(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
+    proof_binder_pointer(pointer, bound_variables)
+        .map(SyntaxTerm::ProgramExpression)
+        .or_else(|| {
+            synthesize_surface_pointer_expression(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
         .or_else(|| synthesize_loaded_pointer_value(pointer, parameter_binding, state))
         .map(|expression| {
             // Constructors implicitly retag object pointers
@@ -6275,12 +6313,18 @@ fn synthesize_surface_resource_argument(
         A::Program(ProgramValue::Pointer(pointer)) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, bound_variables)
         }
-        A::Program(ProgramValue::Pointer(pointer)) => synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        ),
+        A::Program(ProgramValue::Pointer(pointer)) => {
+            proof_binder_pointer(pointer, bound_variables)
+                .map(SyntaxTerm::ProgramExpression)
+                .or_else(|| {
+                    synthesize_surface_pointer_expression(
+                        pointer,
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )
+                })
+        }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
         }
@@ -10391,6 +10435,9 @@ fn synthesize_pointer_equality_operand(
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
         )));
+    }
+    if let Some(binder) = proof_binder_pointer(value, bound_variables) {
+        return Some(SyntaxTerm::ProgramExpression(binder));
     }
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
