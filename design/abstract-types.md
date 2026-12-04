@@ -218,16 +218,13 @@ Each step is one pull request.
      concrete type `T(v)` is that type's resource or nothing; for an
      unbounded parameter, an opaque resource; a `Copy` parameter owns
      nothing. `Box<Box<u32>>` is typed and constructed.
-   - Blocked on read naming: two reads of one unchanged pointer cell must
-     name one pointer, provenance included, so a resource keyed by a
-     produced pointer, `Box<u32>(*result)`, matches a later read of the
-     cell. A pointer's address has an indexed canonical read today; its
-     provenance does not, and the per-cell version lookup that would give it
-     one is a walk. Until then, moving a box out of a box, `unboxed<T>` for
-     an unbounded `T`, and acceptance case 3 wait. Point-named reads now
-     name a `sizeof(T)` read by the last change to its object
-     (`ProgramPoint::unchanged_since_extent`), since its width is not a
-     constant.
+   - `unboxed<T>` for an unbounded `T` (implemented;
+     `design/charon-trial/owned-generics`): it consumes `Box<T>(b)` and
+     returns `*b`. A whole `sizeof(T)` value a resource owns is one cell of
+     type `T` (`ResourceCellLayout::name_range`), so `T(*self)` in `Box<T>`
+     reads a value, and a `sizeof(T)` read is named by the last change to its
+     object (`ProgramPoint::unchanged_since_extent`). Moving a box out of a
+     box and acceptance case 3 remain.
    - 4b: the abstract drop.
 5. Derived type resources and drop glue for generic structs and enums (case
    4), then a first library container with its own `type` declaration.

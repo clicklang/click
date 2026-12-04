@@ -108,7 +108,10 @@ fn declare(
 /// lands in the `false` arm, which refuses the name.
 fn scalar_or_pointer(interface_type: InterfaceType) -> bool {
     match interface_type {
-        InterfaceType::Parameter(_) | InterfaceType::ParameterPointer(_) => false,
+        // A value of a type parameter has no fixed size; a pointer to one is
+        // a pointer like any other.
+        InterfaceType::Parameter(_) => false,
+        InterfaceType::ParameterPointer(_) => true,
         InterfaceType::Int128 | InterfaceType::UInt128 => false,
         InterfaceType::Int8 | InterfaceType::Int8Pointer | InterfaceType::Int8PointerPointer => {
             true
@@ -577,6 +580,19 @@ mod tests {
             "the address escaped into `*slot`: {:?}",
             summary.never_taken()
         );
+    }
+
+    /// A pointer to a value of a type parameter is a pointer: a generic
+    /// declaration's `b: T*` is not a reason to treat every `b` as having its
+    /// address taken. A value of the parameter itself has no fixed size and
+    /// stays refused.
+    #[test]
+    fn a_pointer_to_a_type_parameter_is_a_scalar_declaration() {
+        let parameter = crate::kernel::TypeParameterName::intern("T");
+        assert!(scalar_or_pointer(InterfaceType::ParameterPointer(
+            parameter
+        )));
+        assert!(!scalar_or_pointer(InterfaceType::Parameter(parameter)));
     }
 
     #[test]

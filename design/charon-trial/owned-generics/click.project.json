@@ -11,7 +11,9 @@
         "features": [],
         "roots": [
           "owned_generics::boxed",
-          "owned_generics::boxed_word"
+          "owned_generics::boxed_word",
+          "owned_generics::unboxed",
+          "owned_generics::unboxed_word"
         ],
         "files": [
           "owned.rs"

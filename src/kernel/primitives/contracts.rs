@@ -2820,6 +2820,16 @@ impl MemoryRange {
         }
     }
 
+    /// The type parameter this range is one whole value of,
+    /// `[p, p + sizeof(T))` in bytes.
+    pub(crate) fn parameter_object(&self) -> Option<super::TypeParameterName> {
+        let (start, end) = self.wide_bounds()?;
+        if self.element_width != 1 || start.uint64_as_const() != Some(0) {
+            return None;
+        }
+        super::TypeParameterName::of_size_term(end)
+    }
+
     /// The object and field this range is exactly, when it is all the bytes
     /// of one field of a symbolic layout: at `object + offsetof(L, f)`,
     /// spanning `f`'s extent, in bytes or in whole elements.
