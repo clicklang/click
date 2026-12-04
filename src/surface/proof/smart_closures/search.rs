@@ -7149,25 +7149,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) {
             return Ok(None);
         }
-        let mut goal_variables = crate::kernel::proposition_variables(goal);
-        if let Some(surface_goal) = search_input.surface_goal() {
-            let mut surface_names = BTreeSet::new();
-            collect_current_proposition_variables(surface_goal, &mut surface_names);
-            for name in surface_names {
-                let expression =
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()));
-                let probe = SyntaxProposition::Comparison {
-                    left: expression.clone(),
-                    operator: ComparisonOperator::Equal,
-                    right: expression,
-                };
-                if let Ok(kernel) =
-                    search_input.lower_surface_proposition(&probe, "upper-bound goal variable")
-                {
-                    goal_variables.extend(crate::kernel::proposition_variables(&kernel));
-                }
-            }
-        }
+        let goal_variables = crate::kernel::proposition_variables(goal);
         if goal_variables.is_empty() {
             return Ok(None);
         }
@@ -7255,7 +7237,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let candidates = bound_sources
             .into_iter()
             .filter_map(|(bound, introduced_surface)| {
-                let (variable, pivot) = kernel_upper_bound_split_candidate(&bound)?;
+                let (variable, pivot, successor) = kernel_upper_bound_split(&bound)?;
                 let pivot_probe = Proposition::Equal(
                     Term::Integer(crate::kernel::IntegerTerm::Machine(pivot.clone()).into()),
                     Term::Integer(crate::kernel::IntegerTerm::Machine(pivot.clone()).into()),
@@ -7271,15 +7253,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         &bound,
                     )
                 })?;
-                let split_kernel = Proposition::condition_is(
-                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                        MachineIntegerType::Int32,
-                        CompareRelation::LessThan,
-                        [
-                            crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
-                            pivot.operand_view(),
-                        ],
-                    ),
+                let split_kernel = upper_bound_split_fact(
+                    variable,
+                    &pivot,
+                    crate::kernel::CompareRelation::LessThan,
                     true,
                 );
                 let direct = surface_upper_bound_direct_condition(&bound_surface)?;
@@ -7308,31 +7285,45 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 )
                             })
                     })?;
-                let mut surface_candidates = vec![
-                    surface_upper_bound_split_condition(&bound_surface)?,
-                    direct.clone(),
-                ];
-                if let Some(view) = search_input.premise_fixed_state_view() {
-                    surface_candidates.extend(
-                        view.fixed_state
-                            .recorded_states
-                            .recent(MAX_TRANSPORT_SOURCE_POINTS)
-                            .into_iter()
-                            .filter_map(|(selector, _)| {
-                                surface_at_program_point(&direct, selector).ok()
-                            }),
-                    );
-                }
-                let split_surface = surface_candidates.into_iter().find(|surface| {
-                    search_input
-                        .lower_surface_proposition(surface, "upper-bound split condition")
-                        .is_ok_and(|lowered| {
-                            crate::kernel::proof::fact_reasoning::order_claim_equivalent(
-                                &lowered,
-                                &split_kernel,
-                            )
-                        })
-                })?;
+                // The split is the kernel condition `variable < pivot`; its
+                // spelling is written from the bound's own spelling, which
+                // states the same pivot at the same point.
+                // When the bound's spelling has the kernel bound's shape it
+                // spells the pivot itself. Otherwise the pivot is a value the
+                // spelling names only through arithmetic, such as the entry
+                // value of an incremented counter: raise it from its
+                // retained source.
+                let split_surface =
+                    match surface_upper_bound_split_condition(&bound_surface, successor) {
+                        Some(split_surface) => split_surface,
+                        None => {
+                            let SyntaxProposition::Comparison {
+                                left,
+                                operator:
+                                    ComparisonOperator::LessThan | ComparisonOperator::LessEqual,
+                                ..
+                            } = &bound_surface
+                            else {
+                                return None;
+                            };
+                            let view = search_input.premise_fixed_state_view()?;
+                            let _recorded =
+                                super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+                                    view.fixed_state.recorded_states,
+                                );
+                            let pivot_surface = super::surface_synthesis::raise_kernel_term(
+                                pivot.written_root()?,
+                                view.parameter_binding,
+                                view.fixed_state.state,
+                                &BTreeMap::new(),
+                            );
+                            SyntaxProposition::Comparison {
+                                left: left.clone(),
+                                operator: ComparisonOperator::LessThan,
+                                right: native_int32_split_operand(pivot_surface?),
+                            }
+                        }
+                    };
                 let split_negation = SyntaxProposition::Not(Box::new(split_surface.clone()));
                 if introduced_surfaces
                     .iter()
@@ -7343,18 +7334,26 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 {
                     return None;
                 }
-                Some((split_surface, direct_surface, pivot))
+                Some((split_kernel, split_surface, direct_surface, variable, pivot))
             })
             .collect::<Vec<_>>();
-        for (condition, direct_bound, pivot) in candidates {
-            let (split_proof, split, ids) = search_input.split_focused_if(condition.clone())?;
+        for (split_kernel, condition, direct_bound, variable, pivot) in candidates {
+            let (split_proof, split, ids) = search_input.split_focused_if_kernel(split_kernel)?;
             let marker = split_proof.checkpoint();
             let mut then_surfaces = introduced_surfaces.to_vec();
             then_surfaces.push(condition.clone());
             let then_branch = split_proof.focus_branch(ids[0])?;
             let disequality = surface_split_disequality(&condition)
                 .expect("an upper-bound split condition is a strict comparison");
-            let disequality_scope = then_branch.driver().open_have(disequality.clone())?;
+            let disequality_scope = then_branch.driver().open_have_kernel(
+                upper_bound_split_fact(
+                    variable,
+                    &pivot,
+                    crate::kernel::CompareRelation::Equal,
+                    false,
+                ),
+                disequality.clone(),
+            )?;
             let disequality_done = (disequality_scope)
                 .driver()
                 .try_solve_closure_with_surfaces(&then_surfaces)?;
@@ -7379,8 +7378,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let nonstrict = surface_split_nonstrict_bound(&condition)
                 .expect("an upper-bound split condition is a strict comparison");
             let else_branch = then_done.focus_branch(ids[1])?;
-            let equality_scope = else_branch.driver().open_have(equality.clone())?;
-            let nonstrict_scope = equality_scope.driver().open_have(nonstrict.clone())?;
+            let equality_scope = else_branch.driver().open_have_kernel(
+                upper_bound_split_fact(
+                    variable,
+                    &pivot,
+                    crate::kernel::CompareRelation::Equal,
+                    true,
+                ),
+                equality.clone(),
+            )?;
+            let nonstrict_scope = equality_scope.driver().open_have_kernel(
+                upper_bound_split_fact(
+                    variable,
+                    &pivot,
+                    crate::kernel::CompareRelation::LessEqual,
+                    true,
+                ),
+                nonstrict.clone(),
+            )?;
             let nonstrict_done = nonstrict_scope
                 .driver()
                 .try_solve_closure_with_surfaces(&else_surfaces)?
@@ -15404,4 +15419,25 @@ fn record_store_separation_misses<'a>(
             }
         })
         .map_or(fallback, |(proof, ())| proof))
+}
+
+/// `variable <relation> pivot` at `int32`, as specification lowering builds
+/// that written comparison.
+fn upper_bound_split_fact(
+    variable: Variable,
+    pivot: &crate::kernel::SharedMachineIntegerTerm,
+    relation: crate::kernel::CompareRelation,
+    truth: bool,
+) -> Proposition {
+    Proposition::condition_is(
+        crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
+            MachineIntegerType::Int32,
+            relation,
+            [
+                crate::kernel::MachineOperandView::Old(&OldMachineTerm::var(variable)),
+                pivot.operand_view(),
+            ],
+        ),
+        truth,
+    )
 }
