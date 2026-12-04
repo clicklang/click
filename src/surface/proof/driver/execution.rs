@@ -3966,11 +3966,16 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         owning_source_index,
                         0,
                     )?;
-                    if let Ok(joined) = joined {
+                    if let Ok((joined, refuted)) = joined {
                         if let (Some(capture), Some(updated)) =
                             (expansion_capture.as_deref_mut(), captured)
                         {
                             *capture = updated;
+                        }
+                        if refuted {
+                            let execution = joined.execution_view()?.execution.clone();
+                            refuted_case_paths.push((execution, joined.path_certificate()?));
+                            return Ok(joined);
                         }
                         proof = joined;
                         node = continuation;
@@ -5244,9 +5249,9 @@ fn advance_execution_match<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-) -> Driven<Proof<'a>> {
+) -> Driven<(Proof<'a>, bool)> {
     let proof = proof.prepare_execution_match(source.ensuring.is_some(), source_index)?;
-    let (proof, _) = driven!(advance_prepared_execution_match(
+    advance_prepared_execution_match(
         proof,
         source,
         arms,
@@ -5256,8 +5261,7 @@ fn advance_execution_match<'a>(
         proof_site,
         owning_source_index,
         depth,
-    ));
-    Ok(Ok(proof))
+    )
 }
 
 fn close_refuted_arm<'a>(proof: &Proof<'a>, source_index: usize) -> Result<Proof<'a>, ClickError> {
@@ -5360,11 +5364,6 @@ fn advance_prepared_execution_match<'a>(
             );
         }
     }
-    if plan.live_cases().is_empty() {
-        return Err(ClickError::new(
-            "proof match with every constructor excluded is not yet supported",
-        ));
-    }
     // A checked refutation covers its dead constructor without a C outcome,
     // so only the live arms are executed and joined. Certificates are placed by
     // constructor index, not by the order the live arms are visited.
@@ -5372,6 +5371,16 @@ fn advance_prepared_execution_match<'a>(
         .map(|index| plan.excluded_certificate(index).cloned())
         .collect();
     let live = plan.live_cases();
+    if live.is_empty() {
+        let certificates = certificates
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| proof.step_error("match lost a checked constructor refutation"))?;
+        let proof = proof.finish_refuted_execution_match(&plan)?;
+        let proof =
+            proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
+        return Ok(Ok((proof, true)));
+    }
     let finishing_arms: Vec<_> = live
         .iter()
         .copied()
@@ -5778,7 +5787,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 }
                 let owner = proof.clone();
                 let at_match = proof.with_execution_tactic_index(*index)?;
-                let matched = driven!(advance_execution_match(
+                let (matched, refuted) = driven!(advance_execution_match(
                     at_match,
                     proof_match,
                     *source_index,
@@ -5791,6 +5800,9 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 ));
                 // A rejoined `match` leaves its continuation to run once.
                 proof = matched.restore_execution_tactic_attribution(&owner)?;
+                if refuted {
+                    return join_terminal_execution_cases(proof, &mut terminal_cases);
+                }
                 region = continuation;
                 branch_continuation = None;
             }

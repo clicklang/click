@@ -3091,6 +3091,28 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         })
     }
 
+    pub(crate) fn finish_refuted_frontier_match(
+        &self,
+        partition: Arc<CheckedProofCasePartition>,
+        function: &crate::kernel::ProgramFunction,
+        arguments: &[crate::kernel::ProgramExpression],
+    ) -> Result<Self, &'static str> {
+        let (branch, execution) = self
+            .focused_frontier_execution()
+            .map_err(|_| "match refutation requires an execution frontier")?;
+        let mut execution = execution.clone();
+        execution
+            .core
+            .finish_refuted_match(partition, &branch.state.facts, function, arguments)?;
+        let mut state = (*self.state).clone();
+        state.open_branches = state.open_branches.replace_frontier_at(
+            self.focused_branch,
+            branch.state.facts.clone(),
+            execution,
+        );
+        Ok(Self::new(state, self.focused_branch))
+    }
+
     pub(crate) fn introduce_frontier_match_case(
         &self,
         partition: Arc<CheckedProofCasePartition>,
