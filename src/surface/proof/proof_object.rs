@@ -146,6 +146,9 @@ pub(super) type ExecutionSplit<'a> = Arc<ExecutionSplitData<'a>>;
 /// prevents every nested execution driver from reserving them on its stack.
 pub(super) struct ExecutionSplitData<'a> {
     marker: ProofCheckpoint<'a>,
+    /// The private terminal route of a C branch, recorded in each arm when
+    /// it opens; a call-outcome split has none.
+    route: Option<usize>,
     split: SplitId,
     arm_branches: [Option<BranchId>; 2],
     condition_theorems: [Option<Theorem>; 2],
@@ -252,6 +255,8 @@ pub(super) type ExecutionProofCaseSplit<'a> = Box<ExecutionProofCaseSplitData<'a
 /// retain only its handle, just as they do for a checked C split.
 pub(super) struct ExecutionProofCaseSplitData<'a> {
     marker: ProofCheckpoint<'a>,
+    /// The private terminal route, recorded in each arm when it opens.
+    route: usize,
     split: SplitId,
     arm_branches: [BranchId; 2],
     case_condition: ProofCaseCondition,
@@ -1058,7 +1063,9 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
     ordered: PersistentSequence<ExecutionBranchDecision>,
-    by_route: PersistentMap<usize, Arc<ExecutionBranchDecision>>,
+    /// The arm each terminal route's split took, recorded when the arm
+    /// opens so every path the arm completes shares it.
+    by_route: PersistentMap<usize, bool>,
     by_condition: PersistentMap<u64, Vec<Arc<ExecutionBranchDecision>>>,
 }
 
@@ -1129,25 +1136,15 @@ impl ExecutionBranchDecisions {
         self.ordered.iter()
     }
 
-    fn record_route(&mut self, route: usize, decision: Arc<ExecutionBranchDecision>) {
-        self.by_route = self.by_route.with_inserted(route, decision);
+    fn record_route(&mut self, route: usize, value: bool) {
+        self.by_route = self.by_route.with_inserted(route, value);
     }
 
-    fn value_for_route(
-        &self,
-        route: usize,
-        condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        let decision = self
-            .by_route
+    fn value_for_route(&self, route: usize) -> Result<bool, ClickError> {
+        self.by_route
             .get(&route)
-            .ok_or_else(|| ClickError::new("terminal cursor lost its checked execution route"))?;
-        if &decision.condition != condition {
-            return Err(ClickError::new(
-                "terminal cursor names a different checked execution condition",
-            ));
-        }
-        Ok(decision.value)
+            .copied()
+            .ok_or_else(|| ClickError::new("terminal cursor lost its checked execution route"))
     }
 
     #[cfg(test)]

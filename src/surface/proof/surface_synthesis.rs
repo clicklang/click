@@ -112,8 +112,19 @@ pub(in crate::surface) struct SynthesisStructOwners {
     /// declared shape an element read is spelled with.
     storage_arrays: BTreeMap<crate::kernel::BindingName, (crate::kernel::BindingName, Vec<u32>)>,
     storage_scalars: BTreeMap<Address, (crate::kernel::BindingName, ProgramType)>,
+    /// The scalar fields of the function's global and static struct objects,
+    /// by the address of the field: the object, the field and its type.
+    storage_fields: BTreeMap<Address, StorageField>,
     /// Declaration spellings for kernel identifiers in retained C arguments.
     storage_source_names: BTreeMap<String, SyntaxTerm>,
+}
+
+/// A scalar field of a global or static struct object.
+struct StorageField {
+    object: crate::kernel::BindingName,
+    field: String,
+    offset: crate::kernel::LayoutOffset,
+    ty: ProgramType,
 }
 
 /// Installs the function's struct owners for synthesis while the guard
@@ -188,6 +199,44 @@ impl LocalStructLayoutScope {
                 )
             }))
             .collect();
+        let storage_fields = function
+            .global_aggregates()
+            .values()
+            .map(|object| {
+                (
+                    SymbolicMemory::global_pointer(object.kernel_name()),
+                    object.kernel_name(),
+                    object.layout(),
+                )
+            })
+            .chain(function.static_aggregates().values().map(|object| {
+                (
+                    SymbolicMemory::static_pointer(function.name(), object.kernel_name()),
+                    object.kernel_name(),
+                    object.layout(),
+                )
+            }))
+            .flat_map(|(pointer, object, layout)| {
+                layout
+                    .fields()
+                    .iter()
+                    .filter(|(_, field)| {
+                        field.struct_name().is_none() && field.union_name().is_none()
+                    })
+                    .map(move |(name, field)| {
+                        (
+                            pointer.offset_by_layout(field.offset()),
+                            StorageField {
+                                object: object.clone(),
+                                field: name.clone(),
+                                offset: field.offset(),
+                                ty: field.interface_type().to_kernel_type(),
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
         let storage_source_names = function
             .globals()
             .values()
@@ -240,6 +289,7 @@ impl LocalStructLayoutScope {
         let owners = SynthesisStructOwners {
             storage_source_names,
             storage_scalars,
+            storage_fields,
             locals,
             cast_parameters,
             callback_sources: function.callback_statement_sources().clone(),
@@ -4789,10 +4839,9 @@ fn raise_constructor_field(
         return raise_kernel_term(term, parameter_binding, state, bound_variables)
             .map(integer_typed_expression);
     }
-    if term.ty() == &KernelType::Program(ProgramType::Int32) {
-        return raise_kernel_term(term, parameter_binding, state, bound_variables);
-    }
-    if let (KernelType::Program(ty), Node::Variable(_)) = (term.ty(), term.node())
+    // A machine integer field of any format raises as its own term: a byte
+    // read, a widening cast or a variable alike.
+    if let KernelType::Program(ty) = term.ty()
         && MachineIntegerType::from_program_type(*ty).is_some()
     {
         return raise_kernel_term(term, parameter_binding, state, bound_variables);
@@ -5439,9 +5488,8 @@ fn raise_kernel_term_dispatch(
             observation,
             ..
         } => {
-            if format.format().bits() < 32 {
-                return None;
-            }
+            // A captured library call raises as that call at any width: its
+            // result type is the observation's format.
             if let Some(application) = observation.captured_machine_application() {
                 synthesize_surface_call_with_inputs(
                     application.name(),
@@ -5456,6 +5504,8 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
+            } else if format.format().bits() < 32 {
+                return None;
             } else if observation.written_call_parts().is_some() {
                 raise_machine_word_call(
                     MachineOperandView::Shared(term),
@@ -5681,6 +5731,15 @@ fn declared_cell_type(
             .storage_scalars
             .get(pointer)
             .map(|(_, ty)| *ty)
+    }) {
+        return Some(ty);
+    }
+    if let Some(ty) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .storage_fields
+            .get(pointer)
+            .map(|field| field.ty)
     }) {
         return Some(ty);
     }
@@ -6713,6 +6772,9 @@ fn synthesize_cell_place(
             ty,
         ));
     }
+    if let Some(field) = synthesize_storage_field(pointer, value_type) {
+        return Some(field);
+    }
     if let Some(field) =
         synthesize_owned_field_at_address(pointer, value_type, state).and_then(&spelled)
     {
@@ -6748,6 +6810,40 @@ fn synthesize_cell_place(
         address
     };
     Some((synthesize_memory_load(address, load_type), load_type))
+}
+
+/// The field of a global or static struct object at `pointer`, spelled
+/// through the object's declaration and read at the field's declared type.
+fn synthesize_storage_field(
+    pointer: &Address,
+    value_type: ProgramType,
+) -> Option<(SyntaxTerm, ProgramType)> {
+    SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        let owners = slot.borrow();
+        let field = owners.as_ref()?.storage_fields.get(pointer)?;
+        if !place_names_read_at(value_type, field.ty) {
+            return None;
+        }
+        let base = ProgramExpression::Variable(field.object.clone());
+        Some((
+            SyntaxTerm::Field {
+                pointee_struct: None,
+                base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
+                field: field.field.clone(),
+                field_type: None,
+                lowered: ProgramExpression::TypedLoad {
+                    pointer: Box::new(owner_field_pointer(&base, field.offset.clone())),
+                    value_type: field.ty,
+                    volatile: false,
+                    pointee_constant: false,
+                    access_class: None,
+                    source: Default::default(),
+                },
+                offset_bytes: field.offset.clone(),
+            },
+            field.ty,
+        ))
+    })
 }
 
 /// [`synthesize_point_read`], with the type its place spells the read at:

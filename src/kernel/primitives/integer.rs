@@ -197,7 +197,7 @@ impl ApplicationSlot {
     }
 
     /// A boxed argument already owns the written match arms or call slots.
-    pub(super) fn retained_compound_machine_argument(&self) -> Option<&KernelTerm> {
+    pub(in crate::kernel) fn retained_compound_machine_argument(&self) -> Option<&KernelTerm> {
         let root = self.machine_producer()?.root()?;
         (matches!(
             root.node(),
