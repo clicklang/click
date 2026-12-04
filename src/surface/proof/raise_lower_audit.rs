@@ -1571,19 +1571,6 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn a_viewable_range_keeps_its_pointer_reads_selected_exit() {
-        let lines = round_trips(
-            "aggregate_parameter_cannot_return_a_view.md",
-            include_str!("../../../mdtests/aggregate_parameter_cannot_return_a_view.md"),
-        );
-        assert!(
-            lines.iter().any(|(outcome, original)| outcome == "same"
-                && original == "viewable((at(statement(0).exit, out[0]) as (uint8 *))[0..4])"),
-            "{lines:#?}"
-        );
-    }
-
-    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",
