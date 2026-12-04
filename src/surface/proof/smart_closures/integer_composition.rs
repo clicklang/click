@@ -163,12 +163,74 @@ fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
     result.expect("a linear form includes its zero")
 }
 
+/// The value of a written Integer literal, `5` or `-5`.
+fn written_literal(surface: &SyntaxTerm) -> Option<BigInt> {
+    match surface {
+        SyntaxTerm::IntegerLiteral(digits) => digits.parse().ok(),
+        SyntaxTerm::Negate(value) => match value.as_ref() {
+            SyntaxTerm::IntegerLiteral(digits) => digits.parse::<BigInt>().ok().map(|v| -v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The linear form of one written comparison side.
+///
+/// A side `s + c`, `c + s`, `s - c` or `c - s`, whose lowered term is the
+/// same operation with the written nonzero literal `c` as its constant
+/// operand, is the form of `s` with that constant applied. So `x1 + 1` and
+/// `x1` share the atom `x1` and cancel, and a node composed along a chain
+/// is spelled by its own claim, not by every side composed before it.
+///
+/// The constant operand is what shows that the lowered operation is the
+/// written one, operand for operand: a lowering that folded a zero operand
+/// away leaves no such constant beside the other. A product stays one atom:
+/// splitting off its factor leaves scaled atoms that each node's identity
+/// must then normalize. Any other side is one atom, spelled as written.
 fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u64, Atom>) -> Form {
     if let Some(constant) = term.as_const() {
         return Form {
             constant: constant.clone(),
             ..Form::default()
         };
+    }
+    // `IntegerTerm::add` and `subtract` fold a zero operand, so only a
+    // nonzero constant shows that the operation was kept as written.
+    let kept = |kernel: &SharedIntegerTerm, written: &SyntaxTerm| {
+        kernel
+            .as_const()
+            .filter(|value| !value.is_zero())
+            .is_some_and(|value| written_literal(written).as_ref() == Some(value))
+    };
+    let constant = |value: &BigInt| Form {
+        constant: value.clone(),
+        ..Form::default()
+    };
+    let negative = BigInt::from(-1);
+    match (term.as_ref(), &surface) {
+        (IntegerTerm::Add(left, right), SyntaxTerm::Add(written_left, written_right)) => {
+            if kept(right, written_right) {
+                return operand(left, written_left.as_ref().clone(), atoms)
+                    .add(&constant(right.as_const().expect("checked constant")));
+            }
+            if kept(left, written_left) {
+                return constant(left.as_const().expect("checked constant"))
+                    .add(&operand(right, written_right.as_ref().clone(), atoms));
+            }
+        }
+        (IntegerTerm::Subtract(left, right), SyntaxTerm::Subtract(written_left, written_right)) => {
+            if kept(right, written_right) {
+                return operand(left, written_left.as_ref().clone(), atoms)
+                    .add(&constant(right.as_const().expect("checked constant")).scaled(&negative));
+            }
+            if kept(left, written_left) {
+                return constant(left.as_const().expect("checked constant")).add(
+                    &operand(right, written_right.as_ref().clone(), atoms).scaled(&negative),
+                );
+            }
+        }
+        _ => {}
     }
     atoms.entry(term.id()).or_insert_with(|| Atom {
         _term: term.clone(),
@@ -1783,6 +1845,125 @@ mod tests {
         let printed = format!("{:?}", certificate.steps());
         assert!(!printed.contains("ArithmeticCertificate"));
         (work, printed.len(), certificate.steps().len())
+    }
+
+    #[cfg(not(feature = "fast-gate"))]
+    /// Composes the chain `x0 + 0 == x1`, `x1 + 1 == x2`, ... of `links`
+    /// premises into `x0 + c == x{links}`, one `Add` node per link, beside
+    /// `ambient` bounds on an unrelated value. Equalities keep every node in
+    /// the difference form. Returns the composition's work and the length
+    /// of its printed proof.
+    pub(super) fn chain_plan(links: usize, ambient: usize) -> (usize, usize) {
+        let relate = |operator: crate::kernel::IntegerComparisonOperator,
+                      left: IntegerTerm,
+                      right: IntegerTerm| {
+            Proposition::condition_is(operator.written(left.into(), right.into()), true)
+        };
+        let eq = |left, right| {
+            relate(crate::kernel::IntegerComparisonOperator::Equal, left, right)
+        };
+        let values = (0..=links)
+            .map(|index| IntegerTerm::Variable(Variable(872_000 + index as u64)))
+            .collect::<Vec<_>>();
+        let name = |index: usize| SyntaxTerm::Binding(format!("x{index}"));
+        let unrelated = IntegerTerm::Variable(Variable(871_999));
+        let mut pairs = Vec::new();
+        for index in 0..links {
+            let offset = BigInt::from(index);
+            pairs.push((
+                eq(
+                    IntegerTerm::add(values[index].clone(), IntegerTerm::Constant(offset.clone())),
+                    values[index + 1].clone(),
+                ),
+                compare(add(name(index), literal(&offset)), true, name(index + 1)),
+            ));
+        }
+        let mut context = PureTheoremContext {
+            diagnostic_names: Default::default(),
+            declaration_bindings: BTreeMap::new(),
+            point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
+            values: ProgramValueBindings::new(),
+            integer_values: PersistentBinderMap::default(),
+            array_refs: BTreeMap::new(),
+            requires: pairs.iter().map(|(premise, _)| premise.clone()).collect(),
+            surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
+        };
+        for (index, value) in values.iter().enumerate() {
+            context.integer_values = context.integer_values.with_inserted(
+                &format!("x{index}"),
+                SpecIntegerExpression::Term(value.clone()),
+            );
+        }
+        context.integer_values = context
+            .integer_values
+            .with_inserted("z", SpecIntegerExpression::Term(unrelated.clone()));
+        for index in 1..=ambient {
+            context.requires.push(relate(
+                crate::kernel::IntegerComparisonOperator::LessEqual,
+                unrelated.clone(),
+                IntegerTerm::constant_i64(index as i64),
+            ));
+        }
+        // Node `links + j - 1` composes links `0..=j`: `x0 + c_j == x{j+1}`.
+        let composed = |last: usize| {
+            let total = BigInt::from(last * (last + 1) / 2);
+            eq(
+                IntegerTerm::add(values[0].clone(), IntegerTerm::Constant(total)),
+                values[last + 1].clone(),
+            )
+        };
+        let mut nodes = pairs
+            .iter()
+            .enumerate()
+            .map(|(index, (premise, _))| IntegerArithmeticNode::Premise {
+                index,
+                result: integer_affine_claim(premise).unwrap(),
+            })
+            .collect::<Vec<_>>();
+        for last in 1..links {
+            let left = if last == 1 { 0 } else { nodes.len() - 1 };
+            nodes.push(IntegerArithmeticNode::Add {
+                left,
+                right: last,
+                result: integer_affine_claim(&composed(last)).unwrap(),
+            });
+        }
+        let total = BigInt::from((links - 1) * links / 2);
+        let goal = composed(links - 1);
+        let surface_goal = compare(add(name(0), literal(&total)), true, name(links));
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let file = crate::surface::parse("").unwrap();
+        let definitions = proof_theorem_definitions(&file).unwrap();
+        let theorems = TheoremEnvironment::new(&definitions);
+        let root = Proof::for_pure_surface_goal(
+            crate::surface::ClaimId::test("composed chain"),
+            &context.requires,
+            goal,
+            surface_goal.clone(),
+            &context,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+        );
+        let plan = IntegerArithmeticPlan {
+            conclusion: nodes.len() - 1,
+            nodes,
+        };
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::search::ProofSearch::apply_integer_composition(
+                &root,
+                &plan,
+                &pairs,
+                &surface_goal,
+                &[],
+            )
+        });
+        let result = result
+            .unwrap_or_else(|error| panic!("{links} links: {}", error.message()))
+            .unwrap_or_else(|| panic!("{links} links: the chain plan is supported"));
+        assert!(result.is_complete());
+        (work, format!("{:?}", result.certificate().steps()).len())
     }
 
     #[test]
