@@ -19,8 +19,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal);
         let mut selected = Vec::with_capacity(premises.len());
         for premise in premises {
-            let kernel =
-                premise.kernel.clone();
+            let kernel = premise.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(false);
             }
@@ -321,13 +320,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // expressions must not introduce extra overflow obligations.
         let identities = operation_identities(machine_observations(goal, &[]));
         let observed = observed_native_surface_comparison(goal, surface);
-        let mut written =
-            written_integer_observations(
-                premises
-                    .iter()
-                    .map(|premise| &premise.spelling)
-                    .chain(std::iter::once(&observed)),
-            );
+        let mut written = written_integer_observations(
+            premises
+                .iter()
+                .map(|premise| &premise.spelling)
+                .chain(std::iter::once(&observed)),
+        );
         // A returned scalar can name the entire sum without writing either
         // widening. Raise its two operands from the retained program state.
         // No read identities, program points, or version points are changed.
@@ -1069,8 +1067,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         continue;
                     };
                     // A final arm equation can already discharge the goal.
-                    let equality =
-                        equation.cite_premise(equality, "conditional arm equation")?;
+                    let equality = equation.cite_premise(equality, "conditional arm equation")?;
                     if equation.focused_discharged() {
                         sources.push(equality);
                         return Ok(Some((equation, sources)));
@@ -1213,9 +1210,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let listed = || {
                     sources.iter().any(|source| {
                         selected_premise_contains_goal(&source.kernel, goal)
-                            && rewritten
-                                .facts()
-                                .listed_premise_available(&source.kernel, &[], false)
+                            && rewritten.facts().listed_premise_available(
+                                &source.kernel,
+                                &[],
+                                false,
+                            )
                     })
                 };
                 if !crate::surface::planning::solve::computes_with_known(goal)

@@ -94,7 +94,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let mut selected = Vec::new();
         for p in premises {
-            if !input.facts().listed_premise_available(&p.kernel, &[], false) {
+            if !input
+                .facts()
+                .listed_premise_available(&p.kernel, &[], false)
+            {
                 return Ok(None);
             }
             selected.push(p.kernel.clone());

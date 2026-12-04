@@ -1004,7 +1004,10 @@ impl CitedPremise {
     }
 
     pub(in crate::surface::proof) fn spellings(premises: &[Self]) -> Vec<SyntaxProposition> {
-        premises.iter().map(|premise| premise.spelling.clone()).collect()
+        premises
+            .iter()
+            .map(|premise| premise.spelling.clone())
+            .collect()
     }
 }
 

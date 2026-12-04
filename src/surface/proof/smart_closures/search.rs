@@ -14228,9 +14228,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // A spelling that does not lower here cites nothing; the strategies
         // below then have no premises to use.
-        let cited = search_input
-            .cite_premises(surfaces, "deduce premise")
-            .ok();
+        let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
         if let Some(cited) = &cited {
             if let Ok(Some(closed)) = Self::try_widened_unsigned_sum_using(search_input, cited) {
                 return Some(closed);

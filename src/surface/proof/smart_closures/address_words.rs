@@ -872,8 +872,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             let mut selected = Vec::new();
             for premise in premises {
-                let premise =
-                    premise.kernel.clone();
+                let premise = premise.kernel.clone();
                 if !input.facts().listed_premise_available(&premise, &[], false) {
                     return Ok(None);
                 }
@@ -948,7 +947,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 && let Some((base, mask)) = alignment_mask(&left)
                 && let Some(mask) = words.constant(mask)?
             {
-                words.alignments.push((base, mask, premise.spelling.clone()));
+                words
+                    .alignments
+                    .push((base, mask, premise.spelling.clone()));
             }
         }
         if words.alignments.is_empty() {
