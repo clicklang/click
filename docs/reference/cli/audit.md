@@ -63,9 +63,9 @@ failure:
 
 ```text
 raise-lower audit: 4 failing of 22 facts checked (18.2%); 6 not checkable (no fixed state); ...
-  4. unraised in `arena_release.contract` (mdtests/arena_prefix_free_reads_region_arena.md)
+  4. unraised in `arena_prefix_free_reads_region_arena.md:78:3 (in arena_release)` (arena_prefix_free_reads_region_arena.md)
        fact: viewable((byte_offset(old(region->arena), s * 4) as (uint8 *))[0..(e - s) * 4])
-       reproduce: click audit raise-lower --claim arena_release.contract mdtests/arena_prefix_free_reads_region_arena.md
+       reproduce: click audit raise-lower --claim arena_prefix_free_reads_region_arena.md:78:3 arena_prefix_free_reads_region_arena.md
 ```
 
 Every failure, with its reproduce command, is in `raise-lower.failures.tsv` or
@@ -80,7 +80,9 @@ Each `raise-lower.tsv` record ends with the reasons the raiser noted for
 reads it could not spell while raising that fact, for an `unraised` record
 with no such reason the innermost term it could not spell, and, for an
 `unlowered` record, the lowering error, separated by `; ` (the eleventh field,
-empty when there are none):
+empty when there are none), then the claim's printed name,
+`PATH:LINE:COLUMN (in OWNER)` (the twelfth field; the claim field holds the
+bare `PATH:LINE:COLUMN` that `--claim` takes):
 
 | Reason | Meaning |
 |---|---|
@@ -181,7 +183,7 @@ the phase watchdog's configured time limit in place.
 | `--verification-time-limit DURATION` | `10m` | Contain a hung proof-unit verification. |
 | `--time-limit DURATION` | `10m` (expansion), none (lowering) | Limit the whole audit, including inventory; print a resume cursor when sites are known. A lowering audit stops starting containers. |
 | `--start-at PATH:LINE:COLUMN` | none | Resume inclusively at a source location; a lowering audit resumes at the container `PATH`. |
-| `--claim CLAIM` | all | Select an exact claim by its [label](expand.md#claim-labels), or `PATH:LINE[:COLUMN]`: the claim whose clause or proof covers that line of an audited sidecar or mdtest (Markdown lines), as `click expand --claim` resolves it, except that a line of a loop phase written in a `loop` tactic selects the proof that writes the tactic, whose sites include the phase's. A label shared by several audited files is ambiguous; a location names one. Repeat the option to select several claims. |
+| `--claim CLAIM` | all | Select a claim by its [name](expand.md#claim-names), `PATH:LINE[:COLUMN]`: the claim whose clause or proof covers that line of an audited sidecar or mdtest (Markdown lines), as `click expand --claim` resolves it, except that a line of a loop phase written in a `loop` tactic selects the proof that writes the tactic, whose sites include the phase's. Repeat the option to select several claims. |
 | `--changed-since REVISION` | none | Select claims affected since a Git revision. |
 | `--verbose` | off | Include phase costs, proof size, and throughput for each claim batch. |
 | `--keep-going` | off (expansion), on (lowering) | Continue after failures instead of stopping at the first failure. |

@@ -53,5 +53,5 @@ void cut(uint8* s, uint64 n) {
 ```
 
 ```expect
-fail: left `cut.owns_0` unproved
+fail: left `6:5 (in cut)` unproved
 ```

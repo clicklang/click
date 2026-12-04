@@ -45,5 +45,5 @@ int compare(signed char* s, int i) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed for `compare.ensures_0`
+fail: `ensures result == 1` failed for `14:5 (in compare)`
 ```

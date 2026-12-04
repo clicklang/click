@@ -248,8 +248,8 @@ fn authority_transfer_wrapper_memory_frame_expands_and_rechecks_retained_proof()
     let original = project(MEMORY_FRAME_SOURCE);
     let (session, verified) = ProgramVerificationSession::new_project(&original, &sources)
         .expect("retain the unchanged wrapper proof");
-    let expanded = ["package.produces_0", "unpack.produces_0"].map(|label| {
-        expand_checked_function_claim(MEMORY_FRAME_SOURCE, &verified, label)
+    let expanded = ["produces held(object) by {", "produces member(object) by {"].map(|label| {
+        expand_checked_function_claim(MEMORY_FRAME_SOURCE, &sources, &verified, label)
             .expect("the checked wrapper exchange expands")
     });
     let position = crate::surface::expansion::position_at_offset(

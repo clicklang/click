@@ -188,8 +188,12 @@ fn rust_shift_spelling_survives_expansion_and_rechecking() {
     "#;
     let sources = [("literals.rs", "")];
     verify_c_sources(source, &sources).unwrap();
-    let expanded =
-        expand_c_claim_source_by_label(source, &sources, "rust_shift.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "ensures"),
+    )
+    .unwrap();
     assert!(expanded.contains("<<"), "{expanded}");
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap();

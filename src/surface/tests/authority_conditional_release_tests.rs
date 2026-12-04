@@ -153,7 +153,11 @@ fn authority_conditional_release_expansion_roundtrips_every_smart_site() {
         let position = project_tactic_source_position(
             &project,
             &ProgramInputs::Bundle(c.to_vec()),
-            &site.claim_label,
+            &crate::surface::claim_in_project(
+                &project,
+                &ProgramInputs::Bundle(c.to_vec()),
+                &site.claim_label,
+            ),
             site.source_index,
         )
         .unwrap();
@@ -295,14 +299,25 @@ fn authority_nonterminal_detach_keeps_folded_named_output_once() {
         let sites = project_smart_tactic_source_sites(&project, &ProgramInputs::Bundle(c.to_vec()))
             .unwrap()
             .into_iter()
-            .filter(|site| site.claim_label == "parent_detach.contract")
+            .filter(|site| {
+                site.claim_label
+                    == crate::surface::claim_in_project(
+                        &project,
+                        &ProgramInputs::Bundle(c.to_vec()),
+                        "have 2 <= to_integer(old(count(child_ref(p->kid))));",
+                    )
+            })
             .collect::<Vec<_>>();
         assert!(!sites.is_empty());
         for site in sites {
             let position = project_tactic_source_position(
                 &project,
                 &ProgramInputs::Bundle(c.to_vec()),
-                &site.claim_label,
+                &crate::surface::claim_in_project(
+                    &project,
+                    &ProgramInputs::Bundle(c.to_vec()),
+                    &site.claim_label,
+                ),
                 site.source_index,
             )
             .unwrap();
@@ -356,11 +371,12 @@ void bound(int32 value) {
         );
         assert!(!local.contains("normalize("), "{local}");
 
-        let claim = "bound.contract";
-        let expanded = expand_c_claim_source_by_label(source, &c, claim)
+        let claim = "step_until(function.exit);";
+        let selected_claim = crate::surface::claim_labels::claim(source, &c, claim);
+        let expanded = expand_c_claim_source_by_label(source, &c, &selected_claim)
             .expect("expand the whole execution claim");
         assert!(!expanded.contains("normalize("), "{expanded}");
-        crate::surface::check_audit_claim(claim, true, || {
+        crate::surface::check_audit_claim(&selected_claim, true, || {
             verify_c_sources(&expanded, &c).map_err(|error| error.report())
         })
         .expect("replay the bound without implicit solving");

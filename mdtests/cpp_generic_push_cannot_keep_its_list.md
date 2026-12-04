@@ -129,5 +129,5 @@ unsigned long pushed_size(int x) {
 ```
 
 ```expect
-fail: `ensures after.items == old(before.items)` failed for `Stack<T>::push.ensures_0`
+fail: `ensures after.items == old(before.items)` failed for `cpp_generic_push_cannot_keep_its_list.md:87:5 (in Stack<T>::push)`
 ```

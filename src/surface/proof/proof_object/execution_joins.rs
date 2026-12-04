@@ -137,7 +137,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "branch",
             )
@@ -230,7 +230,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "branch",
             )?;
@@ -717,7 +717,7 @@ impl<'a> Proof<'a> {
             &parent_execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "decided branch",
         )?;
@@ -1772,7 +1772,7 @@ impl<'a> Proof<'a> {
                 &parent_execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "terminal branch join",
             )?;
@@ -2864,7 +2864,7 @@ impl<'a> Proof<'a> {
                         &record.parent_execution.core.state,
                         context.function,
                         context.arguments,
-                        context.claim_label,
+                        context.claim_label.printed(),
                         context.tactic_index,
                         "branch join",
                     )?;
@@ -3466,7 +3466,7 @@ impl<'a> Proof<'a> {
             &record.parent_execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "expanded execution branch",
         )?;
@@ -3580,7 +3580,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "planned case split",
             )
@@ -4253,7 +4253,7 @@ mod progress_tests {
         let click_functions = ClickFunctionEnvironment::new(&[]);
         let theorems = TheoremEnvironment::new(&[]);
         let proof = Proof::for_execution_frontier(
-            crate::surface::ClaimId::test("identity.contract"),
+            crate::surface::ClaimId::test("identity"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),

@@ -47,5 +47,5 @@ void caller() {
 ```
 
 ```expect
-fail: `caller.contract` tactic 0: `step()` could not verify C operation: cannot prepare the call's borrow for `owns g[0..4]`. A required resource overlaps a live borrow.
+fail: `16:3 (in caller)` tactic 0: `step()` could not verify C operation: cannot prepare the call's borrow for `owns g[0..4]`. A required resource overlaps a live borrow.
 ```

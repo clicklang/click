@@ -23,5 +23,5 @@ int32 aligned_rejects_misaligned(uint8* p) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `aligned_rejects_misaligned.ensures_0`
+fail: did not retain a complete proof for `5:5 (in aligned_rejects_misaligned)`
 ```

@@ -31,5 +31,5 @@ int32 inside(int32 x) throws int32 {
 ```
 
 ```expect
-fail: did not retain a complete proof for `inside.exceptional_ensures_0`
+fail: did not retain a complete proof for `10:5 (in inside)`
 ```

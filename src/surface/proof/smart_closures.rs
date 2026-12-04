@@ -4572,7 +4572,7 @@ fn source_backed_call_requirement_surface(
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "smart retained-have call source",
         )

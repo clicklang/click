@@ -34,5 +34,5 @@ void lend_overlapping(uint8* p, uint64 len, uint64 mid) {
 ```
 
 ```expect
-fail: `ensures p[0] == 3` failed for `lend_overlapping.ensures_0`
+fail: `ensures p[0] == 3` failed for `13:5 (in lend_overlapping)`
 ```

@@ -40,5 +40,5 @@ int32 run(void* p) {
 ```
 
 ```expect
-fail: `worker.contract` setup failed: could not evaluate the contract entry resources: function contract could not be applied: Requires owns authority(ticket(...))
+fail: `8:3 (in worker)` setup failed: could not evaluate the contract entry resources: function contract could not be applied: Requires owns authority(ticket(...))
 ```

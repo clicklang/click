@@ -46,5 +46,5 @@ void call(struct node* p, struct node* q, int32* anchor) {
 ```
 
 ```expect
-fail: `solve` failed for `call.contract`: could not establish `p->left == 0`
+fail: `solve` failed for `26:3 (in call)`: could not establish `p->left == 0`
 ```

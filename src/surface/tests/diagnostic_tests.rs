@@ -632,9 +632,17 @@ fn smart_closer_inside_a_have_script_spends_the_smart_budget() {
     )
     .expect_err("the nested solve must exhaust the smart budget");
     assert!(
-        error.message().contains(
-            "tactic `have` in `bound.contract` exhausted its deterministic smart work budget"
-        ),
+        error.message().contains(&format!(
+            "tactic `have` in `{}` exhausted its deterministic smart work budget",
+            crate::surface::claim_labels::claim(
+                source,
+                &[(
+                    "bound.c",
+                    "unsigned long bound(unsigned long a, unsigned long b) { return a; }",
+                )],
+                "result == a; } by {",
+            )
+        )),
         "{error:?}"
     );
     assert!(
@@ -1120,7 +1128,7 @@ fn failed_algebraic_solve_reports_claim_without_internal_schema_dump() {
     let error = verify_c_sources(source, &[]).unwrap_err();
     let message = error.message();
     assert!(
-        message.contains("false_reconstruction.ensures_0"),
+        message.contains(&crate::surface::claim_labels::claim(source, &[], "ensures")),
         "{message}"
     );
     assert!(
@@ -1167,7 +1175,10 @@ fn failed_compound_algebraic_solve_renders_the_goal_once_without_a_debug_dump() 
     "#;
     let error = verify_c_sources(source, &[]).unwrap_err();
     let message = error.message();
-    assert!(message.contains("color_bit_is_two.ensures_0"), "{message}");
+    assert!(
+        message.contains(&crate::surface::claim_labels::claim(source, &[], "ensures")),
+        "{message}"
+    );
     assert!(message.contains("root_color("), "{message}");
     assert!(message.contains("Color::Red"), "{message}");
     assert!(
@@ -2113,7 +2124,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         .unwrap_err();
     assert_eq!(
         error.proof_source_site(),
-        Some(("unproved.ensures_0", &[0][..]))
+        Some(("entry.click:24:30", &[0][..]))
     );
 }
 
@@ -2542,6 +2553,10 @@ fn pure_theorem_tactics_emit_claims_and_nested_written_source_paths() {
         ensures x == x by { close(); }
     }"#;
     let (result, events) = collect(|| verify_click_theorems(source));
+    let claim_nested_ensures_1 =
+        crate::surface::claim_labels::claim(source, &[], "ensures x == x by { close(); }");
+    let claim_nested_ensures_0 =
+        crate::surface::claim_labels::claim(source, &[], "ensures x <= 1000 by {");
     assert_eq!(result.unwrap().len(), 2);
     assert_eq!(
         events
@@ -2560,14 +2575,14 @@ fn pure_theorem_tactics_emit_claims_and_nested_written_source_paths() {
     assert!(
         starts
             .iter()
-            .any(|tactic| tactic.claim == "nested.ensures_0"
+            .any(|tactic| tactic.claim == claim_nested_ensures_0
                 && tactic.source_tactic_path.as_deref() == Some(&[0, 0])
                 && tactic.class == "smart")
     );
     assert!(
         starts
             .iter()
-            .any(|tactic| tactic.claim == "nested.ensures_1"
+            .any(|tactic| tactic.claim == claim_nested_ensures_1
                 && tactic.source_tactic_path.as_deref() == Some(&[0])
                 && tactic.class == "simple")
     );
@@ -2592,12 +2607,13 @@ fn pure_theorem_arithmetic_obeys_its_tactic_budget() {
             || verify_click_theorems(source),
         )
     });
+    let claim_bound_ensures_0 = crate::surface::claim_labels::claim(source, &[], "ensures");
     let error = result.expect_err("a pure theorem bypassed its tactic work budget");
     assert!(error.message().contains("budget"), "{}", error.message());
     assert!(
         events.iter().any(|event| matches!(event,
             VerificationEvent::TacticWorkBudgetExceeded { tactic, .. }
-            if tactic.claim == "bound.ensures_0" && tactic.class == "smart"
+            if tactic.claim == claim_bound_ensures_0 && tactic.class == "smart"
                 && tactic.source_tactic_path.as_deref() == Some(&[0])
         )),
         "{events:?}"
@@ -2614,8 +2630,12 @@ fn wide_conjunction_expansion_stays_parseable_and_checked() {
         conjuncts.join(" and ")
     );
     verify_click_theorems(&source).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(&source, &[], "wide.ensures_0").unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        &source,
+        &[],
+        &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+    )
+    .unwrap();
     verify_click_theorems(&expanded).unwrap();
     assert!(expanded.contains("have "), "{expanded}");
     let invalid = expanded.replacen("requires x <= 0;", "requires x <= 2;", 1);
@@ -2639,17 +2659,21 @@ fn pure_theorem_generic_and_structural_induction_emit_written_tactics() {
         }
     }"#;
     let (result, events) = collect(|| verify_click_theorems(source));
+    let claim_induction_shape_ensures_0 =
+        crate::surface::claim_labels::claim(source, &[], "ensures xs == xs by {");
+    let claim_reflexive_ensures_0 =
+        crate::surface::claim_labels::claim(source, &[], "ensures x ==");
     assert_eq!(result.unwrap().len(), 2);
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::TacticStarted(tactic) if tactic.claim == "reflexive.ensures_0"
+        VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_reflexive_ensures_0
             && tactic.class == "simple" && tactic.source_tactic_path.as_deref() == Some(&[0])
     )));
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::TacticStarted(tactic) if tactic.claim == "induction_shape.ensures_0"
+        VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_induction_shape_ensures_0
             && tactic.class == "control" && tactic.source_tactic_path.as_deref() == Some(&[1])
     )));
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::TacticStarted(tactic) if tactic.claim == "induction_shape.ensures_0"
+        VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_induction_shape_ensures_0
             && tactic.source_tactic_path.as_deref() == Some(&[1, 1, 0])
     )));
 }
@@ -2701,6 +2725,7 @@ fn pure_theorem_wide_arithmetic_has_attributed_work_at_growing_sizes() {
             "theorem wide(x: uint64) {{ requires x <= 100u64; ensures {expression} <= 1000u64 by {{ deduce(x <= 100u64); }} }}"
         );
         let (result, events) = collect(|| verify_click_theorems(&source));
+        let claim_wide_ensures_0 = crate::surface::claim_labels::claim(&source, &[], "ensures");
         if let Err(error) = result {
             assert!(
                 error.message().contains("budget exhausted"),
@@ -2710,15 +2735,15 @@ fn pure_theorem_wide_arithmetic_has_attributed_work_at_growing_sizes() {
         }
         assert!(
             events.iter().any(|event| matches!(event,
-                VerificationEvent::TacticStarted(tactic) if tactic.claim == "wide.ensures_0"
+                VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_wide_ensures_0
                     && tactic.class == "smart" && tactic.source_tactic_path.as_deref() == Some(&[0])
             )),
             "size {size}: {events:?}"
         );
         assert!(events.iter().any(|event| matches!(event,
-            VerificationEvent::TacticFinished { tactic, work, .. } if tactic.claim == "wide.ensures_0" && *work > 0
+            VerificationEvent::TacticFinished { tactic, work, .. } if tactic.claim == claim_wide_ensures_0 && *work > 0
         ) || matches!(event,
-            VerificationEvent::TacticWorkBudgetExceeded { tactic, used, .. } if tactic.claim == "wide.ensures_0" && *used > 0
+            VerificationEvent::TacticWorkBudgetExceeded { tactic, used, .. } if tactic.claim == claim_wide_ensures_0 && *used > 0
         )), "size {size}: {events:?}");
     }
 }
@@ -2745,7 +2770,8 @@ void run(int32 n, int32 x) { requires n >= 0; requires x == 7; ensures x == 7; }
 "#;
     let sources = [("reuse.c", c)];
     let verified = verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_checked_function_claim(source, &verified, "run.contract").unwrap();
+    let expanded =
+        expand_checked_function_claim(source, &sources, &verified, "decreases n;").unwrap();
     verify_c_sources(&expanded, &sources).expect("the retained closure expands and rechecks");
     let invalid = expanded.replace("invariant x == 7;", "invariant x == 8;");
     assert_ne!(invalid, expanded);
@@ -2793,8 +2819,17 @@ fn wide_loop_invariant_bundle_expands_without_dropping_members() {
     let (source, proof) = wide_loop_invariant_fixture(members);
     let sources = [("bundle.c", source.as_str())];
     let verified_for_label = verify_c_sources(&proof, &sources).unwrap();
-    let expanded =
-        expand_checked_function_claim(&proof, &verified_for_label, "run.contract").unwrap();
+    let expanded = expand_checked_function_claim(
+        &proof,
+        &sources,
+        &verified_for_label,
+        &crate::surface::claim_labels::claim(
+            &proof,
+            &sources,
+            "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
+        ),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &sources).unwrap();
     let last = format!("invariant total <= {};", 1000 + members - 1);
     let invalid = expanded.replacen(&last, "invariant total <= -1;", 1);
@@ -2823,7 +2858,8 @@ fn implicit_theorem_search_is_timed_without_a_written_tactic_path() {
     assert_eq!(starts[0].tactic_name, "solve");
     assert_eq!(starts[0].source_tactic_path, None);
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::ProofClaimFinished { claim, .. } if claim == "implicit.ensures_0"
+        VerificationEvent::ProofClaimFinished { claim, .. }
+            if *claim == crate::surface::claim_labels::claim(source, &[], "ensures")
     )));
 }
 
@@ -3858,19 +3894,20 @@ fn failed_final_known_preserves_its_checked_trace_context() {
             close();
         }
     "#;
+    let sources = [("f.c", "void f(int32 *cell, int32 value) { *cell = value; }")];
     with_proof_trace("f", || {
-        let error = verify_c_sources(
-            source,
-            &[("f.c", "void f(int32 *cell, int32 value) { *cell = value; }")],
-        )
-        .expect_err("the false remaining claim must reject");
-        let failed_claim = "`f.ensures_1`";
+        let error =
+            verify_c_sources(source, &sources).expect_err("the false remaining claim must reject");
+        let failed_claim = format!(
+            "`{} (in f)`",
+            crate::surface::claim_labels::claim(source, &sources, "ensures cell[0] == value + 1")
+        );
         assert!(
-            error.message().contains(failed_claim),
+            error.message().contains(&failed_claim),
             "{}",
             error.message()
         );
-        assert!(error.concise_report_parts().0.contains(failed_claim));
+        assert!(error.concise_report_parts().0.contains(&failed_claim));
         let trace = error
             .trace_context_report()
             .expect("retain the failed focused goal's existing context");
@@ -4122,7 +4159,17 @@ fn have_failure_trace_retains_checked_call_prefix() {
         let error =
             verify_c_sources(source, &[("f.c", c)]).expect_err("the false have must still fail");
         assert!(error.raw_summary().contains("could not establish `x == 2`"));
-        assert_eq!(error.proof_claim_label(), Some("f.contract"));
+        assert_eq!(
+            error.proof_claim_label(),
+            Some(
+                crate::surface::claim_labels::claim(
+                    source,
+                    &[("f.c", c)],
+                    "step(); step(); step(); have x == 2;"
+                )
+                .as_str()
+            )
+        );
         let trace = error.trace_context_report().expect("checked prefix trace");
         assert!(trace.contains("step(helper("), "{trace}");
         assert!(
@@ -4698,7 +4745,8 @@ fn a_failing_tactic_on_an_opened_claim_reports_its_own_source() {
         "{}",
         error.report()
     );
-    assert_eq!(error.proof_source_site(), Some(("f.sorted", &[2][..])));
+    let claim = crate::surface::claim_labels::claim(source, &[("opened.c", c)], "ensures sorted:");
+    assert_eq!(error.proof_source_site(), Some((claim.as_str(), &[2][..])));
 }
 
 #[test]

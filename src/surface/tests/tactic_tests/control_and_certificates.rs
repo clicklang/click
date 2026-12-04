@@ -1482,7 +1482,16 @@ fn named_conjunct_proofs_match_labels_in_either_order() {
             }
         }
     "#;
-    let expanded = expand_c_claim_source_by_label(grouped, &[], "grouped.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        grouped,
+        &[],
+        &crate::surface::claim_labels::claim(
+            grouped,
+            &[],
+            "ensures (forall (i: int32) { i == i }) and (2 == 2 and 3 == 3) by {",
+        ),
+    )
+    .unwrap();
     crate::surface::proof::without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
     for (changed, reason) in [
         (

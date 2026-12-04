@@ -783,12 +783,9 @@ fn verification_error_report(
     {
         // No tactic of the proof could be shown. A failure that knows its
         // declaration, or at least its claim, shows where that is written.
-        let declaration = error.proof_declaration().or_else(|| {
-            error
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(declaration, _)| declaration)
-        });
+        let declaration = error
+            .proof_declaration()
+            .or_else(|| error.proof_claim().map(click::surface::ClaimId::owner));
         if matches!(
             error.kind(),
             ClickErrorKind::Proof | ClickErrorKind::Type | ClickErrorKind::Unsupported
@@ -897,11 +894,11 @@ fn verification_error_report(
     if matches!(
         error.kind(),
         ClickErrorKind::Proof | ClickErrorKind::Unsupported | ClickErrorKind::Internal
-    ) && let Some(declaration) = error.proof_claim_label().and_then(|claim| {
-        if claim == "program.termination" {
-            Some(claim)
+    ) && let Some(declaration) = error.proof_claim().map(|claim| {
+        if claim.is_program_termination() {
+            claim.as_str()
         } else {
-            claim.split_once('.').map(|(declaration, _)| declaration)
+            claim.owner()
         }
     }) && let Ok(unit) = trace_unit(declaration, project, inputs)
     {
@@ -1816,7 +1813,7 @@ fn verify_location_within_limits(
             click::surface::ClaimLocationScope::ProofUnit,
         )
         .map_err(|error| error.reason)?;
-        click::surface::without_proof_search_for_claim(&selected.label, verify)?
+        click::surface::without_proof_search_for_claim(selected.label.as_str(), verify)?
     } else {
         verify()?
     };

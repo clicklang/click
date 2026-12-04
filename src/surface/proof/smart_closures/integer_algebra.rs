@@ -1071,8 +1071,12 @@ mod tests {
         ] {
             let check = (|| -> Result<(), String> {
                 verify_c_sources(source, &[]).map_err(|e| e.message().to_owned())?;
-                let expanded = expand_c_claim_source_by_label(source, &[], "bridge.ensures_0")
-                    .map_err(|e| e.message().to_owned())?;
+                let expanded = expand_c_claim_source_by_label(
+                    source,
+                    &[],
+                    &crate::surface::claim_labels::claim(source, &[], "ensures"),
+                )
+                .map_err(|e| e.message().to_owned())?;
                 if expanded.contains("normalize(") || expanded.contains("solve(") {
                     return Err(expanded);
                 }
@@ -1089,7 +1093,12 @@ mod tests {
         // This regression checks that algebra analysis keeps their domains.
         let native = "theorem bridge(i:int32,len:int32) { requires 0<=i; requires i<len; ensures to_integer(i)<=to_integer(i+1) by {deduce(0<=i,i<len);} }";
         verify_c_sources(native, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(native, &[], "bridge.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            native,
+            &[],
+            &crate::surface::claim_labels::claim(native, &[], "ensures"),
+        )
+        .unwrap();
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
 
         for source in [

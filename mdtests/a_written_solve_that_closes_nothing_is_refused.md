@@ -24,5 +24,5 @@ int32 zero() {
 ```
 
 ```expect
-fail: `ensures result == 0` failed for `zero.ensures_0` path 0: unclosed goal
+fail: `ensures result == 0` failed for `4:5 (in zero)` path 0: unclosed goal
 ```
