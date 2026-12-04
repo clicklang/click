@@ -170,16 +170,18 @@ fn contract_interface_argument_views(
                 // that would make an untyped dereference look loadable.
                 continue;
             };
+            // The view keeps the argument's own origin, as a typed clause
+            // does: a pointer whose address spelling differs from its origin
+            // (a cast word proven equal to an owned pointer) is read through
+            // the same supplier rule as at the call site.
             state.resources = state
                 .resources
-                .unchecked_with_fact(ResourceFact::view_memory(
-                    MemoryRange::new_with_element_width(
-                        pointer.address().clone(),
-                        OldMachineTerm::constant(0),
-                        OldMachineTerm::constant(i32::MAX as u32),
-                        element_width,
-                    ),
-                ));
+                .unchecked_with_fact(ResourceFact::view_memory(MemoryRange::from_pointer_value(
+                    pointer,
+                    OldMachineTerm::constant(0),
+                    OldMachineTerm::constant(i32::MAX as u32),
+                    element_width,
+                )));
         }
     }
     state
@@ -1847,6 +1849,43 @@ mod pointer_argument_tests {
                 .unwrap()
                 .same_source_payload(&legacy.pointer().unwrap().shared().clone())
         );
+    }
+
+    // A pointer argument whose address spelling differs from its origin (a
+    // cast word proven equal to an owned pointer keeps that owner's origin) must
+    // keep the origin in the contract's argument view. Built from the address
+    // alone, the view claims the spelling as its origin, and a contract argument
+    // read through it fails the supplier's provenance check that the same access
+    // at the call site passes.
+    #[test]
+    fn a_contract_argument_view_keeps_the_arguments_origin() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let function = ProgramFunction::new(
+            ProgramType::Int32Pointer,
+            "callee",
+            vec![program_parameter("old", ProgramType::Int32Pointer)],
+            program_return(crate::kernel::program_expression::variable("old")),
+        );
+        let owner = Address::symbolic(Variable(918_001));
+        let spelling = Address::symbolic(Variable(918_002));
+        let argument =
+            Pointer::new(owner.clone(), ProgramType::Int32Pointer).with_address(spelling.clone());
+        assert_eq!(argument.address(), &spelling);
+        assert_eq!(argument.provenance(), &owner);
+        let state = with_contract_argument_views(
+            &ExecutionState::new(),
+            &function,
+            &[ProgramValue::Pointer(argument)],
+        );
+        let views = state
+            .resources()
+            .facts()
+            .iter()
+            .filter_map(|fact| fact.memory_range())
+            .filter(|range| range.base == spelling)
+            .collect::<Vec<_>>();
+        assert_eq!(views.len(), 1, "one argument view");
+        assert_eq!(views[0].access_provenance().0, &owner);
     }
 }
 
