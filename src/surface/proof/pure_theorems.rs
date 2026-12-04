@@ -3715,9 +3715,15 @@ mod tests {
         let expanded =
             crate::surface::expand_c_claim_source_by_label(&missing_evidence, &[], &selected_claim)
                 .unwrap();
-        crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
-            crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
-        })
+        crate::surface::without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &missing_evidence,
+                &expanded,
+                &[],
+                &selected_claim,
+            ),
+            || crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report()),
+        )
         .unwrap();
         let false_claim = source.replace(
             "ensures guarded_countdown(n) == 0 and",
