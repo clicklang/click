@@ -3433,6 +3433,17 @@ fn function_contract_summary_with_source(
             opaque_contract_supported = false;
             continue;
         };
+        // An entry requirement the contract cannot carry would be neither
+        // assumed by the body nor checked at a call, so it is refused rather
+        // than dropped.
+        if let Some(refusal) = unassumable_requirement(&proposition) {
+            return Err(ClickError::new(format!(
+                "`requires` clause {} of `{}` {refusal}",
+                source_index + 1,
+                function_block.signature().name(),
+            ))
+            .with_kind(crate::surface::ClickErrorKind::Type));
+        }
         if !proposition_supported_in_opaque_contract(&proposition) {
             opaque_contract_supported = false;
             continue;
@@ -3650,6 +3661,35 @@ fn function_contract_summary_with_source(
         predicate_unfoldings,
         recursion_measure,
     ))
+}
+
+/// Why a `requires` clause cannot be a function's entry assumption: it
+/// states type evidence, which only a checked proof establishes.
+fn unassumable_requirement(proposition: &SyntaxProposition) -> Option<String> {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        match proposition {
+            SyntaxProposition::IsA { .. } => {
+                return Some(format!(
+                    "states `{}`, which a contract cannot assume: type evidence comes from a typed resource, a typed call's domain, or an allocation",
+                    crate::surface::diagnostics::describe_click_proposition(proposition)
+                ));
+            }
+            SyntaxProposition::And(left, right)
+            | SyntaxProposition::Or(left, right)
+            | SyntaxProposition::Implies(left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            SyntaxProposition::Not(body)
+            | SyntaxProposition::ForAll { body, .. }
+            | SyntaxProposition::Exists { body, .. }
+            | SyntaxProposition::RangeAll { body, .. }
+            | SyntaxProposition::RangeAny { body, .. } => pending.push(body),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn proposition_supported_in_opaque_contract(proposition: &SyntaxProposition) -> bool {
