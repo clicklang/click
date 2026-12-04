@@ -406,6 +406,10 @@ Before the token is opened, `is_a<struct node>(p)` is not known
 (`mdtests/is_a_needs_type_evidence.md`), and evidence for `struct node` is
 not evidence for `struct node*` (`mdtests/is_a_names_the_type_of_the_evidence.md`).
 
+A contract cannot assume type evidence: a `requires` clause that states
+`is_a<T>(p)` is refused
+(`mdtests/a_requires_clause_cannot_assume_type_evidence.md`).
+
 A `malloc` or `calloc` result bound directly to a complete struct pointer
 establishes that struct's class when the checked allocation size contains
 the object and the allocator guarantees its alignment. The success branch
