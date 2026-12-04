@@ -1450,6 +1450,10 @@ fn evaluate_retained_memory_load_case(
             && matches!(
                 value_type,
                 ProgramType::Bool
+                    | ProgramType::Int8
+                    | ProgramType::UInt8
+                    | ProgramType::Int16
+                    | ProgramType::UInt16
                     | ProgramType::Int32
                     | ProgramType::UInt32
                     | ProgramType::Int64
@@ -1458,9 +1462,28 @@ fn evaluate_retained_memory_load_case(
                     | ProgramType::Float64
             )
         {
-            // These same-type reads need no conversion or narrow range facts.
+            // Same-type reads need no cell conversion.
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value),
+                facts,
+                obligations,
+            }];
+        }
+        if let Some(format @ (MachineIntegerType::Int128 | MachineIntegerType::UInt128)) =
+            MachineIntegerType::from_program_type(value_type)
+            && value.program_type() == value_type
+            && let Some(root) = value.shared()
+            && matches!(root.node(), KernelTermNode::Match(_))
+            && !format.accepts_wide_operand(MachineOperandView::Shared(root))
+        {
+            // Report the wide read's existing refusal on the retained match.
+            crate::instrumentation::record_deterministic_work(1);
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                    pointer,
+                    value_type,
+                    stored: None,
+                }),
                 facts,
                 obligations,
             }];
