@@ -9,6 +9,8 @@ pub(in crate::kernel) enum PredicateWord<'a> {
     Native(&'a OldMachineTerm),
     Arithmetic(&'a KernelTerm),
     Match(&'a KernelTerm),
+    Fold(&'a KernelTerm),
+    Count(&'a SharedPureApplication),
     Root(&'a KernelTerm),
 }
 
@@ -26,10 +28,24 @@ impl<'a> PredicateWord<'a> {
     }
 
     pub(in crate::kernel) fn from_predicate_view(view: MachineOperandView<'a>) -> Option<Self> {
-        if let MachineOperandView::Shared(root) = view
-            && matches!(root.node(), KernelTermNode::Match(_))
-        {
-            return Some(Self::Match(root));
+        if let MachineOperandView::Shared(root) = view {
+            match root.node() {
+                KernelTermNode::ApplicationCount(count) => {
+                    return Some(Self::Count(&count.application));
+                }
+                KernelTermNode::Fold(_) => return Some(Self::Fold(root)),
+                KernelTermNode::Match(_) => return Some(Self::Match(root)),
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                    if root.has_machine_folds() =>
+                {
+                    return Some(Self::Arithmetic(root));
+                }
+                node => {
+                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
+                        return Some(Self::Count(application));
+                    }
+                }
+            }
         }
         Self::from_view(view)
     }
@@ -72,6 +88,20 @@ impl<'a> PredicateWord<'a> {
         }
     }
 
+    fn compare_fold_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
+        match other {
+            OldMachineTerm::RangeFold { .. } => root
+                .scalar_storage_key()
+                .cmp(&ScalarStorageKey::native(other)),
+            OldMachineTerm::RetainedLiteral(_)
+            | OldMachineTerm::RetainedVariable(_)
+            | OldMachineTerm::RetainedBinary { .. }
+            | OldMachineTerm::RetainedUnary(_)
+            | OldMachineTerm::If { .. } => Ordering::Greater,
+            _ => Ordering::Less,
+        }
+    }
+
     fn compare_match_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
         match other {
             OldMachineTerm::AlgebraicMatch { .. } => root
@@ -103,6 +133,21 @@ impl Ord for PredicateWord<'_> {
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 left.cmp(&PredicateWord::Native(&word))
             }
+            (Self::Count(a), Self::Count(b))
+            | (Self::Count(a), Self::Native(OldMachineTerm::PureApplicationCount(b))) => a.cmp(b),
+            (Self::Native(OldMachineTerm::PureApplicationCount(a)), Self::Count(b)) => a.cmp(b),
+            (Self::Count(_), _) => Ordering::Greater,
+            (_, Self::Count(_)) => Ordering::Less,
+            (Self::Fold(a), Self::Fold(b)) if a == b => Ordering::Equal,
+            (Self::Fold(a), Self::Fold(b)) => a.scalar_storage_key().cmp(&b.scalar_storage_key()),
+            (Self::Fold(a), Self::Native(b)) => Self::compare_fold_native(a, b),
+            (Self::Native(a), Self::Fold(b)) => Self::compare_fold_native(b, a).reverse(),
+            (Self::Fold(_), Self::Match(_)) | (Self::Arithmetic(_), Self::Fold(_)) => {
+                Ordering::Less
+            }
+            (Self::Match(_), Self::Fold(_)) | (Self::Fold(_), Self::Arithmetic(_)) => {
+                Ordering::Greater
+            }
             (Self::Match(a), Self::Match(b)) if a == b => Ordering::Equal,
             (Self::Match(a), Self::Match(b)) => a.scalar_storage_key().cmp(&b.scalar_storage_key()),
             (Self::Match(a), Self::Native(b)) => Self::compare_match_native(a, b),
@@ -133,6 +178,18 @@ impl PartialEq for PredicateWord<'_> {
 impl Hash for PredicateWord<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match *self {
+            Self::Count(application) => {
+                19isize.hash(state);
+                application.hash(state);
+            }
+            Self::Fold(root) => {
+                5isize.hash(state);
+                root.scalar_storage_key().hash(state);
+            }
+            Self::Native(word @ OldMachineTerm::RangeFold { .. }) => {
+                5isize.hash(state);
+                ScalarStorageKey::native(word).hash(state);
+            }
             Self::Match(root) => {
                 8isize.hash(state);
                 root.scalar_storage_key().hash(state);
@@ -236,4 +293,9 @@ mod tests {
             assert!(!compound.has_cached_native_argument());
         }
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../../scaling_tests/kernel/primitives/kernel_term/written_word/predicate.rs");
 }

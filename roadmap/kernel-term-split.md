@@ -1472,10 +1472,9 @@ uses `Pointer::written_element_count`. A native `read_over_write_value` also
 requests `KernelTermExport::machine` for a stored application's count.
 The arithmetic identity reader inspects the selected operand directly.
 Rewrite carrier collection reads the count's application arguments and a
-machine fold's four children and two binders. Comparing stored predicates
-in `rewriting_a_count_rewrites_its_application` can still reach
-`written_predicate_operand`, which requests the written machine operand
-through `KernelTermExport::condition_machine_operand`.
+machine fold's four children and two binders. Stored predicate ordering reads
+the count's application identity directly, preserving comparisons against
+written count words.
 
 ### Step 19 remaining machine export
 
@@ -1510,11 +1509,10 @@ On `215aaa92ab`, the short fold fixture reaches it through
 fold comparison from retained operands, preserving its format, polarity and
 constructor reductions.
 
-With that route migrated, the same probe reaches
-`StoredConditionTerm::cmp` during fact lookup. Its written predicate identity
-reads `written_predicate_operand`, which calls
-`KernelTermExport::condition_machine_operand` on the arithmetic containing
-the fold. This ordering fallback also handles stored count predicates.
+Stored predicate lookup compares a retained fold by its written scalar
+identity. Arithmetic containing the fold compares through its retained
+operand keys. Both paths preserve ordering and hashing against written words
+without requesting the fold from the machine exporter.
 
 ### Step 23 frontend and certificate boundaries
 
