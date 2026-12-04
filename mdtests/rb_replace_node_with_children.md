@@ -312,7 +312,10 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
         preserve(memory(new->rb_right), statement(2).statement(0));
     }
     have new->rb_right == at(copied, new->rb_right) by close();
+    // The read names its version; the store gives its value.
+    have victim->rb_left->__rb_parent_color == (at(copied, victim->rb_left->__rb_parent_color & 1u64) | address(new)) by close();
     have victim->rb_left->__rb_parent_color == address(new) by {
+        rewrite(victim->rb_left->__rb_parent_color, at(copied, victim->rb_left->__rb_parent_color & 1u64) | address(new));
         rewrite(at(copied, victim->rb_left->__rb_parent_color & 1u64), 0u64);
         close();
     }
@@ -338,7 +341,10 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     }
     mark after_left;
     step_until(statement(4).entry);
+    // The read names its version; the store gives its value.
+    have at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) == (at(after_left, victim->rb_right->__rb_parent_color & 1u64) | address(new)) by close();
     have at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) == address(new) by {
+        rewrite(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color), at(after_left, victim->rb_right->__rb_parent_color & 1u64) | address(new));
         rewrite(at(after_left, victim->rb_right->__rb_parent_color & 1u64), 0u64);
         close();
     }
