@@ -2516,3 +2516,35 @@ fn conditional_reduction_work_scales_with_selected_expression() {
         assert_eq!(rewrite.visits, 2 + 2 * size);
     }
 }
+
+#[test]
+fn pointer_comparison_offset_canonicalization_keeps_count_output_cold() {
+    let work = [4, 16, 64].map(|arity| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let application = SharedPureApplication::intern(
+            "count_for_offset_canonicalization".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Void); arity],
+        );
+        let wide = Pointer::new(
+            Address::symbolic(Variable(1_006_499)),
+            ProgramType::UInt8Pointer,
+        )
+        .with_application_count(&application);
+        let from = OldMachineTerm::var(Variable(1_006_500));
+        let to = OldMachineTerm::constant(8);
+        let mut rewrite = TermRewrite::for_bits(&from, &to);
+        let exports = KernelTermExport::machine_export_count();
+        let (pointers, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.rewrite_pointer_operands(wide.clone(), wide)
+        });
+        for pointer in pointers {
+            assert_eq!(
+                pointer.counted_application().unwrap().payload_id(),
+                application.payload_id(),
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        work
+    });
+    assert!(work.windows(2).all(|pair| pair[1] <= 5 * pair[0]));
+}

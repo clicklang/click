@@ -3093,26 +3093,38 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
     // A slice's count is the count of the slice memory shows stored in the
     // whole cell, never a word of it.
     if kind == LoadKind::SliceCount {
-        let load = pointer.load();
-        let stored = stored_slice_at(load.point(), load.cell())?;
-        let pointer = stored.shared_pointer()?;
-        let count = pointer.len()?;
+        let stored = stored_slice_at(memory.point(), pointer.address())?;
+        let slice = stored.shared_pointer()?;
+        let operand = slice.selected_element_count_operand()?;
         let operand = if matches!(
-            count.node(),
-            KernelTermNode::MachineCast { .. }
-                | KernelTermNode::IntegerToMachine { .. }
-                | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::MachineIf { .. }
-        ) {
-            // An earlier written pointer view can fill the count's native
-            // cache. The proof still reads the selected producer.
+            operand,
+            MachineOperandView::Old(
+                OldMachineTerm::Cast { .. }
+                    | OldMachineTerm::IntegerToMachine { .. }
+                    | OldMachineTerm::BoolCast { .. }
+                    | OldMachineTerm::If { .. }
+            )
+        ) && let Some(count) = slice.len()
+            && matches!(
+                count.node(),
+                KernelTermNode::MachineCast { .. }
+                    | KernelTermNode::IntegerToMachine { .. }
+                    | KernelTermNode::BoolCast { .. }
+                    | KernelTermNode::MachineIf { .. }
+            ) {
+            // The proof reader also understands the retained decoding of
+            // these explicit written conversions and conditionals.
             MachineOperandView::Shared(count)
         } else {
-            pointer.element_count_operand()?
+            operand
         };
-        // A read from the same cell cannot resolve to itself. Only reads
-        // can match that word, so a cast or conditional never needs export.
-        if operand.read_kind().is_some() && operand.read_source().as_deref() == Some(term) {
+        // A structural read from the same cell cannot resolve to itself.
+        if matches!(term, OldMachineTerm::MemoryLoad(..))
+            && let Some((point, address, selected_kind)) = operand.written_read_point()
+            && selected_kind == kind
+            && point.read_key() == memory.read_key()
+            && &address == pointer.address()
+        {
             return None;
         }
         return inspect(operand);

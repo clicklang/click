@@ -6969,10 +6969,9 @@ impl<'a> TermRewrite<'a> {
         let canonical = |value: Pointer| {
             // The value rewrite handles the count. Only the addresses need
             // their offsets canonicalized here.
-            value.map_addresses(
-                |p| p.with_offset(crate::kernel::eval::canonical_offset_term(&p.offset)),
-                OldMachineTerm::clone,
-            )
+            value.map_addresses_only(|p| {
+                p.with_offset(crate::kernel::eval::canonical_offset_term(&p.offset))
+            })
         };
         [canonical(left), canonical(right)]
     }
