@@ -633,6 +633,11 @@ impl SharedPureApplication {
     pub(crate) fn id(&self) -> u64 {
         self.0.identity.id
     }
+
+    /// The identity's stored content fingerprint.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.0.identity.fingerprint
+    }
     /// Exact producer payload identity, distinct from semantic application identity.
     /// A retained application keeps this allocation alive while its key is used.
     pub(crate) fn payload_id(&self) -> usize {
@@ -858,6 +863,9 @@ impl SharedIntegerRangeEndpoint {
     }
     pub fn id(&self) -> u64 {
         self.node.id()
+    }
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.node.fingerprint()
     }
     pub fn value(&self) -> &OldMachineTerm {
         self.node.value()
@@ -1782,6 +1790,10 @@ impl SharedMachineIntegerTerm {
     pub fn id(&self) -> u64 {
         self.0.id
     }
+    /// The observation's stored content fingerprint.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.0.fingerprint
+    }
     pub fn ty(&self) -> MachineIntegerType {
         self.0.ty
     }
@@ -2276,6 +2288,13 @@ impl SharedIntegerTerm {
             .expect("Integer identity")
     }
 
+    /// The content fingerprint stored with [`Self::id`]'s identity.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.0
+            .retained_integer_fingerprint()
+            .expect("Integer identity")
+    }
+
     pub(crate) fn as_ref(&self) -> &IntegerTerm {
         self.0.integer_native_compat().expect("Integer operand")
     }
@@ -2559,6 +2578,32 @@ pub(super) enum IntegerRangeIdentity {
 }
 
 impl IntegerShallowKey {
+    /// A content fingerprint: the key's shape and non-identity payload, with
+    /// `slots` the stored fingerprints of its identity children in order.
+    pub(super) fn content_fingerprint(&self, slots: &[u64]) -> u64 {
+        let mut hasher = crate::id_hash::FingerprintHasher::default();
+        std::mem::discriminant(self).hash(&mut hasher);
+        match self {
+            Self::Constant(value) => value.hash(&mut hasher),
+            Self::Variable(variable) => variable.hash(&mut hasher),
+            Self::AlgebraicMatch { scrutinee, arms } => {
+                scrutinee.hash(&mut hasher);
+                for arm in arms {
+                    arm.variant.hash(&mut hasher);
+                }
+            }
+            Self::If(condition, ..) => condition.root_fingerprint().hash(&mut hasher),
+            Self::RangeFold(index, _, accumulator, item, _) => {
+                std::mem::discriminant(index).hash(&mut hasher);
+                accumulator.hash(&mut hasher);
+                item.hash(&mut hasher);
+            }
+            _ => {}
+        }
+        slots.hash(&mut hasher);
+        hasher.finish()
+    }
+
     pub(super) fn operation(
         operator: KernelIntegerOperator,
         left: u64,
@@ -2737,6 +2782,48 @@ impl IntegerTerm {
         Some(KernelTerm::intern_native_integer(root))
     }
 
+    /// The stored fingerprints of [`Self::shallow_key`]'s identity children.
+    pub(super) fn slot_fingerprints(&self) -> Vec<u64> {
+        match self {
+            Self::Constant(_) | Self::Variable(_) => Vec::new(),
+            Self::Machine(value) => vec![value.fingerprint()],
+            Self::Negate(value) => vec![value.fingerprint()],
+            Self::Add(left, right)
+            | Self::Subtract(left, right)
+            | Self::Multiply(left, right)
+            | Self::TruncatingQuotient(left, right)
+            | Self::TruncatingRemainder(left, right) => {
+                vec![left.fingerprint(), right.fingerprint()]
+            }
+            Self::PureFunctionApplication(application) => vec![application.fingerprint()],
+            Self::AlgebraicMatch { arms, .. } => {
+                arms.iter().map(|arm| arm.body.fingerprint()).collect()
+            }
+            Self::If {
+                then_term,
+                else_term,
+                ..
+            } => vec![then_term.fingerprint(), else_term.fingerprint()],
+            Self::RangeFold {
+                index,
+                initial,
+                body,
+                ..
+            } => {
+                let (start, end) = match index {
+                    IntegerRangeFoldIndex::Int32 { start, end }
+                    | IntegerRangeFoldIndex::UInt64 { start, end } => {
+                        (start.fingerprint(), end.fingerprint())
+                    }
+                    IntegerRangeFoldIndex::Integer { start, end } => {
+                        (start.fingerprint(), end.fingerprint())
+                    }
+                };
+                vec![start, end, initial.fingerprint(), body.fingerprint()]
+            }
+        }
+    }
+
     pub(super) fn shallow_key(&self) -> IntegerShallowKey {
         match self {
             Self::Constant(value) => IntegerShallowKey::Constant(value.clone()),
@@ -2882,6 +2969,9 @@ pub(crate) fn machine_value_reading(
 /// observation keeps its ID live even when the native node goes away.
 pub(super) struct IntegerIdentity {
     pub(super) id: u64,
+    /// A content fingerprint over the key's children's stored fingerprints,
+    /// fixed by the first interning. Never an id.
+    pub(super) fingerprint: u64,
     pub(super) key: IntegerShallowKey,
     pub(super) observation: Option<SharedMachineIntegerTerm>,
 }
@@ -2889,13 +2979,14 @@ pub(super) struct IntegerIdentity {
 impl IntegerIdentity {
     pub(super) fn retained(
         key: IntegerShallowKey,
+        content: u64,
         observation: Option<SharedMachineIntegerTerm>,
     ) -> Arc<Self> {
         let fingerprint = integer_key_fingerprint(&key);
         integer_interner()
             .lock()
             .expect("Integer interner lock poisoned")
-            .intern_identity(key, observation, fingerprint)
+            .intern_identity(key, observation, fingerprint, content)
     }
 }
 
@@ -2918,6 +3009,7 @@ impl IntegerInterner {
         key: IntegerShallowKey,
         observation: Option<SharedMachineIntegerTerm>,
         fingerprint: u64,
+        content: u64,
     ) -> Arc<IntegerIdentity> {
         for _ in 0..8 {
             let Some((fingerprint, pointer)) = self.cleanup_queue.pop_front() else {
@@ -2953,6 +3045,7 @@ impl IntegerInterner {
             .expect("native Integer node identity exhausted");
         let identity = Arc::new(IntegerIdentity {
             id,
+            fingerprint: content,
             key,
             observation,
         });
