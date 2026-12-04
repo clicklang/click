@@ -6984,7 +6984,7 @@ fn synthesize_spelled_point_read(
     let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let points = slot.borrow();
         let points = points.as_ref()?;
-        let Some(selector) = points.read_point_name(version.read_version_id()?) else {
+        let Some(selector) = points.point_name(version.read_version_id()?) else {
             note_reason(|| "point read: its version point has no name".to_string());
             return None;
         };
