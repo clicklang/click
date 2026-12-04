@@ -3860,19 +3860,23 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
         signed_nonstrict_parts(kernel)
             .is_some_and(|(left, right)| left == &zero && same_written_int32_operand(amount, right))
     })?;
-    // The headroom `MAX - amount` is a retained non-atom operand, so the
-    // premise lowers as an Integer comparison of the two int32 observations.
+    // The headroom premise `value <= MAX - amount` lowers to a signed
+    // comparison when its sides are written as int32 values, and to an Integer
+    // comparison of the two int32 observations when `MAX - amount` is a
+    // retained non-atom operand. Both forms state the same headroom.
+    let is_headroom = |left: WrittenOperand<'_>, right: WrittenOperand<'_>| {
+        let Some([maximum, subtracted]) =
+            right.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
+        else {
+            return false;
+        };
+        same_written_int32_operand(value, left)
+            && maximum == &OldMachineTerm::constant(i32::MAX as u32)
+            && same_written_int32_operand(amount, subtracted)
+    };
     let (_, headroom_surface) = premise_pairs.iter().find(|(kernel, _)| {
-        observed_int32_nonstrict_parts(kernel, |left, right| {
-            let Some([maximum, subtracted]) =
-                right.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-            else {
-                return false;
-            };
-            same_written_int32_operand(value, left)
-                && maximum == &OldMachineTerm::constant(i32::MAX as u32)
-                && same_written_int32_operand(amount, subtracted)
-        })
+        signed_nonstrict_parts(kernel).is_some_and(|(left, right)| is_headroom(left, right))
+            || observed_int32_nonstrict_parts(kernel, is_headroom)
     })?;
     surface_nonstrict_parts(nonnegative_surface)?;
     surface_nonstrict_parts(headroom_surface)?;
