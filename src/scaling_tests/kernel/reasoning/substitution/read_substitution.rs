@@ -1,0 +1,134 @@
+use super::*;
+use crate::instrumentation::measure_deterministic_work;
+use crate::kernel::MachineBinaryOp;
+
+fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let [binder, base, output_base] = [40, 41, 42].map(Variable);
+    let format = MachineIntegerType::Int32;
+    let base = Address::symbolic(base);
+    let source = base.with_offset(AddressOffset::scaled_int32_node(
+        OldMachineTerm::var(binder),
+        4,
+    ));
+    let unrelated_cells: Vec<_> = (0..unrelated)
+        .map(|i| base.with_offset(AddressOffset::constant(100 + 4 * i as i64)))
+        .collect();
+    let memory = unrelated_cells
+        .iter()
+        .fold(SymbolicMemory::new(), |memory, at| {
+            memory.store(at.clone(), ProgramValue::Int32(OldMachineTerm::var(binder)))
+        });
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let read = crate::kernel::eval::select_exact_scalar_cell(&point, &source, LoadKind::Int32, 8)
+        .scalar_operand(format, LoadKind::Int32);
+    let mut index = read.clone();
+    for _ in 0..depth {
+        index =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [index.clone(), index]);
+    }
+    let pointer = Address::symbolic(output_base).with_offset(AddressOffset::int32_scaled(
+        SharedMachineIntegerTerm::from_shared(format, index).unwrap(),
+        4,
+    ));
+    let replacement = OldMachineTerm::constant(3);
+    let (rewritten, work) = measure_deterministic_work(|| {
+        substitute_bitvector_variable_in_pointer(&pointer, binder, &replacement)
+    });
+    let OffsetView::Int32Scaled {
+        index,
+        byte_width: 4,
+    } = rewritten.offset.view()
+    else {
+        panic!("scaled index lost");
+    };
+    let mut output = index.operand_view();
+    for _ in 0..depth {
+        let Some((_, MachineBinaryOp::Add, [left, right])) = output.binary() else {
+            panic!("shared arithmetic lost");
+        };
+        let (MachineOperandView::Shared(left_root), MachineOperandView::Shared(right_root)) =
+            (left, right)
+        else {
+            panic!("shared operands lost");
+        };
+        assert_eq!(left_root, right_root);
+        output = left;
+    }
+    let (rewritten_point, address, kind) = output.written_read_parts().unwrap();
+    assert!(rewritten_point.written_read_key() == point.written_read_key());
+    assert_eq!(address, &base.with_offset(AddressOffset::constant(12)));
+    assert_eq!(kind, LoadKind::Int32);
+    assert_eq!(
+        crate::kernel::eval::observed_scalar_read_width(rewritten_point, address, kind),
+        Some(8)
+    );
+    assert!(!read.has_cached_machine_leaf());
+    let MachineOperandView::Shared(output) = output else {
+        panic!("retained read lost");
+    };
+    assert!(!output.has_cached_machine_leaf());
+
+    let unchanged = substitute_bitvector_variable_in_pointer(&rewritten, binder, &replacement);
+    assert!(unchanged.shared().same_handle(rewritten.shared()));
+    work
+}
+
+#[test]
+fn scaled_read_substitution_keeps_the_exact_point_and_visits_shared_nodes_once() {
+    let baseline = rewrite_scaled_read(8, 8);
+    assert_eq!(rewrite_scaled_read(8, 32), baseline);
+    assert_eq!(rewrite_scaled_read(8, 96), baseline);
+    assert!(rewrite_scaled_read(32, 8) <= 5 * baseline);
+    assert!(rewrite_scaled_read(96, 8) <= 14 * baseline);
+    rewrite_scaled_read(0, 8);
+}
+
+#[test]
+fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let binder = Variable(43);
+    let replacement = OldMachineTerm::constant(1);
+    let cell = SymbolicMemory::global_pointer("pointer_substitution");
+    let other = SymbolicMemory::global_pointer("other_pointer_substitution");
+    let state = ExecutionState::new().with_memory(
+        SymbolicMemory::new()
+            .with_block(cell.base.clone(), 32)
+            .with_block(other.base.clone(), 4),
+    );
+    let target = cell.with_offset(AddressOffset::scaled_int32_node(replacement.clone(), 8));
+    let wrote_target = state.clone().with_memory(
+        state
+            .memory()
+            .clone()
+            .store(target.clone(), ProgramValue::pointer(Address::null())),
+    );
+    let saw_sibling = wrote_target.clone().with_memory(
+        wrote_target
+            .memory()
+            .clone()
+            .store(other, ProgramValue::Int32(OldMachineTerm::var(binder))),
+    );
+    let point = saw_sibling.program_point().for_exact_read();
+    assert_eq!(
+        point.pointer_read_point(&target).id(),
+        wrote_target.program_point_id()
+    );
+    assert_ne!(point.id(), wrote_target.program_point_id());
+
+    let indexed = cell.with_offset(AddressOffset::scaled_int32_node(
+        OldMachineTerm::var(binder),
+        8,
+    ));
+    let pointer = crate::kernel::Load::at(point.clone(), &indexed)
+        .address()
+        .with_offset(AddressOffset::scaled_int32_node(
+            OldMachineTerm::var(binder),
+            4,
+        ));
+    let result = substitute_bitvector_variable_in_pointer(&pointer, binder, &replacement);
+    let read = result.as_loaded_value().expect("pointer read");
+    assert_eq!(read.defining_address, target);
+    assert!(read.point.written_read_key() == point.written_read_key());
+    assert_eq!(read.displacement, AddressOffset::constant(4));
+}

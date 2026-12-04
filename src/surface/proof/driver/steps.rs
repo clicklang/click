@@ -438,6 +438,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             });
         }
 
+        // A generated `using` application is presented bare when a bare
+        // replay would reconstruct it from ambient facts; the checked
+        // application notes what that replay would owe.
+        let presents_bare_candidate = match &step {
+            ProofStep::ApplyPlannedTheorem { .. } => true,
+            ProofStep::ApplyTheoremUsing { .. } => driver_proof.site().is_generated(),
+            _ => false,
+        };
+        let mut bare_replay_requirements = None;
         let mut transition = match &step {
             ProofStep::Induct {
                 parameter,
@@ -447,6 +456,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 hypothesis,
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
+            ProofStep::ApplyTheoremUsing {
+                application,
+                premises,
+            }
+            | ProofStep::ApplyPlannedTheorem {
+                application,
+                premises,
+            } if presents_bare_candidate => {
+                let (checked, requirements) =
+                    crate::surface::proof::theorem_application::with_bare_replay_requirements(
+                        || driver_proof.apply_theorem_using(application, premises),
+                    );
+                bare_replay_requirements = requirements;
+                checked
+            }
             ProofStep::ApplyTheoremUsing {
                 application,
                 premises,
@@ -505,17 +529,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             transition.clear_existential_projection();
         }
 
+        let replays_bare = presents_bare_candidate
+            && bare_replay_requirements
+                .as_ref()
+                .is_some_and(|requirements| {
+                    requirements
+                        .iter()
+                        .all(|requirement| driver_proof.theorem_requirement_available(requirement))
+                });
         let step = match step {
             ProofStep::ApplyPlannedTheorem { application, .. }
-                if driver_proof
-                    .planned_theorem_replays_bare(&application, &transition.checked_facts) =>
-            {
-                ProofStep::ApplyTheorem(application)
-            }
-            ProofStep::ApplyTheoremUsing { application, .. }
-                if driver_proof.site().is_generated()
-                    && driver_proof
-                        .planned_theorem_replays_bare(&application, &transition.checked_facts) =>
+            | ProofStep::ApplyTheoremUsing { application, .. }
+                if replays_bare =>
             {
                 ProofStep::ApplyTheorem(application)
             }

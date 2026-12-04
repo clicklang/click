@@ -719,24 +719,17 @@ impl<'a> Proof<'a> {
             )
     }
 
-    /// A selected application's premises were checked separately. Check that
-    /// a bare replay can reconstruct the same conclusions from the ambient
-    /// fact index, including any obligations for evaluating the arguments.
-    pub(in crate::surface::proof) fn planned_theorem_replays_bare(
+    /// Whether a requirement a bare replay would record is already met
+    /// here, by the rule [`Self::theorem_obligation_available`] applies.
+    pub(in crate::surface::proof) fn theorem_requirement_available(
         &self,
-        application: &TheoremApplication,
-        conclusions: &[Proposition],
+        requirement: &Proposition,
     ) -> bool {
-        crate::instrumentation::with_certificate_presentation_work(|| {
-            self.prepare_theorem_application(application)
-                .is_ok_and(|prepared| {
-                    prepared.conclusions == conclusions
-                        && prepared
-                            .obligations
-                            .iter()
-                            .all(|requirement| self.theorem_obligation_available(requirement))
-                })
-        })
+        self.facts().pure_known_available(requirement)
+            || matches!(
+                normalize_proposition(requirement),
+                NormalizedProposition::True
+            )
     }
 
     pub(in crate::surface::proof) fn finish_prepared_theorem_application(

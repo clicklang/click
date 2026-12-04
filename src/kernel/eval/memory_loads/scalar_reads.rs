@@ -76,9 +76,8 @@ impl<'a> ScalarReadDescriptor<'a> {
 
     fn holds_integer_arithmetic(self) -> bool {
         use crate::kernel::{KernelTermNode, MachineOperandView};
-        let Some((format, word)) = self
-            .point
-            .seen_memory()
+        let seen_memory = self.point.seen_memory();
+        let Some((format, word)) = seen_memory
             .memory()
             .cells
             .concrete()

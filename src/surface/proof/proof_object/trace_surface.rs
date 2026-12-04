@@ -114,9 +114,7 @@ impl Proof<'_> {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory)
-                                .seen_memory()
-                                .clone(),
+                            crate::kernel::ProgramPoint::from(memory).seen_memory(),
                             point,
                         )),
                     });
@@ -133,9 +131,7 @@ impl Proof<'_> {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory)
-                                .seen_memory()
-                                .clone(),
+                            crate::kernel::ProgramPoint::from(memory).seen_memory(),
                             Some(
                                 crate::surface::diagnostics::describe_program_point_selector(
                                     selector,
@@ -169,9 +165,7 @@ impl Proof<'_> {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory)
-                                .seen_memory()
-                                .clone(),
+                            crate::kernel::ProgramPoint::from(memory).seen_memory(),
                             point,
                         )),
                     });

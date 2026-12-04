@@ -1930,7 +1930,7 @@ fn alpha_point_key(
     bindings: &mut AlphaBindings,
 ) -> Option<AlphaStateKey> {
     alpha_work_checkpoint(bindings, 1)?;
-    let mut key = AlphaStateKey::new(point.seen_memory());
+    let mut key = AlphaStateKey::new(&point.seen_memory());
     if point.read_version_id().is_some() {
         key.key = AlphaStateIdentity::Read(point.read_key());
     }
@@ -2953,7 +2953,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         }
         OldMachineTerm::MemoryLoad(point, pointer, kind) if point.read_version_id().is_some() => {
             bindings.raw_state_load_seen = true;
-            let mut state = AlphaStateKey::new(point.seen_memory());
+            let mut state = AlphaStateKey::new(&point.seen_memory());
             state.key = AlphaStateIdentity::Read(point.read_key());
             AlphaBitvectorKey::IndexedLoad(
                 state,

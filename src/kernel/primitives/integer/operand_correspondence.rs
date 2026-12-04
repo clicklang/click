@@ -106,9 +106,18 @@ fn shared_operand_leaf_pairs_with_policy(
                 && (b.variable().is_some() || b.read().is_some())
             {
                 let result = if let P::MemoryState(frame) = policy {
-                    let a_source = a.read_source().expect("selected atom");
-                    let b_source = b.read_source().expect("selected atom");
-                    if a_source == b_source {
+                    let same_atom = match (a.variable(), b.variable()) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) => a.read_point().zip(b.read_point()).is_some_and(
+                            |((a_point, a_address, a_kind), (b_point, b_address, b_kind))| {
+                                a_kind == b_kind
+                                    && a_point.read_key() == b_point.read_key()
+                                    && a_address == b_address
+                            },
+                        ),
+                        _ => false,
+                    };
+                    if same_atom {
                         Some(Pairs::default())
                     } else if frame && a.read().is_some() && b.read().is_some() {
                         Some(

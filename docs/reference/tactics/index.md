@@ -159,6 +159,8 @@ restates an available fact through one connected equality, such as
 `f(Node(..)) == 1` beside `f(t) == 1` and `t == Node(..)`, by one `rewrite`
 and `close()` (at most 16 rewrites), then a bounded chain of up to three
 rewrites whose rewritten goals the direct closers and a nested `close()` try.
+The chain stops as soon as one rewrite leaves a goal that `known` computes to
+be false: the goal does not hold, so `close()` refuses it promptly.
 Last, it states the equation between two constructor applications that facts
 equate to one value, and reads the fields' equalities, or the constructors'
 mismatch, from it

@@ -2928,6 +2928,7 @@ mod checked_proposition_index_tests {
 
     fn lowering_candidate(marker: bool, facts: Vec<Proposition>) -> SpecPropositionPath {
         SpecPropositionPath {
+            conjuncts: None,
             proposition: Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(marker),
                 true,

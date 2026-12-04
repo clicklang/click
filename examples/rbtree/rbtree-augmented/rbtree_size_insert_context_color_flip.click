@@ -272,6 +272,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                     }
                                     let state = fold(sized_context_flip_at(old(node),root), { phase: SizedContextFlipPhase::Done(x,y,z), model: whole.model, context: SizedContext::Top, outer: SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), seed: old(state.seed), parent_value: old(state.parent_value), grand_value: old(state.grand_value), other: old(state.other), uncle: old(state.uncle), whole: whole });
                                     have state.model == sized_plug(old(state.outer), sized_context_flip_subtree(sized_context_flip_finish(old(state.phase)), old(node), old(state.outer), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))) by { close(); }
+                                    have state.phase == sized_context_flip_finish(old(state.phase)) by {
+                                        rewrite(state.phase, SizedContextFlipPhase::Done(x,y,z));
+                                        close();
+                                    }
                                     step();
                                 },
                                 SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model) => {
@@ -314,6 +318,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                     }
                                     let state = fold(sized_context_flip_at(old(node),root), { phase: SizedContextFlipPhase::Done(x,y,z), model: whole.model, context: SizedContext::Top, outer: SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), seed: old(state.seed), parent_value: old(state.parent_value), grand_value: old(state.grand_value), other: old(state.other), uncle: old(state.uncle), whole: whole });
                                     have state.model == sized_plug(old(state.outer), sized_context_flip_subtree(sized_context_flip_finish(old(state.phase)), old(node), old(state.outer), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))) by { close(); }
+                                    have state.phase == sized_context_flip_finish(old(state.phase)) by {
+                                        rewrite(state.phase, SizedContextFlipPhase::Done(x,y,z));
+                                        close();
+                                    }
                                     step();
                                 },
                             }
@@ -391,6 +399,18 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 word: tmp->__rb_parent_color
                             });
                             step();
+                            have parent->__rb_parent_color == (address(gparent) | 1u64) by close();
+                            have (parent->__rb_parent_color & 1u64) == 1u64 by {
+                                rewrite(parent->__rb_parent_color, address(gparent) | 1u64);
+                                have ((address(gparent) | 1u64) & 1u64) == 1u64 by close();
+                                close();
+                            }
+                            have parent->__rb_parent_color == address(gparent) + (parent->__rb_parent_color & 1u64) by {
+                                rewrite(parent->__rb_parent_color, address(gparent) | 1u64);
+                                rewrite((address(gparent) | 1u64), address(gparent) + 1u64);
+                                rewrite((parent->__rb_parent_color & 1u64), 1u64);
+                                close();
+                            }
                             let black_parent_word = fold(sized_context_flip_black_word(parent, gparent), {
                                 word: parent->__rb_parent_color
                             });
@@ -479,6 +499,36 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         },
                     }
                 }
+            }
+            have sized_context_flip_finish(state.phase) == sized_context_flip_finish(old(state.phase)) by close();
+            match state.phase {
+                SizedContextFlipPhase::Before(x, y, z) => {
+                    have sized_context_flip_running(state.phase) == 1 by {
+                        rewrite(state.phase, SizedContextFlipPhase::Before(x, y, z));
+                        unfold(sized_context_flip_running(SizedContextFlipPhase::Before(x, y, z)));
+                        close();
+                    }
+                    close();
+                },
+                SizedContextFlipPhase::After(x, y, z) => {
+                    have sized_context_flip_running(state.phase) == 1 by {
+                        rewrite(state.phase, SizedContextFlipPhase::After(x, y, z));
+                        unfold(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z)));
+                        close();
+                    }
+                    close();
+                },
+                SizedContextFlipPhase::Done(x, y, z) => {
+                    have state.phase == sized_context_flip_finish(state.phase) by {
+                        rewrite(state.phase, SizedContextFlipPhase::Done(x, y, z));
+                        unfold(sized_context_flip_finish(SizedContextFlipPhase::Done(x, y, z)));
+                        close();
+                    }
+                    have state.phase == sized_context_flip_finish(old(state.phase)) by {
+                        rewrite(sized_context_flip_finish(old(state.phase)), sized_context_flip_finish(state.phase));
+                        close();
+                    }
+                },
             }
             step_until(function.exit);
         },

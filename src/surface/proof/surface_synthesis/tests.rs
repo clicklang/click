@@ -2730,9 +2730,7 @@ fn load_defining_equation_round_trips() {
         unreachable!()
     };
     let defining_load = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory)
-            .seen_memory()
-            .clone(),
+        crate::kernel::ProgramPoint::from(memory).seen_memory(),
         address.into(),
         kind,
     );
@@ -4562,6 +4560,7 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
         &pointer.offset_by_bytes(8),
         ProgramType::Int32,
         ParameterBinding::new(&parameters, &arguments),
+        &state,
     )
     .expect("a pointer parameter's nominal layout names its field");
     let expected = SyntaxProposition::Defined {
@@ -4587,6 +4586,26 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
         relower_written_proposition(&expected, &state)
     );
     assert!(relower_written_proposition(&surface, &state).is_ok());
+
+    // Once the function reassigns `p`, `p->side` reads through the new
+    // pointer, so the passed pointer's field is not spelled that way.
+    let other = ProgramValue::typed_pointer(
+        Address::new(
+            AddressBase::Concrete("other".into()),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::UInt8Pointer,
+    );
+    let reassigned = ExecutionState::new().with_local("p", other);
+    assert!(
+        synthesize_parameter_field_load(
+            &pointer.offset_by_bytes(8),
+            ProgramType::Int32,
+            ParameterBinding::new(&parameters, &arguments),
+            &reassigned,
+        )
+        .is_none()
+    );
 }
 
 #[test]

@@ -2304,8 +2304,8 @@ fn loads_equal_by_bounded_state_match(
             *left_kind,
         )
         && crate::kernel::reasoning::memories_match_for_pointer_load_under_assumptions(
-            left_memory.seen_memory(),
-            right_memory.seen_memory(),
+            &left_memory.seen_memory(),
+            &right_memory.seen_memory(),
             left_pointer,
             crate::kernel::reasoning::read_pair_access_width(
                 left_memory,
@@ -5035,7 +5035,7 @@ impl PureFactContext {
 
     fn register_cached_pointer_read_value(&self, site: &ProgramPoint, address: &Address) {
         let memory = site.seen_memory();
-        let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
+        let start = crate::kernel::prelude::canonical_load_projection_source(&memory, address)
             .unwrap_or_else(|| memory.clone());
         for spelling in self.equality_graph.pointer_spellings(address) {
             if let Some(ProgramValue::Pointer(value)) = start.known_value(&spelling) {

@@ -142,7 +142,8 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     byte_order: Option<ByteOrder>,
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
-    let memory = point.seen_memory().memory();
+    let seen_memory = point.seen_memory();
+    let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
     let _assumptions_id_scope = assumptions.enter_id_scope();
     if has_pending_reallocation_for_pointer(memory, &pointer) {
@@ -3574,8 +3575,8 @@ pub(crate) fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Add
     }
     let memory = read.point.seen_memory();
     let source =
-        crate::kernel::prelude::canonical_load_projection_source(memory, &read.defining_address);
-    let derivation = source.as_ref().unwrap_or(memory).derivation()?;
+        crate::kernel::prelude::canonical_load_projection_source(&memory, &read.defining_address);
+    let derivation = source.as_ref().unwrap_or(&memory).derivation()?;
     let MemoryDerivation::Store {
         pointer: written,
         value,
@@ -3758,6 +3759,47 @@ fn decodes_as(stored: &Pointer, category: Option<PointerLoadCategory>) -> bool {
 /// [`pointer_read_over_write_decoded_value`] asks for one decoding.
 pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option<Pointer> {
     pointer_read_over_write_decoded_value(pointer, None)
+}
+
+/// The same pointer read made just before the call its version names, when
+/// the caller kept owning the whole cell across that call: owned memory is a
+/// partition at the call, so the callee, which writes only what it owns,
+/// wrote none of it. Like the read-over-write authority this is term
+/// metadata, decided from the call edge alone: its recorded kept members and
+/// their placement premises, never the querying context's facts. One indexed
+/// member lookup; it never walks older states.
+pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
+    // A read registered while a placement is under way (in the kept
+    // members' own graph) adds nothing that placement needs and would
+    // re-enter that graph's lock.
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    let derivation = read.point.seen_memory().derivation()?;
+    let MemoryDerivation::CallHavoc {
+        base,
+        kept_by_caller: Some(kept),
+        ..
+    } = derivation.as_ref()
+    else {
+        return None;
+    };
+    kept.range_holding(
+        &PureFactContext::new(),
+        None,
+        &read.defining_address,
+        crate::kernel::C_POINTER_BYTE_WIDTH,
+    )?;
+    let [before] = read.point.path_link().predecessors() else {
+        return None;
+    };
+    let before_memory = before.memory()?;
+    (before_memory.arena_id() == base.arena_id()).then(|| {
+        Address::loaded_value_at(
+            &ProgramPoint::of_fact(before_memory.memory(), before),
+            &read.defining_address,
+        )
+    })
 }
 
 /// [`pointer_read_over_write_program_value`] for the decoding of the load at
@@ -3965,7 +4007,7 @@ pub(crate) fn registered_load_for_variable(variable: &Variable) -> Option<(Share
         registry
             .borrow()
             .get(variable)
-            .map(|load| (load.point.seen_memory().clone(), load.pointer.clone()))
+            .map(|load| (load.point.seen_memory(), load.pointer.clone()))
     })
 }
 
@@ -4288,7 +4330,7 @@ pub(crate) fn registered_load_origin_for_variable(
     let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
         &OldMachineTerm::var(*variable),
     ))?;
-    Some((read.origin?.seen_memory().clone(), read.pointer))
+    Some((read.origin?.seen_memory(), read.pointer))
 }
 
 /// [`registered_load_origin_for_variable`] with the origin's point.
@@ -4332,7 +4374,8 @@ pub(crate) fn loaded_pointer_predates_block(variable: &Variable, block: &Address
     let Some((origin, _)) = registered_load_origin_point_for_variable(variable) else {
         return false;
     };
-    let origin = origin.seen_memory().memory();
+    let seen_memory = origin.seen_memory();
+    let origin = seen_memory.memory();
     match block {
         AddressBase::Heap(identity) => !origin.heap_identity_allocated(*identity),
         _ => !origin.has_block(block) && !origin.forgotten.ended_local_blocks.contains(block),
@@ -4357,14 +4400,13 @@ pub(crate) fn record_pointer_load_source(load: &Load, read: &OldMachineTerm) {
 fn pointer_load_origin(load: &Load) -> Option<SharedMemory> {
     // A version point is the state the value was read in.
     if load.is_point_named() {
-        return Some(load.point().seen_memory().clone());
+        return Some(load.point().seen_memory());
     }
     let observation = POINTER_LOAD_SOURCES.with(|sources| sources.borrow().get(load).copied())?;
     Some(
         read_observations::observation(observation)?
             .origin?
-            .seen_memory()
-            .clone(),
+            .seen_memory(),
     )
 }
 
@@ -5677,7 +5719,7 @@ pub(crate) fn load_variable_for_cell_with_origin(
         .or_else(|| at.point_for_read(pointer, kind))
         .unwrap_or_else(|| at.clone().for_exact_read());
     #[cfg(test)]
-    duplicate_read_names::observe(point.seen_memory(), pointer, kind);
+    duplicate_read_names::observe(&point.seen_memory(), pointer, kind);
     mint_load_variable_at(&point, pointer, kind, origin, bytes)
 }
 
@@ -7445,6 +7487,7 @@ mod tests {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         assert_eq!(wrap_path_context(goal.clone(), &facts, &[]), goal);
         let path = crate::kernel::spec::SpecPropositionPath {
+            conjuncts: None,
             proposition: goal.clone(),
             facts: facts.clone(),
             obligations: Vec::new(),

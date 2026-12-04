@@ -229,6 +229,11 @@ fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerFormat) 
 struct RewriteBudget {
     attempts: usize,
     solve_closures: usize,
+    /// Whether a goal that one rewrite makes false by computation ends the
+    /// search after one closer attempt. Each rewrite cites a fact, so that
+    /// goal is equivalent to the original one in this context: only a
+    /// contradiction in the context can close it.
+    stops_at_refutation: bool,
 }
 
 /// How the rewrite search closes each goal it reaches.

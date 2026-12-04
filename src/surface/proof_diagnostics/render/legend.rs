@@ -538,8 +538,8 @@ impl MemoryStateLabels {
             MemoryDerivation::CellsSeeded { run, .. } => {
                 let address = self.pointer_value_name(run.base());
                 let source = match run.source() {
-                    Some(source) if source == edge.base() => "base".to_owned(),
-                    Some(source) => self.memory_state_name(source),
+                    Some(source) if &source == edge.base() => "base".to_owned(),
+                    Some(source) => self.memory_state_name(&source),
                     None => String::new(),
                 };
                 let mode = match run.value_mode() {

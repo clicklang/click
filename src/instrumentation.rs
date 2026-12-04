@@ -547,20 +547,6 @@ pub(crate) fn exhausted_run_work_context() -> Option<String> {
 
 thread_local! {
     static UNCHARGED_WORK: Cell<bool> = const { Cell::new(false) };
-    static CERTIFICATE_PRESENTATION_WORK: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Choosing the spelling of an already checked step spends whole-run work
-/// without drawing from the tactic's allowance for finding and checking it.
-pub(crate) fn with_certificate_presentation_work<R>(operation: impl FnOnce() -> R) -> R {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            CERTIFICATE_PRESENTATION_WORK.with(|flag| flag.set(self.0));
-        }
-    }
-    let _restore = Restore(CERTIFICATE_PRESENTATION_WORK.with(|flag| flag.replace(true)));
-    operation()
 }
 
 /// Runs `operation` charging none of the deterministic work it records:
@@ -972,12 +958,7 @@ fn charge_deterministic_work(units: usize) -> bool {
         }
     });
     let checking = charge_checking_work(units);
-    let tactic_units = if CERTIFICATE_PRESENTATION_WORK.with(Cell::get) {
-        0
-    } else {
-        units
-    };
-    let tactic = charge_tactic_work(tactic_units);
+    let tactic = charge_tactic_work(units);
     let run = charge_run_work(units);
     checking && tactic && run
 }
@@ -2061,27 +2042,6 @@ mod tests {
             })
         });
         assert_eq!(work, 51);
-    }
-
-    #[test]
-    fn certificate_presentation_spends_run_work_outside_the_tactic_allowance() {
-        let limits = TacticWorkLimits {
-            smart: 2,
-            ..TacticWorkLimits::default()
-        };
-        with_tactic_work_limits(limits, || {
-            with_run_work_limit(100, || {
-                let tactic = tactic("smart", 0);
-                emit(VerificationEvent::TacticStarted(tactic.clone()));
-                with_certificate_presentation_work(|| {
-                    assert!(!deadline_exceeded_with_work(50));
-                });
-                assert_eq!(run_work_used(), Some(50));
-                assert!(!deadline_exceeded_with_work(2));
-                assert!(deadline_exceeded_with_work(1));
-                emit(VerificationEvent::TacticFailed(tactic));
-            });
-        });
     }
 
     #[test]
