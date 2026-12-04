@@ -572,9 +572,9 @@ pub(crate) fn cell_version_on_path(
             }
             crate::instrumentation::record_deterministic_work(1);
             visited.push(key);
-            let next = match current.predecessors() {
+            let next = match &*current.predecessors() {
                 [] => None,
-                [_, _] => current.split().cloned().filter(|split| {
+                [_, _] => current.split().filter(|split| {
                     current
                         .predecessors()
                         .iter()
@@ -621,7 +621,7 @@ fn point_leaves_cell(
             point
                 .predecessors()
                 .iter()
-                .all(|predecessor| predecessor.matches_indexed_view(memory))
+                .all(|predecessor| predecessor.matches_indexed_view(&memory))
         }),
     }
 }
@@ -641,14 +641,14 @@ fn arm_leaves_cell_back_to(
         if current.id() == split.id() {
             return true;
         }
-        current = match current.predecessors() {
+        current = match &*current.predecessors() {
             [only] if point_leaves_cell(&current, cell, evidence) => only.clone(),
             [left, right] => match current.split() {
                 Some(inner)
-                    if arm_leaves_cell_back_to(left, inner, cell, evidence)
-                        && arm_leaves_cell_back_to(right, inner, cell, evidence) =>
+                    if arm_leaves_cell_back_to(left, &inner, cell, evidence)
+                        && arm_leaves_cell_back_to(right, &inner, cell, evidence) =>
                 {
-                    inner.clone()
+                    inner
                 }
                 _ => return false,
             },

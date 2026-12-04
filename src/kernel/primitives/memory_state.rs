@@ -11368,7 +11368,7 @@ impl ExecutionState {
         let point = &self.state_at().point;
         // A state whose observations folded into its point views it.
         if steps.is_none()
-            && (point.memory() == Some(&shared) || point.matches_indexed_view(&shared))
+            && (point.memory().as_ref() == Some(&shared) || point.matches_indexed_view(&shared))
         {
             return;
         }
@@ -11407,7 +11407,7 @@ impl ExecutionState {
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
-        let [effect] = self.state_at().point.predecessors() else {
+        let [effect] = &*self.state_at().point.predecessors() else {
             return None;
         };
         if !effect.is_call_effect() {
@@ -11477,21 +11477,17 @@ impl ExecutionState {
         arms: [&Self; 2],
         split: &Self,
     ) -> bool {
-        let [left, right] = self.state_at().point.predecessors() else {
+        let [left, right] = &*self.state_at().point.predecessors() else {
             return false;
         };
         left.id() == arms[0].program_point().id()
             && right.id() == arms[1].program_point().id()
-            && self
-                .state_at()
-                .point
-                .split()
-                .and_then(super::program_point::PathLink::id)
+            && self.state_at().point.split().and_then(|split| split.id())
                 == split.program_point_id()
             && {
                 let memory = super::intern_memory_ref(&self.state_at().memory);
                 let point = &self.state_at().point;
-                point.memory().map(super::SharedMemory::arena_id) == Some(memory.arena_id())
+                point.memory().map(|memory| memory.arena_id()) == Some(memory.arena_id())
                     || point.matches_indexed_view(&memory)
             }
     }
