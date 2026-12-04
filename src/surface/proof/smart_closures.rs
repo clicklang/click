@@ -3116,15 +3116,15 @@ impl<'a> Proof<'a> {
     /// a smart tactic: the search writes a `have` of it.
     fn spelled_goal_for_search(&self, goal: &Proposition) -> Option<SyntaxProposition> {
         let recorded = (self).premise_surface_facts()?;
-        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, None, goal)
-            .or_else(|| {
+        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
+            || {
                 crate::kernel::search::ProofSearch::available_surface_fact(
                     self,
                     self.local_surface_facts(),
-                    None,
                     goal,
                 )
-            })
+            },
+        )
     }
 
     /// Resolves one exact retained fact to a surface form that will lower
@@ -3180,7 +3180,6 @@ impl<'a> Proof<'a> {
                 crate::kernel::search::ProofSearch::available_surface_fact(
                     self,
                     &context.theorem_context.surface_requirements,
-                    None,
                     kernel,
                 )
             }
@@ -3188,7 +3187,6 @@ impl<'a> Proof<'a> {
                 crate::kernel::search::ProofSearch::available_surface_fact(
                     self,
                     context.surface_propositions,
-                    context.premise_anchor.as_ref(),
                     kernel,
                 )
             }
@@ -3197,16 +3195,13 @@ impl<'a> Proof<'a> {
                     crate::kernel::search::ProofSearch::available_surface_fact(
                         self,
                         &data.surface_propositions,
-                        data.premise_anchor.as_ref(),
                         kernel,
                     )
                 } else {
                     let execution = self.execution()?;
-                    let anchor = frontier_premise_anchor(execution);
                     crate::kernel::search::ProofSearch::available_surface_fact(
                         self,
                         &execution.presentation.surface_propositions,
-                        anchor.as_ref(),
                         kernel,
                     )
                 }

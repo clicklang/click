@@ -1868,30 +1868,6 @@ impl ResourceContext {
             .collect()
     }
 
-    /// The owned instances whose held entries differ from `earlier`'s:
-    /// every owned instance when there is no earlier context. The index of
-    /// instances is persistent, so for contexts derived from one another the
-    /// walk visits only the changed identities.
-    pub(crate) fn changed_owned_instances<'a>(
-        &'a self,
-        earlier: Option<&'a Self>,
-    ) -> Vec<&'a ResourceInstance> {
-        let identities: Vec<InstanceId> = match earlier {
-            Some(earlier) => self
-                .storage
-                .index
-                .instances
-                .diff(&earlier.storage.index.instances)
-                .filter_map(|(identity, now, _)| now.map(|_| *identity))
-                .collect(),
-            None => self.storage.index.instances.keys().copied().collect(),
-        };
-        identities
-            .into_iter()
-            .filter_map(|identity| self.owned_instance(identity))
-            .collect()
-    }
-
     pub fn owned_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
         let entries = self.storage.index.instances.get(&identity)?;
         if entries.len() != 1 {
@@ -12389,10 +12365,7 @@ pub(in crate::kernel) fn pointer_formation_in_range(
             *rest == operand.offset
         })
         && range.base() == operand
-        && range.element_width() == 1
-        && range.wide_bounds().is_some_and(|(start, end)| {
-            start.uint64_as_const() == Some(0) && *end == layout.size_term()
-        })
+        && symbolic_layout_of_byte_range(range) == Some(layout)
     {
         return true;
     }
@@ -12647,29 +12620,18 @@ pub(in crate::kernel) fn symbolic_object_holds_field_access(
         crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)
     else {
         // An access in the fixed prefix lies inside the object too.
-        return available.element_width() == 1
-            && pointer.base == object.base
-            && available.wide_bounds().is_some_and(|(start, end)| {
-                start.uint64_as_const() == Some(0)
-                    && crate::kernel::SymbolicLayoutName::of_term(end).is_some_and(
-                        |(layout, field)| {
-                            field.is_none()
-                                && crate::kernel::SymbolicLayoutName::constant_displacement(
-                                    Some(&object.offset),
-                                    &pointer.offset,
-                                )
-                                .is_some_and(|offset| {
-                                    layout.within_prefix(offset, extent)
-                                        && !available.holes().iter().any(|hole| {
-                                            layout.fixed_field_meets(
-                                                *hole,
-                                                offset,
-                                                extent.bytes().unwrap_or(0),
-                                            )
-                                        })
-                                })
-                        },
-                    )
+        return pointer.base == object.base
+            && symbolic_layout_of_byte_range(available).is_some_and(|layout| {
+                crate::kernel::SymbolicLayoutName::constant_displacement(
+                    Some(&object.offset),
+                    &pointer.offset,
+                )
+                .is_some_and(|offset| {
+                    layout.within_prefix(offset, extent)
+                        && !available.holes().iter().any(|hole| {
+                            layout.fixed_field_meets(*hole, offset, extent.bytes().unwrap_or(0))
+                        })
+                })
             });
     };
     !available.holes().contains(&field)
@@ -12677,11 +12639,22 @@ pub(in crate::kernel) fn symbolic_object_holds_field_access(
         && rest.map_or(object.offset.as_const() == Some(0), |rest| {
             *rest == object.offset
         })
-        && available.element_width() == 1
-        && available.wide_bounds().is_some_and(|(start, end)| {
-            start.uint64_as_const() == Some(0) && *end == layout.size_term()
-        })
+        && symbolic_layout_of_byte_range(available) == Some(layout)
         && layout.within_field(field, extent)
+}
+
+fn symbolic_layout_of_byte_range(range: &MemoryRange) -> Option<SymbolicLayoutName> {
+    if range.element_width() != 1 || range.kind() != RangeIndexKind::UInt64 {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
+    if start.operand_view().uint64_constant() != Some(0) {
+        return None;
+    }
+    let (layout, None) = SymbolicLayoutName::of_operand(end.operand_view())? else {
+        return None;
+    };
+    Some(layout)
 }
 
 /// A field-sized footprint lies in one whole element of an unscaled range.
@@ -15447,6 +15420,56 @@ mod legacy_search;
 mod shared_wide_bound_tests {
     use super::*;
     use crate::kernel::{KernelTermExport, KernelType, VerificationSession};
+
+    #[test]
+    fn symbolic_field_checks_borrow_the_retained_layout_range_end() {
+        let _session = VerificationSession::enter();
+        let base = Address::new("symbolic_range_width".into(), AddressOffset::constant(0));
+        let layout = SymbolicLayoutName::intern(
+            "SymbolicRangeWidth",
+            vec![("byte".into(), ProgramType::UInt8)],
+        );
+        let field = base.with_offset(AddressOffset::scale_int64(layout.offset_term(0), 1, true));
+        let [size, offset] = [layout.size_term(), layout.offset_term(0)].map(|word| {
+            let (name, _) = MachineOperandView::Old(&word)
+                .word_call()
+                .expect("layout call");
+            KernelTerm::machine_word_call(MachineIntegerType::UInt64, name.into(), vec![])
+        });
+        let range = |start, end: &KernelTerm| {
+            MemoryRange::from_bound_operands(
+                base.clone(),
+                StoredMachineTerm::new(
+                    MachineIntegerType::UInt64,
+                    OldMachineTerm::uint64_constant(start),
+                ),
+                StoredMachineTerm::from_root(end.clone()).expect("wide bound"),
+                1,
+                RangeIndexKind::UInt64,
+            )
+        };
+        let range_with_size = range(0, &size);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(pointer_formation_in_range(
+            &field,
+            &base,
+            &range_with_size,
+            &PureFactContext::new(),
+        ));
+        for (range, width, accepted) in [
+            (range_with_size.clone(), 1, true),
+            (range_with_size, 2, false),
+            (range(1, &size), 1, false),
+            (range(0, &offset), 1, false),
+        ] {
+            assert_eq!(
+                symbolic_object_holds_field_access(&range, &field, AccessExtent::Bytes(width)),
+                accepted,
+            );
+            assert!(!range.retained_bounds().1.has_written_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn mixed_endpoint_coverage_needs_the_complete_bound_without_export() {

@@ -107,6 +107,14 @@ pub(in crate::kernel) struct InputData {
         crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey,
         WideCitations,
     >,
+    /// The part of `bitvector64_equality_facts` whose neighbor mentions a
+    /// pointer address (`word == address(p) + tag`), keyed by the other
+    /// side. A tagged-address search reads only these, so a word equal to
+    /// many plain values, such as a constant, does not visit them.
+    pub(in crate::kernel) wide_address_citations: crate::persistent::PersistentMap<
+        crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey,
+        WideCitations,
+    >,
     /// Exact literal-pinning source premises, in deterministic source order.
     pub(in crate::kernel) exact_constant_equalities: crate::persistent::PersistentMap<
         crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey,
@@ -197,10 +205,13 @@ pub(in crate::kernel) struct InputData {
 }
 
 impl InputData {
+    /// `mentions_address[side]` says whether `operands[side]` mentions a
+    /// pointer address.
     pub(in crate::kernel) fn file_wide_citations(
         &mut self,
         operands: [MachineOperandView<'_>; 2],
         source: &Proposition,
+        mentions_address: [bool; 2],
     ) {
         let keys = operands
             .map(|operand| ScalarOperandKey::for_format(MachineIntegerType::UInt64, operand));
@@ -234,6 +245,15 @@ impl InputData {
                     .unwrap_or_default();
                 citations.insert(neighbor, citation.clone());
                 self.wide_load_sources.insert(cell, citations);
+            }
+            if mentions_address[other_side] {
+                let mut addresses = self
+                    .wide_address_citations
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default();
+                addresses.insert(neighbor, citation.clone());
+                self.wide_address_citations.insert(key.clone(), addresses);
             }
             neighbors.insert(neighbor, citation);
             self.bitvector64_equality_facts

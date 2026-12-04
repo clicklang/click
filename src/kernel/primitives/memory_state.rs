@@ -11519,6 +11519,22 @@ impl ExecutionState {
     /// from: this state's resources, at that point's memory, with `entry`'s
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
+    /// The point a contract call was made from, for a state standing at the
+    /// call's exit: the predecessor of the call's effect point. Two node
+    /// lookups; `None` when this state is not a call's exit.
+    pub(crate) fn call_made_from(&self) -> Option<super::program_point::ProgramPointId> {
+        let [effect] = &*self.state_at().point.predecessors() else {
+            return None;
+        };
+        if !effect.is_call_effect() {
+            return None;
+        }
+        let [caller] = &*effect.predecessors() else {
+            return None;
+        };
+        caller.id()
+    }
+
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
         let [effect] = &*self.state_at().point.predecessors() else {
             return None;

@@ -16,7 +16,7 @@ pub(in crate::surface) fn evaluate_contract_expression_with_environment(
         expression,
         assumptions,
         ContractEnvironment::new(parameter_values, array_refs),
-        BTreeMap::new(),
+        Default::default(),
         FixedStateFrame::from_result(pre_state, post_state, result, recorded_states),
         spec_definitions,
         opaque_click_functions,

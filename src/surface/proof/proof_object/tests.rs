@@ -14021,7 +14021,6 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
     let function_environment = ExecutionEnvironment::new();
     let mut allocation_samples = Vec::new();
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
-    let mut expected_outcome_fact_sizes = None;
     for size in [16_u32, 64, 256, 1024, 4096] {
         let frontier = ExecutionFrontier {
             next_statement_index: 0,
@@ -14117,6 +14116,10 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
         assert_eq!(outcome_paths.len(), 2);
         for (arm, retained) in arm_candidates.iter().zip(outcome_paths) {
             assert!(
+                arm.shares_record_with(retained),
+                "terminal joins retain each arm's facts in the same record"
+            );
+            assert!(
                 std::ptr::eq(arm.outcome(), retained.outcome()),
                 "terminal joins retain the arm's outcome state without copying it"
             );
@@ -14138,18 +14141,6 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                 .iter()
                 .all(|outcome_evidence| !outcome_evidence.branch_decisions.is_empty())
         );
-        let outcome_fact_sizes = outcome_paths
-            .iter()
-            .map(|path| path.execution_facts().len())
-            .collect::<Vec<_>>();
-        if let Some(expected) = &expected_outcome_fact_sizes {
-            assert_eq!(
-                &outcome_fact_sizes, expected,
-                "terminal outcome paths must not copy the growing ambient fact context"
-            );
-        } else {
-            expected_outcome_fact_sizes = Some(outcome_fact_sizes);
-        }
         assert_eq!(execution.presentation.branch_path.len(), 0);
         assert!(
             execution
@@ -14259,8 +14250,17 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
         let selected = outcome_paths[0]
             .facts()
             .iter()
-            .find(|fact| matches!(fact.proposition(), Proposition::ConditionIs(_, _)))
-            .expect("the symbolic branch retained its guard")
+            .rev()
+            .find(|fact| {
+                let Proposition::ConditionIs(condition, value) = fact.proposition() else {
+                    return false;
+                };
+                outcome_paths[1].facts().iter().any(|other| {
+                    matches!(other.proposition(), Proposition::ConditionIs(other_condition, other_value)
+                        if condition == other_condition && value != other_value)
+                })
+            })
+            .expect("the two outcomes retain opposite branch guards")
             .proposition()
             .clone();
         let mut narrowed = joined.clone();
@@ -15376,12 +15376,7 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
     let mut recorded = SurfacePropositionMap::default();
     recorded.record_lowering(target, &target_kernel).unwrap();
     let (premise, premise_probe) = probe_open_obligations(|| {
-        crate::kernel::search::ProofSearch::available_surface_fact(
-            &root,
-            &recorded,
-            None,
-            &target_kernel,
-        )
+        crate::kernel::search::ProofSearch::available_surface_fact(&root, &recorded, &target_kernel)
     });
     // Raising names the kernel term recursively and never re-lowers it, so
     // it opens no domain obligations, even inside an outer probe.

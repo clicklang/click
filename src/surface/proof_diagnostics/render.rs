@@ -978,12 +978,12 @@ impl MemoryStateLabels {
         term: &AlgebraicTerm,
     ) -> Option<String> {
         use crate::kernel::{ResourceFieldValue, model_fields};
-        let origin = model_fields::registered_model_field_origin(variable)?;
+        let holder = model_fields::registered_model_field_origin(variable)?.current_holder();
         let instance = self
             .current_state
             .as_ref()?
-            .resource_instance_fields(origin.identity)?;
-        let held = match instance.fields().get(origin.field_index)? {
+            .resource_instance_fields(holder.identity)?;
+        let held = match instance.fields().get(holder.field_index)? {
             ResourceFieldValue::Algebraic(value) => value,
             ResourceFieldValue::Program(crate::kernel::ProgramValue::Parameter(value)) => {
                 value.as_ref()
@@ -993,8 +993,8 @@ impl MemoryStateLabels {
         if held != term {
             return None;
         }
-        let owner = origin.owner_spelling()?;
-        Some(format!("{owner}.{}", origin.field))
+        let owner = holder.owner?;
+        Some(format!("{owner}.{}", holder.field))
     }
 
     fn variable_name(&mut self, variable: Variable, kind: &str) -> String {
@@ -4047,6 +4047,7 @@ mod tests {
                         callee: "increment".into(),
                     },
                     minted_at: None,
+                    holder: None,
                 },
             );
         }

@@ -126,7 +126,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions(
         parameter_binding,
         fixed_state,
         spec_definitions,
-        &BTreeMap::new(),
+        &Default::default(),
         &PersistentBinderMap::default(),
         None,
     )
@@ -150,7 +150,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_algebraic_va
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     spec_definitions: SpecDefinitions<'_>,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause<'_>>,
@@ -174,7 +174,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     spec_definitions: SpecDefinitions<'_>,
     is_conjunct_label: bool,
@@ -245,7 +245,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions_
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause<'_>>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
@@ -299,7 +299,8 @@ pub(in crate::surface) fn lower_fixed_state_proposition_through_kernel(
 #[derive(Default)]
 pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// Algebraic proof locals the written proposition names.
-    pub(in crate::surface) algebraic_values: Option<&'a BTreeMap<String, SpecAlgebraicExpression>>,
+    pub(in crate::surface) algebraic_values:
+        Option<&'a PersistentBinderMap<SpecAlgebraicExpression>>,
     /// Checked mathematical Integer bindings of the surrounding scope.
     pub(in crate::surface) integer_values:
         Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
@@ -627,7 +628,7 @@ pub(in crate::surface) fn evaluate_fixed_state_program_value(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: &std::collections::BTreeSet<String>,
@@ -652,7 +653,7 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
@@ -733,7 +734,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression(
         contract_environment,
         fixed_state,
         spec_definitions,
-        BTreeMap::new(),
+        Default::default(),
     )
     .map(|(value, _)| value)
 }
@@ -745,7 +746,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
 ) -> Result<(crate::kernel::IntegerTerm, Vec<Proposition>), String> {
     let states = FixedStateLowering::for_expression(
         expression,
@@ -821,7 +822,7 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression(
     capture_fixed_state_algebraic_expression_with_values(
         expression,
         contract_environment,
-        BTreeMap::new(),
+        Default::default(),
         &PersistentBinderMap::default(),
         fixed_state,
         spec_definitions,
@@ -831,7 +832,7 @@ pub(in crate::surface) fn capture_fixed_state_algebraic_expression(
 pub(in crate::surface) fn capture_fixed_state_algebraic_expression_with_values(
     expression: &SyntaxTerm,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
@@ -863,7 +864,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_algebraic_value(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
@@ -990,7 +991,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 &states.entry_state,
                 states.entry_values,
                 states.current_values,
-                BTreeMap::new(),
+                Default::default(),
                 &PersistentBinderMap::default(),
                 result,
                 retained_states,
@@ -1201,7 +1202,7 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
@@ -1857,7 +1858,7 @@ mod retained_capture_tests {
             expression,
             &PureFactContext::new(),
             ContractEnvironment::new(&ProgramValueBindings::new(), &ClickArrayRefs::new()),
-            BTreeMap::new(),
+            Default::default(),
             &PersistentBinderMap::default(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::default()),
             SpecDefinitions::new(
@@ -1905,7 +1906,7 @@ mod retained_capture_tests {
             &SyntaxTerm::Binding("count".into()),
             &PureFactContext::new(),
             ContractEnvironment::new(&values, &ClickArrayRefs::new()),
-            BTreeMap::new(),
+            Default::default(),
             &PersistentBinderMap::default(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::default()),
             SpecDefinitions::new(
@@ -2020,7 +2021,7 @@ fn fixed_array_argument_retains_the_selected_point_with_equal_memory() {
             &expression,
             &PureFactContext::new(),
             ContractEnvironment::new(&values, &arrays),
-            BTreeMap::new(),
+            Default::default(),
             &PersistentBinderMap::default(),
             FixedStateFrame::new(&entry, &later, None, &recorded),
             SpecDefinitions::new(

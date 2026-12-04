@@ -3959,7 +3959,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                         pure_facts.assumptions(),
                         ContractEnvironment::new(&values, &array_refs)
                             .with_parameters(parameter_binding),
-                        BTreeMap::new(),
+                        Default::default(),
                         FixedStateFrame::from_result(
                             pre_state,
                             &guard_state,

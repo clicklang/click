@@ -5873,24 +5873,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let special_pairs = if !anchored_pairs.is_empty() {
                 anchored_pairs.clone()
             } else {
-                let (surface_facts, premise_anchor) = match search_input.context.as_ref() {
-                    ProofContext::Pure(context) => {
-                        (&context.theorem_context.surface_requirements, None)
-                    }
-                    ProofContext::FixedState(context) => (
-                        context.surface_propositions,
-                        context.premise_anchor.as_ref(),
-                    ),
-                    ProofContext::Execution(_) => {
-                        if let Some(data) = search_input.focused_outcome_data() {
-                            (&data.surface_propositions, data.premise_anchor.as_ref())
-                        } else {
-                            let Some(execution) = search_input.execution() else {
-                                return Ok(None);
-                            };
-                            (&execution.presentation.surface_propositions, None)
-                        }
-                    }
+                let Some(surface_facts) = search_input.premise_surface_facts() else {
+                    return Ok(None);
                 };
                 search_input
                     .facts()
@@ -5916,7 +5900,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         crate::kernel::search::ProofSearch::available_surface_fact(
                             search_input,
                             surface_facts,
-                            premise_anchor,
                             &premise,
                         )
                         .map(|surface| (premise.clone(), surface))
@@ -6014,7 +5997,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::ProofSearch::try_indexed_signed_arithmetic(
             search_input,
             &context.theorem_context.surface_requirements,
-            None,
         )
     }
 
@@ -6037,24 +6019,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return None;
         }
-        let (surfaces, anchor) = match search_input.context.as_ref() {
+        let surfaces = match search_input.context.as_ref() {
             ProofContext::Pure(_) => return None,
-            ProofContext::FixedState(context) => {
-                (context.surface_propositions, context.premise_anchor.clone())
-            }
+            ProofContext::FixedState(context) => context.surface_propositions,
             ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => (&data.surface_propositions, data.premise_anchor.clone()),
-                None => (
-                    &search_input.execution()?.surface_propositions,
-                    search_input.execution().and_then(frontier_premise_anchor),
-                ),
+                Some(data) => &data.surface_propositions,
+                None => &search_input.execution()?.surface_propositions,
             },
         };
-        crate::kernel::search::ProofSearch::try_indexed_signed_arithmetic(
-            search_input,
-            surfaces,
-            anchor.as_ref(),
-        )
+        crate::kernel::search::ProofSearch::try_indexed_signed_arithmetic(search_input, surfaces)
     }
 
     /// An equality of two machine integers from the two opposite order facts
@@ -6130,21 +6103,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .chain(crate::surface::proof::order_claim_forms(&fact))
                 .find(|form| search_input.facts().contains(form))
         };
-        let (surfaces, anchor) = match search_input.context.as_ref() {
-            ProofContext::Pure(_) => (None, None),
-            ProofContext::FixedState(context) => (
-                Some(context.surface_propositions),
-                context.premise_anchor.clone(),
-            ),
+        let surfaces = match search_input.context.as_ref() {
+            ProofContext::Pure(_) => None,
+            ProofContext::FixedState(context) => Some(context.surface_propositions),
             ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => (
-                    Some(&data.surface_propositions),
-                    data.premise_anchor.clone(),
-                ),
-                None => (
-                    Some(&search_input.execution()?.surface_propositions),
-                    search_input.execution().and_then(frontier_premise_anchor),
-                ),
+                Some(data) => Some(&data.surface_propositions),
+                None => Some(&search_input.execution()?.surface_propositions),
             },
         };
         for ((lower, lower_total), (upper, upper_total)) in pairs {
@@ -6166,7 +6130,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     Some(surfaces) => crate::kernel::search::ProofSearch::available_surface_fact(
                         search_input,
                         surfaces,
-                        anchor.as_ref(),
                         fact,
                     )
                     .or_else(|| search_input.raised_comparison_surface(fact)),
@@ -6332,7 +6295,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_indexed_signed_arithmetic(
         search_input: &Proof<'a>,
         surfaces: &SurfacePropositionMap,
-        anchor: Option<&ProgramPointRef>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_indexed_signed_arithmetic");
@@ -6349,7 +6311,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 crate::kernel::search::ProofSearch::try_indexed_unsigned_order_chain(
                     search_input,
                     surfaces,
-                    anchor,
                     goal,
                 )
         {
@@ -6402,7 +6363,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let source = crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 surfaces,
-                anchor,
                 &fact,
             )
             .or_else(|| (!is_pure).then(|| search_input.raised_comparison_surface(&fact))?);
@@ -6448,7 +6408,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_indexed_unsigned_order_chain(
         search_input: &Proof<'a>,
         surfaces: &SurfacePropositionMap,
-        anchor: Option<&ProgramPointRef>,
         goal: &Proposition,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
@@ -6464,7 +6423,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let source = crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 surfaces,
-                anchor,
                 &fact,
             )
             .or_else(|| search_input.raised_comparison_surface(&fact));
@@ -6577,24 +6535,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let guards = crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(
             search_input.goal()?,
         );
-        let frontier_anchor = match search_input.context.as_ref() {
-            ProofContext::Execution(_) if search_input.focused_outcome_data().is_none() => {
-                search_input.execution().and_then(frontier_premise_anchor)
-            }
-            _ => None,
-        };
-        let (surfaces, anchor) = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => (&context.theorem_context.surface_requirements, None),
-            ProofContext::FixedState(context) => (
-                context.surface_propositions,
-                context.premise_anchor.as_ref(),
-            ),
+        let surfaces = match search_input.context.as_ref() {
+            ProofContext::Pure(context) => &context.theorem_context.surface_requirements,
+            ProofContext::FixedState(context) => context.surface_propositions,
             ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => (&data.surface_propositions, data.premise_anchor.as_ref()),
-                None => (
-                    &search_input.execution()?.surface_propositions,
-                    frontier_anchor.as_ref(),
-                ),
+                Some(data) => &data.surface_propositions,
+                None => &search_input.execution()?.surface_propositions,
             },
         };
         // The written goal retains nominal field places that the imported
@@ -6648,7 +6594,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         crate::kernel::search::ProofSearch::available_surface_fact(
                             search_input,
                             surfaces,
-                            anchor,
                             &fact,
                         )
                         .map(|spelling| CitedPremise {
@@ -6661,7 +6606,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             crate::kernel::search::ProofSearch::available_surface_fact(
                                 search_input,
                                 surfaces,
-                                anchor,
                                 form,
                             )
                             .map(|spelling| CitedPremise {
@@ -7286,27 +7230,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
 
-        let frontier_anchor: Option<ProgramPointRef>;
-        let (surface_facts, premise_anchor) = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => (&context.theorem_context.surface_requirements, None),
-            ProofContext::FixedState(context) => (
-                context.surface_propositions,
-                context.premise_anchor.as_ref(),
-            ),
-            ProofContext::Execution(_) => {
-                if let Some(data) = search_input.focused_outcome_data() {
-                    (&data.surface_propositions, data.premise_anchor.as_ref())
-                } else {
-                    let Some(execution) = search_input.execution() else {
-                        return Ok(None);
-                    };
-                    frontier_anchor = frontier_premise_anchor(execution);
-                    (
-                        &execution.presentation.surface_propositions,
-                        frontier_anchor.as_ref(),
-                    )
-                }
-            }
+        let Some(surface_facts) = search_input.premise_surface_facts() else {
+            return Ok(None);
         };
 
         // An introduced implication guard is the nearest and smallest source
@@ -7381,7 +7306,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     crate::kernel::search::ProofSearch::available_surface_fact(
                         search_input,
                         surface_facts,
-                        premise_anchor,
                         &bound,
                     )
                 })?;
@@ -7541,7 +7465,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 search_input,
                                 pivot.structural_value(),
                                 surface_facts,
-                                premise_anchor,
                             )
                             .into_iter()
                             .map(Some),
@@ -10434,52 +10357,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Vec<(Proposition, SyntaxProposition)>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("resolve_solve_premises_unmeasured");
-        let frontier_anchor: Option<ProgramPointRef>;
-        let (surface_facts, _, premise_anchor) = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => {
-                (&context.theorem_context.surface_requirements, true, None)
-            }
-            ProofContext::FixedState(context) => (
-                context.surface_propositions,
-                true,
-                context.premise_anchor.as_ref(),
-            ),
-            // A judgment stated at a function outcome supplies the
-            // outcome's recorded lowerings and statement-entry anchor.
-            ProofContext::Execution(_) => {
-                if let Some(data) = search_input.focused_outcome_data() {
-                    (
-                        &data.surface_propositions,
-                        // Entry-anchored premises can add a check-equivalent
-                        // outcome fact without discharging the exact goal
-                        // form. Keep the ordinary trailing `close()` so
-                        // the checked successor decides whether it is needed.
-                        false,
-                        data.premise_anchor.as_ref(),
-                    )
-                } else {
-                    // A judgment stated mid-execution (a `have` before
-                    // function exit) supplies the frontier's recorded
-                    // lowerings and the entry of the last executed
-                    // statement, exactly as an outcome data does.
-                    let execution = search_input.execution()?;
-                    frontier_anchor = frontier_premise_anchor(execution);
-                    (
-                        &execution.presentation.surface_propositions,
-                        false,
-                        frontier_anchor.as_ref(),
-                    )
-                }
-            }
-        };
-        let resolve_premise = |premise: &Proposition, anchor: Option<&ProgramPointRef>| {
+        // A judgment at a function outcome or mid-execution reads that point's
+        // recorded lowerings; the raiser names each premise from them.
+        let surface_facts = search_input.premise_surface_facts()?;
+        let resolve_premise = |premise: &Proposition| {
             if crate::instrumentation::deadline_exceeded() {
                 return None;
             }
             if let Some(surface) = crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 surface_facts,
-                anchor,
                 premise,
             ) {
                 return Some((premise.clone(), surface));
@@ -10487,7 +10374,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if let Some(surface) = crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 search_input.local_surface_facts(),
-                anchor,
                 premise,
             ) {
                 return Some((premise.clone(), surface));
@@ -10510,7 +10396,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let surface = crate::kernel::search::ProofSearch::available_surface_fact(
                         search_input,
                         surface_facts,
-                        anchor,
                         &form,
                     );
                     surface.map(|surface| (form, surface))
@@ -10536,14 +10421,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             crate::kernel::search::ProofSearch::available_surface_fact(
                                 search_input,
                                 surface_facts,
-                                anchor,
                                 whole,
                             )
                             .or_else(|| {
                                 crate::kernel::search::ProofSearch::available_surface_fact(
                                     search_input,
                                     search_input.local_surface_facts(),
-                                    anchor,
                                     whole,
                                 )
                             })
@@ -10551,35 +10434,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         })
                 })
         };
-        let mut premise_pairs = premises
+        let premise_pairs = premises
             .iter()
-            .filter_map(|premise| resolve_premise(premise, premise_anchor))
+            .filter_map(resolve_premise)
             .collect::<Vec<_>>();
-        // A structured branch continuation can clear `last_step_entry`, or a
-        // later common statement can move it past the point where the
-        // selected premises were established. If the initially resolved
-        // subset already carries one common explicit `at(...)` form,
-        // retry this same finite premise list at that successor. No ambient fact
-        // or program-point scan participates.
-        let anchors = premise_pairs
-            .iter()
-            .filter_map(
-                |(_, surface)| match surface_program_point_selector(surface) {
-                    Some(ProgramPointSelector::ProgramPoint(point)) => Some(point),
-                    Some(ProgramPointSelector::Mark(_)) | None => None,
-                },
-            )
-            .collect::<BTreeSet<_>>();
-        if anchors.len() == 1 {
-            let inferred = anchors.first().expect("one inferred anchor");
-            let anchored_pairs = premises
-                .iter()
-                .filter_map(|premise| resolve_premise(premise, Some(inferred)))
-                .collect::<Vec<_>>();
-            if anchored_pairs.len() >= premise_pairs.len() {
-                premise_pairs = anchored_pairs;
-            }
-        }
         // Name what has no spelling: a derivation found but not written
         // back is refused for that reason, not for the memory history a
         // supplemental explanation may show. Kernel authority is checked
@@ -10623,7 +10481,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         search_input: &Proof<'a>,
         pivot: &OldMachineTerm,
         surface_facts: &SurfacePropositionMap,
-        premise_anchor: Option<&ProgramPointRef>,
     ) -> Vec<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("increment_headroom_premises");
@@ -10663,7 +10520,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if let Some(surface) = crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 surface_facts,
-                premise_anchor,
                 &fact,
             ) {
                 premises.push(surface);
@@ -10675,7 +10531,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn available_surface_fact(
         search_input: &Proof<'a>,
         surface_facts: &SurfacePropositionMap,
-        premise_anchor: Option<&ProgramPointRef>,
         kernel: &Proposition,
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
@@ -10683,7 +10538,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let surface = crate::kernel::search::ProofSearch::available_surface_fact_raw(
             search_input,
             surface_facts,
-            premise_anchor,
             kernel,
         )?;
         crate::kernel::search::ProofSearch::named_returned_pointer_surface_fact(
@@ -10726,7 +10580,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn available_surface_fact_raw(
         search_input: &Proof<'a>,
         surface_facts: &SurfacePropositionMap,
-        _premise_anchor: Option<&ProgramPointRef>,
         kernel: &Proposition,
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
@@ -10857,34 +10710,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("available_rewrite_equality");
-        let frontier_anchor;
-        let anchor = match search_input.context.as_ref() {
-            ProofContext::Pure(_) => None,
-            ProofContext::FixedState(context) => context.premise_anchor.as_ref(),
-            ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => data.premise_anchor.as_ref(),
-                None => {
-                    frontier_anchor = ProgramPointRef {
-                        region: CodeRegionRef::Region(
-                            search_input.execution()?.core.frontier.next_statement_index,
-                        ),
-                        kind: ProgramPointKind::Entry,
-                    };
-                    Some(&frontier_anchor)
-                }
-            },
-        };
         crate::kernel::search::ProofSearch::available_surface_fact(
             search_input,
             (search_input).premise_surface_facts()?,
-            anchor,
             equality,
         )
         .or_else(|| {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 search_input.local_surface_facts(),
-                anchor,
                 equality,
             )
         })
@@ -11057,9 +10891,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             });
         }
         let proof = search_input;
-        let (Some(goal), Some(surface_facts)) =
-            (proof.goal(), (search_input).premise_surface_facts())
-        else {
+        let (Some(goal), Some(_)) = (proof.goal(), search_input.premise_surface_facts()) else {
             return Continue(());
         };
         let goal = goal.clone();
@@ -11125,16 +10957,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
-            let (surface, candidate_proof) =
+            // A held equality is cited as the fact it is; a goal-operand
+            // equality is proved in its own `have` and rewritten as written.
+            let (surface, candidate_proof, held) =
                 match crate::kernel::search::ProofSearch::available_rewrite_equality(
                     proof, &equality,
                 ) {
-                    Some(surface) => (surface, proof.clone()),
+                    Some(surface) => (surface, proof.clone(), true),
                     None => {
                         match crate::kernel::search::ProofSearch::try_goal_operand_constant_equality(
                             proof, &equality,
                         ) {
-                            Some(candidate) => candidate,
+                            Some((surface, candidate)) => (surface, candidate, false),
                             None => continue,
                         }
                     }
@@ -11145,8 +10979,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // that still lowers to this fact, anchoring a stale constructor
             // equality at function entry when the written form stopped
             // denoting it, so only the orientation is open here.
-            let reverse = reverse_surface_equality(&surface);
-            for oriented in std::iter::once(surface).chain(reverse) {
+            let reverse = reverse_surface_equality(&surface)
+                .zip(reverse_kernel_equality(equality.clone()))
+                .map(|(spelling, kernel)| (spelling, kernel, false));
+            for (oriented, oriented_kernel, forward) in
+                std::iter::once((surface, equality.clone(), true)).chain(reverse)
+            {
                 // Automatic refinement reduces symbolic operands to known
                 // literals. Expanding a literal into an alias creates
                 // irrelevant branches, especially after a folded cast or
@@ -11158,18 +10996,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             is_rewrite_literal(if source { left } else { right })
                         }) || matches!(kernel.written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) if (matches!(if source { &**left } else { &**right }, crate::kernel::IntegerTerm::Constant(_))))
                     };
-                    // A retained source spelling may be a proxy for a
-                    // symbolic operand. Trust its recorded lowering, not
-                    // the spelling's apparent literal syntax.
-                    let source_is_literal = surface_facts
-                    .available_kernel_matching(&oriented, |fact| proof.facts().contains(fact))
-                    .map(|kernel| literal_endpoint(kernel, true))
-                    .or_else(|| {
-                        let reverse = reverse_surface_equality(&oriented)?;
-                        surface_facts.available_kernel_matching(&reverse, |fact| proof.facts().contains(fact))
-                            .map(|kernel| literal_endpoint(kernel, false))
-                    })
-                    .unwrap_or_else(|| matches!(&oriented, SyntaxProposition::Comparison { left, .. } if surface_expression_is_constant(left)));
+                    // The cited equality's own endpoint decides, not the
+                    // spelling's apparent literal syntax: a spelling may
+                    // name a symbolic operand.
+                    let source_is_literal = literal_endpoint(&equality, forward);
                     if source_is_literal {
                         continue;
                     }
@@ -11186,7 +11016,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 {
                     return Break(Some(closed));
                 }
-                let rewrite = proof.driver().apply_step(ProofStep::Rewrite(oriented));
+                let rewrite = if held {
+                    proof.driver().apply_cited_rewrite(&CitedPremise {
+                        kernel: oriented_kernel,
+                        spelling: oriented,
+                    })
+                } else {
+                    proof.driver().apply_step(ProofStep::Rewrite(oriented))
+                };
                 let Ok(rewritten) = rewrite else {
                     continue;
                 };
@@ -11790,34 +11627,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let frontier_anchor = match search_input.context.as_ref() {
-            ProofContext::Execution(_) if search_input.focused_outcome_data().is_none() => {
-                search_input.execution().map(|execution| ProgramPointRef {
-                    region: CodeRegionRef::Region(execution.core.frontier.next_statement_index),
-                    kind: ProgramPointKind::Entry,
-                })
-            }
-            _ => None,
-        };
-        let (surface_facts, premise_anchor) = match search_input.context.as_ref() {
-            ProofContext::Pure(context) => (&context.theorem_context.surface_requirements, None),
-            ProofContext::FixedState(context) => (
-                context.surface_propositions,
-                context.premise_anchor.as_ref(),
-            ),
+        let surface_facts = match search_input.context.as_ref() {
+            ProofContext::Pure(context) => &context.theorem_context.surface_requirements,
+            ProofContext::FixedState(context) => context.surface_propositions,
             ProofContext::Execution(_) => match search_input.focused_outcome_data() {
-                Some(data) => (&data.surface_propositions, data.premise_anchor.as_ref()),
-                None => (
-                    &search_input.execution()?.surface_propositions,
-                    frontier_anchor.as_ref(),
-                ),
+                Some(data) => &data.surface_propositions,
+                None => &search_input.execution()?.surface_propositions,
             },
         };
         candidates.into_iter().find_map(|disjunction| {
             let surface = crate::kernel::search::ProofSearch::available_surface_fact(
                 search_input,
                 surface_facts,
-                premise_anchor,
                 &disjunction,
             )?;
             crate::kernel::search::ProofSearch::try_selected_disjunction_cases(
@@ -12859,7 +12680,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         crate::kernel::search::ProofSearch::available_surface_fact(
                             &(proof),
                             &data.surface_propositions,
-                            data.premise_anchor.as_ref(),
                             &premise,
                         )
                         .map(|surface| (premise, surface))
@@ -13024,7 +12844,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     crate::kernel::search::ProofSearch::available_surface_fact(
                         &(proof),
                         surface_facts,
-                        premise_anchor.as_ref(),
                         premise,
                     )
                 })
@@ -13033,7 +12852,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         crate::kernel::search::ProofSearch::available_surface_fact(
                             &(proof),
                             surface_facts,
-                            None,
                             premise,
                         )
                     })
