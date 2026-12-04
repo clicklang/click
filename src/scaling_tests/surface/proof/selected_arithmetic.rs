@@ -427,10 +427,14 @@ fn connected_rewrite_chain_refutation_ignores_unrelated_equalities() {
     let samples = [0, 16, 64].map(|unrelated| {
         let (stated, baseline) = rewrite_chain_theorem_work(4, unrelated, "x == x");
         stated.expect("the claim holds");
-        refuted_rewrite_chain_work(4, unrelated).0.saturating_sub(baseline)
+        refuted_rewrite_chain_work(4, unrelated)
+            .0
+            .saturating_sub(baseline)
     });
     assert!(
-        samples.iter().all(|work| *work <= samples[0] + samples[0] / 4),
+        samples
+            .iter()
+            .all(|work| *work <= samples[0] + samples[0] / 4),
         "the refusal read unrelated equalities: {samples:?}"
     );
 }
