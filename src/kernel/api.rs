@@ -8172,19 +8172,26 @@ pub(crate) fn prove_executed_contract_refinement(
     target_name: &str,
     conclusion: Proposition,
     rule: &VerifiedFunctionRule,
-) -> Option<VerifiedPureTheorem> {
+) -> Result<VerifiedPureTheorem, ExecutedRefinementRefusal> {
     if sources.is_empty() {
-        return None;
+        return Err(ExecutedRefinementRefusal::CallShape);
     }
-    let target = environment.get_function_contract(target_name)?;
-    let target_values = executed_conclusion_values(&conclusion, target)?;
+    let target = environment
+        .get_function_contract(target_name)
+        .ok_or(ExecutedRefinementRefusal::MissingTarget)?;
+    let target_values = executed_conclusion_values(&conclusion, target)
+        .ok_or(ExecutedRefinementRefusal::ConclusionShape)?;
     let mut function = rule.function.clone();
-    let callback = function.pop_parameter()?;
+    let callback = function
+        .pop_parameter()
+        .ok_or(ExecutedRefinementRefusal::CallShape)?;
     if callback.program_type() != target.function_pointer_type() {
-        return None;
+        return Err(ExecutedRefinementRefusal::CallShape);
     }
-    pop_executed_value_pins(&mut function, &target_values)?;
-    let arguments = executed_call_arguments(&function, target_values.len())?;
+    pop_executed_value_pins(&mut function, &target_values)
+        .ok_or(ExecutedRefinementRefusal::ValuePins)?;
+    let arguments = executed_call_arguments(&function, target_values.len())
+        .ok_or(ExecutedRefinementRefusal::CallShape)?;
     let call = if function.return_type() == ProgramType::Void {
         ProgramStatement::Call {
             function_name: callback.name().to_string(),
@@ -8198,14 +8205,16 @@ pub(crate) fn prove_executed_contract_refinement(
         program_seq(call, program_return(result))
     };
     if function.body() != &call || function.source_body() != &call {
-        return None;
+        return Err(ExecutedRefinementRefusal::CallShape);
     }
     for (source_name, source_values) in sources.iter().rev() {
-        let source = environment.get_function_contract(source_name)?;
+        let source = environment
+            .get_function_contract(source_name)
+            .ok_or(ExecutedRefinementRefusal::MissingSource)?;
         if callback.program_type() != source.function_pointer_type()
             || source_values.len() != source.interface().value_parameters().len()
         {
-            return None;
+            return Err(ExecutedRefinementRefusal::SourceRequirement);
         }
         let source_requirement =
             SpecProposition::Predicate {
@@ -8223,16 +8232,25 @@ pub(crate) fn prove_executed_contract_refinement(
                 }))
                 .collect(),
             };
-        if function.pop_contract_requirement()? != source_requirement {
-            return None;
+        if function
+            .pop_contract_requirement()
+            .ok_or(ExecutedRefinementRefusal::SourceRequirement)?
+            != source_requirement
+        {
+            return Err(ExecutedRefinementRefusal::SourceRequirement);
         }
     }
-    let function = function.with_trailing_value_parameters(target_values.len())?;
-    if !contract_interface_identity::same_interface(target, &function) {
-        return None;
+    let function = function
+        .with_trailing_value_parameters(target_values.len())
+        .ok_or(ExecutedRefinementRefusal::ValuePins)?;
+    if let Some(difference) = contract_interface_identity::interface_difference(target, &function) {
+        return Err(ExecutedRefinementRefusal::Interface {
+            difference,
+            source_requirement: executed_difference_source(target, difference),
+        });
     }
     let Proposition::Predicate { name, arguments } = &conclusion else {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     };
     let [
         state @ Term::ExecutionState(_),
@@ -8240,23 +8258,27 @@ pub(crate) fn prove_executed_contract_refinement(
         ..,
     ] = arguments.as_slice()
     else {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     };
-    let pointer = pointer.value().pointer()?;
+    let pointer = pointer
+        .value()
+        .pointer()
+        .ok_or(ExecutedRefinementRefusal::ConclusionShape)?;
     let AddressBase::FunctionSymbolic(variable) = pointer.address().base else {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     };
     if name != &target.predicate_name()
         || pointer.program_type() != target.function_pointer_type()
         || !matches!(pointer.address().offset.view(), OffsetView::Constant(0))
     {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     }
     let mut implication = conclusion.clone();
     for (source_name, source_values) in sources.iter().rev() {
         let premise = Proposition::Predicate {
             name: environment
-                .get_function_contract(source_name)?
+                .get_function_contract(source_name)
+                .ok_or(ExecutedRefinementRefusal::MissingSource)?
                 .predicate_name(),
             arguments: [
                 state.clone(),
@@ -8268,14 +8290,64 @@ pub(crate) fn prove_executed_contract_refinement(
         };
         implication = Proposition::Implies(Box::new(premise), Box::new(implication));
     }
-    Some(VerifiedPureTheorem {
-        theorem: Theorem::new(crate::kernel::quantifiers::close_forall(
-            Default::default(),
-            variable,
-            Sort::ProgramPointer(pointer.program_type()),
-            &implication,
-        )?),
+    Ok(VerifiedPureTheorem {
+        theorem: Theorem::new(
+            crate::kernel::quantifiers::close_forall(
+                Default::default(),
+                variable,
+                Sort::ProgramPointer(pointer.program_type()),
+                &implication,
+            )
+            .ok_or(ExecutedRefinementRefusal::ConclusionShape)?,
+        ),
     })
+}
+
+/// Why a checked one-call wrapper does not establish a contract implication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExecutedRefinementRefusal {
+    /// The target contract is not declared.
+    MissingTarget,
+    /// A source contract is not declared.
+    MissingSource,
+    /// The concrete callee has no verified or external rule.
+    MissingCallee,
+    /// The conclusion is not the target contract's predicate applied to the
+    /// called function and one value per value parameter.
+    ConclusionShape,
+    /// The wrapper's trailing value parameters are not pinned to the
+    /// conclusion's values.
+    ValuePins,
+    /// The wrapper's body is not exactly one call passing every parameter in
+    /// order, or its callback parameter has the wrong type.
+    CallShape,
+    /// The wrapper's requirements are not the source contracts, in order.
+    SourceRequirement,
+    /// The wrapper's verified interface differs from the target contract's.
+    /// For a `requires` clause, `source_requirement` is the index of the
+    /// target's written requirement it was lowered from, when known.
+    Interface {
+        difference: crate::kernel::primitives::InterfaceDifference,
+        source_requirement: Option<usize>,
+    },
+}
+
+/// The target's written requirement a differing `requires` clause was
+/// lowered from: one lookup in its retained source map.
+fn executed_difference_source(
+    target: &FunctionContract,
+    difference: crate::kernel::primitives::InterfaceDifference,
+) -> Option<usize> {
+    match difference {
+        crate::kernel::primitives::InterfaceDifference {
+            part: crate::kernel::primitives::InterfacePart::Requires,
+            clause: Some(clause),
+        } => target
+            .interface()
+            .contract_requirement_source(clause)
+            .flatten(),
+        _ => None,
+    }
 }
 
 /// The values an execution theorem's conclusion fixes the target contract's
@@ -8381,15 +8453,21 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
     target_name: &str,
     conclusion: Proposition,
     rule: &VerifiedFunctionRule,
-) -> Option<VerifiedPureTheorem> {
-    let target = environment.get_function_contract(target_name)?;
+) -> Result<VerifiedPureTheorem, ExecutedRefinementRefusal> {
+    let target = environment
+        .get_function_contract(target_name)
+        .ok_or(ExecutedRefinementRefusal::MissingTarget)?;
     // The callee has to be a function this project has a rule for. An
     // unverified name would make the checked call vacuous.
-    project_function_interface(environment, callee_name)?;
-    let target_values = executed_conclusion_values(&conclusion, target)?;
+    project_function_interface(environment, callee_name)
+        .ok_or(ExecutedRefinementRefusal::MissingCallee)?;
+    let target_values = executed_conclusion_values(&conclusion, target)
+        .ok_or(ExecutedRefinementRefusal::ConclusionShape)?;
     let mut function = rule.function.clone();
-    pop_executed_value_pins(&mut function, &target_values)?;
-    let arguments = executed_call_arguments(&function, target_values.len())?;
+    pop_executed_value_pins(&mut function, &target_values)
+        .ok_or(ExecutedRefinementRefusal::ValuePins)?;
+    let arguments = executed_call_arguments(&function, target_values.len())
+        .ok_or(ExecutedRefinementRefusal::CallShape)?;
     let call = if function.return_type() == ProgramType::Void {
         ProgramStatement::Call {
             function_name: callee_name.to_string(),
@@ -8403,29 +8481,37 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
         program_seq(call, program_return(result))
     };
     if function.body() != &call || function.source_body() != &call {
-        return None;
+        return Err(ExecutedRefinementRefusal::CallShape);
     }
-    let function = function.with_trailing_value_parameters(target_values.len())?;
-    if !contract_interface_identity::same_interface(target, &function) {
-        return None;
+    let function = function
+        .with_trailing_value_parameters(target_values.len())
+        .ok_or(ExecutedRefinementRefusal::ValuePins)?;
+    if let Some(difference) = contract_interface_identity::interface_difference(target, &function) {
+        return Err(ExecutedRefinementRefusal::Interface {
+            difference,
+            source_requirement: executed_difference_source(target, difference),
+        });
     }
     let Proposition::Predicate { name, arguments } = &conclusion else {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     };
     let [Term::ExecutionState(_), Term::ProgramValue(pointer), ..] = arguments.as_slice() else {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     };
-    let pointer = pointer.value().pointer()?;
+    let pointer = pointer
+        .value()
+        .pointer()
+        .ok_or(ExecutedRefinementRefusal::ConclusionShape)?;
     if pointer.address().base != AddressBase::Function(callee_name.to_string()) {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     }
     if name != &target.predicate_name()
         || pointer.program_type() != target.function_pointer_type()
         || !matches!(pointer.address().offset.view(), OffsetView::Constant(0))
     {
-        return None;
+        return Err(ExecutedRefinementRefusal::ConclusionShape);
     }
-    Some(VerifiedPureTheorem {
+    Ok(VerifiedPureTheorem {
         theorem: Theorem::new(conclusion),
     })
 }
