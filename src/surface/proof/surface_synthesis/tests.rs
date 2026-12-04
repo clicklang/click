@@ -4802,6 +4802,83 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
     );
 }
 
+/// The parameter naming index selects the same parameter the scan over
+/// every parameter does: the first in order whose argument the read is a
+/// constant distance from and whose name still holds that argument. Two
+/// parameters passed one pointer spell its field by the first; once that
+/// one is reassigned, by the second. Two integer parameters passed one word
+/// name it by the first.
+#[test]
+fn parameter_naming_index_picks_the_scan_s_parameter() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let layout = crate::languages::interface::RecordLayout::from_explicit_fields(
+        vec![("side".into(), InterfaceType::Int32, 0, 4)],
+        4,
+        4,
+    )
+    .unwrap();
+    let pointer_parameter = |name: &str| {
+        crate::languages::interface::ImportedParameter::new(
+            InterfaceType::UInt8Pointer,
+            name.into(),
+            None,
+        )
+        .with_pointee_struct_layout("Cell".into(), layout.clone())
+    };
+    let shared = Address::new(
+        AddressBase::Concrete("shared".into()),
+        AddressOffset::constant(0),
+    );
+    let unrelated = Address::new(
+        AddressBase::Concrete("unrelated".into()),
+        AddressOffset::constant(0),
+    );
+    let shared_value = ProgramValue::typed_pointer(shared.clone(), ProgramType::UInt8Pointer);
+    let unrelated_value = ProgramValue::typed_pointer(unrelated, ProgramType::UInt8Pointer);
+    let term = OldMachineTerm::var(Variable(1_204_771));
+    let word = MachineIntegerType::Int32.value_from_term(term.clone());
+    let parameters = [
+        pointer_parameter("r"),
+        pointer_parameter("p"),
+        pointer_parameter("q"),
+        crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "a".into(), None),
+        crate::languages::interface::ImportedParameter::new(InterfaceType::Int32, "b".into(), None),
+    ];
+    let arguments = [
+        ProgramExpression::value(unrelated_value.clone()),
+        ProgramExpression::value(shared_value.clone()),
+        ProgramExpression::value(shared_value.clone()),
+        ProgramExpression::value(word.clone()),
+        ProgramExpression::value(word.clone()),
+    ];
+    let naming = std::sync::Arc::new(crate::surface::ParameterNaming::new(
+        &parameters,
+        &arguments,
+    ));
+    let scan = ParameterBinding::new(&parameters, &arguments);
+    let indexed = scan.with_naming(&naming);
+    let entry = ExecutionState::new()
+        .with_local("r", unrelated_value.clone())
+        .with_local("p", shared_value.clone())
+        .with_local("q", shared_value);
+    let reassigned = entry.clone().with_local("p", unrelated_value);
+    let spelled = |binding, state: &ExecutionState| {
+        let load = synthesize_parameter_field_load(&shared, ProgramType::Int32, binding, state)
+            .expect("a pointer parameter names its field");
+        crate::surface::printing::source_click_proposition(&SyntaxProposition::Defined {
+            expression: load,
+        })
+    };
+    for binding in [scan, indexed] {
+        assert_eq!(spelled(binding, &entry), "defined(p->side)");
+        assert_eq!(spelled(binding, &reassigned), "defined(q->side)");
+        assert_eq!(
+            crate::surface::diagnostics::describe_parameter_bitvector(&term, binding).as_deref(),
+            Some("a")
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]

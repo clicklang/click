@@ -9282,20 +9282,38 @@ fn describe_parameter_machine_operand(
     if term.written_literal_bits().is_some() {
         return None;
     }
-    describe_matching_parameter(parameter_binding, |value| {
-        value.same_predicate_operand(term)
-    })
+    let matches = |value: MachineOperandView<'_>| value.same_predicate_operand(term);
+    // The naming index holds, in order, the arguments whose operand has this
+    // term's scalar key: the only ones the scan below could accept.
+    match parameter_binding.naming {
+        Some(naming) => first_matching_parameter(naming.predicate_sources(term), matches),
+        None => describe_matching_parameter(parameter_binding, matches),
+    }
 }
 
 fn describe_matching_parameter(
     parameter_binding: ParameterBinding<'_>,
     matches: impl Fn(MachineOperandView<'_>) -> bool,
 ) -> Option<String> {
-    for (parameter, argument) in parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-    {
+    first_matching_parameter(
+        parameter_binding
+            .parameters
+            .iter()
+            .zip(parameter_binding.arguments),
+        matches,
+    )
+}
+
+fn first_matching_parameter<'p>(
+    candidates: impl Iterator<
+        Item = (
+            &'p crate::languages::interface::ImportedParameter,
+            &'p ProgramExpression,
+        ),
+    >,
+    matches: impl Fn(MachineOperandView<'_>) -> bool,
+) -> Option<String> {
+    for (parameter, argument) in candidates {
         if let ProgramExpression::Value(value) = argument
             && value.program_type() == parameter.interface_type().to_kernel_type()
             && let Some(format) = MachineIntegerType::from_program_type(value.program_type())
