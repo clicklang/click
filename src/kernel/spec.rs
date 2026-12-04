@@ -2269,6 +2269,27 @@ fn proposition_or_all(mut propositions: Vec<Proposition>) -> Proposition {
     propositions.pop().expect("nonempty disjunction level")
 }
 
+/// The domain of alternative evaluation paths, from each path's
+/// restrictions: their disjunction, `Some(None)` when there are no paths. A
+/// path with no restriction makes the domain hold outright, so there is
+/// nothing to require and the result is `None`.
+fn paths_domain(
+    restrictions: impl Iterator<Item = Vec<Proposition>>,
+) -> Option<Option<Proposition>> {
+    let mut domain = None;
+    for restriction in restrictions {
+        if restriction.is_empty() {
+            return None;
+        }
+        let path = proposition_and_all(restriction);
+        domain = Some(match domain {
+            Some(left) => Proposition::Or(Box::new(left), Box::new(path)),
+            None => path,
+        });
+    }
+    Some(domain)
+}
+
 fn retain_required_integer_obligation(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -2380,42 +2401,37 @@ fn evaluate_spec_integer_expression_paths_in(
             // This is a mandatory condition, not an assumption supplied by the
             // conversion's own successful evaluation path.
             let single_path = paths.len() == 1;
-            let domain = paths
-                .iter()
-                .map(|path| {
-                    proposition_and_all(
-                        path.facts
+            let domain = paths_domain(paths.iter().map(|path| {
+                path.facts
+                    .iter()
+                    // Certified consequences describe the result;
+                    // only unproved path guards restrict its domain.
+                    .filter(|fact| !fact.is_certified())
+                    .map(|fact| fact.proposition().clone())
+                    .chain(
+                        path.obligations
                             .iter()
-                            // Certified consequences describe the result;
-                            // only unproved path guards restrict its domain.
-                            .filter(|fact| !fact.is_certified())
-                            .map(|fact| fact.proposition().clone())
-                            .chain(
-                                path.obligations
-                                    .iter()
-                                    // One path already retains these mandatory debts.
-                                    // Only alternatives need their coupled domains.
-                                    .filter(|_| !single_path)
-                                    .map(|obligation| obligation.proposition().clone()),
-                            )
-                            .collect(),
+                            // One path already retains these mandatory debts.
+                            // Only alternatives need their coupled domains.
+                            .filter(|_| !single_path)
+                            .map(|obligation| obligation.proposition().clone()),
                     )
-                })
-                .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
-                .unwrap_or(Proposition::condition_is(
+                    .collect()
+            }))
+            .map(|domain| {
+                domain.unwrap_or(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(false),
                     true,
-                ));
+                ))
+            });
             paths
                 .into_iter()
                 .map(|path| {
                     let value = path.value.observe().ok_or(ExecutionLimit::Paths)?;
                     let mut obligations = path.obligations;
-                    retain_required_integer_obligation(
-                        &mut obligations,
-                        assumptions,
-                        domain.clone(),
-                    );
+                    if let Some(domain) = domain.clone() {
+                        retain_required_integer_obligation(&mut obligations, assumptions, domain);
+                    }
                     Ok(SpecIntegerPath {
                         value: value.into(),
                         facts: path.facts,
@@ -6000,22 +6016,18 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                 &path_assumptions,
                 budget,
             )?;
-            let domain = argument_paths
-                .iter()
-                .map(|path| {
-                    proposition_and_all(
-                        path.facts
+            let domain = paths_domain(argument_paths.iter().map(|path| {
+                path.facts
+                    .iter()
+                    .map(|fact| fact.proposition().clone())
+                    .chain(
+                        path.obligations
                             .iter()
-                            .map(|fact| fact.proposition().clone())
-                            .chain(
-                                path.obligations
-                                    .iter()
-                                    .map(|obligation| obligation.proposition().clone()),
-                            )
-                            .collect(),
+                            .map(|obligation| obligation.proposition().clone()),
                     )
-                })
-                .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)));
+                    .collect()
+            }))
+            .flatten();
             let argument_paths = argument_paths
                 .into_iter()
                 .map(|mut path| {
