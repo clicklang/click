@@ -9033,6 +9033,13 @@ pub struct LocalEnvironment {
         AddressBase,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// Pointer-valued objects by their held pointer's exact address, then
+    /// name: naming a pointer selects the objects holding the address it
+    /// was derived from, never every object in its block.
+    pub(super) pointer_objects_by_address: crate::persistent::PersistentMap<
+        Address,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 

@@ -2146,10 +2146,49 @@ impl LocalBinding {
 }
 
 fn held_address_base(binding: &LocalBinding) -> Option<&AddressBase> {
+    held_address(binding).map(|address| &address.base)
+}
+
+/// The address a pointer-valued object holds.
+fn held_address(binding: &LocalBinding) -> Option<&Address> {
     let LocalBinding::Object { value, .. } = binding else {
         return None;
     };
-    Some(&value.pointer()?.address().base)
+    Some(value.pointer()?.address())
+}
+
+/// Adds `name` under `key` in a name-set index.
+fn index_name<K: Ord + Clone>(
+    index: &mut crate::persistent::PersistentMap<
+        K,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
+    key: &K,
+    name: &BindingName,
+) {
+    let mut names = index.get(key).cloned().unwrap_or_default();
+    names.insert(name.clone(), ());
+    index.insert(key.clone(), names);
+}
+
+/// Removes `name` from `key`'s set in a name-set index.
+fn unindex_name<K: Ord + Clone>(
+    index: &mut crate::persistent::PersistentMap<
+        K,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
+    key: &K,
+    name: &BindingName,
+) {
+    let Some(mut names) = index.get(key).cloned() else {
+        return;
+    };
+    names.remove(name);
+    if names.is_empty() {
+        index.remove(key);
+    } else {
+        index.insert(key.clone(), names);
+    }
 }
 
 /// The numeric value of a scalar of integer or truth type.
@@ -2453,14 +2492,14 @@ impl LocalEnvironment {
             AddressBase,
             crate::persistent::PersistentMap<BindingName, ()>,
         >::default();
+        let mut pointer_objects_by_address = crate::persistent::PersistentMap::<
+            Address,
+            crate::persistent::PersistentMap<BindingName, ()>,
+        >::default();
         for (name, binding) in bindings.iter() {
-            if let Some(block) = held_address_base(binding) {
-                let mut names = pointer_objects_by_block
-                    .get(block)
-                    .cloned()
-                    .unwrap_or_default();
-                names.insert(name.clone(), ());
-                pointer_objects_by_block.insert(block.clone(), names);
+            if let Some(address) = held_address(binding) {
+                index_name(&mut pointer_objects_by_block, &address.base, name);
+                index_name(&mut pointer_objects_by_address, address, name);
             }
         }
         let automatic_slots = slots
@@ -2474,6 +2513,7 @@ impl LocalEnvironment {
             automatic_slots,
             held_terms,
             pointer_objects_by_block,
+            pointer_objects_by_address,
             visible_names: Default::default(),
         };
         for (name, _) in result.bindings.clone().iter() {
@@ -2491,20 +2531,15 @@ impl LocalEnvironment {
         let old_slot = old.map(LocalBinding::slot).cloned();
         let old_held = old.and_then(held_fingerprint);
         let new_held = held_fingerprint(&binding);
-        let old_block = old.and_then(held_address_base).cloned();
-        let new_block = held_address_base(&binding);
-        if old_block.as_ref() != new_block {
-            if let Some(block) = old_block.as_ref() {
-                self.remove_pointer_object(block, &name);
+        let old_address = old.and_then(held_address).cloned();
+        let new_address = held_address(&binding);
+        if old_address.as_ref() != new_address {
+            if let Some(address) = old_address.as_ref() {
+                self.remove_pointer_object(address, &name);
             }
-            if let Some(block) = new_block {
-                let mut names = self
-                    .pointer_objects_by_block
-                    .get(block)
-                    .cloned()
-                    .unwrap_or_default();
-                names.insert(name.clone(), ());
-                self.pointer_objects_by_block.insert(block.clone(), names);
+            if let Some(address) = new_address {
+                index_name(&mut self.pointer_objects_by_block, &address.base, &name);
+                index_name(&mut self.pointer_objects_by_address, address, &name);
             }
         }
         if old_held != new_held {
@@ -2530,17 +2565,10 @@ impl LocalEnvironment {
         self.slots.insert(slot, name);
     }
 
-    fn remove_pointer_object(&mut self, block: &AddressBase, name: impl Into<BindingName>) {
+    fn remove_pointer_object(&mut self, address: &Address, name: impl Into<BindingName>) {
         let name = self.resolve_binding(&name.into());
-        let Some(mut names) = self.pointer_objects_by_block.get(block).cloned() else {
-            return;
-        };
-        names.remove(&name.clone());
-        if names.is_empty() {
-            self.pointer_objects_by_block.remove(block);
-        } else {
-            self.pointer_objects_by_block.insert(block.clone(), names);
-        }
+        unindex_name(&mut self.pointer_objects_by_block, &address.base, &name);
+        unindex_name(&mut self.pointer_objects_by_address, address, &name);
     }
 
     /// Pointer-valued locals in name order whose held pointers have `block`.
@@ -2556,6 +2584,25 @@ impl LocalEnvironment {
             .map(|(name, ())| {
                 let Some(pointer) = self.get(name).and_then(|value| value.pointer()) else {
                     unreachable!("pointer object index follows its binding")
+                };
+                (name, pointer)
+            })
+    }
+
+    /// Pointer-valued locals in name order holding exactly `address`, from
+    /// an index keyed by the held address: the objects a pointer derived
+    /// from that address may be named from.
+    pub(crate) fn pointer_objects_at<'a>(
+        &'a self,
+        address: &Address,
+    ) -> impl Iterator<Item = (&'a BindingName, &'a Pointer)> {
+        self.pointer_objects_by_address
+            .get(address)
+            .into_iter()
+            .flat_map(|names| names.iter())
+            .map(|(name, ())| {
+                let Some(pointer) = self.get(name).and_then(|value| value.pointer()) else {
+                    unreachable!("pointer address index follows its binding")
                 };
                 (name, pointer)
             })
@@ -2830,8 +2877,8 @@ impl LocalEnvironment {
         if let Some(fingerprint) = held_fingerprint(&binding) {
             self.held_terms.remove(&(fingerprint, name.clone()));
         }
-        if let Some(block) = held_address_base(&binding) {
-            self.remove_pointer_object(block, &name);
+        if let Some(address) = held_address(&binding) {
+            self.remove_pointer_object(address, &name);
         }
         self.bindings.remove(&name);
         self.unindex_source_binding(&name);
