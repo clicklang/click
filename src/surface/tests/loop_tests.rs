@@ -3064,6 +3064,51 @@ fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
     }
 }
 
+/// A field of a struct-pointer parameter the loop reassigns is read at its
+/// declared offset. C pointer arithmetic on the parameter steps by its
+/// struct, so the read raises as the field, never as `node + k` counted in
+/// the pointer's four-byte carrier, and lowers back to the same read.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a whole loop mdtest"]
+fn a_field_of_a_reassigned_struct_pointer_raises_as_the_field() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/loop_ascending_walk_to_root.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let raised = |line: &String| line.split('\t').nth(7).unwrap_or("").to_string();
+    for field_fact in [
+        "node->parent == parent",
+        "is_a<struct tree_node>(node->left)",
+        "is_a<struct tree_node>(node->right)",
+    ] {
+        let outcomes = lines
+            .iter()
+            .filter(|line| raised(line) == field_fact)
+            .map(|line| line.split('\t').next().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert!(!outcomes.is_empty(), "a fact raises as `{field_fact}`");
+        assert!(
+            outcomes.iter().all(|outcome| outcome == "same"),
+            "`{field_fact}` round-trips: {outcomes:?}"
+        );
+    }
+    let carrier_steps = lines
+        .iter()
+        .map(raised)
+        .filter(|raised| raised.contains("node +"))
+        .collect::<Vec<_>>();
+    assert!(
+        carrier_steps.is_empty(),
+        "raised as carrier steps: {carrier_steps:?}"
+    );
+}
+
 /// The indexed clause list binds, orders and answers label, scope and
 /// rebinding questions exactly as the whole-list fold and walks it
 /// replaced, over a long sequence of binds that rebind loops, move labels

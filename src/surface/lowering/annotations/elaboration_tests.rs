@@ -1060,3 +1060,30 @@ fn a_program_binding_is_typed_beside_a_click_integer_of_its_spelling() {
         "{surface:?}"
     );
 }
+
+/// C pointer arithmetic uses the static type, so a local declared
+/// `struct rb_node *` steps by its struct in the lowering context and in the
+/// declared scope alike, whatever its value was made from: rbtree's
+/// `parent = __rb_parent(pc)` makes it from an integer, and a lowering
+/// context that read the value stepped by the four-byte carrier.
+#[test]
+fn a_c_pointer_local_steps_by_its_declared_struct_in_every_scope() {
+    let owner = crate::kernel::LocalFunctionId::new(None, "erase".into());
+    let parent = crate::kernel::LocalBindingId::new(owner, false, 2, Some("parent".into()));
+    parent.initialize_program_type(ProgramType::Int32Pointer);
+    parent.initialize_struct_name("rb_node");
+    let name = crate::kernel::BindingName::Local(parent);
+    let expected = Some(crate::surface::PointerElement::Struct("rb_node".into()));
+    let context = SpecElaborationContext::default();
+    assert_eq!(
+        typing_environment::TypeScope::bound_pointer_element(&context, &name),
+        expected
+    );
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![],
+    };
+    declared.run_in_context(&context, |_, typing| {
+        assert_eq!(typing.bound_pointer_element(&name), expected);
+    });
+}
