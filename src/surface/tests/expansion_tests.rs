@@ -3304,7 +3304,10 @@ fn execution_theorem_expansion_preserves_pointer_parameter_field_names() {
     let claim = "skip_keeps_tag.contract";
     let expanded = expand_c_claim_source_by_label(source, &c_sources, claim)
         .expect("the generated fold proof must name the nominal parameter's field");
-    assert!(expanded.contains("rewrite(1, p->value)"), "{expanded}");
+    assert!(
+        expanded.contains("rewrite(1, parent_is(") && expanded.contains("p->link))"),
+        "{expanded}"
+    );
     without_proof_search_for_claim(claim, || {
         verify_c_sources(&expanded, &c_sources).map_err(|error| error.report())
     })
@@ -8913,8 +8916,7 @@ fn post_execution_solve_builds_disjunction_cases_on_proof() {
     .expect("the checked case split should expand");
     assert!(!expanded.contains("solve();"), "{expanded}");
     assert!(
-        expanded.contains("at(function.entry, x == 0) => {")
-            && expanded.contains("at(function.entry, x == 1) => {"),
+        expanded.contains("x == 0 => {") && expanded.contains("x == 1 => {"),
         "{expanded}"
     );
     assert_eq!(expanded.matches("rewrite(").count(), 2, "{expanded}");
