@@ -2852,7 +2852,15 @@ impl Pointer {
         map: impl FnMut(&Address) -> Address,
         count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        let mapped = self.map_pointers(map, count);
+        self.map_addresses_only(map).map_element_count(count)
+    }
+
+    /// Re-spell physical addresses while keeping the selected count intact.
+    pub(in crate::kernel) fn map_addresses_only(
+        &self,
+        map: impl FnMut(&Address) -> Address,
+    ) -> Self {
+        let mapped = self.map_address_fields(map);
         let array = mapped
             .array_object()
             .with_owner(self.array_object().owner().cloned());
