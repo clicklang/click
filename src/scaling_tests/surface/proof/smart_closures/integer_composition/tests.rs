@@ -21,20 +21,41 @@ fn integer_composition_shared_nodes_have_polynomial_output_and_checking_work() {
 }
 
 /// A plan that adds a node to itself k times proves `2^k * x <= 2^k * y`. In
-/// written order each sum would spell its shared input twice, so the proof
-/// text and its checking doubled with every level. Restating a sum that
-/// outgrows its form keeps both linear in the plan's shared nodes.
+/// written order each sum spelled its shared input once per use, so the text
+/// and its checking doubled with every level. A sum that outgrows twice its
+/// form's spelling is now restated once, so each level adds one restatement:
+/// the text grows by a constant per level, and the checking by a constant
+/// plus the digits of that level's coefficient, which its restated claim must
+/// spell. Measured 2026-12-04: about 24,000 characters per level, and work
+/// between 7,400 and 9,900 units per written node or coefficient digit at
+/// depths 4 to 32.
 #[test]
-fn doubling_plan_text_and_checking_stay_linear_in_depth() {
-    let samples = [4, 8, 16].map(|depth| shared_plan(depth, 0, false));
-    for pair in samples.windows(2) {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: doubling plans up to depth 32 take about 9s"]
+fn doubling_plan_text_and_checking_stay_linear_in_written_claims() {
+    let depths = [4usize, 8, 16, 32];
+    let samples = depths.map(|depth| shared_plan(depth, 0, false));
+    // The plan's nodes and the decimal digits of their coefficients.
+    let written = depths.map(|depth| {
+        (0..=depth)
+            .map(|level| 1 + (num_bigint::BigInt::from(1u8) << level).to_string().len())
+            .sum::<usize>()
+    });
+    let per_written = |index: usize| samples[index].0 as f64 / written[index] as f64;
+    for index in 1..depths.len() {
         assert!(
-            pair[1].0 <= 3 * pair[0].0,
-            "checking doubled per level: {samples:?}"
+            per_written(index) <= 1.25 * per_written(0),
+            "checking grew faster than the written claims: {samples:?} for {written:?}"
         );
+    }
+    let per_level = |index: usize| {
+        (samples[index].1 - samples[index - 1].1) as f64
+            / (depths[index] - depths[index - 1]) as f64
+    };
+    for index in 2..depths.len() {
         assert!(
-            pair[1].1 <= 3 * pair[0].1,
-            "proof text doubled per level: {samples:?}"
+            per_level(index) <= 1.25 * per_level(1),
+            "proof text per level grew: {samples:?}"
         );
     }
 }
