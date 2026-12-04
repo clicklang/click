@@ -2671,7 +2671,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             // word and becomes black, so no repair is needed.
                             have rb_left(old(tree.model)) == RbTree::Empty;
                             have rb_right(old(tree.model)) == erased_right;
-                            have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))));
+                            have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))) by {
+                                rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
+                                rewrite(erased_left, RbTree::Empty);
+                                rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
+                                unfold(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Empty, RbTree::Node(er_id, er_parent, er_color, er_left, er_right)), old(up.model)));
+                                close();
+                            }
                             have erase_splice(old(tree.model)) == rb_erase_one_child_model(old(tree.model));
                             have erased_right != RbTree::Empty;
                             have ctx_rb(up.model, black_height(RbTree::Node(erased, erased_parent, erased_color, RbTree::Empty, erased_right)),
@@ -2822,7 +2828,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             // child before replacing the link.
                             have rb_left(old(tree.model)) == erased_left;
                             have rb_right(old(tree.model)) == RbTree::Empty;
-                            have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))));
+                            have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))) by {
+                                rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
+                                rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
+                                rewrite(erased_right, RbTree::Empty);
+                                unfold(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Empty), old(up.model)));
+                                close();
+                            }
                             have erase_splice(old(tree.model)) == rb_erase_one_child_model(old(tree.model));
                             have erased_left != RbTree::Empty;
                             have ctx_rb(up.model, black_height(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Empty)),
@@ -2962,8 +2974,16 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             match er_color {
                                                 Color::Red => {
                                                     // Immediate red-leaf successor: it takes the erased node's place and color.
-                                                    have rb_left(old(tree.model)) == erased_left;
-                                                    have rb_right(old(tree.model)) == erased_right;
+                                                    have rb_left(old(tree.model)) == erased_left by {
+                                                        rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
+                                                        unfold(rb_left(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        close();
+                                                    }
+                                                    have rb_right(old(tree.model)) == erased_right by {
+                                                        rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
+                                                        unfold(rb_right(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        close();
+                                                    }
                                                     have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))) by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
@@ -3205,8 +3225,16 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 Color::Black => {
                                                     // Immediate black-leaf successor: it takes the erased node's place and color,
                                                     // leaving an empty right hole one black level short; repair starts there.
-                                                    have rb_left(old(tree.model)) == erased_left;
-                                                    have rb_right(old(tree.model)) == erased_right;
+                                                    have rb_left(old(tree.model)) == erased_left by {
+                                                        rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
+                                                        unfold(rb_left(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        close();
+                                                    }
+                                                    have rb_right(old(tree.model)) == erased_right by {
+                                                        rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
+                                                        unfold(rb_right(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        close();
+                                                    }
                                                     have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))) by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
