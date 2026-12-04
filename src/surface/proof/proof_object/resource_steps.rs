@@ -1178,6 +1178,22 @@ impl<'a> Proof<'a> {
                 .record_lowering(&clause.source, &clause.checked.proposition)?;
             execution.presentation.resource_body_clauses.push(clause);
         }
+        // The names this step binds enter the path's proof scope: the
+        // instance it folds or unfolds, and on unfold each named child.
+        let scope = &mut execution.presentation.recorded_states;
+        if !binding.name.contains('.') {
+            scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
+        }
+        if unfold && let Some(children) = binding.child_bindings.as_ref() {
+            for (_, name, identity) in children.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(child) = after.resource_instance_at_path(*identity, &[])
+                    && !name.contains('.')
+                {
+                    scope.bind_scope_name(name, *identity, child.name());
+                }
+            }
+        }
         let updated_branch = if let Some(goal) = outcome {
             execution.core.state = after.clone().into();
             let mut updated = goal.clone();

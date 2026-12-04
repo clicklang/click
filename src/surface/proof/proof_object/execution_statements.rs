@@ -949,6 +949,12 @@ impl<'a> Proof<'a> {
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        if let ProofStep::StepCall(transport) = &step {
+            execution
+                .presentation
+                .recorded_states
+                .bind_produced_scope_names(transport.produced());
+        }
         // Every statement step executes in the whole proof context.
         let mut checked = check_statement_step_with_policy(
             &mut execution,
@@ -1067,6 +1073,10 @@ impl<'a> Proof<'a> {
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        execution
+            .presentation
+            .recorded_states
+            .bind_produced_scope_names(application.produced());
         let parameters = context
             .function_environment
             .get_function(callee)

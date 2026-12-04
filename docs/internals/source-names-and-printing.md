@@ -134,7 +134,14 @@ table, and ends the mark, which puts back everything changed since, newest
 first, without copying the surrounding names. Resource instance names, their
 targets and a resource body's hidden child fields are bound through the log
 too, so an instance a proof binds is named only to the end of its block; a
-name whose block has ended is refused as out of scope.
+name whose block has ended is refused as out of scope. Inside `at(point, ..)`
+such a name parses as a point-scoped `ResourceFieldAccess`, with the identity
+of its last ended binding as a placeholder of the same resource. Lowering takes
+the instance from the scope recorded at the point: `RecordedStates` keeps the
+path's current proof names (`scope_names`), which each runtime binding (step
+`produces`, unfold children, fold, join `ensuring` names) inserts and each
+block end restores, and snapshots that persistent map per recorded point
+(`scope_at`).
 
 Lexical bindings after parsing go through `ScopedNames`
 (`src/surface/scoped_names.rs`): a binding hides an earlier binding of its
