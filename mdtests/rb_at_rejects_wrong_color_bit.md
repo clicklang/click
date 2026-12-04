@@ -90,14 +90,14 @@ void set_parent_black(struct rb_node* node, struct rb_node* old_parent, struct r
             }
             step_until(function.exit);
             // The read names its version; the store gives its value.
+            have node->__rb_parent_color == (address(parent) | 1u64) by close();
+            have (node->__rb_parent_color & 1) == 1 by {
+                rewrite(node->__rb_parent_color, address(parent) | 1u64);
+                close();
+            }
             have node->__rb_parent_color == address(parent) + (node->__rb_parent_color & 1) by {
-                have node->__rb_parent_color == (address(parent) | 1u64) by close();
                 have (address(parent) & 1u64) == 0u64 by { deduce(aligned(parent, 8)); }
                 apply(click::integer::uint64_or_disjoint(address(parent), 1u64));
-                have (node->__rb_parent_color & 1) == 1 by {
-                    rewrite(node->__rb_parent_color, address(parent) | 1u64);
-                    close();
-                }
                 rewrite(node->__rb_parent_color & 1, 1);
                 rewrite(node->__rb_parent_color, address(parent) | 1u64);
                 close();
