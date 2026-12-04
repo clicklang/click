@@ -1962,7 +1962,10 @@ enum MachineIntegerSourceKey {
     // The shared operand's term id and content fingerprint. The key does not
     // retain the term: a dead entry must not keep the term, or readings cached
     // on it, alive for a later verification run. Term ids are never reused.
-    Shared { id: u64, fingerprint: u64 },
+    Shared {
+        id: u64,
+        fingerprint: u64,
+    },
     Address {
         arena: u32,
         value: AddressKey,
