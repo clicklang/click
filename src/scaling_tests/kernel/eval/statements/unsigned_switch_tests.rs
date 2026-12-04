@@ -471,4 +471,6 @@ fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::Algeb
     assert!(matches!(&paths[..], [path] if
         matches!(&path.outcome, StatementOutcome::Return { value, .. }
             if value.matches_native(&int32(0)))));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), outputs);
 }
