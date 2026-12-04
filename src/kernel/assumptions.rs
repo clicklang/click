@@ -2269,6 +2269,12 @@ fn loads_equal_by_bounded_state_match(
             left_memory.shared_memory(),
             right_memory.shared_memory(),
             left_pointer,
+            crate::kernel::reasoning::read_pair_access_width(
+                left_memory,
+                right_memory,
+                left_pointer,
+                *left_kind,
+            ),
             &PureFactContext::new(),
         )
 }

@@ -7073,7 +7073,6 @@ impl SymbolicMemory {
             &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
-            true,
         );
         match value {
             Some(value) => self.materialize_named_cell(pointer, value),

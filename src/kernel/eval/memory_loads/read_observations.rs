@@ -535,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_producer_replaces_an_untyped_canonical_reads_guessed_width() {
+    fn a_wider_observation_of_an_untyped_read_stays_conservative() {
         let _session = VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(998_709));
@@ -550,25 +550,17 @@ mod tests {
                 .bytes,
             8
         );
-        record_load_access_width(&pointer, 4);
-        let typed = canonical_scalar_read(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            pointer.clone(),
-            LoadKind::Int32,
-        ));
-        assert_eq!(
-            for_operand(MachineOperandView::Old(&typed)).unwrap().bytes,
-            4
-        );
         // A genuine wider observation remains conservative when a narrower
         // producer later names the same descriptor.
-        let OldMachineTerm::MemoryLoad(selected, address, kind) = &typed else {
+        let OldMachineTerm::MemoryLoad(selected, address, kind) = &untyped else {
             unreachable!()
         };
         record(selected.shared_memory(), address, *kind, &memory, 8);
         record(selected.shared_memory(), address, *kind, &memory, 4);
         assert_eq!(
-            for_operand(MachineOperandView::Old(&typed)).unwrap().bytes,
+            for_operand(MachineOperandView::Old(&untyped))
+                .unwrap()
+                .bytes,
             8
         );
     }

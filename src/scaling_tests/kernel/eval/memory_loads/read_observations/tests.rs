@@ -126,3 +126,41 @@ fn cyclic_frame_observations_scale_with_distinct_selected_reads() {
         assert!(pair[1] <= pair[0] * 5, "{samples:?}");
     }
 }
+
+/// A read's access width is one keyed lookup of the read itself: the work to
+/// answer it, and to record it, does not grow with the widths other reads
+/// recorded, at other addresses or other points.
+#[test]
+fn read_width_lookup_ignores_the_number_of_unrelated_reads() {
+    let mut samples = Vec::new();
+    for unrelated in [1u64, 10, 100, 1000] {
+        let _session = VerificationSession::enter();
+        let site = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let other = ProgramPoint::at(&intern_memory(
+            SymbolicMemory::new().with_block("unrelated-reads", 8),
+        ));
+        let pointer = Address::symbolic(Variable(998_720));
+        for i in 0..unrelated {
+            let address = Address::symbolic(Variable(998_721 + i));
+            record_width(&site, &address, LoadKind::Int32, 4);
+            record_width(&other, &address, LoadKind::Bits64, 8);
+        }
+        record_width(&other, &pointer, LoadKind::Int32, 8);
+        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+            record_width(&site, &pointer, LoadKind::Int32, 4);
+            (
+                width(&site, &pointer, LoadKind::Int32),
+                width(&site, &pointer, LoadKind::Bits64),
+                crate::kernel::eval::load_term_access_width_at(&site, &pointer, LoadKind::Int32),
+            )
+        });
+        // The read's own width; another point's read of the address, and
+        // another kind at this point, are other reads.
+        assert_eq!(answer, (Some(4), None, 4));
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}
