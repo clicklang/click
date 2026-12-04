@@ -448,9 +448,11 @@ fn observed_and_bare_conditional_reads_keep_the_written_comparison_on_replay() {
     let conditional = "(if load<int32>(p) == 0 { 0 } else { 1 })";
     let observed = lower(&format!("to_integer({conditional}) <= to_integer(x)"));
     let bare = lower(&format!("{conditional} <= x"));
-    assert_ne!(observed, bare);
-    assert!(observed.written_machine_comparison().is_some());
-    assert!(bare.written_integer_comparison().is_some());
+    // A comparison of two `int32` values is the `int32` comparison whatever
+    // its operand holds, and the observations of a fixed-size conditional
+    // compare as that same native comparison.
+    assert_eq!(observed, bare);
+    assert!(bare.written_machine_comparison().is_some());
     for proposition in [observed, bare] {
         let raised =
             synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
@@ -496,7 +498,10 @@ fn masked_cell_conditional_replays_the_selected_machine_or_integer_guard() {
     let integer = lower(&conditional(
         "((load<int32>(p) & 1) as int32) == (0 as int32)",
     ));
-    assert_ne!(machine, integer);
+    // The masked guard `(load<int32>(p) & 1) as int32 == 0 as int32` compares
+    // two `int32` values, so it is the native guard its observation also
+    // lowers to.
+    assert_eq!(machine, integer);
     for original in [machine, integer] {
         let raised =
             synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
@@ -11469,7 +11474,7 @@ fn integer_observations_of_pointer_words_round_trip_under_a_mask() {
     for (text, integer_comparison) in [
         (
             "(address(target) & 18446744073709551612u64) as uint64 == address(target)",
-            true,
+            false,
         ),
         (
             "to_integer(address(target) & 18446744073709551612u64) == to_integer(address(target))",

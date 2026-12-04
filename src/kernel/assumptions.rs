@@ -13127,6 +13127,49 @@ mod integer_observation_tests {
         }
     }
 
+    /// A native comparison over a computed operand, `x * y < z`, reads over
+    /// Integers as the comparison of its operands' observations, for either
+    /// truth value: a native goal of computed operands is checked through that
+    /// reading. A comparison of two atoms is its own reading.
+    #[test]
+    fn a_native_comparison_of_computed_operands_reads_as_its_observations() {
+        use crate::kernel::machine_integer::comparison::{
+            integer_readings_with_promotions, observation_reading,
+        };
+        use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView as V};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
+        let product = KernelTerm::machine_binary_shared(
+            ty,
+            MachineBinaryOp::Multiply,
+            [variable(975001), variable(975002)],
+        );
+        let bound = variable(975003);
+        for relation in [CompareRelation::LessThan, CompareRelation::Equal] {
+            let operands = [V::Shared(&product), V::Shared(&bound)];
+            let native = StoredConditionTerm::machine_compare_views(ty, relation, operands);
+            assert!(native.producer_view().comparison().is_some());
+            let reading = observation_reading(ty, relation, operands)
+                .expect("a computed operand has an observation reading");
+            assert!(reading.producer_view().comparison().is_none());
+            for value in [true, false] {
+                let readings = integer_readings_with_promotions(&Proposition::condition_is(
+                    native.clone(),
+                    value,
+                ));
+                assert!(
+                    readings.contains(&Proposition::condition_is(reading.clone(), value)),
+                    "{relation:?} {value}"
+                );
+                assert!(!readings.contains(&Proposition::condition_is(reading.clone(), !value)));
+            }
+        }
+        let atoms = [V::Shared(&bound), V::Shared(&variable(975004))];
+        assert!(observation_reading(ty, CompareRelation::LessThan, atoms).is_none());
+    }
+
     fn observe(ty: MachineIntegerType, variable: u64) -> SharedIntegerTerm {
         IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(variable)))
             .expect("a machine variable has an exact observation")

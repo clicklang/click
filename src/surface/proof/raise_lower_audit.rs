@@ -1674,14 +1674,12 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn a_uint32_comparison_over_a_computed_word_round_trips_as_observations() {
+    fn a_uint32_comparison_over_a_computed_word_round_trips() {
         // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
-        // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
-        // execution's machine comparison over that word does not raise
-        // through the name: it raises with observations,
-        // `to_integer(at(entry, x) - 1u32) < to_integer(K)`, as at every other
-        // format. A comparison over leaves, such as `0u32 < at(entry, x)`,
-        // keeps its spelling.
+        // compares two `uint32` values, so it lowers to the `uint32`
+        // comparison whatever `x` holds, and the execution's machine
+        // comparison over that word raises to `x < K` and lowers back to it,
+        // as a comparison over leaves, such as `0u32 < at(entry, x)`, does.
         let text = r#"
 ```c filename=drain.c
 int32 drain(uint32 x) {
