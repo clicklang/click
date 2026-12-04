@@ -903,6 +903,15 @@ int32 short_sum(int32 seed) {
 
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+        round_trip_field(name, text, 6)
+    }
+
+    /// Each fact's outcome and the text it raised to.
+    fn raised_round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+        round_trip_field(name, text, 7)
+    }
+
+    fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
         let sources = fixture
             .c_sources
@@ -918,7 +927,7 @@ int32 short_sum(int32 seed) {
         .iter()
         .map(|line| {
             let fields = line.split('\t').collect::<Vec<_>>();
-            (fields[0].to_string(), fields[6].to_string())
+            (fields[0].to_string(), fields[field].to_string())
         })
         .collect()
     }
@@ -983,30 +992,74 @@ int32 short_sum(int32 seed) {
              }\n\
              ```\n\
              ```expect\npass\n```\n";
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new("pick.md"), text).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        // Each line's outcome and the text its fact raised to.
-        let lines = capture(|| {
-            let _ = crate::surface::verify_c_sources(
-                fixture.click_source.as_deref().unwrap(),
-                &sources,
-            );
-        })
-        .iter()
-        .map(|line| {
-            let fields = line.split('\t').collect::<Vec<_>>();
-            (fields[0].to_string(), fields[7].to_string())
-        })
-        .collect::<Vec<_>>();
+        let lines = raised_round_trips("pick.md", text);
         assert!(
             lines.iter().any(|(outcome, raised)| outcome == "same"
                 && raised.contains("memory(p[region(1).result])")),
             "{lines:#?}"
         );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A struct element's member is the element's pointer displaced by the
+    /// member's offset, `byte_offset((p + i), 8)`, the form a member address
+    /// raises to elsewhere.
+    #[test]
+    fn a_member_of_a_parameter_element_raises_as_its_byte_offset() {
+        let lines = raised_round_trips(
+            "symbolic_struct_range_at.md",
+            include_str!("../../../mdtests/symbolic_struct_range_at.md"),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("byte_offset((p + i), 8)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A pure theorem's array names an index added to a pointer that
+    /// already has one, `(bytes + prefix) + suffix`, as written, and an
+    /// element at an index only a function names, `xs + first(xs)`.
+    #[test]
+    fn nested_and_named_indices_of_a_theorem_array_raise_as_written() {
+        let lines = raised_round_trips(
+            "theorem_array_indices.md",
+            "```click\n\
+             function first(xs: int32[]) -> int32 { xs[0] }\n\
+             theorem nested(bytes: uint8[], prefix: uint64, suffix: uint64) {\n\
+             requires (bytes + prefix)[suffix] == 3;\n\
+             ensures (bytes + prefix)[suffix] + 0 == 3 by {\n\
+             have (bytes + prefix)[suffix] == 3;\n\
+             close();\n\
+             }\n\
+             }\n\
+             theorem picked(xs: int32[]) {\n\
+             requires xs[first(xs)] == 3;\n\
+             ensures xs[first(xs)] + 0 == 3 by {\n\
+             have xs[first(xs)] == 3;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n",
+        );
+        for spelling in ["((bytes + prefix) + suffix)", "(xs + first(xs)"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised.contains(spelling)),
+                "{spelling}: {lines:#?}"
+            );
+        }
         assert!(
             lines.iter().all(|(outcome, _)| outcome != "unraised"),
             "{lines:#?}"
