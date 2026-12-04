@@ -5026,6 +5026,12 @@ fn raise_constructor_field(
         if pointer.is_wide() {
             return slices::raise_slice(pointer, parameter_binding, state, bound_variables);
         }
+        // A null pointer field is the literal `0` the field's pointer type
+        // reads, as source writes it and as a null call argument raises; an
+        // `int32` zero value does not fit the field.
+        if pointer.address() == &Address::null() {
+            return Some(SyntaxTerm::IntegerLiteral("0".into()));
+        }
         return raise_constructor_pointer(pointer, parameter_binding, state, bound_variables);
     }
     if term.ty() == &KernelType::Integer {

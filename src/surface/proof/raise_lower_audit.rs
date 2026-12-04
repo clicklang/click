@@ -1240,6 +1240,46 @@ void caller(struct node* child, int32* slot) {
         .collect()
     }
 
+    /// A null pointer in a constructor's pointer field raises as the literal
+    /// `0` source writes there, which lowers to the field type's null. It
+    /// raised as an `int32` zero value, which also prints `0` but does not
+    /// fit the field, so the constructor lowered to no path.
+    #[test]
+    fn a_null_constructor_pointer_field_round_trips() {
+        let text = r#"
+```c filename=keep.c
+int32 keep(int32* p) {
+    return 0;
+}
+```
+```click
+verifying "keep.c";
+spec enum Link {
+    End,
+    Node(int32*, int32*, int32),
+}
+
+int32 keep(int32* p) {
+    ensures result == 0;
+} by {
+    have Link::Node(p, 0, 1) != Link::End by close();
+    step();
+}
+```
+"#;
+        let records = round_trip_records("keep.md", text);
+        let constructor = records
+            .iter()
+            .filter(|fields| fields[6].contains("Link::Node"))
+            .map(|fields| (fields[0].as_str(), fields[7].as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            constructor,
+            [("same", "not Link::Node(p, 0, 1) == Link::End()")],
+            "{records:?}"
+        );
+    }
+
     /// A `have` beside a match binder: `byte_offset` over a recorded call
     /// result keeps its placeholder C operand through binder substitution,
     /// so the fact lowers and round-trips.
