@@ -312,7 +312,8 @@ fn cast(
             if encoding == MachineCastSpelling::UInt32From64 {
                 if let Some(bits) = literal.signed64() {
                     // The legacy low word is written as Word32.
-                    return KernelTerm::int32_literal(bits as u32);
+                    return KernelTerm::int32_literal(bits as u32)
+                        .with_machine_observation_type(destination);
                 }
             } else if let Some(value) = literal.constant_at(source) {
                 let bits = value.convert_modulo(destination.format()).bits();
@@ -1488,6 +1489,10 @@ mod tests {
             let (source, destination) = encoding.legacy_formats().unwrap();
             let operand = KernelTerm::machine_word(written, bits);
             let result = cast(encoding, source, destination, operand);
+            assert_eq!(
+                result.ty(),
+                &KernelType::Program(destination.program_type())
+            );
             assert_eq!(
                 MachineOperandView::Shared(&result).written_literal_bits(),
                 Some(expected),
