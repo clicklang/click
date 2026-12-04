@@ -167,6 +167,25 @@ fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
     result.expect("a linear form includes its zero")
 }
 
+/// The two sides `left <= right` of `form <= 0`: its positive terms on the
+/// left and its negative terms, negated, on the right.
+fn form_sides(form: &Form, atoms: &BTreeMap<u64, Atom>) -> (SyntaxTerm, SyntaxTerm) {
+    let (mut left, mut right) = (Form::default(), Form::default());
+    for (key, coefficient) in &form.terms {
+        if coefficient.is_positive() {
+            left.terms.insert(*key, coefficient.clone());
+        } else {
+            right.terms.insert(*key, -coefficient);
+        }
+    }
+    if form.constant.is_positive() {
+        left.constant = form.constant.clone();
+    } else {
+        right.constant = -&form.constant;
+    }
+    (expression(&left, atoms), expression(&right, atoms))
+}
+
 fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u64, Atom>) -> Form {
     if let Some(constant) = term.as_const() {
         return Form {
@@ -546,17 +565,51 @@ fn native_node(
         IntegerArithmeticNode::Add { left, right, .. } => {
             let (left, right) = (&nodes[left], &nodes[right]);
             let ((a, b), (c, d)) = (sides(left), sides(right));
-            let body = vec![application(
+            let form = left.form.add(&right.form);
+            let sum = application(
                 "add_le",
                 vec![a.clone(), b.clone(), c.clone(), d.clone()],
                 vec![left.claim.clone(), right.claim.clone()],
-            )];
-            (
-                left.form.add(&right.form),
-                false,
-                (add(a, c), add(b, d)),
-                body,
-            )
+            );
+            let (sum_left, sum_right) = (add(a, c), add(b, d));
+            // An atom the two sides cancel would stay in the summed spelling
+            // and grow every later step along a chain. Such a sum is restated
+            // once with its own form's sides.
+            let cancels = left.form.terms.iter().any(|(key, coefficient)| {
+                right
+                    .form
+                    .terms
+                    .get(key)
+                    .is_some_and(|other| coefficient.is_positive() != other.is_positive())
+            });
+            if !cancels {
+                return Ok(Some((form, false, (sum_left, sum_right), vec![sum])));
+            }
+            let (normal_left, normal_right) = form_sides(&form, atoms);
+            let summed = compare(sum_left.clone(), false, sum_right.clone());
+            let identity = compare(
+                SyntaxTerm::Subtract(Box::new(sum_left.clone()), Box::new(sum_right.clone())),
+                true,
+                SyntaxTerm::Subtract(
+                    Box::new(normal_left.clone()),
+                    Box::new(normal_right.clone()),
+                ),
+            );
+            let body = vec![
+                have(summed.clone(), vec![sum]),
+                computational_fact(identity.clone()),
+                application(
+                    "le_rearrange",
+                    vec![
+                        sum_left,
+                        sum_right,
+                        normal_left.clone(),
+                        normal_right.clone(),
+                    ],
+                    vec![summed, identity],
+                ),
+            ];
+            (form, false, (normal_left, normal_right), body)
         }
         IntegerArithmeticNode::Scale {
             source,
@@ -1687,8 +1740,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let non_strict = compare(left.clone(), relation.equal, right.clone());
             if let Some((native_left, native_right)) = native_conclusion {
                 // The plan's conclusion and the goal have one affine form, so
-                // their differences agree as an Integer identity.
-                if (&native_left, &native_right) != (&left, &right) {
+                // their differences agree as an Integer identity. A conclusion
+                // spelled as the goal is proved in place, not as a `have` of
+                // the goal.
+                if (&native_left, &native_right) == (&left, &right) {
+                    // A strict goal cites the non-strict claim, so keeps it.
+                    if !relation.strict
+                        && let Some(ProofStep::Have { proposition, proof }) = steps.last()
+                        && *proposition == non_strict
+                    {
+                        let body = proof.steps().to_vec();
+                        steps.pop();
+                        steps.extend(body);
+                    }
+                } else {
                     let identity = compare(
                         SyntaxTerm::Subtract(
                             Box::new(native_left.clone()),

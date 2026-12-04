@@ -81,12 +81,12 @@ fn a_signed_bound_chain_certificate_costs_a_constant_per_link() {
             "theorem bound(a: int32, n: int32) {{\n    requires 0 <= a;\n    requires a < n;\n    requires n <= 1;\n    ensures {goal} by {{ deduce(0 <= a, a < n, n <= 1); }}\n}}\n"
         )
     };
-    for goal in [
-        "0 <= to_integer(a + 1)",
-        "to_integer(a + 1) <= to_integer(n)",
+    for (goal, limit) in [
+        ("0 <= to_integer(a + 1)", 120_000),
+        ("to_integer(a + 1) <= to_integer(n)", 190_000),
     ] {
         let work = deduce_work(&two_bounds(goal));
-        assert!(work <= SIGNED_BOUND_CONSTANT, "`{goal}` cost {work} units");
+        assert!(work <= limit, "`{goal}` cost {work} units");
     }
     let samples =
         [1usize, 2, 4, 8, 16].map(|links| (links, deduce_work(&signed_bound_chain(links))));
@@ -96,7 +96,16 @@ fn a_signed_bound_chain_certificate_costs_a_constant_per_link() {
             "a {links}-link chain cost {work} units: {samples:?}"
         );
     }
+    // Linear growth: a link past the eighth costs at most twice a link
+    // before it.
+    let per_link = |from: usize, to: usize| {
+        (samples[to].1.saturating_sub(samples[from].1)) / (samples[to].0 - samples[from].0)
+    };
+    assert!(
+        per_link(3, 4) <= 2 * per_link(0, 3),
+        "chain links grew superlinearly: {samples:?}"
+    );
 }
 
-const SIGNED_BOUND_CONSTANT: usize = 170_000;
+const SIGNED_BOUND_CONSTANT: usize = 90_000;
 const SIGNED_BOUND_PER_LINK: usize = 40_000;
