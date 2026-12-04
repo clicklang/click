@@ -197,7 +197,19 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         let mut paths = Vec::new();
         for mut path in evaluate_expression_value_paths(state, operand, assumptions, budget)? {
             if let ExpressionOutcome::Value(value) = &path.outcome {
-                if let Some(root) = crate::kernel::spec::bitwise_not(value, None) {
+                // C complements the promoted truth of a Bool match.
+                let promoted = value
+                    .shared()
+                    .and_then(KernelTerm::boolean_match_truth)
+                    .map(|truth| {
+                        ExecutionValue::Shared(KernelTerm::boolean_cast(
+                            MachineIntegerType::Int32,
+                            truth,
+                        ))
+                    });
+                if let Some(root) =
+                    crate::kernel::spec::bitwise_not(promoted.as_ref().unwrap_or(value), None)
+                {
                     path.outcome = ExpressionOutcome::Value(root.into());
                 } else {
                     let native = value.clone().into_native();
@@ -2660,6 +2672,57 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn program_bitwise_not_promotes_bool_match_without_assembling_arms() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, KernelMatch, KernelTermExport, MachineUnaryOp,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let written = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            }],
+        };
+        let matched = KernelTermImport::default().boolean_word_match(&written);
+        let truth = matched.boolean_match_truth().unwrap();
+        let expression = ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(
+            ExecutionValue::Shared(matched),
+        )));
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = evaluate(&expression);
+        let [
+            ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(value),
+                ..
+            },
+        ] = paths.as_slice()
+        else {
+            panic!("expected one retained bitwise result");
+        };
+        let (MachineIntegerType::Int32, MachineUnaryOp::BitwiseNot, operand) =
+            value.machine().unwrap().1.unary().unwrap()
+        else {
+            panic!("expected Int32 bitwise complement");
+        };
+        assert!(matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::BoolCast { operand, .. } if operand == &truth)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        assert_eq!(
+            paths
+                .into_iter()
+                .map(ExecutionValuePath::into_native)
+                .collect::<Vec<_>>(),
+            apply_program_bitwise_not(ProgramValue::Bool(written), ExecutionFacts::new(), vec![]),
+        );
     }
 
     #[test]
