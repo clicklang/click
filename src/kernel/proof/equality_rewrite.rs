@@ -2336,6 +2336,15 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     ),
                 )
             }
+            // A closed truth value, such as a disjunct whose comparison
+            // folded when its operands became constants, names no term: the
+            // equality is absent from it, and a compound goal may still
+            // rewrite in another part.
+            Proposition::ConditionIs(condition, _)
+                if condition.producer_view().constant().is_some() =>
+            {
+                goal.clone()
+            }
             _ => {
                 return pointer_congruence_rewrite(goal, left, right)
                     .ok_or_else(|| "`rewrite` pointer equality expects a condition goal".into());
