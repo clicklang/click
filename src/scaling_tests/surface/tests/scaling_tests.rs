@@ -6400,9 +6400,15 @@ fn signed_store_order_expansion_reuses_bounds() {
                 (stores..=5 * stores).contains(&applications),
                 "{stores} stores, descending = {descending}, generated {applications} applications:\n{expanded}"
             );
-            crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
-                verify_c_sources(&expanded, &program).map_err(|error| error.report())
-            })
+            crate::surface::without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    &click_source,
+                    &expanded,
+                    &program,
+                    &selected_claim,
+                ),
+                || verify_c_sources(&expanded, &program).map_err(|error| error.report()),
+            )
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         }
     }
@@ -12205,9 +12211,15 @@ fn struct_copy_field_equalities_expand_and_replay() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "‸ensures");
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
-        crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
-            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-        })
+        crate::surface::without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &selected_claim,
+            ),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
         .unwrap_or_else(|error| panic!("{claim}: {error}"));
     }
 }

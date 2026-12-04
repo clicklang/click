@@ -915,9 +915,15 @@ void use(struct root* root) {
         expanded.contains("have whole.model == old(cell.model) by"),
         "the expansion should read the unfolded child through the produced binder: {expanded}"
     );
-    crate::surface::proof::without_implicit_solve_for_claim(&selected_claim, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    crate::surface::proof::without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
     assert!(
         crate::surface::proof::without_implicit_solve_for_claim(
@@ -5136,9 +5142,15 @@ fn solve_expands_loop_exit_projection_without_extract() {
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, "decreases 0;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("extract("), "{expanded}");
-    without_implicit_solve_for_claim(&selected_claim, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.to_string())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.to_string()),
+    )
     .unwrap();
 }
 
@@ -5350,9 +5362,15 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
     );
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(expanded.contains("unfold(icount(a, 0, n));"), "{expanded}");
-    without_implicit_solve_for_claim(&selected_claim, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.to_string())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.to_string()),
+    )
     .expect("the memory-reading fold and its guard proofs replay without search");
 }
 
@@ -5477,9 +5495,15 @@ void copy(struct Packet* dst, struct Packet* src, int32* q) {
     let selected_claim =
         crate::surface::claim_labels::claim(proof, &sources, "owns src->payload.value;");
     let expanded = expand_c_claim_source_by_label(proof, &sources, &selected_claim).unwrap();
-    without_implicit_solve_for_claim(&selected_claim, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            proof,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 
     // The borrow can alias the second member when the separation is absent.
