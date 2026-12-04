@@ -5400,7 +5400,7 @@ fn raise_kernel_term_dispatch(
                     0..application.arity(),
                     |import, index| {
                         application
-                            .retained_match_argument(index)
+                            .retained_compound_machine_argument(index)
                             .cloned()
                             .unwrap_or_else(|| import.argument(application.argument(index)))
                     },
