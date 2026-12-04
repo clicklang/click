@@ -955,7 +955,12 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
             "index {index}: {expanded}"
         );
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, "step(); step(); step();"),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &click,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&click, &sources, "step(); step(); step();"),
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|e| panic!("index {index}: {e}"));
@@ -2136,11 +2141,7 @@ fn frontier_local_loop_expands_an_explicit_nested_tactic_at_its_own_location() {
             c_tactic_source_position(
                 click_source,
                 &[("count_to_three.c", c_source)],
-                &crate::surface::claim_labels::claim(
-                    click_source,
-                    &[("count_to_three.c", c_source)],
-                    &site.claim_label,
-                ),
+                &site.claim_label,
                 site.source_index,
             )
             .is_ok_and(|position| position.line == line && position.column == column)
@@ -2720,13 +2721,9 @@ fn loop_return_closers_expand_in_their_preservation_arms() {
         let sources = borrowed_sources(&sources);
         let verified = verify_c_sources(&click, &sources).unwrap();
         for site in c_smart_tactic_source_sites(&click, &sources).unwrap() {
-            let position = c_tactic_source_position(
-                &click,
-                &sources,
-                &crate::surface::claim_labels::claim(&click, &sources, &site.claim_label),
-                site.source_index,
-            )
-            .unwrap();
+            let position =
+                c_tactic_source_position(&click, &sources, &site.claim_label, site.source_index)
+                    .unwrap();
             let expanded =
                 expand_c_tactic_source_at(&click, &sources, position.line, position.column)
                     .unwrap_or_else(|error| {
@@ -2790,13 +2787,9 @@ int32 f(int32 n) {
             .contains("could not establish `result == 8`")
     );
     for site in c_smart_tactic_source_sites(click, &sources).unwrap() {
-        let position = c_tactic_source_position(
-            click,
-            &sources,
-            &crate::surface::claim_labels::claim(click, &sources, &site.claim_label),
-            site.source_index,
-        )
-        .unwrap();
+        let position =
+            c_tactic_source_position(click, &sources, &site.claim_label, site.source_index)
+                .unwrap();
         let expanded =
             expand_c_tactic_source_at(click, &sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &sources).unwrap();
@@ -3025,10 +3018,15 @@ fn pointer_cursor_invariant_expands_and_replays() {
     expansion
         .with_checked_closers(|| {
             without_implicit_solve_for_claim(
-                &crate::surface::claim_labels::claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    &click,
                     expanded,
                     &sources,
-                    "step_until(loop(0).entry);",
+                    &crate::surface::claim_labels::claim(
+                        &click,
+                        &sources,
+                        "step_until(loop(0).entry);",
+                    ),
                 ),
                 || verify_c_sources(expanded, &sources).map_err(|error| error.report()),
             )
@@ -3066,7 +3064,12 @@ fn nested_loop_cursor_views_refuse_forged_ranges_and_expand() {
     let expanded = expand_function_proof_source(&click, &sources, "f").unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "step_until(loop(0).entry);"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            &click,
+            &expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(&click, &sources, "step_until(loop(0).entry);"),
+        ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();

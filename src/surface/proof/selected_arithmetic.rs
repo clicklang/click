@@ -1030,7 +1030,7 @@ fn definition_refutation_expands_with_branch_equations() {
         let expanded = expand_c_claim_source_by_label(
             source,
             &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures y == 0;"),
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
         )
         .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
         assert!(expanded.contains("unfold("), "{expanded}");

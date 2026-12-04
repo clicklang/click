@@ -543,6 +543,28 @@ impl KernelTerm {
 
     /// Change only the observation's numeric interpretation. The underlying
     /// word node and its format-tagged operations remain exactly as written.
+    /// This literal as a value of the type its payload was written at, when
+    /// a comparison filed it at a type that cannot read it (`0u64` as an
+    /// operand of a sign-agnostic 64-bit equality). A raised value is read
+    /// at its own type, so it must be one that reads the literal.
+    pub(crate) fn machine_literal_at_written_type(&self) -> Option<Self> {
+        let KernelTermNode::MachineLiteral(literal) = self.node() else {
+            return None;
+        };
+        let KernelType::Program(program) = self.ty() else {
+            return None;
+        };
+        let filed = MachineIntegerType::from_program_type(*program)?;
+        if literal.constant_at(filed).is_some() {
+            return None;
+        }
+        let written = literal.written_type()?;
+        Some(KernelTerm::intern(
+            KernelType::Program(written.program_type()),
+            KernelTermNode::MachineLiteral(literal.clone()),
+        ))
+    }
+
     pub(crate) fn with_machine_observation_type(&self, format: MachineIntegerType) -> Self {
         if self.ty() == &KernelType::Program(format.program_type()) {
             return self.clone();
@@ -799,6 +821,17 @@ impl KernelMachineLiteral {
 
     fn from_constant(value: MachineIntegerConstant) -> Self {
         Self::from_term_bits(MachineIntegerType::of_format(value.format()), value.bits())
+    }
+
+    /// The format a 64-bit or wide literal was written at. Either 32-bit
+    /// format reads a 32-bit literal, so it names none.
+    fn written_type(&self) -> Option<MachineIntegerType> {
+        match self {
+            Self::Int64(_) => Some(MachineIntegerType::Int64),
+            Self::UInt64(_) => Some(MachineIntegerType::UInt64),
+            Self::Wide(value) => Some(MachineIntegerType::of_format(value.format())),
+            Self::Word32(_) | Self::UInt32(_) | Self::Unmasked(..) => None,
+        }
     }
 
     pub(in crate::kernel) fn constant_term(value: MachineIntegerConstant) -> KernelTerm {

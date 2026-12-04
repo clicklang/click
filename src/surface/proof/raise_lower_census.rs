@@ -640,9 +640,23 @@ mod tests {
                 .find_map(|line| line.strip_prefix(&prefix))
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
+        // A theorem's one `ensures`, selected from the theorem's own text.
+        let ensures_of = |theorem: &str| {
+            let start = source.find(&format!("theorem {theorem}(")).unwrap();
+            let clause = start + source[start..].find("ensures").unwrap();
+            format!("{}‸ensures", &source[start..clause])
+        };
         for (name, datatype) in [("machine", "MachinePacket"), ("integer", "IntegerPacket")] {
-            let written = raised(&format!("{name}_written"), "intro()", "IntegerLessThan");
-            let rewritten = raised(&format!("{name}_rewritten"), "rewrite", "IntegerLessThan");
+            let written = raised(
+                &ensures_of(&format!("{name}_written")),
+                "intro()",
+                "IntegerLessThan",
+            );
+            let rewritten = raised(
+                &ensures_of(&format!("{name}_rewritten")),
+                "rewrite",
+                "IntegerLessThan",
+            );
             assert!(
                 written.contains(&format!("match {datatype}::Full(7)")),
                 "{written}"

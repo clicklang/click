@@ -1532,7 +1532,7 @@ fn identical_load_renders_name_distinct_state_loads() {
         "{message}"
     );
     assert!(
-        message.contains("`result` reads the memory recorded at `statement(1).exit`"),
+        message.contains("`result` reads the outcome memory"),
         "{message}"
     );
     assert!(
@@ -2233,6 +2233,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
             field: "rank".into(),
             field_index: 0,
             click_type: Some(ClickType::Program(InterfaceType::Int32)),
+            point_scoped: false,
         }),
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
     };
@@ -2853,11 +2854,7 @@ fn wide_loop_invariant_bundle_expands_without_dropping_members() {
         &proof,
         &sources,
         &verified_for_label,
-        &crate::surface::claim_labels::claim(
-            &proof,
-            &sources,
-            "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
-        ),
+        "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
     )
     .unwrap();
     verify_c_sources(&expanded, &sources).unwrap();
@@ -3536,8 +3533,21 @@ fn failed_invariant_closure_retains_body_trace_and_focused_fact() {
             &ProgramInputs::Bundle(vec![("loop.c", CLOSURE_TRACE_C)]),
         )
         .unwrap();
+        // The error names the claim in the single-file source; the project
+        // names the same claim by its module's file.
+        let (line, column) = error.proof_claim_label().unwrap().split_once(':').unwrap();
+        let claim = crate::surface::claim_at(
+            Some(&project),
+            CLOSURE_TRACE_CLICK,
+            &ProgramInputs::Bundle(vec![("loop.c", CLOSURE_TRACE_C)]),
+            line.parse().unwrap(),
+            Some(column.parse().unwrap()),
+            crate::surface::ClaimLocationScope::Innermost,
+        )
+        .unwrap()
+        .label;
         let positions = index
-            .project_tactic_positions(&project, error.proof_claim_label().unwrap())
+            .project_tactic_positions(&project, claim.as_str())
             .unwrap();
         let locate = |path: &[usize]| {
             let outer = positions.get(*path.first()?)?;

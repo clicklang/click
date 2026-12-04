@@ -5296,16 +5296,24 @@ theorem fold_case(lo: Integer, hi: Integer) {
 }
 "#,
     ] {
-        let selected_claim =
-            crate::surface::claim_labels::claim(source, &[], "ensures tally(end) == 0 by {");
+        let selected_claim = crate::surface::claim_labels::claim(source, &[], "ensures tally(");
         let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .expect("ordinary fold should expand");
         assert!(expanded.contains("unfold(tally("), "{expanded}");
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("ordinary unfold must replay using the established guards");
         // Expanding an expanded certificate must keep the ordinary form.
-        let repeated = expand_c_claim_source_by_label(&expanded, &[], &selected_claim)
-            .expect("ordinary expansion should remain expandable");
+        let repeated = expand_c_claim_source_by_label(
+            &expanded,
+            &[],
+            &crate::surface::claim_labels::claim_after_expansion(
+                source,
+                &expanded,
+                &[],
+                &selected_claim,
+            ),
+        )
+        .expect("ordinary expansion should remain expandable");
         assert!(repeated.contains("unfold(tally("), "{repeated}");
     }
 }
@@ -5462,7 +5470,12 @@ void release(uint8* p, uint64 n, int32* q) {
     )
     .unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "by { step("),
+        &crate::surface::claim_labels::claim_after_expansion(
+            proof,
+            &expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(proof, &sources, "by { step("),
+        ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();

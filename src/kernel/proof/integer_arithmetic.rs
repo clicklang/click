@@ -710,7 +710,7 @@ fn collect_retained_affine_operand(
             }
             _ => {
                 let reading = SharedIntegerTerm::from_root(term.clone()).read_through();
-                add_atom_weight(terms, IntegerAffineAtom::Nonlinear(reading.id()), weight)?;
+                add_atom_weight(terms, IntegerAffineAtom::nonlinear(&reading), weight)?;
                 true
             }
         };
@@ -774,12 +774,12 @@ fn collect_retained_affine_leaf(
         }
         KernelTermNode::IntegerIf { .. } => add_atom_weight(
             terms,
-            IntegerAffineAtom::Nonlinear(SharedIntegerTerm::from_root(operand.clone()).id()),
+            IntegerAffineAtom::nonlinear(&SharedIntegerTerm::from_root(operand.clone())),
             coefficient.clone(),
         ),
         KernelTermNode::Call { .. } => add_atom_weight(
             terms,
-            IntegerAffineAtom::Application(operand.integer_application()?.id()),
+            IntegerAffineAtom::application(&operand.integer_application()?),
             coefficient.clone(),
         ),
         _ => None,

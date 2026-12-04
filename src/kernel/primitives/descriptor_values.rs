@@ -946,6 +946,11 @@ fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachi
 }
 
 impl StoredConditionTerm {
+    /// The condition root's content fingerprint.
+    pub(crate) fn root_fingerprint(&self) -> u64 {
+        self.0.fingerprint()
+    }
+
     #[cfg(test)]
     /// Fold two literal words and retain the written operands of a symbolic comparison.
     pub(crate) fn signed_word32_comparison(

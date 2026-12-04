@@ -3202,7 +3202,7 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
             let expanded = expand_c_claim_source_by_label(
                 &source,
                 &[],
-                &crate::surface::claim_labels::claim(&source, &[], "positional.answer"),
+                &crate::surface::claim_labels::claim(&source, &[], "ensures answer:"),
             )
             .expect("mixed positional witnesses expand");
             assert!(expanded.contains("witness("), "{expanded}");
@@ -3234,7 +3234,7 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &[],
-            &crate::surface::claim_labels::claim(&source, &[], "ordered.answer"),
+            &crate::surface::claim_labels::claim(&source, &[], "ensures answer:"),
         )
         .unwrap();
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))

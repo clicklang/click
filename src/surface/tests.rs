@@ -2531,7 +2531,7 @@ int32 keep(int32 x, int32 y) {
     let verified_for_label = verify_c_sources(source, &c_sources)
         .expect("execution-context Integer weakening should verify");
     let expanded =
-        expand_checked_function_claim(source, &c_sources, &verified_for_label, "keep.weakened")
+        expand_checked_function_claim(source, &c_sources, &verified_for_label, "ensures weakened:")
             .expect("Integer weakening should expand to a checked certificate");
     verify_c_sources(&expanded, &c_sources)
         .expect("expanded execution-context Integer weakening should recheck");
@@ -2593,13 +2593,9 @@ int32 fixed_c_params(int32 i, int32 total, int32 value) {
     )];
     let verified_for_label = verify_c_sources(source, &c_sources)
         .expect("fixed execution scaled lower bound should verify");
-    let expanded = expand_checked_function_claim(
-        source,
-        &c_sources,
-        &verified_for_label,
-        "fixed_c_params.bounded",
-    )
-    .expect("fixed execution scaled lower bound should expand");
+    let expanded =
+        expand_checked_function_claim(source, &c_sources, &verified_for_label, "ensures bounded:")
+            .expect("fixed execution scaled lower bound should expand");
     assert!(
         expanded.contains("click::integer::add_le"),
         "scaled lower bound expansion should contain ordinary composition: {expanded}"

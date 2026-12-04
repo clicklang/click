@@ -469,7 +469,24 @@ A `differs` line breaks the enforced rule. A `refused` line is a proposition
 that lowers with facts and not without them; a `paths:N` line is one the
 facts selected from `N` fact-free paths. Both are allowed today, and both
 are where the facts, not an obligation, decide definedness. The target
-form removes them.
+form removes them. A refusal is allowed only when the facts did nothing
+more than permit the term: a lowering that, under facts, took a route where
+the facts chose part of the term reports `differs` at site
+`fact-chosen (<routes>): <site>` though it is refused without facts.
+Such a route calls `fact_stability::chosen_by_facts` with its name where it
+builds that part: today the tagged-address forms in
+`kernel::eval::pointer_tags` that take a word's address from a recorded
+equality, a retained specification comparison or an equal word's equality,
+the tag a fact bound clears or chooses, and the integer-to-pointer
+conversions in `kernel::eval::expression` that give the null pointer, or
+skip the integer origin, because a fact says the word is zero, and the
+pointer-word cast in `kernel::spec::pointer_word_cast` that reads the word
+from the last store once a pointer equality places that store at the read's
+cell. A decision
+that only refuses the term or discharges an obligation is no such route,
+and one between branches shows as `paths:N` without help. Statement
+evaluation (allocation classes, `realloc` prefixes) also decides from
+facts, but no audit evaluates statements a second time without them.
 
 The raise-lower audit raises each fact a checked step adds, and the goal
 it leaves focused, as goal presentation does

@@ -1354,13 +1354,13 @@ fn charon_chunks_check_boundaries_authority_and_false_claims() {
 #[ignore = "nightly: expand and replay a chunk iterator proof"]
 fn charon_chunk_iterator_fields_expand_and_replay() {
     let prepared = charon_chunk_project().prepared().unwrap();
-    let claim = "};\n} ‸by {";
     let sidecar = CHARON_CHUNK_SIDECAR.replacen(
         "    step_until(loop(0).entry);\n    loop {",
         "    step_until(loop(0).entry);\n    have bytes.len() % 4u64 <= bytes.len();\n    have loop(0).iter.rem.len() == bytes.len() % 4u64;\n    have loop(0).iter.rem.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64);\n    loop {",
         1,
     );
     assert_ne!(sidecar, CHARON_CHUNK_SIDECAR);
+    let claim = &claims::claim_prepared(&sidecar, &prepared, "};\n} ‸by {");
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, claim)
             .unwrap();
@@ -1942,7 +1942,11 @@ fn charon_slice_iterator_fields_expand_and_replay() {
     let p = Project::from_fixture("design/charon-trial/slice-iter");
     fs::write(p.root.join("borrow.click"), SLICE_ITER_PROOF).unwrap();
     let prepared = p.prepared().unwrap();
-    let claim = "ensures to_integer(result) == old(prefix(bytes, bytes.len()));\n} ‸by {";
+    let claim = &claims::claim_prepared(
+        SLICE_ITER_PROOF,
+        &prepared,
+        "ensures to_integer(result) == old(prefix(bytes, bytes.len()));\n} ‸by {",
+    );
     let expanded = click::surface::expand_program_prepared_claim_source_by_label(
         SLICE_ITER_PROOF,
         &prepared,
@@ -5316,7 +5320,11 @@ fn charon_generic_boxes_verify_once_for_every_type() {
             "ensures sizeof(T) > 0;",
         ),
         // A box the callee does not own is not its to free.
-        ("    consumes Box<T>(b);\n", "", "generic_boxes::unboxed"),
+        (
+            "    consumes Box<T>(b);\n",
+            "",
+            "    ensures result == old(*b);",
+        ),
         (
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x + 1u32;",
@@ -5753,7 +5761,7 @@ fn rust_split_at_metadata_and_reads_verify() {
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
-    let claim = "ensures result == bytes[mid];";
+    let claim = &claims::claim_prepared(&sidecar, &prepared, "ensures result == bytes[mid];");
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -6956,7 +6964,7 @@ fn rust_usize_arithmetic_casts_and_expansion_verify() {
     let expanded = click::surface::expand_program_prepared_claim_source_by_label(
         &general_mul,
         &prepared,
-        "ensures result == 9223372036854775808u64;",
+        &claims::claim_prepared(&general_mul, &prepared, "ensures result == x * y;\n} ‸by {"),
     )
     .unwrap();
     ProgramVerificationSession::new_program_prepared(&expanded, &prepared).unwrap();
