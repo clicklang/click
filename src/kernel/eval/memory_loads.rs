@@ -4343,10 +4343,17 @@ pub(in crate::kernel) fn select_exact_scalar_cell(
     kind: LoadKind,
     bytes: u32,
 ) -> crate::kernel::KernelMemoryRead {
-    let id = read_observations::record_at(point, pointer, kind, point, bytes);
+    // An exact read supplied at a state's unselected point names that point's
+    // version. Keep an already selected version when rewriting an existing read.
+    let point = if point.read_version_id().is_some() {
+        point.clone()
+    } else {
+        point.clone().for_exact_read()
+    };
+    let id = read_observations::record_at(&point, pointer, kind, &point, bytes);
     read_observations::select(id);
-    record_read_access_width(point, pointer, kind, bytes);
-    crate::kernel::KernelMemoryRead::new(point.clone(), pointer.shared().clone())
+    record_read_access_width(&point, pointer, kind, bytes);
+    crate::kernel::KernelMemoryRead::new(point, pointer.shared().clone())
 }
 
 pub(crate) fn is_selected_scalar_read(

@@ -68,10 +68,12 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                 rewrite(rb, old(rb));
                 close();
             }
+            have node->rb.rb_left == old(rb)->rb_left by close();
             have node->rb.rb_left == 0 by {
                 rewrite(node->rb.rb_left, old(rb)->rb_left);
                 close();
             }
+            have node->rb.rb_right == old(rb)->rb_right by close();
             have node->rb.rb_right == 0 by {
                 rewrite(node->rb.rb_right, old(rb)->rb_right);
                 close();

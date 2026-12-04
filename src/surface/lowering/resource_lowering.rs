@@ -2708,7 +2708,7 @@ fn evaluate_resource_argument_with_state(
                 original,
                 assumptions,
                 contract_environment,
-                BTreeMap::new(),
+                Default::default(),
                 &PersistentBinderMap::default(),
                 FixedStateFrame {
                     pre_state: entry_state,

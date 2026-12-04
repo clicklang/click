@@ -538,7 +538,7 @@ impl<'a> Proof<'a> {
             &expression,
             query.assumptions(),
             ContractEnvironment::new(&values, &array_refs).with_parameters(parameters),
-            BTreeMap::new(),
+            Default::default(),
             &PersistentBinderMap::default(),
             FixedStateFrame::new(pre_state, state, None, retained_states),
             definitions,
@@ -776,7 +776,7 @@ impl<'a> Proof<'a> {
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs)
                     .with_parameters(context.parameter_binding()),
-                BTreeMap::new(),
+                Default::default(),
                 &PersistentBinderMap::default(),
                 FixedStateFrame::new(
                     context.old_reference_state(&execution.core.frontier, &execution.core.state),

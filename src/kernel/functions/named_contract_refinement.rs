@@ -1005,6 +1005,7 @@ pub(super) fn register_minted_model_fields(
                 field_index,
                 minted_by: site.minted_by.clone(),
                 minted_at: site.minted_at,
+                holder: None,
             },
         );
     }

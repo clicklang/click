@@ -10407,6 +10407,7 @@ mod wide_pointer_description_tests {
                     owner: "counter".into(),
                 },
                 minted_at: None,
+                holder: None,
             },
         );
         let stored = |root: &KernelTerm| {
