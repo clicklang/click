@@ -3565,6 +3565,7 @@ fn synthesize_surface_atomic_proposition(
             _ => None,
         })
         .flatten();
+    let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
         if let Some((widening, (narrow, unsigned))) = narrow_operand
             && std::ptr::eq(widening, term)
@@ -3651,6 +3652,26 @@ fn synthesize_surface_atomic_proposition(
             )
         {
             synthesize_uint32_operand(expression)
+        } else if signed_word
+            // A signed comparison over C arithmetic lowers as an Integer
+            // comparison of observations, so it raises as one: both sides
+            // become `to_integer(..)` below. `>` and `>=` keep the cast,
+            // whose Integer spelling lowers with its operands swapped.
+            && matches!(
+                expression,
+                SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
+            )
+            && !matches!(
+                relation,
+                CompareRelation::GreaterThan | CompareRelation::GreaterEqual
+            )
+            && !bitvector_spells_uint32(term, parameter_binding, state, bound_variables)
+        {
+            observed.set(true);
+            Some(SyntaxTerm::Call {
+                name: "to_integer".into(),
+                arguments: vec![expression],
+            })
         } else if (signed_word && is_signed_variable_arithmetic32(term, &expression))
             || (signed_order
                 && (bitvector_spells_uint32(term, parameter_binding, state, bound_variables)
@@ -3668,10 +3689,21 @@ fn synthesize_surface_atomic_proposition(
     // they were before the conversion: synthesis charges work.
     let surface_left = operand(left);
     let surface_right = operand(right);
+    let (mut surface_left, mut surface_right) = (surface_left?, surface_right?);
+    if observed.get() {
+        for expression in [&mut surface_left, &mut surface_right] {
+            if !matches!(expression, SyntaxTerm::Call { name, .. } if name == "to_integer") {
+                *expression = SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![expression.clone()],
+                };
+            }
+        }
+    }
     let comparison = SyntaxProposition::Comparison {
-        left: surface_left?,
+        left: surface_left,
         operator,
-        right: surface_right?,
+        right: surface_right,
     };
     if *value {
         Some(comparison)

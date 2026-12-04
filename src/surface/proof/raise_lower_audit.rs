@@ -974,6 +974,50 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// A signed machine comparison over C arithmetic raises as an Integer
+    /// comparison of observations, `to_integer(y + z) == to_integer(y + z)`,
+    /// which lowers back to the same fact. The C cast `(y + z) as int32`
+    /// lowers to a different term.
+    #[test]
+    fn a_signed_arithmetic_comparison_round_trips_as_observations() {
+        let text = r#"```c filename=defined.c
+int32 f(int32 x, int32 y, int32 z) { return y + z; }
+int32 g(int32 y) { return y; }
+```
+```click
+verifying "defined.c";
+int32 f(int32 x, int32 y, int32 z) {
+  requires x == y;
+  requires defined(x + z);
+  ensures to_integer(result) == to_integer(y + z);
+}
+int32 g(int32 y) {
+  requires y < 100;
+  ensures to_integer(result) < to_integer(y + 1);
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("signed_arithmetic_comparison.md", text);
+        for fact in [
+            "to_integer(y + z) == to_integer(y + z)",
+            "y < to_integer(y + 1)",
+        ] {
+            assert!(
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|(result, original)| original != fact || result == "same"),
+                "{fact}: {lines:#?}"
+            );
+        }
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
