@@ -423,6 +423,9 @@ struct CachedTagForm {
     result: Result<Option<TaggedAddress>, Refuted>,
     premises: Vec<Proposition>,
     complete: bool,
+    /// The fact-stability audit's fact-chosen routes the uncached form
+    /// took, replayed on a hit; empty with the audit off.
+    chosen: Vec<&'static str>,
 }
 thread_local! {
     static SHARED_TAG_FORMS: std::cell::RefCell<std::collections::HashMap<TagFormKey, CachedTagForm>> = Default::default();
@@ -454,9 +457,13 @@ fn form_of(
             used.cite(premise);
         }
         used.complete &= hit.complete;
+        for route in hit.chosen {
+            crate::kernel::fact_stability::chosen_by_facts(route);
+        }
         return hit.result;
     }
     let epoch = crate::kernel::assumptions::incomplete_reasoning_epoch();
+    let choices = crate::kernel::fact_stability::choice_mark();
     let mut local = UsedFacts {
         depth: used.depth,
         fast_only: used.fast_only,
@@ -471,6 +478,7 @@ fn form_of(
                     result: result.clone(),
                     premises: local.premises.clone(),
                     complete: local.complete,
+                    chosen: crate::kernel::fact_stability::choices_since(choices),
                 },
             )
         });
@@ -501,6 +509,9 @@ fn form_of_uncached(
     // as a resource fact `word == address(next) + tag` does.
     for (equal, source) in assumptions.recorded_uint64_equals(term) {
         if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+            crate::kernel::fact_stability::chosen_by_facts(
+                "tagged address from a recorded word equality",
+            );
             used.cite(source.clone());
             return Ok(Some(form));
         }
@@ -519,6 +530,9 @@ fn form_of_uncached(
         )
     {
         if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+            crate::kernel::fact_stability::chosen_by_facts(
+                "tagged address from a retained specification comparison",
+            );
             used.cite(source.clone());
             return Ok(Some(form));
         }
@@ -538,6 +552,9 @@ fn form_of_uncached(
         }
         for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
             if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+                crate::kernel::fact_stability::chosen_by_facts(
+                    "tagged address from an equal word's recorded equality",
+                );
                 used.cite(fact.clone());
                 used.complete = false;
                 return Ok(Some(form));
@@ -613,7 +630,14 @@ fn structural_form_of(
                 (None, Some(constant)) => (left, None, constant),
                 (Some(constant), None) => (right, None, constant),
                 (None, None) if matches!(operation, BitwiseOperation::Or) => {
-                    match (masked_bound(left, used), masked_bound(right, used)) {
+                    let cited = used.premises.len();
+                    let bounds = (masked_bound(left, used), masked_bound(right, used));
+                    if bounds.0.is_some() != bounds.1.is_some() && used.premises.len() > cited {
+                        crate::kernel::fact_stability::chosen_by_facts(
+                            "tag side of `|` chosen by a fact bound",
+                        );
+                    }
+                    match bounds {
                         (None, Some(bound)) => {
                             (left, Some(right.retain(MachineIntegerType::UInt64)), bound)
                         }
@@ -646,9 +670,18 @@ fn structural_form_of(
                     Some(TaggedAddress {
                         pointer: form.pointer,
                         object_class: form.object_class,
-                        tag: if tag_bound_citing(form.tag.operand_view(), assumptions, used)
-                            .is_some_and(|mask| mask & constant == 0)
-                        {
+                        tag: if {
+                            let cited = used.premises.len();
+                            let cleared =
+                                tag_bound_citing(form.tag.operand_view(), assumptions, used)
+                                    .is_some_and(|mask| mask & constant == 0);
+                            if cleared && used.premises.len() > cited {
+                                crate::kernel::fact_stability::chosen_by_facts(
+                                    "tag cleared by a fact bound",
+                                );
+                            }
+                            cleared
+                        } {
                             tag_constant(0)
                         } else {
                             tag_binary(
@@ -1665,6 +1698,91 @@ mod retained_tag_tests {
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    /// A cast of a word whose address only a fact names: without facts the
+    /// cast is refused, so the audit's refusal alone would hide that the
+    /// facts chose the pointer. The route is noted, and the audit reports it.
+    #[test]
+    fn a_cast_whose_address_a_fact_names_is_reported_as_fact_chosen() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::var(Variable(992590));
+        let pointer = Address::symbolic(Variable(992591));
+        let facts = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::uint64_equal(
+                word.clone(),
+                OldMachineTerm::integer_address(pointer.clone()),
+            ),
+            true,
+        );
+        let cast = |assumptions: &PureFactContext| {
+            cast_tagged_address_to_pointer(
+                &word,
+                assumptions,
+                &mut Vec::new(),
+                ProgramType::Int32Pointer,
+            )
+        };
+        let mut routes = Vec::new();
+        let lines = crate::kernel::fact_stability::capture(|| {
+            let scope = crate::kernel::fact_stability::ChoiceScope::enter();
+            let cast_pointer = cast(&facts).unwrap().expect("the fact names the address");
+            assert_eq!(cast_pointer.address(), &pointer);
+            routes = scope.routes();
+            let fact_free = crate::kernel::fact_stability::shadow(|| {
+                cast(&PureFactContext::new()).ok().flatten()
+            });
+            assert!(
+                fact_free.is_none(),
+                "without the fact the cast has no address"
+            );
+            crate::kernel::fact_stability::compare_with_choices(
+                "cast",
+                &Proposition::condition_is(StoredConditionTerm::constant(true), true),
+                &crate::kernel::fact_stability::FactFree::Refused,
+                &routes,
+            );
+        });
+        assert_eq!(routes, ["tagged address from a recorded word equality"]);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with(
+                "differs\tfact-chosen (tagged address from a recorded word equality): cast\t"
+            ),
+            "{lines:?}"
+        );
+        // A shared word's form is memoized; a later lookup that reuses it
+        // still notes the route the facts chose.
+        let root = KernelTermImport::default()
+            .machine_arithmetic(MachineIntegerType::UInt64, &word)
+            .unwrap();
+        let mut reused = Vec::new();
+        crate::kernel::fact_stability::capture(|| {
+            for _ in 0..2 {
+                let scope = crate::kernel::fact_stability::ChoiceScope::enter();
+                let form = tagged_address_form_view(
+                    MachineOperandView::Shared(&root),
+                    &facts,
+                    &mut UsedFacts::new(),
+                )
+                .expect("the fact names the address");
+                assert_eq!(form.pointer, pointer);
+                reused.push(scope.routes());
+            }
+        });
+        assert_eq!(
+            reused,
+            [
+                ["tagged address from a recorded word equality"],
+                ["tagged address from a recorded word equality"]
+            ]
+        );
+        // Outside a scope, or with the audit off, nothing is kept.
+        assert!(
+            crate::kernel::fact_stability::ChoiceScope::enter()
+                .routes()
+                .is_empty()
+        );
     }
 
     #[test]

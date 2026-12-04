@@ -57,6 +57,73 @@ pub(crate) fn capture(run: impl FnOnce()) -> Vec<String> {
     CAPTURE.with(|lines| lines.take()).unwrap_or_default()
 }
 
+thread_local! {
+    /// The routes where facts chose part of a term, in the order the
+    /// lowering under facts took them; [`ChoiceScope`] reads its own.
+    static CHOSEN: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Notes that facts chose part of the term being built, through `route`:
+/// a rewrite through a recorded equality, or a decision between two terms,
+/// rather than a decision that only refuses the term or discharges one of
+/// its obligations. Only the audit reads it; with the audit off this is the
+/// one flag check.
+pub(crate) fn chosen_by_facts(route: &'static str) {
+    if enabled() {
+        CHOSEN.with(|chosen| chosen.borrow_mut().push(route));
+    }
+}
+
+/// Where the routes noted from now on begin, for [`choices_since`];
+/// `None` with the audit off.
+pub(crate) fn choice_mark() -> Option<usize> {
+    enabled().then(|| CHOSEN.with(|chosen| chosen.borrow().len()))
+}
+
+/// The routes noted since `mark`, in the order noted, for a memo to replay
+/// with [`chosen_by_facts`] when a later lookup reuses its result.
+pub(crate) fn choices_since(mark: Option<usize>) -> Vec<&'static str> {
+    let Some(start) = mark else {
+        return Vec::new();
+    };
+    CHOSEN.with(|chosen| chosen.borrow().get(start..).unwrap_or_default().to_vec())
+}
+
+/// The routes [`chosen_by_facts`] notes while it is alive; dropping it
+/// forgets them, so a lowering that returns early leaves none behind.
+/// With the audit off it holds nothing and costs the one flag check.
+pub(crate) struct ChoiceScope(Option<usize>);
+
+impl ChoiceScope {
+    pub(crate) fn enter() -> Self {
+        Self(choice_mark())
+    }
+
+    /// The distinct routes noted since the scope began, in first-use order.
+    pub(crate) fn routes(&self) -> Vec<&'static str> {
+        let Some(start) = self.0 else {
+            return Vec::new();
+        };
+        CHOSEN.with(|chosen| {
+            let mut routes = Vec::new();
+            for route in chosen.borrow().iter().skip(start) {
+                if !routes.contains(route) {
+                    routes.push(*route);
+                }
+            }
+            routes
+        })
+    }
+}
+
+impl Drop for ChoiceScope {
+    fn drop(&mut self) {
+        if let Some(start) = self.0 {
+            CHOSEN.with(|chosen| chosen.borrow_mut().truncate(start));
+        }
+    }
+}
+
 pub(crate) fn enabled() -> bool {
     if SHADOWING.with(std::cell::Cell::get) {
         return false;
@@ -149,18 +216,45 @@ fn has_retained_machine_fold_comparison(proposition: &Proposition) -> bool {
 /// Records `site` when its lowering under facts differs from its fact-free
 /// lowering.
 pub(crate) fn compare(site: &str, with_facts: &Proposition, fact_free: &FactFree) {
+    compare_with_choices(site, with_facts, fact_free, &[]);
+}
+
+/// [`compare`] for a lowering under facts that ran inside a
+/// [`ChoiceScope`]: `chosen` names the routes where facts chose part of
+/// its term ([`chosen_by_facts`]). A fact-free refusal beside such a choice
+/// is not a refusal the facts merely decided: the term itself is the facts'
+/// choice, so it is a `differs` row.
+pub(crate) fn compare_with_choices(
+    site: &str,
+    with_facts: &Proposition,
+    fact_free: &FactFree,
+    chosen: &[&'static str],
+) {
     // Alpha comparison can rename binders and canonicalize read terms. Like
     // the shadow lowering, this is audit work, not work by the proof being
     // observed. Charging it makes enabling the audit change proof outcomes.
-    crate::instrumentation::without_charging(|| compare_uncharged(site, with_facts, fact_free));
+    crate::instrumentation::without_charging(|| {
+        compare_uncharged(site, with_facts, fact_free, chosen)
+    });
 }
 
-fn compare_uncharged(site: &str, with_facts: &Proposition, fact_free: &FactFree) {
+fn compare_uncharged(
+    site: &str,
+    with_facts: &Proposition,
+    fact_free: &FactFree,
+    chosen: &[&'static str],
+) {
     crate::instrumentation::FACT_STABILITY_RECORDS.count_checked();
     let line = match fact_free {
         FactFree::Term(term) if same_up_to_binders(with_facts, term) => {
             return;
         }
+        FactFree::Refused if !chosen.is_empty() => format!(
+            "differs\tfact-chosen ({}): {site}\t{}\t\t{}\n",
+            chosen.join(", "),
+            bounded(with_facts),
+            thread_name()
+        ),
         // Facts decided whether the lowering succeeds. The current rule
         // admits this, but it is where definedness still lives inside
         // lowering rather than in an obligation, so the audit counts it.
