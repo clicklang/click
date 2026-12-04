@@ -8661,7 +8661,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
         ),
     };
     let lower = |surface: &SyntaxProposition| {
-        lower_fixed_state_proposition_with_assumptions(
+        lower_arithmetic_fixture_goal(
             surface,
             &PureFactContext::new(),
             ParameterBinding::new(parsed_function.parameters(), &arguments),
