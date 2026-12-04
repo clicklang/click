@@ -134,6 +134,22 @@ impl PureFactContext {
         let _checking = atomic.then(|| {
             crate::instrumentation::CheckingWorkScope::new("match atomic memory condition", 1)
         });
+        if !atomic {
+            let key = crate::kernel::assumptions::word_comparison_match_key(
+                format, relation, left, right,
+            );
+            let target = MemoryMatchOperands::Words(format, relation, left, right);
+            if self.singleton_memory_match(&key, target, value) {
+                return true;
+            }
+            // Every admitted word comparison has a side key. With no bucket,
+            // there cannot be an exact spelling to find in the ordered fact map.
+            // Probe that map only when multiple spellings share the key: an
+            // explicit fact can still win when implicit matching is ambiguous.
+            if self.condition_facts_by_sides.get(&key).is_none() {
+                return false;
+            }
+        }
         let lookup = |relation, left, right| {
             crate::instrumentation::record_deterministic_work(1);
             self.condition_facts
@@ -162,6 +178,9 @@ impl PureFactContext {
             ))
         {
             return true;
+        }
+        if !atomic {
+            return false;
         }
         let key =
             crate::kernel::assumptions::word_comparison_match_key(format, relation, left, right);
