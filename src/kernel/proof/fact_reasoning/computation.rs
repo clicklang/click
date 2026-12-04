@@ -407,10 +407,9 @@ fn stored_int32_literal(term: &OldMachineTerm) -> Option<MachineIntegerConstant>
     };
     crate::instrumentation::record_deterministic_work(1);
     let seen_memory = point.seen_memory();
-    let ProgramValue::Int32(stored) = seen_memory.memory().indexed_scalar_value(pointer)? else {
-        return None;
-    };
-    MachineIntegerType::Int32.constant_from_term(stored)
+    seen_memory
+        .memory()
+        .indexed_integer_constant(pointer, MachineIntegerType::Int32, false)
 }
 
 /// An unsigned byte promotion preserves the value of the exact selected
@@ -440,10 +439,10 @@ fn stored_uint8_literal(
     };
     crate::instrumentation::record_deterministic_work(1);
     let seen_memory = point.seen_memory();
-    let ProgramValue::UInt8(stored) = seen_memory.memory().indexed_stored_value(pointer)? else {
-        return None;
-    };
-    let value = MachineIntegerType::UInt8.constant_from_term(stored)?;
+    let value =
+        seen_memory
+            .memory()
+            .indexed_integer_constant(pointer, MachineIntegerType::UInt8, true)?;
     MachineIntegerConstant::from_unsigned(format.format(), value.bits())
 }
 

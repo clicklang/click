@@ -7553,11 +7553,35 @@ impl SymbolicMemory {
     }
 
     /// Borrow an exact cell value, including the payload of a constant run.
+    #[cfg(test)]
     pub(in crate::kernel) fn indexed_stored_value(
         &self,
         pointer: &Address,
     ) -> Option<&ProgramValue> {
-        self.cells.exact_stored_value(pointer)
+        self.cells
+            .exact_stored_value(pointer)
+            .map(CellValueRef::native)
+    }
+
+    /// Read a literal at its exact address, optionally admitting a constant
+    /// array run. No alias, history, or generated load can supply a value.
+    pub(in crate::kernel) fn indexed_integer_constant(
+        &self,
+        pointer: &Address,
+        format: MachineIntegerType,
+        include_constant_run: bool,
+    ) -> Option<MachineIntegerConstant> {
+        if include_constant_run {
+            match self.cells.exact_stored_value(pointer)? {
+                CellValueRef::Stored(value) => value.written_integer_constant(format),
+                CellValueRef::Written(value) => format.constant_from_value(value),
+            }
+        } else {
+            self.cells
+                .concrete()
+                .get(pointer)?
+                .written_integer_constant(format)
+        }
     }
 
     /// Check the exact typed cell or a fully initialized declared word
@@ -7575,8 +7599,17 @@ impl SymbolicMemory {
         {
             return false;
         }
-        if let Some(value) = self.indexed_scalar_value(pointer) {
-            return value_type.accepts(value) || value_type.read_cell(value).is_some();
+        if let Some(value) = self.cells.concrete().get(pointer) {
+            if let Some(stored) = MachineIntegerType::from_program_type(value.program_type())
+                && stored.format().bits() <= 64
+            {
+                return MachineIntegerType::from_program_type(value_type).is_some_and(|read| {
+                    read == stored
+                        || (read.format().bits() == stored.format().bits()
+                            && !value.has_pointer_integer_payload())
+                });
+            }
+            return value_type.accepts(value.native());
         }
         match self.cells.exact_run_slot_type(pointer) {
             Ok(Some(stored_type)) => stored_type == value_type,
@@ -8295,7 +8328,7 @@ impl SymbolicMemory {
             .and_then(LoadKind::of_type)
             .filter(|kind| {
                 kind.byte_width() == bytes
-                    && self.cells.explicitly_stored_value(pointer).is_none()
+                    && !self.cells.concrete().contains_key(pointer)
                     && self.cells.exact_run_slot_type(pointer) == Ok(None)
             });
         self.record_object_initialization(pointer, bytes, kind)

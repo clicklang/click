@@ -634,8 +634,44 @@ impl StoredMemoryValue {
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
     }
+
+    /// Read the literal of a whole integer cell without exporting a symbolic
+    /// producer. A pointer's integer representation is a different payload.
+    pub(in crate::kernel) fn written_integer_constant(
+        &self,
+        expected: MachineIntegerType,
+    ) -> Option<MachineIntegerConstant> {
+        if self.program_type() != expected.program_type() {
+            return None;
+        }
+        let Some(WrittenMachineLeaf::Literal(format, bits)) = self.0.value.written_leaf() else {
+            // An explicit argument envelope can itself contain a literal.
+            // Its written descriptor still belongs to the argument bridge.
+            if self.0.value.root().is_some_and(|root| {
+                root.requires_native_argument_input()
+                    || matches!(root.node(), KernelTermNode::CallArgument(_))
+            }) {
+                return expected.constant_from_value(self.native());
+            }
+            return None;
+        };
+        if bits > format.format().mask() {
+            return None;
+        }
+        KernelMachineLiteral::from_term_bits(format, bits).constant_at(expected)
+    }
+
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
         matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
+    }
+
+    /// The complete payload may hold a pointer word through a shared slot.
+    pub(in crate::kernel) fn has_pointer_integer_payload(&self) -> bool {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => true,
+            StoredProgramPayload::Value(value) => value.is_pointer_integer(),
+            StoredProgramPayload::Machine { .. } => false,
+        }
     }
 
     pub(in crate::kernel) fn pointer_integer(&self) -> Option<&ProgramValue> {
