@@ -1848,7 +1848,7 @@ fn loop_condition_feasibility(
 ) -> ExecutionResult<LoopConditionFeasibility> {
     let mut budget = ExecutionBudget::beside_live_state().with_program_expression_cost(condition);
     let expression_paths =
-        evaluate_program_condition_paths(state, condition, assumptions, &mut budget)?;
+        evaluate_retained_condition_paths(state, condition, assumptions, &mut budget)?;
     let mut may_continue = false;
     let mut may_exit = false;
     for path in expression_paths {
@@ -1857,9 +1857,12 @@ fn loop_condition_feasibility(
                 if condition_path_is_ruled_out(&path.facts, assumptions) {
                     continue;
                 }
-                for path in
-                    program_truthiness_paths(value, path.facts, path.obligations, assumptions)
-                {
+                for path in retained_program_truthiness_paths(
+                    value,
+                    path.facts,
+                    path.obligations,
+                    assumptions,
+                ) {
                     if path.is_true {
                         may_continue = true;
                     } else {
@@ -6526,7 +6529,7 @@ pub(super) fn prepare_loop_top_state(
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         }) || kept_by_function(
             pointer,
-            crate::kernel::reasoning::cell_access_byte_width(value.native()),
+            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
         );
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
@@ -8917,7 +8920,7 @@ fn assume_condition_branches_at_state(
         assumptions_with_path_context(assumptions, prefix_facts, prefix_obligations);
     let mut contexts = Vec::new();
     for condition_path in
-        evaluate_program_condition_paths(state, condition, &effective_assumptions, budget)?
+        evaluate_retained_condition_paths(state, condition, &effective_assumptions, budget)?
     {
         if matches!(condition_path.outcome, ExpressionOutcome::Value(_))
             && condition_path_is_ruled_out(&condition_path.facts, &effective_assumptions)
@@ -8957,7 +8960,9 @@ fn assume_condition_branches_at_state(
                 continue;
             }
         };
-        for truthiness_path in program_truthiness_paths(value, facts, obligations, assumptions) {
+        for truthiness_path in
+            retained_program_truthiness_paths(value, facts, obligations, assumptions)
+        {
             contexts.push(ConditionAssumption {
                 branch: ConditionBranch::Decided(truthiness_path.is_true),
                 facts: truthiness_path.facts,

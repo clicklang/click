@@ -23,6 +23,22 @@ fn checked_memory_load_equality(
     )
 }
 
+/// A program read the facts do not show initialized evaluates to its value
+/// and owes a `MemoryReadDefined` obligation instead of failing.
+pub(in crate::kernel) fn owes_initialized_read(path: &ExpressionPath) -> bool {
+    matches!(path.outcome, ExpressionOutcome::Value(_)) && owes_read_definedness(&path.obligations)
+}
+
+/// The obligations include a `MemoryReadDefined` read.
+pub(in crate::kernel) fn owes_read_definedness(obligations: &[ProofObligation]) -> bool {
+    obligations.iter().any(|obligation| {
+        matches!(
+            obligation.proposition,
+            Proposition::MemoryReadDefined { .. }
+        )
+    })
+}
+
 /// Instantiate the explicit elements law and discharge its written premise.
 pub(in crate::kernel) fn explicit_signed_elements(
     base: Address,

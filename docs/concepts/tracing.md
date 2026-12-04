@@ -423,7 +423,11 @@ generated addresses and memory labels, including immutable proof names, pointer-
 constructions, pure pointer calls with their typed arguments, byte offsets,
 and memory constructions with their inputs. Pure-call arguments retain model
 identities and read memory labels; nested pointer arguments have their own legend
-definitions. These constructions explain labels and add no proof evidence. An
+definitions. An address label with an exact Click spelling leads its definition
+with it, then the construction: `value#1 = old(pp[0]); pointer read at state#1,
+address value#2, plus 0 bytes`. A pure call's result keeps the call's own
+spelling, and an address with no exact spelling shows only its construction.
+These constructions explain labels and add no proof evidence. An
 initial empty memory is an explicit root. Other memory labels describe a recorded
 transition or an internal transformation, such as projecting a source memory
 for a particular pointer read, substituting a variable, or joining branch

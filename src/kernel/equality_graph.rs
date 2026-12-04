@@ -552,6 +552,18 @@ pub(in crate::kernel) fn restore_logical_pointer_reads(state: &LogicalPointerRea
     });
 }
 
+/// Restores the captured reads into the table every live graph shares, so
+/// definitions a fact-free shadow evaluation added are gone for all of them
+/// (`kernel::fact_stability`).
+pub(in crate::kernel) fn restore_logical_pointer_reads_in_place(state: &LogicalPointerReadsState) {
+    LOGICAL_POINTER_READS.with(|reads| {
+        *reads
+            .borrow()
+            .lock()
+            .expect("logical pointer reads are never poisoned") = state.0.clone();
+    });
+}
+
 pub(in crate::kernel) fn clear_logical_pointer_reads() {
     LOGICAL_POINTER_READS.with(|reads| *reads.borrow_mut() = Default::default());
 }

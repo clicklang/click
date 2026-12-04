@@ -335,10 +335,18 @@ impl StoredConditionTerm {
             MachineOperandView::Old(&left),
             MachineOperandView::Old(&right),
         ];
-        let words = if let Some(words) = retained_comparison_operands(format, views, in_conditional)
+        let relation = CompareRelation::Equal;
+        if let Some(arguments) =
+            retained_comparison_operands(format, relation, views, in_conditional)
         {
-            words
-        } else if left == right {
+            return Self::from_root(KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::Int64,
+                relation,
+                arguments,
+            ))
+            .expect("64-bit word equality");
+        }
+        let words = if left == right {
             [left, right]
         } else {
             match distinct_word64_equality(left, right) {

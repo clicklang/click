@@ -8,7 +8,7 @@ items it checked fail.
 |---|---|---|
 | `expansion` | every smart tactic expands to a simple proof that verifies | smart-tactic sites |
 | `raise-lower` | every fact and goal a step holds raises to Surface syntax that lowers back to the same term ([raise-lower principle](../../internals/raise-lower-principle.md)) | distinct facts and goals |
-| `fact-stability` | lowering never depends on the facts available ([fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable)) | lowerings |
+| `fact-stability` | lowering and C program reads never depend on the facts available ([fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable)) | lowerings and reads |
 
 With no audit named, all three run on the same target and the run ends with
 an `AUDITS:` block of their headlines. Only the expansion audit's failures
@@ -51,7 +51,18 @@ to another term (`differs`) or the other polarity of the same comparison
 and lowers in its own context; a program proof's fact at no fixed program
 state cannot be raised there and is reported as not checkable. The fact-stability headline counts lowerings
 whose term facts changed (`differs`) or among whose paths facts chose
-(`paths`); `refused` lowerings are tracked.
+(`paths`), and C program reads whose outcomes facts changed, which are
+`differs` lines at site `program read: <cause>`; `refused` lowerings are
+tracked. It then counts the failing program reads by cause: `prune` (facts
+chose among the read's cases), `definedness` (facts decided that it is
+defined), `version-alias` (facts selected the cell or version it reads),
+`value-fold` (facts replaced it by another value) and `id-only` (equal but for
+shared-term ids). The causes are defined in
+[fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable).
+
+```text
+fact-stability audit: 439 failing of 659409 lowerings and reads checked (0.1%); 688 refused without facts (tracked); program reads: 206 prune, 28 definedness, 176 version-alias, 20 value-fold, 5 id-only; records: target/click-audit/fact-stability.tsv
+```
 
 ### Reading and reproducing failures
 

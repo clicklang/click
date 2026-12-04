@@ -2628,31 +2628,59 @@ impl CellStore {
         &'a self,
         candidates: &'a AliasCandidates,
     ) -> impl Iterator<Item = (Address, ProgramValue)> + 'a {
-        self.candidate_logical_entries_selected(candidates, None, None, |_| None)
+        self.candidate_logical_entries_selected(
+            candidates,
+            None,
+            None,
+            |_| None,
+            |value| value.native().clone(),
+            CellRun::value,
+        )
     }
 
-    pub(crate) fn candidate_logical_entries_selected<'a>(
+    pub(crate) fn candidate_cell_widths<'a>(
         &'a self,
         candidates: &'a AliasCandidates,
         selected: Option<&'a [Address]>,
         selected_runs: Option<&'a [RunKey]>,
         run_window: impl Fn(&CellRun) -> Option<(u32, u32)>,
-    ) -> impl Iterator<Item = (Address, ProgramValue)> + 'a {
-        type Sequence<'a> = Box<dyn Iterator<Item = (Address, ProgramValue)> + 'a>;
-        let concrete: Sequence<'a> = match selected {
-            Some(selected) => Box::new(selected.iter().filter_map(|pointer| {
+    ) -> impl Iterator<Item = (Address, u32)> + 'a {
+        self.candidate_logical_entries_selected(
+            candidates,
+            selected,
+            selected_runs,
+            run_window,
+            StoredMemoryValue::physical_cell_width,
+            |run, _| match run.value_mode() {
+                RunValueMode::Constant(value) => value.byte_width(),
+                RunValueMode::Load | RunValueMode::Copy { .. } => run.value_width(),
+            },
+        )
+    }
+
+    fn candidate_logical_entries_selected<'a, T: 'a>(
+        &'a self,
+        candidates: &'a AliasCandidates,
+        selected: Option<&'a [Address]>,
+        selected_runs: Option<&'a [RunKey]>,
+        run_window: impl Fn(&CellRun) -> Option<(u32, u32)>,
+        concrete_value: impl Fn(&StoredMemoryValue) -> T + 'a,
+        run_value: impl Fn(&CellRun, u32) -> T + Copy + 'a,
+    ) -> impl Iterator<Item = (Address, T)> + 'a {
+        type Sequence<'a, T> = Box<dyn Iterator<Item = (Address, T)> + 'a>;
+        let concrete: Sequence<'a, T> = match selected {
+            Some(selected) => Box::new(selected.iter().filter_map(move |pointer| {
                 self.concrete
                     .get(pointer)
-                    .cloned()
-                    .map(|value| (pointer.clone(), value.into_native()))
+                    .map(|value| (pointer.clone(), concrete_value(value)))
             })),
             None => Box::new(
                 candidates
                     .entries(&self.concrete)
-                    .map(|(pointer, value)| (pointer.clone(), value.native().clone())),
+                    .map(move |(pointer, value)| (pointer.clone(), concrete_value(value))),
             ),
         };
-        let mut sequences: Vec<Sequence<'a>> = vec![concrete];
+        let mut sequences: Vec<Sequence<'a, T>> = vec![concrete];
         let runs: Box<dyn Iterator<Item = &CellRun> + '_> = match selected_runs {
             Some(keys) => Box::new(keys.iter().filter_map(|key| self.runs.get(key))),
             None => Box::new(self.candidate_runs(candidates)),
@@ -2663,7 +2691,7 @@ impl CellStore {
                 // including slot zero, ascend in slot order.
                 sequences
                     .push(Box::new(run.live_indexes_in(low, high).map(move |index| {
-                        (run.slot_pointer(index), run.value(index))
+                        (run.slot_pointer(index), run_value(run, index))
                     })));
                 continue;
             }
@@ -2671,7 +2699,7 @@ impl CellStore {
             // as the base plus its shift, so the two are ascending apart.
             sequences.push(Box::new(
                 (!run.holes.contains(0))
-                    .then(|| (run.slot_pointer(0), run.value(0)))
+                    .then(|| (run.slot_pointer(0), run_value(run, 0)))
                     .into_iter(),
             ));
             sequences.push(Box::new(
@@ -2679,7 +2707,7 @@ impl CellStore {
                     .gaps(run.count)
                     .into_iter()
                     .flat_map(|(low, high)| low.max(1)..high)
-                    .map(move |index| (run.slot_pointer(index), run.value(index))),
+                    .map(move |index| (run.slot_pointer(index), run_value(run, index))),
             ));
         }
         let mut values = Vec::with_capacity(sequences.len());

@@ -5562,3 +5562,60 @@ fn every_claim_name_selects_its_claim() {
         }
     }
 }
+
+/// Expansion names an unwritten covering proof at the function's closing
+/// brace. Its source-position claim must also be present in the lookup used
+/// when checking the rewritten source.
+#[test]
+fn implicit_covering_proofs_have_source_position_regions() {
+    for (name, function_name) in [
+        (
+            "a_64_bit_allocation_requirement_is_assumed_at_entry.md",
+            "release",
+        ),
+        ("single_wide_element_int64_views.md", "f"),
+    ] {
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+            .expect("read the fixture");
+        let source = fixture.click_source.as_deref().unwrap();
+        let c_sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let inputs = ProgramInputs::Bundle(c_sources);
+        let context = ProgramSourceContext::of(&inputs).unwrap();
+        let file = parse_source_with_program_layouts_context(source, &context).unwrap();
+        let function = proof_function_blocks(&file)
+            .find(|block| block.signature().name() == function_name)
+            .unwrap_or_else(|| panic!("{name}: missing `{function_name}`"));
+        let label = function.contract_claim_label();
+        let regions = claim_source_regions(source, &file, ClaimLocationScope::Innermost).unwrap();
+        let region = regions
+            .iter()
+            .find(|region| region.label == label && region.role == ClaimRole::Contract)
+            .unwrap_or_else(|| panic!("{name}: missing implicit contract region `{label}`"));
+        let position = position_at_offset(source, region.anchor);
+        let selected = claim_at(
+            None,
+            source,
+            &inputs,
+            position.line,
+            Some(position.column),
+            ClaimLocationScope::Innermost,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {}", error.reason));
+        assert_eq!(selected.label, label);
+        assert_eq!(
+            claim_in_rewritten_source(None, source, source, &inputs, label.as_str())
+                .unwrap()
+                .as_str(),
+            label.as_str()
+        );
+        let rewritten = source.replacen('}', "\n}", 1);
+        let relocated =
+            claim_in_rewritten_source(None, source, &rewritten, &inputs, label.as_str())
+                .unwrap_or_else(|error| panic!("{name}: {}", error.report()));
+        assert_ne!(relocated, label);
+    }
+}

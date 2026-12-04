@@ -3641,7 +3641,7 @@ enum CallHavocCellRule {
 /// part of a cached cell even when its start differs from the cell's start.
 fn call_havoc_keeps_cell(
     pointer: &Address,
-    value: &ProgramValue,
+    cell_width: u32,
     mutable_ranges: &[MemoryRange],
     assumptions: &PureFactContext,
     kept: Option<&CallKeptOwnership>,
@@ -3674,7 +3674,7 @@ fn call_havoc_keeps_cell(
             CallHavocCellRule::Dropped
         };
     }
-    let bytes = crate::kernel::reasoning::cell_access_byte_width(value);
+    let bytes = crate::kernel::reasoning::nonzero_cell_access_width(cell_width);
     // Whole parameter runs are filtered by the flat caller frame already.
     // A partial borrow leaves the run as a candidate; apply the same rule
     // to its individual slots before consulting older compositions.
@@ -4652,11 +4652,11 @@ impl SymbolicMemory {
                             visited += 1;
                             cell.offset.as_const().is_some_and(|cell_offset| {
                                 overlaps(
-                                cell_offset,
-                                crate::kernel::reasoning::memory_resolution::cell_access_byte_width(
-                                    value.native(),
-                                ),
-                            )
+                                    cell_offset,
+                                    crate::kernel::reasoning::nonzero_cell_access_width(
+                                        value.physical_cell_width(),
+                                    ),
+                                )
                             })
                         });
                 cell_overlaps
@@ -5896,7 +5896,7 @@ impl SymbolicMemory {
             scope,
             |pointer, value| match call_havoc_keeps_cell(
                 pointer,
-                value.value(),
+                value.physical_cell_width(),
                 mutable_ranges,
                 assumptions,
                 kept,
@@ -6217,7 +6217,7 @@ impl SymbolicMemory {
             &candidates,
             &cells_kept,
         );
-        let entries = before.cells.candidate_logical_entries_selected(
+        let entries = before.cells.candidate_cell_widths(
             &candidates,
             selected.as_ref().map(|selected| selected.cells.as_slice()),
             selected
@@ -6225,16 +6225,12 @@ impl SymbolicMemory {
                 .and_then(|selected| selected.runs.as_deref()),
             |run| call_havoc_run_window(exact_write.as_ref(), run),
         );
-        for (pointer, value) in entries {
+        for (pointer, width) in entries {
             visited += 1;
-            match call_havoc_keeps_cell(&pointer, &value, mutable_ranges, assumptions, kept, true) {
+            match call_havoc_keeps_cell(&pointer, width, mutable_ranges, assumptions, kept, true) {
                 CallHavocCellRule::Separate => {}
-                CallHavocCellRule::KeptByCaller => {
-                    dropped_initialized.push((pointer.clone(), value.byte_width()));
-                    dropped_cells.push(pointer);
-                }
-                CallHavocCellRule::Dropped => {
-                    dropped_initialized.push((pointer.clone(), value.byte_width()));
+                CallHavocCellRule::KeptByCaller | CallHavocCellRule::Dropped => {
+                    dropped_initialized.push((pointer.clone(), width));
                     dropped_cells.push(pointer);
                 }
             }
@@ -6245,7 +6241,7 @@ impl SymbolicMemory {
             visited += 1;
             match call_havoc_keeps_cell(
                 &key.0,
-                value.native(),
+                value.physical_cell_width(),
                 mutable_ranges,
                 assumptions,
                 kept,
@@ -6275,7 +6271,7 @@ impl SymbolicMemory {
                     matches!(
                         call_havoc_keeps_cell(
                             address,
-                            value,
+                            value.byte_width(),
                             mutable_ranges,
                             assumptions,
                             kept,
@@ -12537,11 +12533,12 @@ pub(super) enum CachedValue<'a> {
     UnionView(ProgramType, &'a crate::kernel::StoredMemoryValue),
 }
 
-impl<'a> CachedValue<'a> {
-    pub(super) fn value(self) -> &'a ProgramValue {
+impl CachedValue<'_> {
+    /// Width of the underlying payload, including for a union view.
+    fn physical_cell_width(self) -> u32 {
         match self {
-            Self::Cell(value) => value.native(),
-            Self::UnionView(_, value) => value.native(),
+            Self::Cell(value) => value.byte_width(),
+            Self::UnionView(_, value) => value.physical_cell_width(),
         }
     }
 
