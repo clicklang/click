@@ -2098,7 +2098,7 @@ fn contract_fact_values(fact: &Proposition) -> Option<Vec<crate::kernel::StoredP
 /// owns both the semantic successor and the exact simple certificate that
 /// produced it, so ordinary operation does not reconstruct and check that
 /// certificate through the legacy gateway.
-/// The ordered int32 equalities a rewrite certificate ending in `known` cites.
+/// The ordered int32 equalities a rewrite certificate ending in `close()` cites.
 ///
 /// Returns `None` for any other certificate shape, or when a cited surface
 /// proposition does not lower.
@@ -2110,7 +2110,7 @@ fn certificate_int32_rewrites(
 ) -> Option<Vec<Proposition>> {
     let steps = certificate.steps();
     let (rewrite_steps, closer) = steps.split_at(steps.len().saturating_sub(1));
-    if !matches!(closer, [ProofStep::Known]) || rewrite_steps.is_empty() {
+    if !matches!(closer, [ProofStep::CloseByFact]) || rewrite_steps.is_empty() {
         return None;
     }
     rewrite_steps
@@ -2241,7 +2241,7 @@ fn resource_law_shape(name: &str) -> Option<(usize, usize)> {
         "click::separation::contains_left" | "click::separation::contains_right" => (2, 0),
         "click::separation::contains_trans" | "click::separation::separate_star" => (3, 2),
         "click::separation::separate_symm" => (2, 1),
-        "click::separation::viewable_restrict" => (2, 2),
+        "click::separation::viewable_restrict" | "click::separation::viewable_star" => (2, 2),
         _ => return None,
     })
 }
@@ -2494,7 +2494,14 @@ fn verify_kernel_standard_theorem_axiom(
             .collect::<Vec<_>>();
         if theorem.name() == "click::separation::viewable_restrict" {
             crate::kernel::prove_viewable_restrict(
-                context.point.memory(),
+                context.point.seen_memory().memory(),
+                context.point.path_link().clone(),
+                args[0].clone(),
+                args[1].clone(),
+            )
+        } else if theorem.name() == "click::separation::viewable_star" {
+            crate::kernel::prove_viewable_star(
+                context.point.seen_memory().memory(),
                 context.point.path_link().clone(),
                 args[0].clone(),
                 args[1].clone(),
@@ -3915,7 +3922,7 @@ mod tests {
         assert!(verified.kernel_authority.is_some());
         assert!(matches!(
             verified.proof.as_ref().unwrap().steps(),
-            [ProofStep::Instantiate { .. }, ProofStep::Known]
+            [ProofStep::Instantiate { .. }, ProofStep::CloseByFact]
         ));
     }
 
@@ -3951,7 +3958,7 @@ mod tests {
         let error = verify_instantiation_theorem(&missing)
             .expect_err("the guarded conclusion needs its missing bound");
         assert!(
-            error.message().contains("`known` requires"),
+            error.message().contains("`close()` requires"),
             "{}",
             error.message()
         );
@@ -3979,7 +3986,7 @@ mod tests {
         let failed = INSTANTIATE_BOUND.replace("ensures x <= upper", "ensures x == upper");
         let error = verify_instantiation_theorem(&failed)
             .expect_err("the explicit closer must fail on the original goal");
-        assert!(error.message().contains("known"), "{}", error.message());
+        assert!(error.message().contains("close()"), "{}", error.message());
         assert!(
             !error.message().contains("round-trip"),
             "{}",
@@ -4093,7 +4100,7 @@ mod tests {
             )
             .unwrap();
             let root = Proof::for_pure_surface_goal(
-                crate::surface::claim_labels::ClaimId::test(theorem.name()),
+                crate::surface::ClaimId::test(theorem.name()),
                 &context.requires,
                 goal.clone(),
                 surface_goal.clone(),
@@ -4117,7 +4124,7 @@ mod tests {
             assert!(!root.facts().contains(&goal));
             instantiated
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .unwrap()
                 .completed_proposition()
                 .unwrap();
@@ -4219,7 +4226,7 @@ mod tests {
             for arm in arms {
                 assert!(matches!(
                     arm.steps(),
-                    [ProofStep::Instantiate { .. }, ProofStep::Known]
+                    [ProofStep::Instantiate { .. }, ProofStep::CloseByFact]
                 ));
             }
             let prefix = source.split_once(" by {").unwrap().0;
@@ -4236,7 +4243,7 @@ mod tests {
             let wrong_sibling =
                 source.replacen("instantiate(forall (k: int32) { k <= 0 }, x);", "", 1);
             let error = verify_instantiation_theorem(&wrong_sibling).unwrap_err();
-            assert!(error.message().contains("known"), "{}", error.message());
+            assert!(error.message().contains("close()"), "{}", error.message());
         }
     }
 
@@ -4630,6 +4637,12 @@ mod function_candidate_tests {
 fn constant_guard_value(proposition: &SyntaxProposition) -> Option<bool> {
     match proposition {
         SyntaxProposition::Not(body) => constant_guard_value(body).map(|value| !value),
+        SyntaxProposition::And(left, right) => {
+            Some(constant_guard_value(left)? && constant_guard_value(right)?)
+        }
+        SyntaxProposition::Or(left, right) => {
+            Some(constant_guard_value(left)? || constant_guard_value(right)?)
+        }
         SyntaxProposition::Comparison {
             left,
             operator,
@@ -4758,17 +4771,25 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
             let (value, ty) = constant_integer(inner)?;
             in_range(-value, ty)
         }
-        SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
+        // A machine constant read as an `Integer`, as an elaborated guard
+        // compares it: `to_integer(10u64)`.
+        SyntaxTerm::Call { name, arguments } if name == "to_integer" && arguments.len() == 1 => {
+            let (value, _) = constant_integer(&arguments[0])?;
+            Some((value, None))
+        }
+        SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right) => {
             let (left_value, left_type) = constant_integer(left)?;
             let (right_value, right_type) = constant_integer(right)?;
             let ty = match (left_type, right_type) {
                 (Some(left), Some(right)) if left != right => return None,
                 (left, right) => left.or(right),
             };
-            let value = if matches!(expression, SyntaxTerm::Add(..)) {
-                left_value + right_value
-            } else {
-                left_value - right_value
+            let value = match expression {
+                SyntaxTerm::Add(..) => left_value.checked_add(right_value)?,
+                SyntaxTerm::Subtract(..) => left_value.checked_sub(right_value)?,
+                _ => left_value.checked_mul(right_value)?,
             };
             in_range(value, ty)
         }
@@ -4875,11 +4896,7 @@ fn with_constant_arguments(application: &ClickFunctionApplication) -> ClickFunct
         arguments: application
             .arguments
             .iter()
-            .map(|argument| {
-                constant_integer(argument)
-                    .and_then(|(value, ty)| constant_expression(value, ty))
-                    .unwrap_or_else(|| argument.clone())
-            })
+            .map(with_constant_fields)
             .collect(),
     }
 }
@@ -4918,18 +4935,26 @@ pub(super) fn ground_recursion_level(
         &substitutions,
     )
     .ok()?;
-    while let SyntaxTerm::If {
-        condition,
-        then_branch,
-        else_branch,
-    } = arm
-    {
-        arm = if constant_guard_value(&condition)? {
-            *then_branch
-        } else {
-            *else_branch
+    // Constant `if` guards and constructor scrutinees select the arm.
+    let arm = loop {
+        arm = match arm {
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                if constant_guard_value(&condition)? {
+                    *then_branch
+                } else {
+                    *else_branch
+                }
+            }
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                constructor_arm(&with_constant_fields(&scrutinee), &arms)?
+            }
+            arm => break arm,
         };
-    }
+    };
     let calls = click_function_applications(&SyntaxProposition::Value(arm.clone()), &[])
         .into_iter()
         .filter(|call| call.name == application.name)
@@ -4937,16 +4962,67 @@ pub(super) fn ground_recursion_level(
     let arm = with_constant_fields(&arm);
     match calls.as_slice() {
         [] => Some((arm, None)),
-        [next] => Some((arm, Some(with_constant_arguments(next)))),
+        [next] => {
+            // The evaluation is over constants: arithmetic that does not
+            // fold, such as a count plus a symbolic field's length, leaves
+            // the next level's value unknown and owes its definedness.
+            let next = with_constant_arguments(next);
+            if next.arguments.iter().any(has_arithmetic) {
+                return None;
+            }
+            Some((arm, Some(next)))
+        }
         _ => None,
     }
 }
 
-/// `expression` with each constant field of its constructors written as its
-/// value, such as a string literal's byte, so the equality closure compares
-/// it with a written list.
+/// Whether `term` holds integer arithmetic outside any call or constructor
+/// field it passes through unchanged.
+fn has_arithmetic(term: &SyntaxTerm) -> bool {
+    match term {
+        SyntaxTerm::Add(..)
+        | SyntaxTerm::Subtract(..)
+        | SyntaxTerm::Multiply(..)
+        | SyntaxTerm::Negate(..) => true,
+        SyntaxTerm::AlgebraicConstructor { arguments, .. } => arguments.iter().any(has_arithmetic),
+        SyntaxTerm::IntegerContext(inner) => has_arithmetic(inner),
+        _ => false,
+    }
+}
+
+/// The body of the arm of `arms` that the constructor `scrutinee` selects,
+/// with the arm's bindings replaced by the constructor's fields. `None` when
+/// the scrutinee is not a constructor.
+fn constructor_arm(scrutinee: &SyntaxTerm, arms: &[AlgebraicMatchArm]) -> Option<SyntaxTerm> {
+    let SyntaxTerm::AlgebraicConstructor {
+        variant, arguments, ..
+    } = scrutinee
+    else {
+        return None;
+    };
+    let arm = arms.iter().find(|arm| arm.variant == *variant)?;
+    if arm.bindings.len() != arguments.len() {
+        return None;
+    }
+    let fields = arm
+        .bindings
+        .iter()
+        .map(|binding| binding.kernel_name())
+        .zip(arguments.iter().cloned())
+        .collect::<BTreeMap<_, _>>();
+    crate::surface::lowering::substitute_contract_expression(&arm.body, &fields).ok()
+}
+
+/// `expression` with each constant field of its constructors, and each
+/// constant argument of its calls, written as its value, such as a string
+/// literal's byte, so the equality closure compares it with a written list
+/// and an arm's recursive call with the next level's call.
 fn with_constant_fields(expression: &SyntaxTerm) -> SyntaxTerm {
     match expression {
+        SyntaxTerm::Call { name, arguments } if name != "to_integer" => SyntaxTerm::Call {
+            name: name.clone(),
+            arguments: arguments.iter().map(with_constant_fields).collect(),
+        },
         SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -4975,7 +5051,8 @@ pub(super) fn ground_recursion_value(
     for (_, arm) in rest.iter().rev() {
         value = with_call_replaced(arm, name, &value)?;
     }
-    Some(value)
+    // A count the levels add to is one constant: `0 + 1 + 1` is `2`.
+    Some(with_constant_fields(&value))
 }
 
 /// `expression` with its one call of `name` replaced by `value`, through
@@ -4995,6 +5072,13 @@ fn with_call_replaced(
         } => SyntaxTerm::AlgebraicConstructor {
             algebraic_type: algebraic_type.clone(),
             variant: variant.clone(),
+            arguments: arguments.iter().map(replace).collect::<Option<_>>()?,
+        },
+        SyntaxTerm::Call {
+            name: called,
+            arguments,
+        } => SyntaxTerm::Call {
+            name: called.clone(),
             arguments: arguments.iter().map(replace).collect::<Option<_>>()?,
         },
         SyntaxTerm::Add(left, right) => {

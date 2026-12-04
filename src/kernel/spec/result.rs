@@ -286,6 +286,40 @@ impl SpecValue {
         right: &Self,
         conditional_guard: bool,
     ) -> ExecutionResult<Option<Proposition>> {
+        let relation = match op {
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
+            ComparisonOperator::LessThan => CompareRelation::LessThan,
+            ComparisonOperator::LessEqual => CompareRelation::LessEqual,
+            ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+            ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
+        };
+        let narrow_read_bound = |read: &Self, bound: &Self| {
+            let (MachineIntegerType::Int32, bound) = bound.machine()? else {
+                return None;
+            };
+            let (MachineIntegerType::Int32, bits) = bound.written_literal_bits()? else {
+                return None;
+            };
+            let (format, MachineOperandView::Shared(read)) = read.machine()? else {
+                return None;
+            };
+            if !matches!(format.format().bits(), 8 | 16) {
+                return None;
+            }
+            let bound = narrow_comparison_literal(format, bits)?;
+            Some((format, read.machine_read_leaf()?.clone(), bound))
+        };
+        // A fitting literal uses the read's format with the same atom
+        // as the native comparison. Read just that descriptor, including
+        // its exact point and cell, without exporting the execution value.
+        if let Some((format, left, right)) = narrow_read_bound(self, right).or_else(|| {
+            narrow_read_bound(right, self).map(|(format, read, bound)| (format, bound, read))
+        }) {
+            return Ok(Some(Proposition::condition_is(
+                StoredConditionTerm::machine_compare(format, relation, left, right),
+                op != ComparisonOperator::NotEqual,
+            )));
+        }
         if let (Some((format, left)), Some((right_format, right))) =
             (self.machine(), right.machine())
             && format == right_format
@@ -304,13 +338,6 @@ impl SpecValue {
             ) && left.written_literal_bits().is_some()
                 && right.written_literal_bits().is_some()))
         {
-            let relation = match op {
-                ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
-                ComparisonOperator::LessThan => CompareRelation::LessThan,
-                ComparisonOperator::LessEqual => CompareRelation::LessEqual,
-                ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
-                ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
-            };
             use crate::kernel::machine_integer::comparison;
             // Execution records these bounds as word comparisons. Raising
             // their written casts must lower to the same comparisons.
@@ -1061,6 +1088,44 @@ mod condition_output_tests {
                 assert_eq!(actual, expected, "{format:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_fitting_narrow_read_bound_keeps_the_written_read_point_without_export() {
+        use crate::kernel::{KernelTermExport, VerificationSession};
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt16;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(1_099_393));
+        let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let root = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        let read = SpecValue::Shared(root.clone());
+        let native_read = ProgramValue::UInt16(word);
+        let bound = crate::kernel::int32(1000);
+        let retained_bound = SpecValue::Native(bound.clone());
+        let exports = KernelTermExport::machine_export_count();
+        for relation in [
+            ComparisonOperator::GreaterThan,
+            ComparisonOperator::NotEqual,
+        ] {
+            assert_eq!(
+                read.comparison(relation, &retained_bound).unwrap(),
+                program_value_comparison_proposition(&native_read, relation, &bound),
+            );
+            assert_eq!(
+                retained_bound.comparison(relation, &read).unwrap(),
+                program_value_comparison_proposition(&bound, relation, &native_read),
+            );
+        }
+        let (retained_point, retained_cell, kind) = MachineOperandView::Shared(&root)
+            .written_read_parts()
+            .expect("the exact read descriptor");
+        assert!(retained_point.written_read_key() == point.written_read_key());
+        assert_eq!(retained_cell, &cell);
+        assert_eq!(kind, LoadKind::UInt16);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
     }
 
     #[test]

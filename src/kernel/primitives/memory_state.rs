@@ -1,3 +1,4 @@
+use super::cell_store::CellValueRef;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
@@ -3158,6 +3159,33 @@ thread_local! {
     static KEPT_CALL_RANGE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    static PLACING_KEPT_RANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks this thread as placing a pointer in a call's kept ranges. Placement
+/// queries the kept members' own equality graph, which registers its reads
+/// while holding that graph's lock; a read registered there must not place
+/// again, or it re-enters the lock.
+struct PlacingKeptRange(bool);
+
+impl PlacingKeptRange {
+    fn enter() -> Self {
+        Self(PLACING_KEPT_RANGE.with(|placing| placing.replace(true)))
+    }
+}
+
+impl Drop for PlacingKeptRange {
+    fn drop(&mut self) {
+        PLACING_KEPT_RANGE.with(|placing| placing.set(self.0));
+    }
+}
+
+/// Whether this thread is placing a pointer in a call's kept ranges.
+pub(crate) fn placing_kept_range() -> bool {
+    PLACING_KEPT_RANGE.with(std::cell::Cell::get)
+}
+
 impl CallKeptRanges {
     #[cfg(test)]
     pub(crate) fn take_range_queries() -> usize {
@@ -3366,6 +3394,7 @@ impl CallKeptRanges {
     ) -> Option<MemoryRange> {
         #[cfg(test)]
         KEPT_CALL_RANGE_QUERIES.with(|queries| queries.set(queries.get() + 1));
+        let _placing = PlacingKeptRange::enter();
         let query = |ranges: &ResourceContext, include_views| {
             let context = placement.unwrap_or(assumptions);
             let place = || {
@@ -4384,7 +4413,10 @@ impl SymbolicMemory {
                         cell,
                         match value {
                             CachedValue::Cell(value) => {
-                                crate::kernel::assumptions::access_extent_of_value(value)
+                                crate::kernel::assumptions::access_extent_of_type(
+                                    value.program_type(),
+                                    value.byte_width(),
+                                )
                             }
                             CachedValue::UnionView(..) => {
                                 crate::kernel::AccessExtent::Bytes(value.byte_width())
@@ -5265,7 +5297,7 @@ impl SymbolicMemory {
                                     .concrete()
                                     .get(pointer)
                                     .map(|value| value.native())
-                                    == Some(cell)
+                                    == Some(cell.native())
                         })
                 {
                     return CachedValueFate::Kept;
@@ -5681,6 +5713,26 @@ impl SymbolicMemory {
             false,
             None,
             None,
+        )
+    }
+
+    /// A runtime storage write with a checked bound on the bytes it changes.
+    /// Unlike an ordinary call, it may still change automatic storage.
+    pub(in crate::kernel) fn with_bounded_storage_memory_havoc(
+        self,
+        variable: Variable,
+        mutable_ranges: &[MemoryRange],
+        assumptions: &PureFactContext,
+        resource_bound: std::sync::Arc<Resource>,
+    ) -> Self {
+        self.with_memory_havoc(
+            variable,
+            mutable_ranges,
+            assumptions,
+            None,
+            false,
+            None,
+            Some(resource_bound),
         )
     }
 
@@ -7073,7 +7125,6 @@ impl SymbolicMemory {
             &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
-            true,
         );
         match value {
             Some(value) => self.materialize_named_cell(pointer, value),
@@ -7270,6 +7321,17 @@ impl SymbolicMemory {
                 // The written width check treats a machine match as a word
                 // with no implied width. Its typed arms were checked at construction.
                 Some(KernelTermNode::Match(_)) => None,
+                // A machine read fixes its entire width at the selected kind.
+                // Leave a mismatch to the existing diagnostic.
+                Some(KernelTermNode::MemoryLoad { kind, .. })
+                    if MachineIntegerType::from_program_type(value.program_type()).is_some_and(
+                        |format| {
+                            CarrierWidth::of_machine_type(format) == CarrierWidth::of_load(*kind)
+                        },
+                    ) =>
+                {
+                    None
+                }
                 _ => crate::kernel::value_mismatch(value.native()),
             },
             value.value(),
@@ -7495,30 +7557,28 @@ impl SymbolicMemory {
             })
     }
 
-    /// The integer terms held by the concrete cells this memory changed
+    /// Fingerprints of the integer terms held by the concrete cells this memory changed
     /// since `earlier`, or by every concrete cell when there is no earlier
     /// memory: what a recorded point newly names in memory. The walk visits
     /// only the changed cells of memories derived from one another.
-    pub(crate) fn changed_cell_integers<'a>(
-        &'a self,
-        earlier: Option<&'a Self>,
-    ) -> Vec<&'a OldMachineTerm> {
+    pub(crate) fn changed_cell_integer_fingerprints(&self, earlier: Option<&Self>) -> Vec<u64> {
         self.cells
-            .changed_concrete_cells(earlier.map(|earlier| earlier.cells.as_ref()))
+            .changed_concrete_values(earlier.map(|earlier| earlier.cells.as_ref()))
             .into_iter()
-            .filter_map(|(_, value)| match value.numeric_value() {
-                ProgramValue::Bool(term)
-                | ProgramValue::Int8(term)
-                | ProgramValue::Int16(term)
-                | ProgramValue::Int32(term)
-                | ProgramValue::UInt8(term)
-                | ProgramValue::UInt16(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term)
-                | ProgramValue::Int128(term)
-                | ProgramValue::UInt128(term) => Some(term),
-                _ => None,
+            .filter_map(|value| {
+                if let Some(root) = value.value().shared()
+                    && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                    && MachineIntegerType::from_program_type(value.program_type()).is_some()
+                    && let Some(fingerprint) = held_kernel_term_fingerprint(root)
+                {
+                    return Some(fingerprint);
+                }
+                match value.native().numeric_value() {
+                    ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
+                        Some(held_term_fingerprint(term))
+                    }
+                    _ => None,
+                }
             })
             .collect()
     }
@@ -7976,7 +8036,7 @@ impl SymbolicMemory {
         let mut forgotten_cells = Vec::new();
         let dropped_run_slots;
         {
-            let mut keep_cell = |pointer: &Address, value: &ProgramValue| match fate(
+            let mut keep_cell = |pointer: &Address, value: CellValueRef<'_>| match fate(
                 pointer,
                 CachedValue::Cell(value),
             ) {
@@ -8021,7 +8081,7 @@ impl SymbolicMemory {
                 |(pointer, program_type): &(Address, ProgramType),
                  value: &crate::kernel::StoredMemoryValue| match fate(
                     pointer,
-                    CachedValue::UnionView(*program_type, value.native()),
+                    CachedValue::UnionView(*program_type, value),
                 ) {
                     CachedValueFate::Kept => true,
                     CachedValueFate::Overwritten | CachedValueFate::Retired => false,
@@ -8063,7 +8123,8 @@ impl SymbolicMemory {
             Arc::make_mut(&mut self.heap)
                 .initialized
                 .forget_partial_values(candidates, |address, value| {
-                    fate(address, CachedValue::Cell(value)) == CachedValueFate::Kept
+                    fate(address, CachedValue::Cell(CellValueRef::Written(value)))
+                        == CachedValueFate::Kept
                 })
         };
         self.record_dropped_initialized_cells(&forgotten_cells);
@@ -8582,7 +8643,7 @@ impl SymbolicMemory {
         let forgot_values = memory.forget_cached_values(
             scope,
             |pointer, value| match value {
-                CachedValue::Cell(value) => cell_fate(pointer, value),
+                CachedValue::Cell(value) => cell_fate(pointer, value.native()),
                 CachedValue::UnionView(program_type, _) => view_fate(pointer, program_type),
             },
             run_rule,
@@ -9054,7 +9115,7 @@ impl ProgramPoint {
     ) -> ProgramValue {
         // A cell holding its own read (a materialization), as a named read or
         // as the load variable of its word, reads as that read.
-        match self.memory().known_value(pointer) {
+        match self.seen_memory().memory().known_value(pointer) {
             Some(ProgramValue::Pointer(stored))
                 if stored.address().as_loaded_value().is_some_and(|read| {
                     read.defining_address == *pointer
@@ -9071,7 +9132,12 @@ impl ProgramPoint {
             {
                 ProgramValue::Pointer(stored.with_type(value_type))
             }
-            _ => self.symbolic_pointer_load(pointer, value_type),
+            _ => match self.place_read_version(pointer, value_type) {
+                Some(version) => {
+                    ProgramValue::Pointer(Pointer::from_point_read(version, value_type, pointer))
+                }
+                None => self.symbolic_pointer_load(pointer, value_type),
+            },
         }
     }
 
@@ -11216,7 +11282,7 @@ impl ExecutionState {
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = if steps.is_none() && base.shared_memory() == &shared {
+        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == shared {
             base.path_link().clone()
         } else {
             base.path_link().after(shared, steps)
@@ -11255,7 +11321,7 @@ impl ExecutionState {
     /// a callee frame) starts here, so its reads stay on the point's path.
     pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
         let mut state = Self::blank();
-        state.install_memory(point.memory().clone());
+        state.install_memory(point.seen_memory().memory().clone());
         state.state_at_mut().point = point.path_link().clone();
         state
     }
@@ -11338,7 +11404,11 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        if steps.is_none() && self.state_at().point.memory() == Some(&shared) {
+        let point = &self.state_at().point;
+        // A state whose observations folded into its point views it.
+        if steps.is_none()
+            && (point.memory().as_ref() == Some(&shared) || point.matches_indexed_view(&shared))
+        {
             return;
         }
         self.state_at_mut().point = self.state_at().point.after(shared, steps);
@@ -11349,7 +11419,7 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory_at_new_point(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = self.state_at().point.after(shared, steps);
+        self.state_at_mut().point = self.state_at().point.at_new_point(shared, steps);
     }
 
     /// Moves this state past a record of writes whose steps lie on no path
@@ -11376,7 +11446,7 @@ impl ExecutionState {
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
-        let [effect] = self.state_at().point.predecessors() else {
+        let [effect] = &*self.state_at().point.predecessors() else {
             return None;
         };
         if !effect.is_call_effect() {
@@ -11446,23 +11516,19 @@ impl ExecutionState {
         arms: [&Self; 2],
         split: &Self,
     ) -> bool {
-        let [left, right] = self.state_at().point.predecessors() else {
+        let [left, right] = &*self.state_at().point.predecessors() else {
             return false;
         };
         left.id() == arms[0].program_point().id()
             && right.id() == arms[1].program_point().id()
-            && self
-                .state_at()
-                .point
-                .split()
-                .and_then(super::program_point::PathLink::id)
+            && self.state_at().point.split().and_then(|split| split.id())
                 == split.program_point_id()
-            && self
-                .state_at()
-                .point
-                .memory()
-                .map(super::SharedMemory::arena_id)
-                == Some(super::intern_memory_ref(&self.state_at().memory).arena_id())
+            && {
+                let memory = super::intern_memory_ref(&self.state_at().memory);
+                let point = &self.state_at().point;
+                point.memory().map(|memory| memory.arena_id()) == Some(memory.arena_id())
+                    || point.matches_indexed_view(&memory)
+            }
     }
 
     /// Apply a loop-head local replacement and its normal resource
@@ -12391,15 +12457,16 @@ mod join_allocation_spelling_tests {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CachedValue<'a> {
     /// A cell, or one slot of a run.
-    Cell(&'a ProgramValue),
+    Cell(CellValueRef<'a>),
     /// A typed view of union storage, keyed by the member type it records.
-    UnionView(ProgramType, &'a ProgramValue),
+    UnionView(ProgramType, &'a crate::kernel::StoredMemoryValue),
 }
 
 impl<'a> CachedValue<'a> {
     pub(super) fn value(self) -> &'a ProgramValue {
         match self {
-            Self::Cell(value) | Self::UnionView(_, value) => value,
+            Self::Cell(value) => value.native(),
+            Self::UnionView(_, value) => value.native(),
         }
     }
 
@@ -13187,6 +13254,96 @@ mod kept_range_identity_tests {
 #[cfg(test)]
 mod cell_label_tests {
     use super::*;
+
+    #[test]
+    fn ending_a_local_lifetime_does_not_export_its_stored_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("expiring_retained_read");
+        let other = SymbolicMemory::local_pointer("unrelated_read");
+        let source = Address::symbolic(Variable(1_099_396));
+        let memory = SymbolicMemory::new()
+            .with_block(target.base.clone(), 2u32)
+            .with_block(other.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let memory = memory
+            .store_retained(target.clone(), root.clone().into())
+            .store_retained(other.clone(), root.clone().into());
+        let exports = KernelTermExport::machine_export_count();
+
+        let retired = memory.without_local_block(&target.base);
+        assert!(retired.is_ended_local_block(&target.base));
+        assert!(!retired.has_known_cell_at(&target));
+        assert_eq!(
+            retired.known_retained_value(&other).unwrap().shared(),
+            Some(&root)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn storing_a_retained_read_checks_width_without_exporting_the_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("retained_read_destination");
+        let source = Address::symbolic(Variable(1_099_394));
+        let memory = SymbolicMemory::new().with_block(target.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let memory = memory.store_retained(target.clone(), root.clone().into());
+        let value = memory.known_retained_value(&target).expect("stored cell");
+        assert_eq!(value.shared(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn recording_changed_cells_fingerprints_the_retained_read_without_exporting_the_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("recorded_cell_destination");
+        let source = Address::symbolic(Variable(1_099_395));
+        let before = SymbolicMemory::new().with_block(target.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&before).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let expected =
+            held_term_fingerprint(&OldMachineTerm::read_named(point, source, LoadKind::UInt16));
+        let exports = KernelTermExport::machine_export_count();
+        let after = before.clone().store_retained(target, root.clone().into());
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(None),
+            vec![expected]
+        );
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(Some(&before)),
+            vec![expected]
+        );
+        assert!(
+            after
+                .changed_cell_integer_fingerprints(Some(&after))
+                .is_empty()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
 
     fn int32(value: u32) -> ProgramValue {
         ProgramValue::Int32(OldMachineTerm::constant(value))

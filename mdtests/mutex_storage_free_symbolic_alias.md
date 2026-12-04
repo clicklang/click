@@ -29,5 +29,5 @@ int32 run() { ensures result == 0; }
 ```
 
 ```expect
-fail: Requires separate(*holder, alias->mu)
+fail: Requires separate(memory(*holder), memory(alias->mu))
 ```

@@ -53,7 +53,7 @@ fn focused_execute_handles_deep_branches_on_a_two_megabyte_stack() {
                         })
                         .collect::<Vec<_>>();
                     let root = Proof::for_execution_frontier(
-                        crate::surface::claim_labels::ClaimId::test("deep focused execution"),
+                        crate::surface::ClaimId::test("deep focused execution"),
                         0,
                         ExecutionProofState::at_entry(
                             ExecutionState::new(),

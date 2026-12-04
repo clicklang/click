@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 #[derive(Clone)]
 pub(crate) struct MachineComponent {
     format: MachineIntegerType,
+    retained_input: bool,
     kernel: OnceLock<KernelTerm>,
     written: OnceLock<Result<OldMachineTerm, &'static str>>,
 }
@@ -47,6 +48,7 @@ impl MachineComponent {
     ) -> Self {
         Self {
             format,
+            retained_input: true,
             kernel: OnceLock::from(term),
             written: OnceLock::new(),
         }
@@ -55,6 +57,7 @@ impl MachineComponent {
     fn written(format: MachineIntegerType, term: OldMachineTerm) -> Self {
         Self {
             format,
+            retained_input: false,
             kernel: OnceLock::new(),
             written: OnceLock::from(Ok(term)),
         }
@@ -668,7 +671,11 @@ impl Pointer {
         ))
     }
 
-    fn with_count_component(mut self, count: MachineComponent) -> Self {
+    fn with_count_component(self, count: MachineComponent) -> Self {
+        self.with_count_metadata(Arc::new(KernelPointerMetadata::ElementCount(count)))
+    }
+
+    fn with_count_metadata(mut self, metadata: Arc<KernelPointerMetadata>) -> Self {
         assert!(
             !self.is_wide(),
             "internal error: a wide pointer is built from a thin pointer"
@@ -676,7 +683,7 @@ impl Pointer {
         let program_type = widened_type(self.program_type());
         self.update(|value| {
             value.program_type = program_type;
-            value.metadata = Some(Arc::new(KernelPointerMetadata::ElementCount(count)))
+            value.metadata = Some(metadata);
         });
         self
     }
@@ -690,6 +697,13 @@ impl Pointer {
     pub(crate) fn with_replaced_typed_count(self, count: KernelTerm) -> Self {
         debug_assert_eq!(count.ty(), &KernelType::Program(ProgramType::UInt64));
         self.replace_count_component(MachineComponent::kernel(MachineIntegerType::UInt64, count))
+    }
+
+    /// Widen this thin pointer with the other slice's type and selected count.
+    pub(crate) fn with_element_count_of(self, other: &Self) -> Self {
+        let metadata = other.node().metadata.clone().expect("a slice has a count");
+        self.with_count_metadata(metadata)
+            .with_type(other.program_type())
     }
 
     fn replace_count_component(mut self, count: MachineComponent) -> Self {
@@ -818,12 +832,20 @@ impl std::ops::Deref for Pointer {
     }
 }
 
+fn borrowed_application_count(root: &KernelTerm) -> bool {
+    matches!(root.node(), KernelTermNode::ApplicationCount(_))
+        || matches!(
+            root.node().written_word_slot(),
+            Some(WrittenWordSlot::Count(..))
+        )
+}
+
 impl SharedPointer {
     /// Borrow the count in an available representation without importing or exporting it.
     pub(crate) fn element_count_operand(&self) -> Option<MachineOperandView<'_>> {
         let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
         if let Some(root) = count.kernel.get()
-            && matches!(root.node(), KernelTermNode::ApplicationCount(_))
+            && borrowed_application_count(root)
         {
             return Some(MachineOperandView::Shared(root));
         }
@@ -832,6 +854,17 @@ impl SharedPointer {
             _ => MachineOperandView::Shared(
                 count.kernel.get().expect("a pointer component has a term"),
             ),
+        })
+    }
+
+    /// Borrow the count in the representation selected when it was stored.
+    /// Filling either compatibility cache leaves the selected input intact.
+    pub(crate) fn selected_element_count_operand(&self) -> Option<MachineOperandView<'_>> {
+        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
+        Some(if count.retained_input {
+            MachineOperandView::Shared(count.kernel_term())
+        } else {
+            MachineOperandView::Old(count.written_term())
         })
     }
 
@@ -875,10 +908,7 @@ impl SharedPointer {
                 KernelPointerMetadata::ElementCount(count) => {
                     // The application owns every field of its native count. A written
                     // pointer can defer that projection until a native caller borrows it.
-                    if !matches!(
-                        count.kernel.get().map(KernelTerm::node),
-                        Some(KernelTermNode::ApplicationCount(_))
-                    ) {
+                    if !count.kernel.get().is_some_and(borrowed_application_count) {
                         count.try_written()?;
                     }
                 }

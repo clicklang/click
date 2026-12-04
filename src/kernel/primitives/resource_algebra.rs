@@ -1697,7 +1697,7 @@ fn collect_memory_load_work_with<'a>(
                         // The checked source state's cell gives the loaded
                         // scalar's ABI width, and the read is never narrower
                         // than its own kind; absent evidence is ambiguous.
-                        let Some(value) = memory.memory().known_value(pointer) else {
+                        let Some(value) = memory.seen_memory().memory().known_value(pointer) else {
                             *uncertain = true;
                             continue;
                         };
@@ -1706,7 +1706,7 @@ fn collect_memory_load_work_with<'a>(
                             *uncertain = true;
                             continue;
                         }
-                        let retained_state = MemoryStateIdentity::of(memory.memory());
+                        let retained_state = MemoryStateIdentity::of(memory.seen_memory().memory());
                         if source_memory_state.is_some_and(|previous| previous != retained_state) {
                             *uncertain = true;
                             continue;
@@ -9013,6 +9013,15 @@ impl ResourceContext {
             } else {
                 candidates.extend(remaining);
             }
+        }
+        // The block bucket is keyed by the element base's raw term. A clause
+        // whose base is another term the e-graph proves equal sits in that
+        // term's class: one class lookup, no scan of the held clauses.
+        if matches!(fact.resource(), Resource::Iterated(_))
+            && let Some(class) = self.class_shape_candidates(fact, assumptions)
+        {
+            let known = candidates.iter().copied().collect::<BTreeSet<_>>();
+            candidates.extend(class.iter().copied().filter(|entry| !known.contains(entry)));
         }
         let merge_candidates = fact.is_own().then(|| candidates.clone());
         if self.consume_fact_from_candidates(fact, assumptions, candidates) {

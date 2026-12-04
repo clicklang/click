@@ -60,11 +60,93 @@ pub(crate) fn note_reason(reason: impl FnOnce() -> String) {
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
+    let previous_unspelled = UNSPELLED.with(|slot| slot.take());
     let result = run();
+    UNSPELLED.with(|slot| slot.replace(previous_unspelled));
     let noted = REASONS
         .with(|reasons| reasons.replace(previous))
         .unwrap_or_default();
     (result, noted.into_iter().collect::<Vec<_>>().join("; "))
+}
+
+thread_local! {
+    /// The innermost term the raiser failed to spell on the chain that made
+    /// the fact being raised fail ([`spelling`]).
+    static UNSPELLED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `raise`, the raiser's spelling of one term, and keeps the innermost
+/// term it failed on. A spelling that succeeds discards the failures under
+/// it; one that fails keeps the failure under it, or `describe`s its own term
+/// when none was kept. A caller that fails after an operand failed keeps that
+/// operand, even if it fails for another reason after a later alternative
+/// succeeded. Only while the audit raises a fact ([`collecting_reasons`]).
+pub(crate) fn spelling<T>(
+    describe: impl FnOnce() -> String,
+    raise: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if REASONS.with(|reasons| reasons.borrow().is_none()) {
+        return raise();
+    }
+    // Set aside what the caller kept, so a failure under this spelling is
+    // told from one before it.
+    let before = UNSPELLED.with(|slot| slot.take());
+    let raised = raise();
+    UNSPELLED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if raised.is_some() {
+            // The failures under it were alternatives it did not need; what
+            // the caller kept may still be the caller's cause, such as an
+            // operand raised before this one.
+            *slot = before;
+        } else if slot.is_none() {
+            *slot = Some(describe());
+        }
+    });
+    raised
+}
+
+/// The reason for a fact the raiser produced no Surface form for: the
+/// innermost term [`spelling`] kept, or the proposition itself.
+pub(super) fn unspelled_reason() -> String {
+    let term = UNSPELLED.with(|slot| slot.take());
+    format!(
+        "unspelled: {}",
+        term.unwrap_or_else(|| "proposition".to_string())
+    )
+}
+
+/// Notes [`unspelled_reason`] for a fact the raiser produced no Surface
+/// form for, when no route noted a reason of its own: every `unraised`
+/// record then says why.
+pub(super) fn note_unspelled_reason() {
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut()
+            && reasons.is_empty()
+        {
+            reasons.insert(unspelled_reason());
+        }
+    });
+}
+
+/// `sort` and the kernel constructor `term` is built by: its `Debug` text up
+/// to the first delimiter, without formatting the rest of the term.
+pub(crate) fn term_head(sort: &str, term: &dyn std::fmt::Debug) -> String {
+    struct Head(String);
+    impl std::fmt::Write for Head {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            for character in text.chars() {
+                if matches!(character, '(' | '{' | ' ' | ',' | ')' | '}') || self.0.len() >= 48 {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push(character);
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head(String::new());
+    let _ = std::fmt::write(&mut head, format_args!("{term:?}"));
+    format!("{sort} {}", head.0)
 }
 
 /// How one round trip ended.
@@ -221,6 +303,102 @@ mod tests {
         assert_eq!(fields.get(10), Some(&reasons.as_str()));
         // The last field is the claim as messages print it.
         assert_eq!(fields.get(11), Some(&"4:1"));
+    }
+
+    #[test]
+    fn a_match_arm_binder_is_reported_by_its_name() {
+        let c = "struct cell { int v; };\nvoid touch(struct cell *p) { }\n";
+        let source = r#"verifying "anchor.c";
+spec enum Tree { Leaf, Node(Tree) }
+resource boxed(p: struct cell*) { field model: Tree; owns p->v; }
+
+void touch(struct cell* p) {
+    owns b: boxed(p);
+    ensures b.model == old(b.model);
+} by {
+    match b.model {
+        Tree::Leaf => { step_until(function.exit); close(); },
+        Tree::Node(sub) => {
+            have b.model == Tree::Node(sub);
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
+        });
+        // The fact column renders the arm's payload by its binder, as the
+        // raised form spells it, never as a report-local placeholder.
+        let fact = lines
+            .iter()
+            .find(|line| line.contains("\thave\t") && line.contains("Tree::Node("))
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(
+            fact.split('\t').nth(6),
+            Some("b.model == Tree::Node(sub)"),
+            "{fact}"
+        );
+        assert!(
+            lines.iter().all(|line| !line.contains("<unnamed")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn an_execution_theorem_reports_its_returned_value_as_result() {
+        let source = r#"contract int32 Raw(int32 x) { ensures result == x; }
+contract int32 Target(int32 x) { ensures result == x; }
+theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
+    requires Raw(callback);
+    ensures Target(callback) by { step(Raw); have result == x; close(); }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        // After the callback returns, its retained value raises as
+        // `result`, which lowers back to that same value.
+        assert!(
+            lines.iter().any(|line| line.starts_with("same\t")
+                && line.contains("\thave\t")
+                && line.split('\t').nth(6) == Some("result == x")),
+            "{lines:#?}"
+        );
+    }
+
+    /// Right after `step(Raw)` runs the callback to its return, before any
+    /// tactic focuses that outcome, the step's fact about the returned value
+    /// raises as `result` and lowers back to it in the step's own context.
+    #[test]
+    fn a_step_fact_reports_the_unfocused_returned_value_as_result() {
+        let source = r#"contract int32 Raw(int32 x) { ensures result == x; }
+contract int32 Target(int32 x) { ensures result == x; }
+theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
+    requires Raw(callback);
+    ensures Target(callback) by { step(Raw); close(); }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        let step_lines = lines
+            .iter()
+            .filter(|line| line.split('\t').nth(4) == Some("step"))
+            .collect::<Vec<_>>();
+        assert!(
+            step_lines
+                .iter()
+                .any(|line| line.starts_with("same\t") && line.contains("result")),
+            "{lines:#?}"
+        );
+        assert!(
+            step_lines
+                .iter()
+                .all(|line| !line.starts_with("unraised\t") && !line.starts_with("unlowered\t")),
+            "{lines:#?}"
+        );
     }
 
     #[test]
@@ -517,6 +695,28 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    #[test]
+    fn boolean_field_round_trips_its_entry_and_exit_reads() {
+        let lines = round_trips(
+            "caller_boolean_field_keeps_the_entry_read.md",
+            include_str!("../../../mdtests/caller_boolean_field_keeps_the_entry_read.md"),
+        );
+        for original in [
+            "(old(p->enabled) != 0) as int32 >= 0",
+            "(old(p->enabled) != 0) as int32 <= 1",
+            "old(p->enabled) != 0 == p->enabled != 0",
+        ] {
+            assert!(
+                lines.contains(&("same".to_owned(), original.to_owned())),
+                "{original}: {lines:#?}"
+            );
+        }
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// A quantifier raises with the name it was written with, `forall (k:
     /// int32)`, rather than a generated `binder(N)`, when nothing its body
     /// names is spelled `k`; the named form still lowers back to the fact.
@@ -572,7 +772,25 @@ int32 short_sum(int32 seed) {
         assert!(
             lines.contains(&(
                 "same".to_string(),
-                "contains(p[0], region(0).footprint)".to_string()
+                "contains(memory(p[0]), region(0).footprint)".to_string()
+            )),
+            "{lines:#?}"
+        );
+    }
+
+    /// A region that makes no transition enters and exits at one point,
+    /// recorded under its exit; its footprint still raises as
+    /// `region(2).footprint`.
+    #[test]
+    fn a_zero_transition_region_footprint_round_trips() {
+        let lines = round_trips(
+            "preserve_defined_pointer_through_return_cleanup.md",
+            include_str!("../../../mdtests/preserve_defined_pointer_through_return_cleanup.md"),
+        );
+        assert!(
+            lines.contains(&(
+                "same".to_string(),
+                "separate(region(2).footprint, memory(link[0]))".to_string()
             )),
             "{lines:#?}"
         );
@@ -720,8 +938,8 @@ int32 short_sum(int32 seed) {
         );
     }
 
-    /// The round trips `fixture` records, as `(outcome, original)` pairs.
-    fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+    /// The records `fixture` keeps, as `(outcome, original, reasons)`.
+    fn round_trip_reasons(name: &str, text: &str) -> Vec<(String, String, String)> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
         let sources = fixture
             .c_sources
@@ -737,9 +955,448 @@ int32 short_sum(int32 seed) {
         .iter()
         .map(|line| {
             let fields = line.split('\t').collect::<Vec<_>>();
-            (fields[0].to_string(), fields[6].to_string())
+            (
+                fields[0].to_string(),
+                fields[6].to_string(),
+                fields[10].trim_end().to_string(),
+            )
         })
         .collect()
+    }
+
+    #[test]
+    fn a_contract_resource_instance_round_trips_by_its_binder() {
+        let lines = round_trip_reasons(
+            "an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md",
+            include_str!(
+                "../../../mdtests/an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md"
+            ),
+        );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), memory(slot[0]))")
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{lines:#?}");
+        assert!(
+            separations.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{separations:#?}"
+        );
+    }
+
+    /// A raised form that does not lower records the lowering error as its
+    /// reason.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
+        let lines = round_trip_reasons(
+            "byte_representation_partial_memset_fresh_cell_uninitialized.md",
+            include_str!(
+                "../../../mdtests/byte_representation_partial_memset_fresh_cell_uninitialized.md"
+            ),
+        );
+        let unlowered = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unlowered")
+            .collect::<Vec<_>>();
+        assert!(!unlowered.is_empty(), "{lines:#?}");
+        assert!(
+            unlowered
+                .iter()
+                .all(|(_, _, reasons)| reasons
+                    .split("; ")
+                    .any(|reason| reason.starts_with("lowering: ")
+                        && reason.len() > "lowering: ".len())),
+            "{unlowered:#?}"
+        );
+    }
+
+    /// A fact the raiser produces no Surface form for, and no route noted a
+    /// reason for, records the innermost term it failed on: here a returned
+    /// pointer read as an integer, `p as uint64`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
+        let lines = round_trip_reasons(
+            "a_returned_pointer_designates_its_declared_type.md",
+            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+        );
+        let unraised = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unraised")
+            .collect::<Vec<_>>();
+        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(
+            unraised.iter().all(|(_, _, reasons)| reasons
+                .split("; ")
+                .any(|reason| reason == "unspelled: machine IntegerAddress")),
+            "{unraised:#?}"
+        );
+    }
+
+    /// Spelling records a failure only while a fact is raised, keeps the
+    /// innermost one on the failing chain, and drops the failures under a
+    /// spelling that succeeded.
+    #[test]
+    fn spelling_keeps_the_innermost_failure_of_the_failing_chain() {
+        assert_eq!(
+            spelling(|| unreachable!("not collecting"), || None::<()>),
+            None
+        );
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "outer".to_string(),
+                || {
+                    // An alternative that failed, then one that succeeded.
+                    let _ = spelling(|| "abandoned".to_string(), || None::<()>);
+                    spelling(|| "spelled".to_string(), || Some(()))?;
+                    spelling(|| "innermost".to_string(), || None::<()>)
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: innermost");
+        // An operand that failed before another succeeded stays the cause of
+        // the comparison that needed both.
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "comparison".to_string(),
+                || {
+                    let left = spelling(|| "left".to_string(), || None::<()>);
+                    let right = spelling(|| "right".to_string(), || Some(()));
+                    left.zip(right)
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: left");
+        // A term whose parts all spell, but which has no spelling itself,
+        // names itself.
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "whole".to_string(),
+                || {
+                    spelling(|| "part".to_string(), || Some(()))?;
+                    None::<()>
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: whole");
+        let (reason, _) = collecting_reasons(unspelled_reason);
+        assert_eq!(reason, "unspelled: proposition");
+    }
+
+    #[test]
+    fn a_consumed_resource_instance_is_not_raised_as_its_bare_binder() {
+        let lines = round_trip_reasons(
+            "a_consumed_resource_instance_is_named_at_a_mark.md",
+            include_str!("../../../mdtests/a_consumed_resource_instance_is_named_at_a_mark.md"),
+        );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), memory(slot[0]))")
+            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .collect::<Vec<_>>();
+        // Before the call `b` is held and spells the instance; after it the
+        // binder names nothing held, so the consumed instance stays unraised.
+        assert!(separations.contains(&("same", "")), "{lines:#?}");
+        assert!(
+            separations.contains(&(
+                "unraised",
+                "resource instance: its binder names another instance here"
+            )),
+            "{lines:#?}"
+        );
+    }
+
+    /// A memory range whose base raises (`dst->data`, read at the version
+    /// the plain read names) but whose end bound, an integer read of the
+    /// marked parameter, has no spelling names the bound as the reason.
+    #[test]
+    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
+        let lines = round_trip_reasons(
+            "by_value_parameter_entry_range_separation.md",
+            include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
+        );
+        let unraised = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unraised")
+            .collect::<Vec<_>>();
+        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(
+            unraised.iter().all(|(_, _, reasons)| reasons
+                .split("; ")
+                .any(|reason| reason == "memory range: end bound unspelled")),
+            "{unraised:#?}"
+        );
+    }
+
+    /// The round trips `fixture` records, as `(outcome, original)` pairs.
+    fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+        round_trip_field(name, text, 6)
+    }
+
+    /// Each fact's outcome and the text it raised to.
+    fn raised_round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+        round_trip_field(name, text, 7)
+    }
+
+    fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
+        round_trip_records(name, text)
+            .into_iter()
+            .map(|fields| (fields[0].clone(), fields[field].clone()))
+            .collect()
+    }
+
+    /// Every field of each audit line, in record order.
+    fn round_trip_records(name: &str, text: &str) -> Vec<Vec<String>> {
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            line.trim_end_matches('\n')
+                .split('\t')
+                .map(str::to_string)
+                .collect()
+        })
+        .collect()
+    }
+
+    /// A `have` beside a match binder: `byte_offset` over a recorded call
+    /// result keeps its placeholder C operand through binder substitution,
+    /// so the fact lowers and round-trips.
+    #[test]
+    fn a_byte_offset_over_a_call_result_round_trips_beside_a_match_binder() {
+        let lines = round_trips(
+            "a_byte_offset_over_a_call_result_beside_a_match_binder.md",
+            include_str!(
+                "../../../mdtests/a_byte_offset_over_a_call_result_beside_a_match_binder.md"
+            ),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, original)| outcome == "same" && original.contains("== v")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unlowered"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A pure proof's `match` arm binds a pointer, an Integer and an
+    /// algebraic payload. Each raises by the name the arm gives it, as in a
+    /// program proof, so every fact about them round-trips.
+    #[test]
+    fn pure_match_payloads_raise_by_their_arm_names() {
+        let lines = round_trips(
+            "pure_match_payloads.md",
+            "```click\n\
+             spec enum Shade { Red, Black }\n\
+             spec enum Link { Empty, Hold(int32*, Integer, Shade) }\n\
+             theorem link_self(item: Link) {\n\
+             ensures item == item by {\n\
+             match item {\n\
+             Link::Empty => { close(); },\n\
+             Link::Hold(pointer, count, shade) => {\n\
+             rewrite(item, Link::Hold(pointer, count, shade)); close();\n\
+             },\n\
+             }\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(_, fact)| fact.contains("Link::Hold(pointer, count, shade)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A proof names `p[i]` for the `i` saved at a mark, after `i` has moved
+    /// on. That index is a call's result, so the element's memory is
+    /// `p[region(1).result]`, as a proof writes it, and lowers back.
+    #[test]
+    fn a_parameter_element_at_a_saved_index_raises_by_its_index_name() {
+        let text = "```c filename=pick.c\n\
+             int32 pick(void);\n\
+             void bump(int32 *p) { int32 i; i = pick(); p[i] = 5; i = i + 1; }\n\
+             ```\n\
+             ```click\n\
+             verifying \"pick.c\";\n\
+             extern int32 pick() { ensures result == 0; }\n\
+             void bump(int32 *p) {\n\
+             consumes p[0..2];\n\
+             } by {\n\
+             step(); step(); step(); step();\n\
+             mark stored;\n\
+             step();\n\
+             have at(stored, i) != i by close();\n\
+             have separate(memory(p[at(stored, i)]), memory(p[i])) by {\n\
+             apply(click::separation::separate_elements(p, at(stored, i), i));\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n";
+        let lines = raised_round_trips("pick.md", text);
+        assert!(
+            lines.iter().any(|(outcome, raised)| outcome == "same"
+                && raised.contains("memory(p[region(1).result])")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A struct element's member is the element's pointer displaced by the
+    /// member's offset, `byte_offset((p + i), 8)`, the form a member address
+    /// raises to elsewhere.
+    #[test]
+    fn a_member_of_a_parameter_element_raises_as_its_byte_offset() {
+        let lines = raised_round_trips(
+            "symbolic_struct_range_at.md",
+            include_str!("../../../mdtests/symbolic_struct_range_at.md"),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("byte_offset((p + i), 8)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A constant count of elements added to a pointer that already has an
+    /// index raises as written, `(bytes + prefix) + 3`.
+    #[test]
+    fn a_constant_count_after_an_index_raises_as_written() {
+        let lines = raised_round_trips(
+            "constant_count_after_an_index.md",
+            "```click\n\
+             theorem suffix(bytes: uint8[], prefix: uint64) {\n\
+             requires (bytes + prefix)[3] == 7;\n\
+             ensures (bytes + prefix)[3] + 0 == 7 by {\n\
+             have (bytes + prefix)[3] == 7;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("((bytes + prefix) + 3)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A C++ class template's member sits at its layout's symbolic offset,
+    /// `this + offsetof(L, second)`, which has no number. It raises as the
+    /// member's address, `&this->second`, which the parser lowers back to
+    /// that offset.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_template_member_raises_as_its_address() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/cpp_class_template_size_depends_on_its_arguments.md");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let lines = capture(|| {
+            // `Pair<T>::swap`, by its exported name.
+            let _ = crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X7_506169723c543e_I4_swap".to_string()],
+            );
+        });
+        let lines = lines
+            .iter()
+            .map(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                (fields[0].to_string(), fields[7].to_string())
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("load<T>(&this->second)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A pure theorem's array names an index added to a pointer that
+    /// already has one, `(bytes + prefix) + suffix`, as written, and an
+    /// element at an index only a function names, `xs + first(xs)`.
+    #[test]
+    fn nested_and_named_indices_of_a_theorem_array_raise_as_written() {
+        let lines = raised_round_trips(
+            "theorem_array_indices.md",
+            "```click\n\
+             function first(xs: int32[]) -> int32 { xs[0] }\n\
+             theorem nested(bytes: uint8[], prefix: uint64, suffix: uint64) {\n\
+             requires (bytes + prefix)[suffix] == 3;\n\
+             ensures (bytes + prefix)[suffix] + 0 == 3 by {\n\
+             have (bytes + prefix)[suffix] == 3;\n\
+             close();\n\
+             }\n\
+             }\n\
+             theorem picked(xs: int32[]) {\n\
+             requires xs[first(xs)] == 3;\n\
+             ensures xs[first(xs)] + 0 == 3 by {\n\
+             have xs[first(xs)] == 3;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n",
+        );
+        for spelling in ["((bytes + prefix) + suffix)", "(xs + first(xs)"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised.contains(spelling)),
+                "{spelling}: {lines:#?}"
+            );
+        }
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
     }
 
     #[test]
@@ -778,6 +1435,172 @@ int32 short_sum(int32 seed) {
                 .all(|(outcome, _)| outcome == "same"),
             "{rewritten_matches:#?}"
         );
+    }
+
+    #[test]
+    fn a_non_int32_machine_constructor_field_round_trips() {
+        // An `int32` widened to an `int64` field raised to nothing, with no
+        // reason noted; so did a `uint8` byte read as a `List<uint8>` field.
+        let lines = round_trips(
+            "a_constructor_field_takes_an_exact_widening.md",
+            include_str!("../../../mdtests/a_constructor_field_takes_an_exact_widening.md"),
+        );
+        let constructors = lines
+            .iter()
+            .filter(|(_, original)| original.contains("Seq::Cons(x as int64"))
+            .collect::<Vec<_>>();
+        assert!(!constructors.is_empty(), "{lines:#?}");
+        assert!(
+            constructors.iter().all(|(outcome, _)| outcome == "same"),
+            "{constructors:#?}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_library_call_result_round_trips() {
+        // A `uint8` result of a Click function raised to nothing, with no
+        // reason noted: a narrow machine observation was refused before its
+        // captured call was looked at.
+        let lines = round_trips(
+            "narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md",
+            include_str!(
+                "../../../mdtests/narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| {
+                original.starts_with("add8(200u8, 100u8)") || original.starts_with("id8(")
+            })
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 2, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_comparison_of_a_state_relative_read_round_trips() {
+        // A uint32 comparison whose operand reads `at(state, x)` raised to
+        // nothing: the operand was refused rather than spelled in its state.
+        let lines = round_trips(
+            "an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md",
+            include_str!(
+                "../../../mdtests/an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md"
+            ),
+        );
+        let compared = lines
+            .iter()
+            .filter(|(_, original)| original.contains("at(statement(1).statement(0).entry, x)"))
+            .collect::<Vec<_>>();
+        assert!(!compared.is_empty(), "{lines:#?}");
+        assert!(
+            compared.iter().all(|(outcome, _)| outcome == "same"),
+            "{compared:#?}"
+        );
+    }
+
+    #[test]
+    fn a_uint32_comparison_over_a_computed_word_is_unraised_with_its_reason() {
+        // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
+        // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
+        // execution's machine comparison over that word has no spelling: it
+        // raised to `x < K`, which lowered to a different term. A comparison
+        // over leaves, such as `0u32 < at(entry, x)`, keeps its spelling.
+        let text = r#"
+```c filename=drain.c
+int32 drain(uint32 x) {
+    while (x > 0u) {
+        x--;
+    }
+    return 0;
+}
+```
+```click
+verifying "drain.c";
+
+int32 drain(uint32 x) {
+    ensures result == 0;
+} by {
+    loop {
+        decreases x;
+        initialize by { close(); }
+        maintain by {
+            step();
+            have 0u32 < at(statement(0).statement(0).entry, x);
+            have x < 4294967295u32;
+            close();
+        }
+    }
+}
+```
+"#;
+        let records = round_trip_records("drain.md", text);
+        let uint32 = records
+            .iter()
+            .filter(|fields| fields[2] == "condition:Compare(uint32 <)")
+            .map(|fields| {
+                (
+                    fields[0].as_str(),
+                    fields.get(10).map_or("", String::as_str),
+                    fields[6].as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            uint32.iter().all(|(outcome, _, _)| *outcome != "differs"),
+            "{uint32:#?}"
+        );
+        let computed = uint32
+            .iter()
+            .filter(|(_, _, original)| original.contains("- 1u32"))
+            .collect::<Vec<_>>();
+        assert!(!computed.is_empty(), "{uint32:#?}");
+        assert!(
+            computed
+                .iter()
+                .all(|(outcome, reasons, _)| *outcome == "unraised"
+                    && reasons.contains("uint32 comparison unspelled")),
+            "{computed:#?}"
+        );
+        assert!(
+            uint32
+                .iter()
+                .any(|(outcome, _, original)| *outcome == "same"
+                    && original.starts_with("0u32 < at(")),
+            "{uint32:#?}"
+        );
+    }
+
+    #[test]
+    fn integer_and_algebraic_quantifiers_round_trip() {
+        // A quantifier over Integer or an algebraic type raised to nothing,
+        // with no reason noted: only machine-integer and slice binders were
+        // raised.
+        for (name, text, quantifier) in [
+            (
+                "integer_exists_choose.md",
+                include_str!("../../../mdtests/integer_exists_choose.md"),
+                "exists (",
+            ),
+            (
+                "have_algebraic_existential_implication_alpha.md",
+                include_str!("../../../mdtests/have_algebraic_existential_implication_alpha.md"),
+                "exists (caller_path: Nat)",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let quantified = lines
+                .iter()
+                .filter(|(_, original)| original.contains(quantifier))
+                .collect::<Vec<_>>();
+            assert!(!quantified.is_empty(), "{lines:#?}");
+            assert!(
+                quantified.iter().all(|(outcome, _)| outcome == "same"),
+                "{quantified:#?}"
+            );
+        }
     }
 
     #[test]
@@ -946,6 +1769,96 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// A read of a file-static struct's field raises as the field,
+    /// `"left.c"::static(0).value`, not as a typed read of the object's
+    /// storage, `load<int64>("left.c"::static(0).storage() as (uint8 *))`,
+    /// which lowers to a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.5s in the parallel gate"]
+    fn a_static_struct_field_read_round_trips_as_the_field() {
+        let lines = round_trips(
+            "private_state_mutation_reset.md",
+            include_str!("../../../mdtests/private_state_mutation_reset.md"),
+        );
+        let fact = "at(statement(0).call(bump, 0).effect, state.value) == \
+                    click::integer::uint64_wrapping_add(old(state.value), 1u64)";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// A 64-bit read of an `unsigned long` field beside a `uint64` call
+    /// raises as the field, `rng->state`: a signed `load<int64>(rng)` makes
+    /// C convert the call's side, which lowers to a different equality.
+    #[test]
+    fn an_unsigned_field_beside_an_unsigned_call_round_trips_as_the_field() {
+        let lines = round_trips(
+            "a_saved_uint64_field_read_survives_a_struct_store.md",
+            include_str!("../../../mdtests/a_saved_uint64_field_read_survives_a_struct_store.md"),
+        );
+        let fact = "at(statement(1).exit, rng->state) == \
+                    click::integer::uint64_wrapping_add(old(rng->state), old(rng->inc))";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// An exact read of a cell the path left unchanged is a different load
+    /// from the place's plain read, which names the cell's entry version: it
+    /// raises as `exact(h->next)`, the spelling that lowers back to it, and
+    /// the plain read beside it as `h->next`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn an_exact_read_of_an_unchanged_cell_round_trips_as_exact() {
+        let lines = raised_round_trips(
+            "an_exact_read_takes_a_field_or_a_dereference.md",
+            include_str!("../../../mdtests/an_exact_read_takes_a_field_or_a_dereference.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), "exact(h->next) == h->next".to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A field read through a parameter the loop then reassigns raises at
+    /// the passed pointer, not as `p->parent_word`, whose bare `p` now names
+    /// the new pointer.
+    #[test]
+    fn a_field_read_through_a_reassigned_parameter_round_trips() {
+        let lines = round_trips(
+            "model_pointer_fields_keep_object_class.md",
+            include_str!("../../../mdtests/model_pointer_fields_keep_object_class.md"),
+        );
+        let fact = "old(p->parent_word) == q as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// Beside a signed operand, a 64-bit read of an `unsigned long` field
+    /// stays the signed `load<int64>(node)`: the field there would make C
+    /// convert the address, a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.7s in the parallel gate"]
+    fn an_unsigned_field_beside_a_signed_operand_round_trips() {
+        let lines = round_trips("rb_next.md", include_str!("../../../mdtests/rb_next.md"));
+        let fact = "old(node->__rb_parent_color) != node as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
     /// A parameter named `result` raises as `program::result`, so a read
     /// through it lowers back to that parameter, not to the returned
     /// pointer that bare `result` names after the return.
@@ -998,6 +1911,153 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             rewrites.iter().all(|fields| fields[0] == "same"),
             "{rewrites:#?}"
         );
+    }
+
+    /// A signed machine comparison over C arithmetic raises as an Integer
+    /// comparison of observations, `to_integer(y + z) == to_integer(y + z)`,
+    /// which lowers back to the same fact. The C cast `(y + z) as int32`
+    /// lowers to a different term.
+    #[test]
+    fn a_signed_arithmetic_comparison_round_trips_as_observations() {
+        let text = r#"```c filename=defined.c
+int32 f(int32 x, int32 y, int32 z) { return y + z; }
+int32 g(int32 y) { return y; }
+```
+```click
+verifying "defined.c";
+int32 f(int32 x, int32 y, int32 z) {
+  requires x == y;
+  requires defined(x + z);
+  ensures to_integer(result) == to_integer(y + z);
+}
+int32 g(int32 y) {
+  requires y < 100;
+  ensures to_integer(result) < to_integer(y + 1);
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("signed_arithmetic_comparison.md", text);
+        for fact in [
+            "to_integer(y + z) == to_integer(y + z)",
+            "y < to_integer(y + 1)",
+        ] {
+            assert!(
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|(result, original)| original != fact || result == "same"),
+                "{fact}: {lines:#?}"
+            );
+        }
+    }
+
+    /// After `i++`, the store holds `at(.., i) + 1` under the name `i`, so
+    /// the C arithmetic in `i + 1 <= n` raises as the name. The kernel term
+    /// decides the spelling: `to_integer(i) <= to_integer(n)` lowers back to
+    /// the signed machine comparison, where `i <= n` would lower to an
+    /// Integer comparison of the names.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.7s in the parallel gate"]
+    fn named_signed_arithmetic_round_trips_as_observations() {
+        let text = r#"```c filename=count.c
+int32 count_to_n(int32 n) {
+    int32 i;
+    i = 0;
+    while (i < n) {
+        i++;
+    }
+    return i;
+}
+```
+```click
+verifying "count.c";
+int32 count_to_n(int32 n) {
+    requires n >= 0;
+    ensures result == n;
+} by {
+    step();
+    step();
+    loop {
+        decreases n - i;
+        invariant i >= 0;
+        invariant i <= n;
+        initialize by close();
+        maintain by {
+            step();
+        }
+    }
+    step();
+    close();
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("named_signed_arithmetic.md", text);
+        let named = |original: &str| {
+            original.starts_with("to_integer(at(") && original.ends_with(", i) + 1) <= n")
+        };
+        assert!(
+            lines.iter().any(|(_, original)| named(original)),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| !named(original) || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// An unsigned comparison over `uint64` arithmetic, `lo <= hi - 1u64`,
+    /// raises with observations, `to_integer(lo) <= to_integer((hi - 1u64))`,
+    /// as a signed one does. A cast `(hi - 1u64) as uint64` or the bare
+    /// arithmetic lowers to an Integer comparison instead.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.1s in the parallel gate"]
+    fn unsigned_arithmetic_comparison_round_trips_as_observations() {
+        let text = r#"```click
+function tally(lo: uint64, hi: uint64) -> Integer {
+    (lo..hi).fold(0, |acc, k| { acc + 1 })
+}
+
+theorem tally_append(lo: uint64, hi: uint64) {
+    requires lo < hi;
+    ensures tally(lo, hi) == tally(lo, hi - 1u64) + 1 by {
+        unfold(tally(lo, hi));
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("unsigned_arithmetic_comparison.md", text);
+        for fact in [
+            "lo <= to_integer(hi - 1u64)",
+            "to_integer(hi - 1u64) < 18446744073709551615u64",
+        ] {
+            assert!(
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|(result, original)| original != fact || result == "same"),
+                "{fact}: {lines:#?}"
+            );
+        }
     }
 
     /// An Integer comparison over a C conditional raises with machine
@@ -1099,5 +2159,58 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "{lines:#?}"
         );
         assert!(unfold("same", "old(pair(p).first.v) >= 0"), "{lines:#?}");
+    }
+
+    /// A struct pointer's range counts whole structs, so the second
+    /// four-byte field of an eight-byte struct is not `p[1..2]`: a tactic's
+    /// struct-pointer parameter carries its declared layout, and the raised
+    /// range lowers back to the same bytes.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn a_tactic_struct_pointer_range_raises_by_the_struct_width() {
+        let c = "struct pr { int32 a; int32 b; };\nvoid split(struct pr *p) {}\n";
+        let source = r#"verifying "split.c";
+resource both(p: struct pr*) { field tag: int32; owns p->a; owns p->b; }
+resource first(p: struct pr*) { field tag: int32; owns p->a; }
+resource second(p: struct pr*) { field tag: int32; owns p->b; }
+tactic divide(p: struct pr*) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    unfold(x);
+    let y = fold(first(p), { tag: 0 });
+    let z = fold(second(p), { tag: 0 });
+}
+void split(struct pr* p) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    step_until(function.exit);
+    let { y: y, z: z } = divide(p, { x: x });
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("split.c", c)]).unwrap();
+        });
+        let divide = crate::surface::claim_labels::claim(
+            source,
+            &[("split.c", c)],
+            "produces z: second(p);\n} ‸by {\n    unfold(x);",
+        );
+        let loadable = lines
+            .iter()
+            .filter(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                fields.get(2) == Some(&"MemoryLoadable") && fields.get(3) == Some(&divide.as_str())
+            })
+            .collect::<Vec<_>>();
+        assert!(loadable.len() >= 2, "{lines:#?}");
+        assert!(
+            loadable.iter().all(|line| line.starts_with("same\t")),
+            "{loadable:#?}"
+        );
     }
 }

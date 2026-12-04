@@ -636,6 +636,29 @@ impl<'a> Proof<'a> {
         let then_fact = self.lower_surface_proposition(&condition, "proof `if` condition")?;
         let else_surface = SyntaxProposition::Not(Box::new(condition.clone()));
         let else_fact = self.lower_surface_proposition(&else_surface, "proof `if` negation")?;
+        self.split_focused_if_facts(then_fact, else_fact)
+    }
+
+    /// Splits the focused proposition goal on a kernel condition the closer
+    /// built: the arms take the condition and its kernel negation. Nothing
+    /// is lowered; the written condition reaches the certificate only when
+    /// the split joins.
+    pub(in crate::surface::proof) fn split_focused_if_kernel(
+        &self,
+        then_fact: Proposition,
+    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
+        let Proposition::ConditionIs(condition, polarity) = &then_fact else {
+            return Err(self.step_error("proof `if` requires a condition"));
+        };
+        let else_fact = Proposition::condition_is(condition.clone(), !*polarity);
+        self.split_focused_if_facts(then_fact, else_fact)
+    }
+
+    fn split_focused_if_facts(
+        &self,
+        then_fact: Proposition,
+        else_fact: Proposition,
+    ) -> Result<(Self, SplitId, [BranchId; 2]), ClickError> {
         let traced_arms = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| [vec![then_fact.clone()], vec![else_fact.clone()]]);
         let (state, split, ids) = self
@@ -775,6 +798,7 @@ impl<'a> Proof<'a> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             unreachable!("an execution frontier has an execution context")
         };
+        let route = new_terminal_execution_route()?;
         let arm_presentation =
             |surface_fact: SyntaxProposition, fact: &Proposition, value: bool| {
                 let mut presentation = parent_execution.presentation.clone();
@@ -820,6 +844,7 @@ impl<'a> Proof<'a> {
                     condition: case_surface,
                     value: case_value,
                 });
+                presentation.branch_decisions.record_route(route, value);
                 if let Some(occurrence) = preservation_site
                     && presentation.surface_record.blocker.is_none()
                     && let ProofCaseCondition::Cases(disjunction) = &case_condition
@@ -894,6 +919,7 @@ impl<'a> Proof<'a> {
         successor.record_trace_branch(&successor.node, ids, &path_facts, &then_surface);
         let record = Box::new(ExecutionProofCaseSplitData {
             marker: successor.checkpoint(),
+            route,
             split,
             arm_branches: ids,
             case_condition,
@@ -1240,6 +1266,45 @@ impl<'a> Proof<'a> {
         } else {
             proposition
         };
+        self.begin_have_of(proposition, kernel, kernel_introductions)
+    }
+
+    /// Open a generated `have` whose kernel proposition the closer built.
+    /// The kernel proposition is the scope's interface; `spelling` is only
+    /// its presentation, written by expansion, and is not lowered here.
+    pub(in crate::surface::proof) fn begin_have_kernel(
+        &self,
+        kernel: Proposition,
+        spelling: SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        #[cfg(test)]
+        let _fast_operation = crate::kernel::search::FastOperationScope::enter("begin_have");
+        if self.state().open_branches().is_discharged() {
+            return Err(self.step_error("`have` follows a completed proof"));
+        }
+        match (self.focused_obligation(), self.context.as_ref()) {
+            (Some(Obligation::Proposition(_) | Obligation::FunctionOutcome(_)), _) => {}
+            (
+                Some(Obligation::Frontier(_)),
+                ProofContext::FixedState(_) | ProofContext::Execution(_),
+            ) => {}
+            _ => {
+                return Err(
+                    self.step_error("`have` requires a proposition or fixed-state proof context")
+                );
+            }
+        }
+        let spelling =
+            crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &spelling);
+        self.begin_have_of(spelling, kernel, None)
+    }
+
+    fn begin_have_of(
+        &self,
+        proposition: SyntaxProposition,
+        kernel: Proposition,
+        kernel_introductions: Option<crate::kernel::LoweringIntroductions>,
+    ) -> Result<ProofScope<'a>, ClickError> {
         let (body_kernel, body_introductions) = (kernel.clone(), kernel_introductions);
         // Opening a frontier goal must not reconstruct an ambient composition
         // context. Its written proof establishes separation from selected

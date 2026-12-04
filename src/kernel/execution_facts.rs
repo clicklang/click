@@ -371,6 +371,39 @@ impl ExecutionFacts {
         }
     }
 
+    /// Advances the stream's covered checkpoint to `facts`, a context the
+    /// stream's producer was checked under. Only the context's change since
+    /// the previous checkpoint is read; a fact it adds that the stream lacks
+    /// is filed as an ordinary fact, not as a context block, so later
+    /// publication need not compare this intermediate context with its own.
+    /// A later [`Self::append_context`] then reads only what its context
+    /// added since this one.
+    pub(in crate::kernel) fn cover_context(&mut self, facts: &ContextFacts) {
+        let fresh: Vec<Arc<ExecutionPureFact>> = match &self.data.covered_context {
+            Some(previous) => previous
+                .diff(facts)
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .filter_map(|change| match change {
+                    imbl::ordmap::DiffItem::Add(_, fact)
+                    | imbl::ordmap::DiffItem::Update { new: (_, fact), .. } => Some(fact),
+                    imbl::ordmap::DiffItem::Remove(..) => None,
+                })
+                .filter(|fact| !self.contains_proposition(fact.proposition()))
+                .cloned()
+                .collect(),
+            None => facts
+                .iter()
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .filter(|(_, fact)| !self.contains_proposition(fact.proposition()))
+                .map(|(_, fact)| fact.clone())
+                .collect(),
+        };
+        for fact in fresh {
+            self.push_shared(fact);
+        }
+        Arc::make_mut(&mut self.data).covered_context = Some(facts.clone());
+    }
+
     /// Facts missing from an exact checked context. Context publications
     /// compare persistent roots rather than enumerating their shared prefix.
     pub(in crate::kernel) fn facts_not_assumed_by<'a>(
@@ -429,7 +462,19 @@ impl ExecutionFacts {
         // Keep each unchanged block, including context maps, by identity.
         // Partial producer blocks retain their original fact objects.
         let data = Arc::make_mut(&mut filtered.data);
+        // The covered checkpoint survives unless a dropped fact is one the
+        // checkpoint's context states.
+        let mut keeps_cover = self.data.covered_context.is_some();
         for block in &self.data.blocks {
+            if let Some(covered) = &self.data.covered_context
+                && keeps_cover
+            {
+                keeps_cover = block.iter().filter(|fact| !predicate(fact)).all(|dropped| {
+                    covered
+                        .get(&ContextFactKey::for_proposition(dropped.proposition()))
+                        .is_none_or(|fact| fact.proposition() != dropped.proposition())
+                });
+            }
             let count = block.iter().filter(|fact| predicate(fact)).count();
             if count == 0 {
                 continue;
@@ -455,6 +500,9 @@ impl ExecutionFacts {
                 data.blocks.push_back(FactBlock::Facts(Arc::new(entries)));
                 data.len += count;
             }
+        }
+        if keeps_cover {
+            data.covered_context = self.data.covered_context.clone();
         }
         filtered
     }

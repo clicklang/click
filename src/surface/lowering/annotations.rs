@@ -8927,16 +8927,9 @@ impl AnnotationLowerer<'_> {
                 .unwrap_or(ProgramType::Int32)
                 .byte_width());
         }
-        if let ProgramExpression::Variable(name) = &segment.base
-            && let Some(width) = name.metadata_in(self.parameter_pointer_element_widths.as_ref())
-        {
-            return Ok(*width);
-        }
-        // A generic range retains the nominal pointer value at instantiation.
-        // Its scalar carrier is not the aggregate's physical stride.
-        if let Some(pointer) = self.direct_pointer_value(&segment.base, environment) {
-            return self.spec_definitions.pointer_element_width(pointer);
-        }
+        // A range steps by its base's element, as elaboration reads it: a
+        // parameter's declared width, or what the pointer the base names
+        // steps by (`PointerElement::of_name`).
         Ok(self
             .program_expression_array_element_width(&segment.base, environment)
             .unwrap_or_else(|| {
@@ -8947,31 +8940,6 @@ impl AnnotationLowerer<'_> {
                 .unwrap_or(ProgramType::Int32)
                 .byte_width()
             }))
-    }
-
-    fn direct_pointer_value<'b>(
-        &'b self,
-        expression: &'b ProgramExpression,
-        environment: &'b SpecElaborationContext,
-    ) -> Option<&'b crate::kernel::Pointer> {
-        if let ProgramExpression::Variable(name) = expression
-            && name.local_id().is_some()
-            && let Some(state) = environment.reference_state.as_ref()
-        {
-            return state.locals().get(name)?.pointer();
-        }
-        match expression {
-            ProgramExpression::Value(literal_value)
-                if let Some(pointer) = literal_value.value().pointer() =>
-            {
-                Some(pointer)
-            }
-            ProgramExpression::Variable(name) => match name.named_in(&environment.values) {
-                Some(SpecExpression::Value(value)) => value.value().pointer(),
-                _ => None,
-            },
-            _ => None,
-        }
     }
 
     pub(super) fn lower_contract_segment_base_to_spec(
@@ -9608,6 +9576,16 @@ impl AnnotationLowerer<'_> {
                     pointer.clone(),
                     ProgramType::UInt8Pointer,
                 )))
+            }
+            // An automatic array names its storage, decayed to a pointer to
+            // its first element, in the recorded state, including after it
+            // leaves scope: `&loc[u]` at a point after the function returns.
+            None if let Some((pointer, _)) = environment
+                .reference_state
+                .as_ref()
+                .and_then(|state| state.locals().array_object_value(&name)) =>
+            {
+                Ok(SpecExpression::value(pointer))
             }
             // An entry read names the aggregate place recorded at entry,
             // including a by-value parameter's private copy. Later automatic
@@ -10899,7 +10877,7 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
     let program_type = match expression {
         SpecExpression::ResourceField { program_type, .. } => *program_type,
         SpecExpression::Value(value) => {
-            return Some(generics::click_type_from_retained_value(value.value()));
+            return Some(generics::click_type_from_stored_value(value.retained()));
         }
         SpecExpression::PureFunctionApplication {
             result_type,

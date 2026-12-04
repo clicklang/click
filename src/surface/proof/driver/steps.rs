@@ -76,10 +76,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // A `have` is observed when its checked facts enter the enclosing scope.
         let audits_step = crate::surface::proof::raise_lower_audit::enabled()
             && !matches!(&step, ProofStep::Have { .. });
+        // A step a search planned is named if the checker refuses it.
+        let planned = crate::surface::proof::planned_steps::searching()
+            .then(|| crate::surface::proof::planned_steps::PlannedStep::of(&step, tactic));
         let result = apply(step).map_err(|error| {
-            driver_proof
+            let error = driver_proof
                 .attach_step_diagnostic(error)
-                .with_failed_tactic(tactic)
+                .with_failed_tactic(tactic);
+            match planned {
+                Some(step) => {
+                    crate::surface::proof::planned_steps::record_refused_step(error, step)
+                }
+                None => error,
+            }
         });
         if let Ok(next) = &result
             && let Some(execution) = next.execution()
@@ -271,12 +280,36 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step_without_outcome_wrapping(step)
     }
 
+    /// `deduce` on premises the caller already holds as checked facts. It is
+    /// observed and recorded as the written `deduce(...)` of their spellings,
+    /// which are not lowered again.
+    pub(in crate::surface::proof) fn apply_cited_arithmetic(
+        &self,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::ArithmeticUsing(
+            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+        );
+        self.observe_step(step, false, |step| {
+            let driver_proof = self.proof;
+            if driver_proof.focused_discharged() {
+                return Err(driver_proof.step_error(format!(
+                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
+                    proof_step_source_name(&step)
+                )));
+            }
+            crate::kernel::search::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
+        })
+    }
+
     /// Check a planner's selected step, then close its goal with the indexed closer.
     pub(in crate::surface::proof) fn apply_step_then_close(
         &self,
         step: ProofStep,
     ) -> Result<Proof<'a>, ClickError> {
-        self.apply_step(step)?.driver().apply_step(ProofStep::Known)
+        self.apply_step(step)?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
     }
 
     /// Apply an ordinary derivation to its named target. Auxiliary transports
@@ -289,7 +322,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if self.proof.surface_goal() == Some(target) {
             let mut current = self.proof.clone();
             for step in steps {
-                if current.focused_discharged() && matches!(step, ProofStep::Known) {
+                if current.focused_discharged() && matches!(step, ProofStep::CloseByFact) {
                     continue;
                 }
                 current = current.driver().apply_step(step)?;
@@ -372,7 +405,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ProofStep::ApplyFactUsing { fact, premises } => {
                 Some(driver_proof.apply_fact_using(fact, premises))
             }
-            ProofStep::Known => Some(driver_proof.apply_known()),
+            ProofStep::CloseByFact => Some(driver_proof.apply_close_by_fact()),
             ProofStep::ArithmeticUsing(_) => {
                 return Err(driver_proof
                     .step_error("arithmetic search must expand into ordinary proof steps"));
@@ -405,6 +438,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             });
         }
 
+        // A generated `using` application is presented bare when a bare
+        // replay would reconstruct it from ambient facts; the checked
+        // application notes what that replay would owe.
+        let presents_bare_candidate = match &step {
+            ProofStep::ApplyPlannedTheorem { .. } => true,
+            ProofStep::ApplyTheoremUsing { .. } => driver_proof.site().is_generated(),
+            _ => false,
+        };
+        let mut bare_replay_requirements = None;
         let mut transition = match &step {
             ProofStep::Induct {
                 parameter,
@@ -414,6 +456,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 hypothesis,
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
+            ProofStep::ApplyTheoremUsing {
+                application,
+                premises,
+            }
+            | ProofStep::ApplyPlannedTheorem {
+                application,
+                premises,
+            } if presents_bare_candidate => {
+                let (checked, requirements) =
+                    crate::surface::proof::theorem_application::with_bare_replay_requirements(
+                        || driver_proof.apply_theorem_using(application, premises),
+                    );
+                bare_replay_requirements = requirements;
+                checked
+            }
             ProofStep::ApplyTheoremUsing {
                 application,
                 premises,
@@ -472,17 +529,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             transition.clear_existential_projection();
         }
 
+        let replays_bare = presents_bare_candidate
+            && bare_replay_requirements
+                .as_ref()
+                .is_some_and(|requirements| {
+                    requirements
+                        .iter()
+                        .all(|requirement| driver_proof.theorem_requirement_available(requirement))
+                });
         let step = match step {
             ProofStep::ApplyPlannedTheorem { application, .. }
-                if driver_proof
-                    .planned_theorem_replays_bare(&application, &transition.checked_facts) =>
-            {
-                ProofStep::ApplyTheorem(application)
-            }
-            ProofStep::ApplyTheoremUsing { application, .. }
-                if driver_proof.site().is_generated()
-                    && driver_proof
-                        .planned_theorem_replays_bare(&application, &transition.checked_facts) =>
+            | ProofStep::ApplyTheoremUsing { application, .. }
+                if replays_bare =>
             {
                 ProofStep::ApplyTheorem(application)
             }
@@ -551,7 +609,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         application: &TheoremApplication,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
-        let body = ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::Known]);
+        let body =
+            ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::CloseByFact]);
         let mut current = driver_proof.clone();
         for conclusion in driver_proof.theorem_application_surface_conclusions(application) {
             check_verification_deadline()?;
@@ -585,7 +644,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 
     /// A theorem application publishes its conclusions as kernel facts.
     /// Spell each conclusion the way the caller would write it
-    /// and record it as a checked `have` closed by `known`, which finds
+    /// and record it as a checked `have` closed by `close()`, which finds
     /// the fact the application just added. The `apply` keeps its own proof
     /// node: the spelling is an index entry for later premise lookups, not a
     /// step of the proof, and an expansion writes the `apply` alone. A
@@ -617,7 +676,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let Ok(next) = spelled.driver().apply_step(ProofStep::Have {
                 proposition: conclusion,
                 proof: Box::new(ProofCertificate::from_validated_steps(vec![
-                    ProofStep::Known,
+                    ProofStep::CloseByFact,
                 ])),
             }) else {
                 continue;

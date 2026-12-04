@@ -85,10 +85,8 @@ impl Proof<'_> {
                     retained_state: None,
                 });
             }
-            let Some(OldMachineTerm::MemoryLoad(memory, address, _)) = pointer_definition(pointer)
-            else {
-                return None;
-            };
+            let definition = pointer_definition(pointer)?;
+            let (read_point, address, _) = definition.borrowed_read_descriptor()?;
             let states = recent
                 .iter()
                 .filter(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
@@ -97,7 +95,16 @@ impl Proof<'_> {
                         .iter()
                         .filter(|(selector, _)| !matches!(selector, ProgramPointSelector::Mark(_))),
                 )
-                .filter(|(_, state)| state.memory().same_storage_roots(memory.memory()));
+                .filter(|(_, state)| {
+                    // A version can identify the bytes without identifying the
+                    // lexical view that gave the pointer base its name. Use an
+                    // unqualified field spelling only in the defining view.
+                    state
+                        .memory()
+                        .same_storage_roots(read_point.seen_memory().memory())
+                        && (read_point.read_version_id().is_none()
+                            || state.program_point().names_exact_read(read_point))
+                });
             let matching: Vec<_> = states.collect();
             let point = matching.first().map(|(selector, _)| {
                 crate::surface::diagnostics::describe_program_point_selector(selector)
@@ -106,13 +113,10 @@ impl Proof<'_> {
             // usable even when the defining state has no retained C locals.
             // Check the field's address and pointer type, not merely its text.
             for hint in &hints {
-                if let Some(text) = immutable_field_hint(hint, &address, &locals) {
+                if let Some(text) = immutable_field_hint(hint, address, &locals) {
                     return Some(PointerTraceView {
                         text: text.to_string(),
-                        retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
-                            point,
-                        )),
+                        retained_state: Some((read_point.clone(), point)),
                     });
                 }
             }
@@ -120,14 +124,14 @@ impl Proof<'_> {
                 let (parameters, arguments) =
                     crate::surface::diagnostics::local_naming_tables_with_source(state, function);
                 if let Some(text) = crate::surface::diagnostics::diagnostic_source_pointer_cell(
-                    &address,
+                    address,
                     ParameterBinding::new(&parameters, &arguments),
                     None,
                 ) {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+                            read_point.clone(),
                             Some(
                                 crate::surface::diagnostics::describe_program_point_selector(
                                     selector,
@@ -154,16 +158,13 @@ impl Proof<'_> {
                 let base_point =
                     crate::surface::diagnostics::describe_program_point_selector(selector);
                 if let Some(text) = crate::surface::diagnostics::diagnostic_source_pointer_cell(
-                    &address,
+                    address,
                     ParameterBinding::new(&parameters, &arguments),
                     Some(&base_point),
                 ) {
                     return Some(PointerTraceView {
                         text: text.to_string(),
-                        retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
-                            point,
-                        )),
+                        retained_state: Some((read_point.clone(), point)),
                     });
                 }
             }
@@ -246,6 +247,7 @@ mod pointer_trace_tests {
             pointee_struct: None,
             base: Box::new(base_expression),
             field: "left".into(),
+            field_type: None,
             offset_bytes: 8.into(),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(ProgramExpression::value(value.clone())),

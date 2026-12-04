@@ -648,16 +648,27 @@ impl ObservationComparisons {
         operands: [&OldMachineTerm; 2],
         truth: bool,
     ) -> Option<&Proposition> {
-        use crate::kernel::machine_integer::comparison::{
-            ComparisonOperand, machine_comparison_view,
-        };
+        self.machine_source(
+            format,
+            relation,
+            operands.map(MachineOperandView::Old),
+            truth,
+        )
+    }
+
+    pub(super) fn machine_source(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+        truth: bool,
+    ) -> Option<&Proposition> {
         self.lookup_source(|| {
-            Some(key(&machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                truth,
-            )))
+            let (relation, operands) =
+                crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                    relation, operands, truth,
+                );
+            Some(operand_key(format, relation, operands))
         })
     }
 

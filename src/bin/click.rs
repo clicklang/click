@@ -589,7 +589,7 @@ uint64 spell(const uint8* b, uint64 n) {
             (
                 "termination_ordinary_proof_refuses_unproved_promise.md",
                 "tactic error:",
-                "`known` requires the current goal",
+                "`close()` requires the current goal",
             ),
             (
                 "diverges_rejects_unjustified_marker.md",
@@ -1030,6 +1030,44 @@ int32 f(int32 n) {
         .unwrap_err();
         assert!(changed.contains("does not take an mdtest"), "{changed}");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A location that selects no proof is the command's mistake: it is
+    /// reported at the location as written, naming the declaration whose
+    /// signature it is in, and never as an unclassified verifier failure.
+    #[test]
+    fn verify_reports_a_location_outside_every_proof_as_a_selection_mistake() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("f.c"), "int32 f() { return 1; }").unwrap();
+        let sidecar = directory.path().join("f.click");
+        fs::write(
+            &sidecar,
+            "verifying \"f.c\";\n\nint32 f() {\n    ensures result == 1;\n}\n",
+        )
+        .unwrap();
+        let verify = |location: &str| {
+            entry([
+                "verify".to_string(),
+                format!("{}:{location}", sidecar.display()),
+            ])
+        };
+        verify("4:5").expect("a contract location selects its function");
+        for (location, expected) in [
+            ("3:1", "is in the signature of `f`, which selects no proof"),
+            (
+                "2:1",
+                "is not inside a theorem or a C function's contract or proof",
+            ),
+            ("99:1", "source has no line 99"),
+        ] {
+            let error = verify(location).unwrap_err();
+            assert!(
+                error.starts_with(&format!("`{}:{location}`: ", sidecar.display())),
+                "{error}"
+            );
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("internal error"), "{error}");
+        }
     }
 
     #[test]

@@ -115,9 +115,36 @@ pub struct SharedPureApplication(Arc<SharedPureApplicationNode>);
 /// The original name remains available for users of the Integer term API.
 pub type SharedIntegerApplication = SharedPureApplication;
 
-#[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+/// The semantic identity of a pure application. Equality and order are by
+/// `id`, an allocation counter that depends on what the process interned
+/// before; hashing writes `fingerprint`, the interner's hash of the name and
+/// argument keys, so a hash over the identity depends only on its content.
+#[derive(Debug)]
 pub(crate) struct PureApplicationIdentity {
     pub(super) id: u64,
+    fingerprint: u64,
+}
+
+impl PartialEq for PureApplicationIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for PureApplicationIdentity {}
+impl PartialOrd for PureApplicationIdentity {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PureApplicationIdentity {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.id.cmp(&other.id)
+    }
+}
+impl Hash for PureApplicationIdentity {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.fingerprint.hash(state);
+    }
 }
 
 struct SharedPureApplicationNode {
@@ -182,14 +209,28 @@ impl ApplicationSlot {
         }
     }
 
-    pub(super) fn retained_match_argument(&self) -> Option<&KernelTerm> {
+    fn machine_producer(&self) -> Option<&crate::kernel::RetainedProgramValue> {
         let producer = self.scalar_producer()?;
         if producer.is_pointer_integer() {
             return None;
         }
         MachineIntegerType::from_program_type(producer.program_type())?;
-        let root = producer.root()?;
+        Some(producer)
+    }
+
+    fn retained_match_argument(&self) -> Option<&KernelTerm> {
+        let root = self.machine_producer()?.root()?;
         matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
+    }
+
+    /// A boxed argument already owns the written match arms or call slots.
+    pub(in crate::kernel) fn retained_compound_machine_argument(&self) -> Option<&KernelTerm> {
+        let root = self.machine_producer()?.root()?;
+        (matches!(
+            root.node(),
+            KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
+        ) || root.node().written_word_slots().is_some())
+        .then_some(root)
     }
 }
 
@@ -374,7 +415,10 @@ impl PureApplicationInterner {
                     .next_id
                     .checked_add(1)
                     .expect("Pure application interner ID exhausted");
-                let identity = Arc::new(PureApplicationIdentity { id });
+                let identity = Arc::new(PureApplicationIdentity {
+                    id,
+                    fingerprint: key,
+                });
                 self.buckets.entry(key).or_default().push((
                     name.to_owned(),
                     argument_keys,
@@ -617,12 +661,17 @@ impl SharedPureApplication {
         &self,
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
-        let producer = self.written_scalar_argument(index)?;
-        if producer.is_pointer_integer() {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return None;
-        }
-        MachineIntegerType::from_program_type(producer.program_type())?;
-        Some(producer)
+        };
+        slots[index].machine_producer()
+    }
+
+    pub(crate) fn retained_compound_machine_argument(&self, index: usize) -> Option<&KernelTerm> {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return None;
+        };
+        slots[index].retained_compound_machine_argument()
     }
 
     pub(crate) fn retained_match_argument(&self, index: usize) -> Option<&KernelTerm> {
@@ -707,7 +756,7 @@ impl Ord for SharedPureApplication {
 }
 impl Hash for SharedPureApplication {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id().hash(state);
+        self.0.identity.hash(state);
     }
 }
 
@@ -778,7 +827,7 @@ impl Ord for SharedIntegerRangeEndpoint {
 
 impl Hash for SharedIntegerRangeEndpoint {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id().hash(state);
+        self.node.hash(state);
     }
 }
 
@@ -959,6 +1008,11 @@ pub struct SharedMachineIntegerTerm(Arc<SharedMachineIntegerNode>);
 
 struct SharedMachineIntegerNode {
     id: u64,
+    /// The interner's content hash of the observation key
+    /// ([`MachineIntegerKey::fingerprint`]): fixed-key, over children's
+    /// stored fingerprints, never an allocation id or arena token. `Hash`
+    /// writes it, so hashes over observations are history-free.
+    fingerprint: u64,
     ty: MachineIntegerType,
     operand: MachineIntegerOperand,
     /// The observation's value reading ([`SharedMachineIntegerTerm::value_reading`]),
@@ -1098,7 +1152,7 @@ impl PartialEq for SharedMachineIntegerTerm {
 impl Eq for SharedMachineIntegerTerm {}
 impl std::hash::Hash for SharedMachineIntegerTerm {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.id().hash(state);
+        self.0.fingerprint.hash(state);
     }
 }
 
@@ -1177,6 +1231,7 @@ impl SharedMachineIntegerTerm {
     fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
+            fingerprint: identity.0.fingerprint,
             ty: identity.ty(),
             operand: MachineIntegerOperand::ExactWritten {
                 value: Box::new(value.into()),
@@ -1277,6 +1332,7 @@ impl SharedMachineIntegerTerm {
     fn with_written_observation(identity: Self, producer: WrittenObservation) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
+            fingerprint: identity.0.fingerprint,
             ty: identity.ty(),
             operand: MachineIntegerOperand::Selected {
                 identity: Some(identity),
@@ -1311,6 +1367,7 @@ impl SharedMachineIntegerTerm {
             let identity = Self::from_shared(ty, observation).expect("opaque call observation");
             return Self(Arc::new(SharedMachineIntegerNode {
                 id: identity.id(),
+                fingerprint: identity.0.fingerprint,
                 ty,
                 operand: MachineIntegerOperand::Application {
                     producer,
@@ -1505,6 +1562,7 @@ impl SharedMachineIntegerTerm {
         if term != normalized && matches!(term.node(), KernelTermNode::ApplicationCount(_)) {
             return Some(Self(Arc::new(SharedMachineIntegerNode {
                 id: identity.id(),
+                fingerprint: identity.0.fingerprint,
                 ty,
                 operand: MachineIntegerOperand::ExactShared {
                     producer: Self::from_shared(ty, term)?,
@@ -1514,6 +1572,28 @@ impl SharedMachineIntegerTerm {
             })));
         }
         Some(identity)
+    }
+
+    /// A call root, observed as an arithmetic operand, keeps its exact root
+    /// under the call's normalized observation identity. The same call
+    /// observed on its own (`to_integer(f(x))`) has that identity, so an
+    /// operation over the call and the call alone share one Integer term.
+    pub(crate) fn observe_call_root(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
+        let producer = Self::from_shared(ty, term.clone())?;
+        let identity = Self::observe_shared(ty, term)?;
+        if identity.id() == producer.id() {
+            return Some(producer);
+        }
+        Some(Self(Arc::new(SharedMachineIntegerNode {
+            id: identity.id(),
+            fingerprint: identity.0.fingerprint,
+            ty,
+            operand: MachineIntegerOperand::ExactShared {
+                producer,
+                _identity: identity,
+            },
+            reading: OnceLock::new(),
+        })))
     }
 
     /// A numeric word observes a read's cell and version, including when the
@@ -1539,7 +1619,10 @@ impl SharedMachineIntegerTerm {
         Some(Self::intern_key(
             MachineIntegerKey {
                 ty,
-                source: MachineIntegerSourceKey::Shared(term.clone()),
+                source: MachineIntegerSourceKey::Shared {
+                    id: term.id(),
+                    fingerprint: term.fingerprint(),
+                },
             },
             || MachineIntegerOperand::Shared {
                 term,
@@ -1870,9 +1953,19 @@ struct MachineIntegerKey {
     source: MachineIntegerSourceKey,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+/// Equality is exact, arena and term id included. Hashing omits the arena
+/// token and writes a shared term's content fingerprint in place of its id:
+/// both are allocation counters that depend on what the process ran before,
+/// and the hash is the observation's stored fingerprint.
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum MachineIntegerSourceKey {
-    Shared(KernelTerm),
+    // The shared operand's term id and content fingerprint. The key does not
+    // retain the term: a dead entry must not keep the term, or readings cached
+    // on it, alive for a later verification run. Term ids are never reused.
+    Shared {
+        id: u64,
+        fingerprint: u64,
+    },
     Address {
         arena: u32,
         value: AddressKey,
@@ -1891,6 +1984,19 @@ enum MachineIntegerSourceKey {
         application: Arc<PureApplicationIdentity>,
     },
 }
+impl Hash for MachineIntegerSourceKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Shared { fingerprint, .. } => fingerprint.hash(state),
+            Self::Address { value, .. } => value.hash(state),
+            Self::Scalar { value, .. } => value.hash(state),
+            Self::Compound { fingerprint, .. } => fingerprint.hash(state),
+            Self::Application { application, .. } => application.hash(state),
+        }
+    }
+}
+
 impl MachineIntegerKey {
     // A boxed conversion's Integer child may read a machine observation while
     // preparing its identity. Hash it before taking the machine interner lock.
@@ -1953,9 +2059,12 @@ impl MachineIntegerKey {
         Some(Self { ty, source })
     }
 
-    fn compound_bucket(ty: MachineIntegerType, arena: u32, fingerprint: u64) -> u64 {
+    /// A compound key's bucket. The arena token is no part of it: the token
+    /// is an allocation counter, and the bucket is the observation's stored
+    /// fingerprint. Candidates still compare their arena exactly.
+    fn compound_bucket(ty: MachineIntegerType, _arena: u32, fingerprint: u64) -> u64 {
         let mut hash = crate::id_hash::FingerprintHasher::default();
-        (ty, arena, fingerprint).hash(&mut hash);
+        (ty, fingerprint).hash(&mut hash);
         hash.finish()
     }
 
@@ -2089,6 +2198,7 @@ impl MachineIntegerInterner {
         let operand = operand();
         let node = Arc::new(SharedMachineIntegerNode {
             id,
+            fingerprint,
             ty: key.ty,
             operand,
             reading: OnceLock::new(),
@@ -4583,6 +4693,79 @@ mod tests {
         assert_ne!(signed.id(), unsigned.id());
         assert_eq!(signed.ty(), MachineIntegerType::Int32);
         assert_eq!(signed.value(), signed_again.value());
+    }
+
+    /// Interned identities are allocation counters, so a term's id depends on
+    /// what the process interned before it. Its hash must not: `Load`'s order
+    /// and slot hash addresses whose offsets hold these terms, and a verdict
+    /// that changed with an earlier file's work was traced to that hash.
+    #[test]
+    fn interned_term_hashes_do_not_depend_on_earlier_allocations() {
+        fn hash_of(value: &impl Hash) -> u64 {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        }
+        let build = || {
+            let index = OldMachineTerm::add(
+                OldMachineTerm::var(Variable(912_001)),
+                OldMachineTerm::constant(3),
+            );
+            let call = SharedPureApplication::intern(
+                "stable_hash_call".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    OldMachineTerm::var(Variable(912_002)),
+                ))],
+            );
+            let observed = SharedMachineIntegerTerm::intern(
+                MachineIntegerType::Int32,
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "stable_hash_call".into(),
+                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                        OldMachineTerm::var(Variable(912_002)),
+                    ))],
+                },
+            );
+            let index = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, index);
+            let root = index.shared_operand().cloned();
+            (index, call, observed, root)
+        };
+        let hashes = |terms: &(
+            SharedMachineIntegerTerm,
+            SharedPureApplication,
+            SharedMachineIntegerTerm,
+            Option<KernelTerm>,
+        )| {
+            (
+                hash_of(&terms.0),
+                hash_of(&terms.1),
+                hash_of(&terms.2),
+                terms.3.as_ref().map(hash_of),
+            )
+        };
+        let first = build();
+        let (first_hashes, first_ids) = (hashes(&first), (first.0.id(), first.1.id()));
+        drop(first);
+        clear_machine_observation_memo();
+        // Unrelated work in between moves every allocation counter on.
+        let unrelated: Vec<_> = (0..64)
+            .map(|value| {
+                (
+                    SharedMachineIntegerTerm::intern(
+                        MachineIntegerType::Int32,
+                        OldMachineTerm::add(
+                            OldMachineTerm::var(Variable(913_000 + value)),
+                            OldMachineTerm::constant(1),
+                        ),
+                    ),
+                    SharedPureApplication::intern(format!("unrelated_{value}"), Vec::new()),
+                )
+            })
+            .collect();
+        let second = build();
+        assert_ne!(first_ids, (second.0.id(), second.1.id()));
+        assert_eq!(first_hashes, hashes(&second));
+        drop(unrelated);
     }
 
     #[test]

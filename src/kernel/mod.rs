@@ -92,7 +92,8 @@ pub(crate) use byte_representation_laws::prove_uint32_from_le_bytes;
 mod separation_laws;
 pub use resource_conjunction::ResourceConjunction;
 pub(crate) use separation_laws::{
-    observe_memory_view, prove_resource_law, prove_viewable_restrict, resource_viewable,
+    observe_memory_view, prove_resource_law, prove_viewable_restrict, prove_viewable_star,
+    resource_viewable,
 };
 pub(crate) use separation_laws::{
     prove_separation_adjacent_ranges, prove_separation_contains_element,
@@ -160,7 +161,7 @@ pub(crate) use assumptions::{
 };
 pub(crate) use assumptions::{current_memory_loads_in_count, current_memory_loads_in_term};
 pub(crate) use equality_graph::{
-    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_term,
+    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_cell,
 };
 pub(crate) use eval::canonical_condition_fact;
 #[cfg(test)]
@@ -176,8 +177,6 @@ pub(crate) use eval::holds_by_read_over_write;
 pub(crate) use eval::is_load_variable;
 pub(crate) use eval::is_load_variable_defining_fact;
 pub(crate) use eval::is_store_fact;
-pub(crate) use eval::load_access_width_or_widest;
-pub(crate) use eval::load_term_access_width;
 pub(crate) use eval::load_term_access_width_at;
 #[cfg(test)]
 pub(crate) use eval::load_variable_fact_census;

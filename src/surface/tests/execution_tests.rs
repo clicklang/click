@@ -1331,8 +1331,14 @@ fn bounded_execute_resumes_and_explores_symbolic_branches() {
                 _ => None,
             })
             .expect("bounded branch execution should retain its surface branch");
-        assert_eq!(proof_if.then_tactics.last(), Some(&ProofTactic::Known));
-        assert_eq!(proof_if.else_tactics.last(), Some(&ProofTactic::Known));
+        assert_eq!(
+            proof_if.then_tactics.last(),
+            Some(&ProofTactic::CloseByFact)
+        );
+        assert_eq!(
+            proof_if.else_tactics.last(),
+            Some(&ProofTactic::CloseByFact)
+        );
         ProofCertificate::from_proof_tactics(&expanded)
             .expect("bounded branch expansion should be a surface certificate");
     }
@@ -1590,10 +1596,8 @@ fn signature_mismatch_reports_direct_error() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by execution_batch_11")]
 fn pointer_constness_signature_mismatch_displays_both_qualifiers() {
-    for (pointer_type, rendered_type) in [
-        ("struct Value*", "struct Value*"),
-        ("int32*", "Int32Pointer"),
-    ] {
+    for (pointer_type, rendered_type) in [("struct Value*", "struct Value *"), ("int32*", "int *")]
+    {
         for (click_const, c_const) in [("", "const "), ("const ", "")] {
             let c_source = format!(
                 "struct Value {{ int32 value; }}; int32 read({c_const}{pointer_type} self) {{ return 0; }}"
@@ -1606,7 +1610,7 @@ fn pointer_constness_signature_mismatch_displays_both_qualifiers() {
             assert_eq!(error.kind(), ClickErrorKind::Type);
             assert!(
                 error.message().contains(&format!(
-                    ".click has {click_const}{rendered_type} self, C has {c_const}{rendered_type} self"
+                    ".click has `{click_const}{rendered_type}self`, C has `{c_const}{rendered_type}self`"
                 )),
                 "{}",
                 error.message()
@@ -1655,7 +1659,7 @@ fn struct_name_signature_mismatch_reports_direct_error() {
 
     assert!(
         error.message().contains(
-            "signature mismatch for `get_value` parameter 1 in `get_value.c`: .click has struct expected* p, C has struct actual* p"
+            "signature mismatch for `get_value` parameter 1 in `get_value.c`: .click has `struct expected *p`, C has `struct actual *p`"
         ),
         "{}",
         error.message()

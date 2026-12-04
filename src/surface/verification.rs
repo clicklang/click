@@ -685,7 +685,7 @@ fn verify_click_file_theorem_context(
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     modules::reject_theorem_justification_cycles(&file)?;
     let parsed_sources = parse_verified_sources_context(&file, sources)?;
-    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources, struct_layouts)?;
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
     let theorem = file
         .theorem_definitions()
@@ -833,13 +833,14 @@ fn parse_click_file_with_program_sources(
 /// termination checks every C function has, and the packaged rule is what an
 /// application of the tactic applies. The tactic's own script runs first;
 /// then the one `return` is stepped, and every claim and contract-closing
-/// goal is closed by `known`, so the script must already have established
+/// goal is closed by `close()`, so the script must already have established
 /// each produced instance and each `ensures` as an available fact. The
 /// ending does not depend on the implicit closer, so a tactic's expansion,
 /// which leaves it out, is checked the same way with that closer off.
 fn with_tactic_procedures(
     mut file: ClickFile,
     mut parsed_sources: BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
 ) -> Result<
     (
         ClickFile,
@@ -880,15 +881,14 @@ fn with_tactic_procedures(
         }
         let mut suffix = vec![ProofTactic::Synthetic(Box::new(ProofTactic::Step))];
         suffix.extend(std::iter::repeat_n(
-            ProofTactic::Synthetic(Box::new(ProofTactic::Known)),
+            ProofTactic::Synthetic(Box::new(ProofTactic::CloseByFact)),
             tactic_procedure_ending_len(&block) - 1,
         ));
         append_on_every_path(&mut script, &suffix);
         block.grouped_proof = Some(std::sync::Arc::new(SourceProof::Script(script)));
-        let procedure = external_c_function(&block).with_proof_body(syntax::CStatement::Return(
-            syntax::CExpression::Void,
-            syntax::CSite::NONE,
-        ));
+        let procedure = external_c_function_with_layouts(&block, struct_layouts).with_proof_body(
+            syntax::CStatement::Return(syntax::CExpression::Void, syntax::CSite::NONE),
+        );
         parsed_sources.insert(name, ("<tactic>".to_string(), procedure));
         file.function_blocks.push(block);
     }
@@ -935,7 +935,7 @@ fn append_on_every_path(script: &mut Vec<ProofTactic>, suffix: &[ProofTactic]) {
 }
 
 /// How many tactics the checker appends where each path of a tactic's proof
-/// ends: one `step` over the procedure's `return`, then a `known` per
+/// ends: one `step` over the procedure's `return`, then a `close()` per
 /// claim and per contract-closing goal. With no written `ensures`, verification
 /// checks one implicit body-safety claim.
 pub(in crate::surface) fn tactic_procedure_ending_len(block: &FunctionBlock) -> usize {
@@ -2120,7 +2120,8 @@ fn verify_program_in_context(
         };
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
-        let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+        let (file, parsed_sources) =
+            with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
         record_never_address_taken_locals(&parsed_sources, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
@@ -2639,13 +2640,7 @@ fn verify_program_in_context(
             function_block.signature.name(),
             Some(function_block.signature()),
         )?
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "`{}` is not defined by any `verifying` source",
-                function_block.signature.name()
-            ))
-            .with_kind(ClickErrorKind::Type)
-        })?;
+        .ok_or_else(|| undefined_contract_function(function_block.signature.name()))?;
         check_signature(
             &function_block.signature,
             function_block.witness_count(),
@@ -3101,9 +3096,7 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
         Some(function_block.signature()),
     )?
     else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(&function_name));
     };
     let mut required = BTreeSet::new();
     // Expansion checks exactly the selected proof unit. Called-function
@@ -3148,7 +3141,7 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .map(FunctionBlock::signature),
     )?
     .map(|(kernel_name, _, _)| kernel_name.clone())
-    .ok_or_else(|| ClickError::new(format!("no C source defines `{function_name}`")))?;
+    .ok_or_else(|| undefined_contract_function(function_name))?;
     let mut paths = BTreeMap::from([(root_kernel_name.clone(), vec![function_name.clone()])]);
     let mut pending = vec![root_kernel_name];
     let mut cursor = 0;
@@ -3222,6 +3215,23 @@ struct AssumptionWalk<'a> {
     virtual_methods: &'a mut BTreeSet<String>,
 }
 
+/// A contract whose function no verified source defines. A body-less
+/// function, such as a C function with only a prototype, is outside the
+/// verified sources, so its contract is an `extern` one, trusted at each call.
+fn undefined_contract_function(name: &str) -> ClickError {
+    ClickError::new(format!(
+        "`{name}` is not defined by any `verifying` source, so its contract has no body to verify; a contract for a function outside the verified sources, such as a C function with only a prototype, is written `extern`, and Click trusts it at each call instead of verifying it"
+    ))
+    .with_kind(ClickErrorKind::Type)
+}
+
+/// A call to a function that no verified C source defines and no `extern`
+/// contract describes.
+fn undefined_callee(name: &str) -> ClickError {
+    ClickError::new(super::diagnostics::unknown_function_message(name))
+        .with_kind(ClickErrorKind::Type)
+}
+
 /// The closure [`verification_required_functions_with_blocks`] computes.
 /// With `report`, the walk also records the built-in operations the closure
 /// uses and follows the calls of a body a typed frontend lowered itself, so
@@ -3257,9 +3267,7 @@ fn required_functions(
     {
         vec![function_name.to_string()]
     } else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(function_name));
     };
     while let Some(name) = pending.pop() {
         if !required.insert(name.clone()) {
@@ -3283,7 +3291,7 @@ fn required_functions(
                     "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
                 )));
             }
-            return Err(ClickError::new(format!("no C source defines `{name}`")));
+            return Err(undefined_callee(&name));
         };
         let Some(report) = report.as_mut() else {
             pending.extend(c_statement_calls(parsed).into_iter().flatten());
@@ -5478,6 +5486,10 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     )
     .with_return_pointee_constant(function_block.signature().return_pointee_is_constant())
     .with_return_reference(function_block.signature().returns_reference())
+    // A struct pointer's declared pointee is its element: `p[a..b]` counts
+    // whole structs in the contract's clauses, and raising reads the same
+    // layout back.
+    .with_parameter_pointee_layouts(struct_layouts)
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at
@@ -7725,8 +7737,8 @@ pub(in crate::surface) fn check_signature(
         return Err(ClickError::new(format!(
             "signature mismatch for `{}` in `{source_path}`: .click return type is `{}`, C return type is `{}`",
             signature.name(),
-            signature.return_type().ranked_diagnostic_name(),
-            parsed_function.return_type().ranked_diagnostic_name()
+            signature.return_type().c_spelling(),
+            parsed_function.return_type().c_spelling()
         ))
         .with_kind(ClickErrorKind::Type));
     }
@@ -7780,29 +7792,43 @@ pub(in crate::surface) fn check_signature(
             || expected.function_pointer_signature() != actual.function_pointer_signature()
         {
             return Err(ClickError::new(format!(
-                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has {} {}, C has {} {}",
+                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
                 signature.name(),
                 index + 1,
-                describe_parameter_type(
-                    expected.interface_type(),
-                    expected.struct_name(),
-                    expected.pointee_is_constant(),
-                    expected.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        expected.interface_type(),
+                        expected.struct_name(),
+                        expected.pointee_is_constant(),
+                        expected.is_reference(),
+                    ),
+                    written_parameter_name(expected.name(), expected.is_reference()),
                 ),
-                written_parameter_name(expected.name(), expected.is_reference()),
-                describe_parameter_type(
-                    actual.interface_type(),
-                    actual.struct_name(),
-                    actual.pointee_is_constant(),
-                    actual.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        actual.interface_type(),
+                        actual.struct_name(),
+                        actual.pointee_is_constant(),
+                        actual.is_reference(),
+                    ),
+                    written_parameter_name(actual.name(), actual.is_reference()),
                 ),
-                written_parameter_name(actual.name(), actual.is_reference())
             ))
             .with_kind(ClickErrorKind::Type));
         }
     }
 
     Ok(())
+}
+
+/// A parameter declared as C writes it: a pointer's `*` binds to the name,
+/// `int *p`, and any other type is followed by a space, `int n`, `int& r`.
+fn declaration_spelling(parameter_type: &str, name: &str) -> String {
+    if parameter_type.ends_with('*') {
+        format!("{parameter_type}{name}")
+    } else {
+        format!("{parameter_type} {name}")
+    }
 }
 
 /// A parameter's name as a signature writes it: a reference is written by
@@ -7823,13 +7849,13 @@ pub(in crate::surface) fn describe_parameter_type(
             format!("struct {name}")
         }
         Some(name) if reference => format!("struct {name}&"),
-        Some(name) => format!("struct {name}*"),
+        Some(name) => format!("struct {name} *"),
         None if matches!(interface_type, InterfaceType::FunctionPointer(_)) => {
             describe_interface_type(interface_type)
         }
         None => match interface_type.pointee_type().filter(|_| reference) {
-            Some(referent) => format!("{}&", referent.ranked_diagnostic_name()),
-            None => interface_type.ranked_diagnostic_name(),
+            Some(referent) => format!("{}&", referent.c_spelling()),
+            None => interface_type.c_spelling(),
         },
     };
     if pointee_constant {
@@ -7930,7 +7956,7 @@ pub(in crate::surface) fn validate_loop_initialization_tactics(
             | ProofTactic::ApplyTheorem(_)
             | ProofTactic::ApplyTheoremUsing { .. }
             | ProofTactic::Have(_)
-            | ProofTactic::Known
+            | ProofTactic::CloseByFact
             | ProofTactic::Close
             | ProofTactic::Rewrite(_)
             | ProofTactic::Solve => {}

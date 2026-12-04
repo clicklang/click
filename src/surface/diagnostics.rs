@@ -1396,6 +1396,14 @@ fn local_naming_entries(
         })
         .filter_map(|(name, value)| {
             let binding = crate::kernel::program_local_source_name(name);
+            // A return place with no source name is not a name: what it
+            // holds is spelled by where it came from.
+            if binding
+                .local_id()
+                .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            {
+                return None;
+            }
             let spelling = if binding
                 .local_id()
                 .is_some_and(crate::kernel::LocalBindingId::is_iterator_field)
@@ -1737,6 +1745,14 @@ pub(super) fn describe_function_outcome(
     }
 }
 
+/// A call to a function that no verified source defines and no contract
+/// describes, wherever verification first meets it.
+pub(super) fn unknown_function_message(name: &str) -> String {
+    format!(
+        "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
+    )
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1752,11 +1768,7 @@ pub(super) fn describe_runtime_error(
                 "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
             )
         }
-        crate::kernel::RuntimeError::UnknownFunction(name) => {
-            format!(
-                "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
-            )
-        }
+        crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
         crate::kernel::RuntimeError::TypeMismatch => "type mismatch".to_string(),
         crate::kernel::RuntimeError::HeapAllocationSize => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_MESSAGE.to_string()
@@ -2310,12 +2322,33 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             format!("memory({})", describe_contract_segment(segment))
         }
         ResourceSubject::SavedMemory { base, start, end } => {
+            if end.is_none()
+                && let Some(referent) = reference_referent_place(base)
+                && match start {
+                    SyntaxTerm::IntegerLiteral(zero) => zero == "0",
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(zero)) => {
+                        *zero == int32(0)
+                    }
+                    _ => false,
+                }
+            {
+                return format!("memory({referent})");
+            }
+            let rendered_base = describe_contract_expression(base);
             let start = describe_contract_expression(start);
-            let bounds = match end {
-                Some(end) => format!("{start}..{}", describe_contract_expression(end)),
-                None => start,
-            };
-            format!("memory({}[{bounds}])", describe_contract_expression(base))
+            match end {
+                Some(end) => {
+                    let bounds = format!("{start}..{}", describe_contract_expression(end));
+                    format!(
+                        "memory({})",
+                        describe_indexed_place(&rendered_base, &bounds, true)
+                    )
+                }
+                None => format!(
+                    "memory({})",
+                    describe_indexed_place(&rendered_base, &start, true)
+                ),
+            }
         }
         ResourceSubject::Declared {
             name, arguments, ..
@@ -3014,11 +3047,11 @@ fn range_end_is_next_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bo
 /// The parameter a range is spelled against, with the element index of the
 /// range's base from that parameter's base.
 ///
-/// Every external pointer parameter shares one block, so any of them can name
-/// a range as a symbolic offset from its own base: `b[0..1]` is also
-/// `a[(b - a)..(b - a) + 1]`. Prefer the parameter the range sits at a
-/// constant offset from, and fall back to the first symbolic one only when no
-/// parameter does.
+/// Every external pointer parameter shares one block, so the block alone does
+/// not say which parameter an address was formed from. The address's offset
+/// does: `src + k * 4` retains `src`'s offset summand and not `dst`'s. The
+/// range is spelled against the parameter whose base it retains; an address
+/// that retains no parameter's base is not spelled as a difference from one.
 fn parameter_relative_base<'a>(
     range: &MemoryRange,
     parameter_binding: ParameterBinding<'a>,
@@ -3026,31 +3059,24 @@ fn parameter_relative_base<'a>(
     &'a crate::languages::interface::ImportedParameter,
     OldMachineTerm,
 )> {
-    let mut symbolic = None;
-    for (parameter, argument) in parameter_binding
+    // A pointer a load read is no offset from a parameter.
+    if loaded_pointer_split(range.base()).is_some() {
+        return None;
+    }
+    parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-    {
-        let Some(base) = argument.pointer_literal() else {
-            continue;
-        };
-        let Some(base_index) = diagnostic_pointer_element_index_from_base(
-            range.base(),
-            base,
-            i64::from(range.element_width()),
-        ) else {
-            continue;
-        };
-        if base_index.as_const().is_some() {
-            return Some((parameter, base_index));
-        }
-        // A pointer a load read is no symbolic offset from a parameter.
-        if loaded_pointer_split(range.base()).is_none() {
-            symbolic.get_or_insert((parameter, base_index));
-        }
-    }
-    symbolic
+        .find_map(|(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            range.base().offset_from_base(base)?;
+            let base_index = diagnostic_pointer_element_index_from_base(
+                range.base(),
+                base,
+                i64::from(range.element_width()),
+            )?;
+            Some((parameter, base_index))
+        })
 }
 
 fn rescale_range_index(index: &OldMachineTerm, from: u32, to: u32) -> Option<OldMachineTerm> {
@@ -3527,13 +3553,13 @@ fn same_read_version(
         left.origin
             .as_ref()
             .unwrap_or(&left.point)
-            .shared_memory()
+            .seen_memory()
             .read_identity()
             == right
                 .origin
                 .as_ref()
                 .unwrap_or(&right.point)
-                .shared_memory()
+                .seen_memory()
                 .read_identity()
     }
 }
@@ -3622,6 +3648,7 @@ pub(super) fn describe_model_field_mismatch(
 /// write it has to rule out and how.
 pub(super) fn describe_unseparated_write(
     value: &StoredProgramValue,
+    stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
     let (read, _) = unresolved_load(value)?;
@@ -3629,16 +3656,14 @@ pub(super) fn describe_unseparated_write(
     let explanation = resource_tracker::explain_last_same(
         resource_tracker::TrackedResource::Cell {
             pointer: &read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(read.bytes),
         },
         origin,
     );
     describe_resource_version_mismatch(
         &explanation,
         "earlier in this function",
-        &[],
+        stated,
         parameter_binding,
     )
     .map(|mismatch| format!("; {mismatch}"))
@@ -3981,9 +4006,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     let explanation = resource_tracker::explain(
         resource_tracker::TrackedResource::Cell {
             pointer: &left_read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &left_read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(left_read.bytes),
         },
         left_origin,
         right_origin,
@@ -4055,14 +4078,25 @@ pub(super) fn describe_proposition_version_mismatch_explained(
 /// implicit tail's store search spelled and could not prove before it.
 /// `fact` is that search's own spelling; the cell is spelled as the history
 /// explanation spells it, and is left unnamed where that has no spelling.
+/// `known_here` says the refusal's facts already hold `fact`: it was learned
+/// after the statement, by a later case split, so the repair is to have it
+/// before the statement, not to state it again.
 pub(in crate::surface) fn describe_store_separation_miss(
     statement: &str,
     cell: Option<&str>,
     fact: &str,
+    known_here: bool,
 ) -> String {
     let overwritten = cell
         .map(|cell| format!("`{cell}`"))
         .unwrap_or_else(|| "the cell this goal reads".to_string());
+    if known_here {
+        return format!(
+            "{statement} may have overwritten {overwritten}; `{fact}` holds here but was not \
+             known before {statement}; split on it before {statement}, or prove the cell \
+             unchanged across {statement} with `preserve`"
+        );
+    }
     format!(
         "{statement} may have overwritten {overwritten}; it is kept if you state \
          `have {fact} by {{ ... }};` before {statement}"
@@ -4315,7 +4349,7 @@ struct AccessWidths {
 /// stopped below — the same edge the tracker classified. `None` for every
 /// other step, and for a point that records no edge at all.
 fn recorded_store_byte_width(at: Option<&resource_tracker::ProgramPoint>) -> Option<u32> {
-    match at?.shared_memory().derivation()?.as_ref() {
+    match at?.seen_memory().derivation()?.as_ref() {
         crate::kernel::MemoryDerivation::Store { value, .. } => {
             Some(value.program_type().byte_width())
         }
@@ -4388,11 +4422,17 @@ fn describe_cell_cause(
                 .to_string()
         }
         resource_tracker::Change::Call { ranges } => {
-            describe_havoc_cause("the call in between", cell, ranges, parameter_binding)
+            describe_havoc_cause("the call in between", cell, ranges, stated, parameter_binding)
         }
         resource_tracker::Change::Loop {
             ranges: Some(ranges),
-        } => describe_havoc_cause("the loop in between", cell, ranges, parameter_binding),
+        } => describe_havoc_cause(
+            "the loop in between",
+            cell,
+            ranges,
+            stated,
+            parameter_binding,
+        ),
         resource_tracker::Change::Loop { ranges: None } => {
             "the loop in between may have written it. The loop declares no write set, so nothing \
              can be shown separate from it: carry the fact through it as an invariant instead."
@@ -4515,7 +4555,16 @@ fn describe_store_cause(
         return describe_same_object_store_cause(cell, store, widths, stated);
     }
     let repair = match (cell.element_range(), store.element_range()) {
-        (Some(read), Some(written)) => format!(" {}", spelled_separation_repair(&read, &written)),
+        (Some(read), Some(written)) => format!(
+            " {}",
+            spelled_separation_repair(
+                &read,
+                Some(&cell.text()),
+                &written,
+                stated,
+                parameter_binding
+            )
+        ),
         _ => format!(
             " If they are separate, require a `separate(memory({}[…]), memory({}[…]))` between \
              them.",
@@ -4872,6 +4921,7 @@ fn describe_havoc_cause(
     step: &str,
     cell: Option<&SourceCell>,
     ranges: &[MemoryRange],
+    stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
     let spelled = ranges
@@ -4889,7 +4939,13 @@ fn describe_havoc_cause(
     if let ([written], Some(read)) = (spelled.as_slice(), cell_range.as_ref()) {
         return format!(
             "{step} may write `{written}`, which is not shown separate from it. {}",
-            spelled_separation_repair(read, written)
+            spelled_separation_repair(
+                read,
+                cell.map(SourceCell::text).as_deref(),
+                written,
+                stated,
+                parameter_binding
+            )
         );
     }
     format!(
@@ -4915,12 +4971,57 @@ fn describe_havoc_cause(
 /// composite. Every range that reaches here is spelled through a parameter
 /// or a file-scope declaration — `SourceCell::element_range` yields nothing
 /// for a local — so both clauses are ones the reader can write.
-fn spelled_separation_repair(read: &str, written: &str) -> String {
+///
+/// Where a stated fact already separates the two ranges, requiring it again
+/// is no repair: this history walk does not read stated facts, so the read
+/// is carried across the step with `preserve` instead.
+fn spelled_separation_repair(
+    read: &str,
+    read_cell: Option<&str>,
+    written: &str,
+    stated: &[&Proposition],
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    if separation_is_stated(read, read_cell, written, stated, parameter_binding) {
+        return format!(
+            "`separate(memory({read}), memory({written}))` is already stated, and this check \
+             does not read stated facts; prove the read unchanged across the step with \
+             `preserve(memory({read}), ...)`."
+        );
+    }
     format!(
         "If they are separate, require `separate(memory({read}), memory({written}))`; where the \
          contract already transfers `{written}` with `owns` or `consumes`, declaring \
          `views {read}` says the same."
     )
+}
+
+/// Whether a stated `separate` relates the two ranges, compared as their
+/// source spellings, in either order. A one-element range is spelled as its
+/// cell (`out[0]` for `out[0..1]`), so the read matches either spelling.
+/// Only stated memory separations are read; nothing is derived.
+fn separation_is_stated(
+    read: &str,
+    read_cell: Option<&str>,
+    written: &str,
+    stated: &[&Proposition],
+    parameter_binding: ParameterBinding<'_>,
+) -> bool {
+    let spelled = |resource: &Resource| match resource {
+        Resource::Memory(range) => describe_source_range(range, parameter_binding),
+        _ => None,
+    };
+    stated.iter().any(|proposition| {
+        crate::instrumentation::record_deterministic_work(1);
+        let Proposition::ResourceSeparate { left, right } = proposition else {
+            return false;
+        };
+        let (Some(left), Some(right)) = (spelled(left), spelled(right)) else {
+            return false;
+        };
+        let is_read = |side: &str| side == read || Some(side) == read_cell;
+        (is_read(&left) && right == written) || (left == written && is_read(&right))
+    })
 }
 
 /// At most three written ranges, so a wide write set stays one short clause.
@@ -6414,6 +6515,45 @@ pub(super) fn describe_program_value(
     }
 }
 
+/// Whether `rendered` is wholly one parenthesized group, `(a as (T *))`.
+fn is_parenthesized(rendered: &str) -> bool {
+    let Some(inner) = rendered
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for character in inner.chars() {
+        match character {
+            '(' => depth += 1,
+            ')' => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+/// A pointer displaced by `bytes`: `byte_offset(p, 8)`, or, at a symbolic
+/// layout's field, which has no number, the field's address `&p->f`, which
+/// lowers to the same displacement.
+fn describe_pointer_offset_bytes(pointer: &str, bytes: crate::kernel::LayoutOffset) -> String {
+    match bytes {
+        crate::kernel::LayoutOffset::Bytes(_) => format!("byte_offset({pointer}, {bytes})"),
+        crate::kernel::LayoutOffset::Field(layout, field) => {
+            let field = layout.field_name(field);
+            if is_place_spelling(pointer) {
+                format!("&{pointer}->{field}")
+            } else {
+                format!("&({pointer})->{field}")
+            }
+        }
+    }
+}
+
 /// Whether a rendered pointer reads as one operand under a prefix `*`.
 fn is_place_spelling(rendered: &str) -> bool {
     let mut delimiters = Vec::new();
@@ -6499,6 +6639,18 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
         {
             describe_contract_expression(operand)
         }
+        // The one element at a reference's carrier is the referenced place,
+        // which the source names by the reference.
+        ContractSegmentSurface::Range {
+            base,
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(start)),
+            end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(end)),
+        } if let Some(referent) = reference_referent_place(base)
+            && *start == int32(0)
+            && *end == int32(1) =>
+        {
+            referent
+        }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::StructRange {
             base, start, end, ..
@@ -6519,10 +6671,12 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
                 describe_contract_expression(start),
                 describe_contract_expression(end),
             );
-            // The same place once its base is an address value.
-            match rendered_base.strip_prefix('&') {
-                Some(_) => format!("({rendered_base})[{start}..{end}]"),
-                _ => format!("{rendered_base}[{start}..{end}]"),
+            // A postfix range binds tighter than a prefix operator: a base
+            // that is not one operand, `&a` or `*slot`, is parenthesized.
+            if is_place_spelling(&rendered_base) || is_parenthesized(&rendered_base) {
+                format!("{rendered_base}[{start}..{end}]")
+            } else {
+                format!("({rendered_base})[{start}..{end}]")
             }
         }
         ContractSegmentSurface::Field {
@@ -6938,10 +7092,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             )
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-            format!(
-                "byte_offset({}, {bytes})",
-                describe_program_expression(pointer)
-            )
+            describe_pointer_offset_bytes(&describe_program_expression(pointer), *bytes)
         }
         ProgramExpression::Subobject { pointer, .. } => describe_program_expression(pointer),
         ProgramExpression::LessThan(left, right) => {
@@ -7401,6 +7552,18 @@ fn indexed_local_address(base: &ProgramExpression) -> bool {
         && matches!(base, ProgramExpression::AddressOf(object)
             if matches!(object.as_ref(), ProgramExpression::Variable(name)
                 if name.local_id().is_some_and(|local| !local.is_parameter())))
+}
+
+/// The place a reference names, when `base` is that reference's carrier
+/// address. The source writes the place by the reference's own name.
+fn reference_referent_place(base: &SyntaxTerm) -> Option<String> {
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier)) = base else {
+        return None;
+    };
+    let referent = carrier.reference_referent()?;
+    Some(describe_program_expression(&ProgramExpression::Variable(
+        referent.clone(),
+    )))
 }
 
 fn describe_indexed_place(base: &str, index: &str, explicit_local: bool) -> String {
@@ -8138,7 +8301,7 @@ fn describe_contract_expression_grouping_casts(
                     }
                 }
                 ProgramExpression::PointerOffsetBytes { bytes, .. } => {
-                    format!("byte_offset({operand}, {bytes})")
+                    describe_pointer_offset_bytes(&operand, *bytes)
                 }
                 ProgramExpression::TypedLoad {
                     value_type,
@@ -10307,5 +10470,68 @@ mod wide_pointer_description_tests {
         assert!(!described.contains('['), "{described}");
         let refusal = crate::kernel::RuntimeError::slice_type_mismatch_message("`.len()`");
         assert!(refusal.contains("takes a slice"), "{refusal}");
+    }
+}
+
+#[cfg(test)]
+mod reference_place_description_tests {
+    use super::*;
+
+    fn carrier_expression() -> ProgramExpression {
+        ProgramExpression::Variable(crate::kernel::BindingName::reference_carrier(
+            crate::kernel::BindingName::Named("cell".into()),
+        ))
+    }
+
+    fn carrier() -> SyntaxTerm {
+        SyntaxTerm::ProgramExpression(carrier_expression())
+    }
+
+    #[test]
+    fn a_reference_cell_is_spelled_by_the_reference() {
+        // A closer's saved cell at a reference's carrier is the referenced place.
+        let saved = ResourceSubject::SavedMemory {
+            base: carrier(),
+            start: SyntaxTerm::IntegerLiteral("0".into()),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory(cell)");
+        // The closer's pointed cell carries its index as a program value.
+        let saved = ResourceSubject::SavedMemory {
+            base: carrier(),
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0).into())),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory(cell)");
+        // A current one-element range over the carrier, as `memory(cell)` records it.
+        let zero = ProgramExpression::Value(int32(0).into());
+        let one = ProgramExpression::Value(int32(1).into());
+        let current = ResourceSubject::Memory(ContractSegment {
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: carrier_expression(),
+            start: zero.clone(),
+            end: one.clone(),
+            surface: ContractSegmentSurface::Range {
+                base: carrier(),
+                start: SyntaxTerm::ProgramExpression(zero),
+                end: SyntaxTerm::ProgramExpression(one),
+            },
+        });
+        assert_eq!(describe_resource_subject(&current), "memory(cell)");
+    }
+
+    #[test]
+    fn a_saved_cell_under_a_prefix_operator_keeps_its_parentheses() {
+        // `&a[1]` would index `a` before taking its address.
+        let address = SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+            ProgramExpression::Variable(crate::kernel::BindingName::Named("a".into())),
+        )));
+        let saved = ResourceSubject::SavedMemory {
+            base: address,
+            start: SyntaxTerm::IntegerLiteral("1".into()),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory((&a)[1])");
     }
 }

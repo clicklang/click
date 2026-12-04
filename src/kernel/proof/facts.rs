@@ -15,7 +15,7 @@ use crate::kernel::CompareRelation;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
 use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
-use crate::kernel::primitives::PointerMetadata;
+use crate::kernel::primitives::{PointerMetadata, WrittenWordSlot};
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -405,7 +405,32 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
     Some(match fact {
         Proposition::ConditionIs(condition, truth) => {
             let view = condition.producer_view();
-            if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+            if let Some((BitvectorComparisonOp::Compare(..), operands)) =
+                condition.root()?.machine_predicate_roots()
+            {
+                // Only a call or a compatibility carrier can produce the
+                // mixed-sort call the index accepts. A written slot can
+                // expose its shape without materializing the word.
+                if !operands.iter().any(|root| {
+                    if let Some(slot) = root.node().written_word_slot() {
+                        return matches!(
+                            slot,
+                            WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Produced(_)
+                        );
+                    }
+                    matches!(
+                        root.node(),
+                        KernelTermNode::Call { .. }
+                            | KernelTermNode::MachineObservationInput { .. }
+                            | KernelTermNode::WrittenMachine(_)
+                            | KernelTermNode::ImportedScalar(_)
+                            | KernelTermNode::ObservedArgument(_)
+                            | KernelTermNode::CallArgument(_)
+                    )
+                }) {
+                    return None;
+                }
+                let (format, relation, operands) = condition.written_comparison_operands()?;
                 if !operands.iter().any(|operand| machine_call(operand)) {
                     return None;
                 }
@@ -438,6 +463,15 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
         }
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod call_payload_tests {
+    use super::*;
+
+    mod scaling_tests {
+        include!("../../scaling_tests/kernel/proof/facts/call_payload.rs");
+    }
 }
 
 fn index_call_payload(
@@ -1079,9 +1113,21 @@ impl PureFactStore {
             return self.clone();
         }
         let fact = Arc::new(fact);
-        let context_fact = reasoning_form(&fact)
-            .filter(|form| form != fact.as_ref())
-            .map_or_else(|| fact.clone(), Arc::new);
+        // A closed comparison that fails (`0 == 1`) is decided by its
+        // literals just as one that holds. The fact is recorded and indexed
+        // as written; the reasoning context receives its decided form, the
+        // constant false, instead of filing a contradiction among its
+        // literals through every assumption index.
+        let context_fact = if closed_condition_truth(&fact) == Some(false) {
+            Arc::new(Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            ))
+        } else {
+            reasoning_form(&fact)
+                .filter(|form| form != fact.as_ref())
+                .map_or_else(|| fact.clone(), Arc::new)
+        };
         let assumptions = self
             .assumptions
             .clone()
@@ -1334,6 +1380,66 @@ impl PureFactStore {
             })
     }
 
+    /// Whether the facts refute an equality goal outright: its two sides
+    /// are in classes of distinct known constants. One class lookup per
+    /// side; a context that already holds a contradiction proves every goal,
+    /// so it never refutes one.
+    pub(crate) fn refutes_equality_goal(&self, goal: &Proposition) -> bool {
+        let Proposition::ConditionIs(condition, true) = goal else {
+            return false;
+        };
+        let Some((format, crate::kernel::CompareRelation::Equal, operands)) =
+            condition.producer_view().comparison()
+        else {
+            return false;
+        };
+        let graph = &self.assumptions().equality_graph;
+        let width_mask = match format {
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64 => u64::MAX,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => u64::from(u32::MAX),
+            _ => return false,
+        };
+        let constant = |operand: crate::kernel::MachineOperandView<'_>| -> Option<u64> {
+            if let Some((_, bits)) = operand.written_literal_bits() {
+                return Some(bits as u64 & width_mask);
+            }
+            let word32 = |operand| match graph.scalar_normalization_class_view(operand)?.1 {
+                crate::kernel::assumptions::SignedConstantResolution::Known(value) => {
+                    Some(value as u32)
+                }
+                _ => None,
+            };
+            if width_mask != u64::MAX {
+                return word32(operand).map(u64::from);
+            }
+            if let Some(value) = graph.uint64_constant_view(operand) {
+                return Some(value);
+            }
+            // A widened word: the constant of the 32-bit class it widens.
+            match operand.cast()? {
+                (
+                    _,
+                    MachineIntegerType::Int32,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                    inner,
+                ) => word32(inner).map(|bits| bits as i32 as i64 as u64),
+                (
+                    _,
+                    MachineIntegerType::UInt32,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                    inner,
+                ) => word32(inner).map(u64::from),
+                _ => None,
+            }
+        };
+        let [left, right] = operands;
+        let (Some(left), Some(right)) = (constant(left), constant(right)) else {
+            return false;
+        };
+        // Ex falso: a contradictory context proves the false goal too.
+        left != right && !self.holds_false() && !self.assumptions().is_inconsistent()
+    }
+
     /// Exact membership of false (or the equivalent negated true) in this branch.
     pub(crate) fn holds_false(&self) -> bool {
         let falsehood =
@@ -1542,10 +1648,10 @@ impl PureFactStore {
         Some(view.integer_proposition())
     }
 
-    /// Availability of a proposition to the explicit pure `known`
+    /// Availability of a proposition to the explicit pure `close()`
     /// judgment used inside fixed-state proofs. This deliberately excludes
     /// cross-effect state transport: such a transport needs its own
-    /// retained proof step before a later `known` step may consume it.
+    /// retained proof step before a later `close()` step may consume it.
     pub(crate) fn pure_known_available(&self, required: &Proposition) -> bool {
         self.materialization_available(required)
             || self.integer_alpha_fact_available(required)
@@ -1779,7 +1885,7 @@ impl PureFactStore {
     ///
     /// One probe of the projection index selects the candidates, and each is
     /// accepted only when one of its own projections is binder-equivalent to
-    /// `required` by the same check `known` applies to quantified facts.
+    /// `required` by the same check `close()` applies to quantified facts.
     /// A different guard, binder sort, or conjunct has a different key or
     /// fails that check. The returned fact is not itself `required`; the
     /// caller must still establish the weakening with checked steps.
@@ -2026,7 +2132,7 @@ impl PureFactStore {
     /// admits a binder-equivalent quantified fact. Every `using` list checks
     /// its premises through this one method, so a premise is accepted by one
     /// list exactly when it is accepted by another. Goal-closing tactics such
-    /// as `known` use the same scoped equality knowledge directly.
+    /// as `close()` use the same scoped equality knowledge directly.
     pub(crate) fn listed_premise_available(
         &self,
         premise: &Proposition,
@@ -2768,16 +2874,29 @@ pub(crate) fn is_definedness_guard(proposition: &Proposition) -> bool {
     }
 }
 
-/// A closed comparison that holds: decided from its literal roots alone
-/// (`machine_integer::comparison::closed_condition_value`). The constant
-/// `true` itself is an ordinary fact and is not included.
+/// Whether a closed comparison, as asserted with its polarity, holds:
+/// decided from its literal roots alone
+/// (`machine_integer::comparison::closed_condition_value`), with no fact
+/// lookup. `None` for any other proposition; the constants `true` and
+/// `false` themselves are ordinary facts and are not included.
+fn closed_condition_truth(fact: &Proposition) -> Option<bool> {
+    let Proposition::ConditionIs(condition, value) = fact else {
+        return None;
+    };
+    let operands = condition.operand_view();
+    let actual = match operands.closed_float_predicate_value() {
+        Some(actual) => actual,
+        None if operands.constant().is_none() => {
+            crate::kernel::machine_integer::comparison::closed_condition_value(operands)?
+        }
+        None => return None,
+    };
+    Some(actual == *value)
+}
+
+/// A closed comparison that holds (`closed_condition_truth`).
 fn closed_condition_holds(fact: &Proposition) -> bool {
-    matches!(fact, Proposition::ConditionIs(condition, value)
-    if condition.operand_view().closed_float_predicate_value().map_or_else(
-        || condition.operand_view().constant().is_none()
-            && crate::kernel::machine_integer::comparison::closed_condition_value(condition.operand_view()) == Some(*value),
-        |actual| actual == *value,
-    ))
+    closed_condition_truth(fact) == Some(true)
 }
 
 fn index_guarded_implication_fact(
@@ -3055,7 +3174,7 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
             std::hash::Hash::hash(pointer.as_ref(), &mut hasher);
             std::hash::Hash::hash(kind, &mut hasher);
             Some(BitvectorEqualityAtomKey::MemoryLoad {
-                memory: memory.shared_memory().arena_id(),
+                memory: memory.seen_memory().arena_id(),
                 pointer_hash: std::hash::Hasher::finish(&hasher),
             })
         }
@@ -5409,6 +5528,65 @@ mod propagated_fact_publication_tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/proof/facts/propagated_publication.rs");
+    }
+}
+
+#[cfg(test)]
+mod closed_condition_tests {
+    use super::*;
+    use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
+
+    fn closed(relation: CompareRelation, left: u32, right: u32, value: bool) -> Proposition {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                relation,
+                [
+                    &OldMachineTerm::constant(left),
+                    &OldMachineTerm::constant(right),
+                ]
+                .map(MachineOperandView::Old),
+            ),
+            value,
+        )
+    }
+
+    fn bound(index: u32) -> Proposition {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    &OldMachineTerm::var(Variable(0)),
+                    &OldMachineTerm::constant(index),
+                ]
+                .map(MachineOperandView::Old),
+            ),
+            true,
+        )
+    }
+
+    #[test]
+    fn closed_comparisons_are_decided_by_their_literals_in_either_polarity() {
+        let fails = closed(CompareRelation::Equal, 0, 1, true);
+        let holds = closed(CompareRelation::Equal, 0, 1, false);
+        assert_eq!(closed_condition_truth(&fails), Some(false));
+        assert_eq!(closed_condition_truth(&holds), Some(true));
+        assert_eq!(closed_condition_truth(&bound(3)), None);
+        let root = PureFactStore::from_ordered(&[bound(3)]);
+        let child = root.with_fact(fails.clone());
+        // Recorded and presented as written; only the context is decided.
+        assert!(child.contains(&fails));
+        assert!(child.occurrences().any(|fact| fact == &fails));
+        assert!(child.assumptions().is_inconsistent());
+        assert!(!root.assumptions().is_inconsistent());
+        let held = root.with_fact(holds.clone());
+        assert!(held.contains(&holds) && !held.assumptions().is_inconsistent());
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../scaling_tests/kernel/proof/facts/closed_condition_tests.rs");
     }
 }
 

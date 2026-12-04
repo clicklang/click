@@ -2738,7 +2738,8 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
     if left == right {
         return true;
     }
-    let (left_memory, right_memory) = (left_point.memory(), right_point.memory());
+    let (left_seen, right_seen) = (left_point.seen_memory(), right_point.seen_memory());
+    let (left_memory, right_memory) = (left_seen.memory(), right_seen.memory());
     let relation_facts = crate::instrumentation::measure_operation(
         "kernel",
         "resource context equality",
@@ -3592,8 +3593,8 @@ mod shared_contract_operand_tests {
             OldMachineTerm::constant(7),
         );
         // A stored value answers only a read of its own width, and an
-        // unrecorded width is the widest scalar access.
-        crate::kernel::eval::declare_load_access_width(&pointer, 4);
+        // unrecorded width is the widest scalar access: the reads are built
+        // as a typed producer builds them, which records their width.
         let before = crate::kernel::SymbolicMemory::new().with_block("contract-expression-cell", 4);
         let after = before
             .clone()
@@ -3603,8 +3604,8 @@ mod shared_contract_operand_tests {
         let load = |memory| {
             SharedMachineIntegerTerm::index(
                 MachineIntegerType::Int32,
-                crate::kernel::OldMachineTerm::read_named(
-                    crate::kernel::ExecutionState::new()
+                crate::kernel::canonical_form_of_load_at(
+                    &crate::kernel::ExecutionState::new()
                         .with_memory(memory)
                         .program_point(),
                     pointer.clone(),

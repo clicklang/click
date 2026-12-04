@@ -146,15 +146,16 @@ impl TypeScope for SpecElaborationContext {
         Self::program_binding_click_type(self, name)
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
-        if name.local_id().is_some()
-            && let Some(state) = self.reference_state.as_ref()
-        {
-            return state.locals().get(name)?.pointer().map(PointerElement::of);
-        }
-        match name.named_in(&self.values) {
-            Some(SpecExpression::Value(value)) => value.value().pointer().map(PointerElement::of),
-            _ => None,
-        }
+        PointerElement::of_name(
+            name,
+            || self.reference_state.as_ref()?.local_object_type(name),
+            || match name.named_in(&self.values) {
+                Some(SpecExpression::Value(value)) => {
+                    value.value().pointer().map(PointerElement::of)
+                }
+                _ => None,
+            },
+        )
     }
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
         Ok(Box::new(self.old_state(

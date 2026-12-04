@@ -115,7 +115,7 @@ fn opening_control_retains_loaded_pointer_facts() {
         .open_have(have.proposition.clone())
         .unwrap()
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .unwrap()
         .join()
         .unwrap();
@@ -130,7 +130,7 @@ fn opening_control_retains_loaded_pointer_facts() {
         .open_have(have.proposition.clone())
         .unwrap()
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .unwrap()
         .join()
         .unwrap();

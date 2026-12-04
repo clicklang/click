@@ -150,20 +150,20 @@ impl MemoryStateLabels {
             return "null pointer (0)".into();
         }
         if let Some(read) = pointer.as_loaded_value() {
-            let retained_state = self.memory_state_name(read.defining_memory.memory());
+            let retained_state = self.read_state_name(&read.point);
             let address = self.pointer_value_name(&read.defining_address);
             let displacement = self.legend_offset(&read.displacement, 4);
             return format!(
                 "pointer read at {retained_state}, address {address}, plus {displacement}"
             );
         }
-        if let Some(OldMachineTerm::MemoryLoad(memory, address, _)) =
-            crate::surface::proof_trace::pointer_definition(pointer)
+        if let Some(definition) = crate::surface::proof_trace::pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
             return format!(
                 "pointer read at {}, address {}",
-                self.memory_state_name(memory.memory()),
-                self.pointer_value_name(&address)
+                self.read_state_name(point),
+                self.pointer_value_name(address)
             );
         }
         // A source alias may name this immutable value, but its recorded
@@ -538,8 +538,8 @@ impl MemoryStateLabels {
             MemoryDerivation::CellsSeeded { run, .. } => {
                 let address = self.pointer_value_name(run.base());
                 let source = match run.source() {
-                    Some(source) if source == edge.base() => "base".to_owned(),
-                    Some(source) => self.memory_state_name(source),
+                    Some(source) if &source == edge.base() => "base".to_owned(),
+                    Some(source) => self.memory_state_name(&source),
                     None => String::new(),
                 };
                 let mode = match run.value_mode() {
@@ -962,7 +962,7 @@ mod tests {
     fn legend_names_only_matching_recorded_memories() {
         let memory = SymbolicMemory::new().with_block("legend_recorded", 8);
         let mut labels = MemoryStateLabels::default();
-        let naming = std::sync::Arc::new((Vec::new(), Vec::new()));
+        let naming = StateNaming::ready(std::sync::Arc::new((Vec::new(), Vec::new())));
         labels.source_memories.push((
             SymbolicMemory::new(),
             "unrelated_point".into(),

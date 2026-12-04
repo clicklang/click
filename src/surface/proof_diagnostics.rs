@@ -68,6 +68,8 @@ pub(crate) struct StoreSearchMiss {
     /// The dropped cell as the statement's C locals spelled it.
     pub cell: Option<String>,
     pub fact: String,
+    /// Whether the refusal's own facts hold `fact`.
+    pub known_here: bool,
 }
 
 impl MemoryHistoryDiagnostic {
@@ -76,7 +78,7 @@ impl MemoryHistoryDiagnostic {
             .outcome
             .blocking_step()
             .and_then(|(at, _)| at)
-            .and_then(|at| at.shared_memory().derivation())
+            .and_then(|at| at.seen_memory().derivation())
             .and_then(|derivation| match derivation.as_ref() {
                 crate::kernel::MemoryDerivation::Store { value, .. } => {
                     Some(value.program_type().byte_width())

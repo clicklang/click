@@ -149,3 +149,61 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
     assert_eq!(collect(&shared), (BTreeSet::from([address]), true));
     assert!(!machine.has_boxed_operand());
 }
+
+/// 4g (`design/point-named-reads.md`): a read is a leaf. Collecting the
+/// variables of a read term visits its address and its point, never the
+/// cells of the state at that point, so the work and the result stay the
+/// same as the state grows; a freshness ceiling still covers the state.
+#[test]
+fn read_variable_collection_does_not_walk_the_read_state() {
+    use crate::kernel::{KernelTermImport, MachineIntegerType, SharedMachineIntegerTerm};
+    let mut samples = Vec::new();
+    for size in [16u64, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        // Execution identities come from the execution's budget, which
+        // records each in the session's mark.
+        let mut budget = crate::kernel::ExecutionBudget::new();
+        let mut fresh = || budget.allocate_kernel_variable().unwrap();
+        let address = fresh();
+        let mut memory = SymbolicMemory::new();
+        let mut last = address;
+        for _ in 0..size {
+            let cell = fresh();
+            last = fresh();
+            memory = memory.store(
+                Address::symbolic(cell),
+                ProgramValue::Int32(OldMachineTerm::var(last)),
+            );
+        }
+        let memory = crate::kernel::intern_memory(memory);
+        let load = crate::kernel::eval::load_variable_for_exact_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &Address::symbolic(address),
+            crate::kernel::LoadKind::Int32,
+            4,
+        );
+        let format = MachineIntegerType::Int32;
+        let root = KernelTermImport::default()
+            .machine_arithmetic(format, &OldMachineTerm::var(load))
+            .unwrap();
+        let machine = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+        let mut variables = BTreeSet::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            collect_machine_bitvector_variables(&machine, &mut variables)
+        });
+        assert_eq!(variables, BTreeSet::from([address]), "size={size}");
+        samples.push((size, work));
+        let (ceiling, _) = execution_variable_ceiling(None, |variables| {
+            collect_machine_bitvector_variables(&machine, variables)
+        });
+        assert!(
+            ceiling >= Some(last),
+            "size={size}: the ceiling {ceiling:?} misses the read state's variables"
+        );
+    }
+    let first = samples[0].1;
+    assert!(
+        samples.iter().all(|&(_, work)| work == first),
+        "read variable collection grew with the read state: {samples:?}"
+    );
+}

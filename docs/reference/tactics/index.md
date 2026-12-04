@@ -143,6 +143,11 @@ a body that must reach the function's return steps there itself with
 `step_until(function.exit)`. On a stated fact,
 `have P by close();`, there is no C to execute.
 
+An equality goal whose two sides the facts equate to distinct constants
+does not hold, and `close()` refuses it before any search, unless the facts
+contradict each other, when they prove it
+([`a_goal_the_facts_refute_is_refused_without_search.md`](https://github.com/clicklang/click/blob/master/mdtests/a_goal_the_facts_refute_is_refused_without_search.md)).
+
 On an arithmetic goal that its indexed derivations miss, `close()` runs
 arithmetic from premises it selects itself: the facts connected to the goal,
 and the type ranges of the machine values they observe. It also carries
@@ -159,6 +164,8 @@ restates an available fact through one connected equality, such as
 `f(Node(..)) == 1` beside `f(t) == 1` and `t == Node(..)`, by one `rewrite`
 and `close()` (at most 16 rewrites), then a bounded chain of up to three
 rewrites whose rewritten goals the direct closers and a nested `close()` try.
+The chain stops as soon as one rewrite leaves a goal that `known` computes to
+be false: the goal does not hold, so `close()` refuses it promptly.
 Last, it states the equation between two constructor applications that facts
 equate to one value, and reads the fields' equalities, or the constructors'
 mismatch, from it
@@ -2083,9 +2090,12 @@ resource descriptor evaluated at the saved snapshot, just as in `separate` or
 The tactic applies one primitive using the recorded region endpoints and exact
 facts. For equality goals, it proves that the selected read or named resource
 field has the same value at entry and exit. Either endpoint may appear on
-the left of `==`.
+the left of `==`. The goal's reads select the typed cell, which must start the
+separated range and lie within it. A scalar field's `memory(p->field)` runs to
+the next field or the end of the struct, so it can end in padding.
 
-For `defined(read)`, the separated resource must be the complete typed cell.
+For `defined(read)`, the separated resource must start at the typed cell and
+contain it.
 The tactic looks up the exact `defined(read)` fact at the footprint's entry
 and constructs it at the exit. At a checked function return, it can carry
 the fact through recorded cleanup when each retired automatic object is
@@ -2111,6 +2121,7 @@ or mismatched endpoints is a local refusal. This tactic is distinct from a
 loop's `maintain by { ... }` proof block.
 
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
+- A field followed by padding, for equality and definedness. [`preserve_reads_a_field_whose_slot_ends_in_padding.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md)
 - Resource field equality across two statements. [`multi_write_resource_transport_expansion.md`](https://github.com/clicklang/click/blob/master/mdtests/multi_write_resource_transport_expansion.md)
 - Range viewability. [`cstr_plain_char_kernel_requirement_reaches_callee.md`](https://github.com/clicklang/click/blob/master/mdtests/cstr_plain_char_kernel_requirement_reaches_callee.md)
 
@@ -2200,13 +2211,18 @@ Arithmetic automation expands to ordinary proofs. Arithmetic operations correspo
 | Turn strict order into a successor bound | `integer::lt_step_le(a, b)` |
 | Restore strict order from a successor bound | `integer::step_le_lt(a, b)` |
 | Combine non-strict order with disequality | `integer::le_ne_lt(a, b)` |
+| Read an equality as an order, either direction | `integer::equal_le(a, b)`, `integer::equal_ge(a, b)` |
+| Restate an order with the same difference | `integer::le_rearrange(a, b, c, d)` |
 | Move an order to or from a difference | `integer::le_difference(a, b, value)`, `integer::difference_le(a, b, value)` |
 | Round an Integer upper bound | `integer::round_down_le(value, bound, divisor, remainder)` |
 
 Integer composition plans expand their premise, addition, scaling, and
 equality-direction nodes into ordinary `have`, `apply(...)`, `rewrite`,
 and `close()` steps. Each intermediate fact is established once and later
-nodes reuse it. Context-free identities relate the plan's flat affine forms
+nodes reuse it. A plan whose nodes are all orders with nonnegative scales
+keeps every premise in its written order and sums it with `add_le`; its
+conclusion reaches the goal through one `le_rearrange`. Other plans, such
+as refutations and equality results, move each fact to difference form. Context-free identities relate the plan's flat affine forms
 to the written operands. Expansion requires the bounded algebra emitter to
 produce a checked proof of each identity. Integer antisymmetry uses
 `integer::le_antisymmetric`.
@@ -2339,6 +2355,10 @@ fact. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   stored tagged word to `1` lets `close()` close its cleared pointer's
   equality to null
   ([`a_rewritten_tagged_null_pointer_normalizes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_rewritten_tagged_null_pointer_normalizes.md)).
+- A rebuilt 64-bit `&` or `|` takes the constant folds lowering gives its
+  written form, so substituting `x | 1` under `& ~1` leaves `x & ~1`, the
+  term a stated `x & ~1` lowers to
+  ([`rewriting_a_read_under_a_mask_folds_like_its_written_form.md`](https://github.com/clicklang/click/blob/master/mdtests/rewriting_a_read_under_a_mask_folds_like_its_written_form.md)).
 - When the equality's left side contains a read, the occurrence in the
   goal must read the same version. If two versions are known to agree,
   state that equality first and use it to rewrite the occurrence.
@@ -2532,12 +2552,13 @@ argument must have a remaining outer universal binder.
 **Accepts:**
 
 - An available `forall (k: T) { B }` fact, including a leaf conjunct, up to
-  typed binder renaming. `T` may be `int32`, `uint64`, `Integer`, or a
-  supported pointer type. Range quantifiers `(lo..hi).all(|k| { B })` use
-  their ordinary guarded universal representation.
-- A value of the binder's type: use `3u64` for `uint64`, an `Integer`
-  expression such as `to_integer(x)` for `Integer`, and a correctly typed
-  pointer for a pointer binder.
+  typed binder renaming. `T` may be a machine integer, `Integer`, a supported
+  pointer type, or a `spec enum` datatype. Range quantifiers
+  `(lo..hi).all(|k| { B })` use their ordinary guarded universal representation.
+- Each value has its binder's type. For example, use `3u8` for `uint8`,
+  `to_integer(x)` for `Integer`, or `Side::Left` for `Side`. Machine arguments
+  preserve their width and signedness.
+  [Checked mixed-binder example](https://github.com/clicklang/click/blob/master/mdtests/instantiate_uses_the_quantified_binder_type.md).
 
 A range quantifier retains the range condition. The selected values are
 captured at the operation's program point. Any `old` or `at` in the body
@@ -2782,8 +2803,9 @@ states rejoin through `ensuring { fact ...; owns ...; }`, written after the
 scrutinee, exactly as the arms of a proof `if ... ensuring` do; a `match` over
 more than two constructors is joined pairwise through the same interface.
 
-Without `ensuring`, arms that end in different states are refused. A match
-in which every constructor is excluded is unsupported.
+Without `ensuring`, arms that end in different states are refused. When every
+constructor arm proves a contradiction, the path ends at the match. There is
+no continuation or `ensuring` obligation on that path.
 
 **Checked examples:** [`proof_match_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_resource.md), [`proof_match_three_constructors.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_three_constructors.md), [`proof_match_four_constructors.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_four_constructors.md), [`proof_match_live_arms_beside_an_excluded_one.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_live_arms_beside_an_excluded_one.md), [`match_bindings_in_branch_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/match_bindings_in_branch_arm.md), [`proof_match_after_c_step.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_after_c_step.md), [`loop_body_proof_match.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_body_proof_match.md), [`loop_body_proof_match_two_live_arms.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_body_proof_match_two_live_arms.md), [`loop_body_proof_match_shared_continuation.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_body_proof_match_shared_continuation.md), [`proof_match_arms_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_arms_rejoin.md), [`proof_match_arms_must_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_arms_must_rejoin.md), [`proof_match_three_arms_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_three_arms_rejoin.md), [`proof_match_ensuring_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_ensuring_rejoins.md), [`proof_match_ensuring_three_constructors.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_match_ensuring_three_constructors.md), [`pure_match_constructor_cases.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_match_constructor_cases.md), [`pure_match_in_induction_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_match_in_induction_arm.md), [`pure_match_typed_payloads.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_match_typed_payloads.md), [`a_pure_match_runs_inside_an_if_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/a_pure_match_runs_inside_an_if_arm.md)
 

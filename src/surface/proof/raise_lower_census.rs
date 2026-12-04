@@ -72,14 +72,25 @@ pub(super) fn kind(proposition: &Proposition) -> String {
             "predicate:internal".into()
         }
         Proposition::Predicate { .. } => "predicate".into(),
-        other => {
-            let debug = format!("{other:?}");
-            debug
-                .split(|c: char| !c.is_alphanumeric())
-                .next()
-                .unwrap_or("other")
-                .to_owned()
+        // Named from the variant alone. Formatting the proposition to read its
+        // name walks every program point and memory it holds: one memory
+        // fact's rendering grew to 9 GB in `examples/string-get-size`.
+        Proposition::VolatileAccess(_) => "VolatileAccess".into(),
+        Proposition::ProgramExpressionEvaluates { .. } => "ProgramExpressionEvaluates".into(),
+        Proposition::ProgramConditionEvaluates { .. } => "ProgramConditionEvaluates".into(),
+        Proposition::ProgramStatementVerifies { .. } => "ProgramStatementVerifies".into(),
+        Proposition::ProgramFunctionVerifies { .. } => "ProgramFunctionVerifies".into(),
+        Proposition::ProgramFunctionPartiallySatisfiesSpecification { .. } => {
+            "ProgramFunctionPartiallySatisfiesSpecification".into()
         }
+        Proposition::MemoryLoads { .. } => "MemoryLoads".into(),
+        Proposition::MemoryCanStore { .. } => "MemoryCanStore".into(),
+        Proposition::MemoryLoadable { .. } => "MemoryLoadable".into(),
+        Proposition::MemoryReadDefined { .. } => "MemoryReadDefined".into(),
+        Proposition::ResourceSeparate { .. } => "ResourceSeparate".into(),
+        Proposition::ResourceComposition(_) => "ResourceComposition".into(),
+        Proposition::ResourceViewable { .. } => "ResourceViewable".into(),
+        Proposition::ResourceContains { .. } => "ResourceContains".into(),
     }
 }
 
@@ -175,6 +186,40 @@ pub(super) fn record(
 mod tests {
     use super::*;
     use crate::kernel::{OldMachineTerm, Sort, Variable};
+
+    /// A fact's kind is named from its variant, never from its rendering.
+    /// Formatting a memory fact to read its name writes the whole memory it
+    /// holds: in `examples/string-get-size` one such rendering grew to 9 GB,
+    /// and `click audit raise-lower` was killed for memory. Classifying this
+    /// fact once per cell would format sixteen million cells.
+    #[test]
+    fn a_memory_fact_is_classified_without_formatting_its_memory() {
+        use crate::kernel::{
+            Address, AddressBase, AddressOffset, ProgramType, ProgramValue, SymbolicMemory,
+        };
+        const CELLS: u32 = 4096;
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = AddressBase::Concrete("census_cells".into());
+        let cell =
+            |index: u32| Address::new(block.clone(), AddressOffset::constant(i64::from(index) * 4));
+        let mut memory = SymbolicMemory::new().with_block(block.clone(), CELLS * 4);
+        for index in 0..CELLS {
+            memory = memory.store(
+                cell(index),
+                ProgramValue::Int32(OldMachineTerm::constant(index)),
+            );
+        }
+        let fact = Proposition::MemoryReadDefined {
+            at: None,
+            memory,
+            point: Default::default(),
+            pointer: cell(0),
+            value_type: ProgramType::Int32,
+        };
+        for _ in 0..CELLS {
+            assert_eq!(kind(&fact), "MemoryReadDefined");
+        }
+    }
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
@@ -369,7 +414,7 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(error.to_string().contains("known"), "{error}");
+        assert!(error.to_string().contains("close()"), "{error}");
     }
 
     #[test]
@@ -508,7 +553,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -567,7 +612,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -617,7 +662,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -676,7 +721,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -780,7 +825,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -867,7 +912,7 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("`known` requires the current goal as an available semantic fact"),
+                    .contains("`close()` requires the current goal as an available semantic fact"),
                 "{error}"
             );
         }
@@ -1010,7 +1055,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -1076,7 +1121,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }

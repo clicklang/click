@@ -46,6 +46,17 @@ impl From<AlgebraicValue> for WrittenMatchBinding {
 }
 
 impl WrittenMatchBinding {
+    pub(in crate::kernel) fn machine_variable(&self) -> Option<Variable> {
+        let Self::Program(value) = self else {
+            return None;
+        };
+        MachineIntegerType::from_program_type(value.program_type())?;
+        match value.written_machine_leaf()? {
+            WrittenMachineLeaf::Variable(variable) => Some(variable),
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn written(&self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.old_form().clone()),

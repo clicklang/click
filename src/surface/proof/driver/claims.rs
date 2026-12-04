@@ -774,6 +774,9 @@ fn checked_driver_refusal(
     if matches!(decline, Decline::TerminalMatchContinuation(_)) {
         return super::checked_drivers::terminal_match_continuation_error();
     }
+    if matches!(decline, Decline::OutcomesContinuationInBranchArm(_)) {
+        return super::checked_drivers::outcomes_branch_arm_continuation_error();
+    }
     if decline == Decline::OutcomesAfterExit {
         return ClickError::new(format!(
             "`{proof_label}`: `outcomes` requires a maybe-throwing call at the execution frontier"
@@ -2353,15 +2356,28 @@ fn close_claim_directly_from_outcome<'a>(
                                     parameter_binding,
                                 )
                             };
+                            // A separation the path already states is not
+                            // offered again as the repair.
+                            let stated_facts = root.facts().propositions().collect::<Vec<_>>();
                             let unseparated = describe_read_address_mismatch(
                                 &kernel_left,
                                 &kernel_right,
                                 parameter_binding,
                             )
                             .map(|mismatch| format!("; {mismatch}"))
-                            .or_else(|| describe_unseparated_write(&kernel_left, parameter_binding))
                             .or_else(|| {
-                                describe_unseparated_write(&kernel_right, parameter_binding)
+                                describe_unseparated_write(
+                                    &kernel_left,
+                                    &stated_facts,
+                                    parameter_binding,
+                                )
+                            })
+                            .or_else(|| {
+                                describe_unseparated_write(
+                                    &kernel_right,
+                                    &stated_facts,
+                                    parameter_binding,
+                                )
                             })
                             .or_else(|| {
                                 model_field(&kernel_left, state_role(left))
@@ -2411,7 +2427,8 @@ fn close_claim_directly_from_outcome<'a>(
             format!(
                 "\n{}",
                 crate::surface::proof::smart_closures::describe_recorded_store_separation_miss(
-                    &miss
+                    &miss,
+                    root.facts(),
                 )
             )
         })
@@ -3132,7 +3149,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     // supplies vacuity evidence for each selected claim.
     if matches!(&outcome, FunctionOutcome::VerificationDiverges) {
         let certificate = ProofCertificate::from_proof_tactics(&[
-            ProofTactic::Known,
+            ProofTactic::CloseByFact,
         ])
         .map_err(|error| {
             ClickError::new(format!(
@@ -3227,7 +3244,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         if direct_claims.is_empty() && !direct_resource_claims.is_empty() {
             let tactics = direct_resource_evidence
                 .values()
-                .map(|_| ProofTactic::Known)
+                .map(|_| ProofTactic::CloseByFact)
                 .collect::<Vec<_>>();
             let certificate =
                 ProofCertificate::from_proof_tactics(&tactics)
@@ -3489,7 +3506,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             };
             // Keep the checked authority for the original claims,
             // but close the rewritten goals in the expanded proof.
-            // Use bare `known` closers when they also close the rewritten
+            // Use bare `close()` closers when they also close the rewritten
             // goals. Otherwise keep the certificate with the checked claim
             // closers in contract order, including any ownership claims.
             if proof_context.constants.grouped_contract
@@ -3499,7 +3516,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                         rewritten_claim_proofs[*index]
                             .as_ref()
                             .is_some_and(|(proof, _)| {
-                                proof.driver().apply_step(ProofStep::Known).is_ok()
+                                proof.driver().apply_step(ProofStep::CloseByFact).is_ok()
                             })
                     })
             {
@@ -3507,7 +3524,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                     .certificate_since(&direct_base)?
                     .to_proof_tactics();
                 // Each written closer discharges only the next claim.
-                tactics.extend(std::iter::repeat_n(ProofTactic::Known, direct_claims.len()));
+                tactics.extend(std::iter::repeat_n(ProofTactic::CloseByFact, direct_claims.len()));
                 let certificate = ProofCertificate::from_proof_tactics(&tactics)
                     .map_err(|error| ClickError::new(format!(
                         "checked residual closure is not simple: {error}"
@@ -3537,7 +3554,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                     tactics.extend(
                         direct_resource_evidence
                             .values()
-                            .map(|_| ProofTactic::Known),
+                            .map(|_| ProofTactic::CloseByFact),
                     );
                     ProofCertificate::from_proof_tactics(&tactics)
                         .map_err(|error| {
@@ -3811,7 +3828,7 @@ fn continue_outcome_claim_proof<'a>(
 /// claim's existence proof rather than on the path's outcome proof.
 /// The main goal a written closer acts on after execution: the first open
 /// claim, in contract order. A resource claim (`owns`, `produces`) is a goal
-/// like a proposition claim; `known` closes it when the instance is held.
+/// like a proposition claim; `close()` closes it when the instance is held.
 ///
 /// The outcome `Proof` holds the claim goals of a path that has one. A
 /// divergent path has none, and its closures say which claims are open.
@@ -4324,10 +4341,18 @@ pub(super) fn finish_ordered_proof<'a>(
                             None
                         }
                     });
-                    let post_execution_tactics = loop_return
-                        .map_or(&proof_execution.presentation.post_execution_tactics, |p| {
-                            &p.tactics
-                        });
+                    let refuted_match =
+                        matches!(path.outcome(), FunctionOutcome::VerificationDiverges)
+                            && proof_execution.core.path_ends_in_refuted_match(path_index);
+                    let empty_post_tactics = PersistentSequence::default();
+                    let post_execution_tactics = if refuted_match {
+                        &empty_post_tactics
+                    } else {
+                        loop_return
+                            .map_or(&proof_execution.presentation.post_execution_tactics, |p| {
+                                &p.tactics
+                            })
+                    };
                     // Entry resource rewrites may precede the first C step.
                     // Contract `old` still denotes the original function entry,
                     // not the rewritten representation where execution began.
@@ -4486,7 +4511,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut closures = claims
                         .iter()
                         .map(|claim| {
-                            if claim.is_vacuous_for(&outcome) {
+                            if refuted_match || claim.is_vacuous_for(&outcome) {
                                 ClaimClosure::vacuous(
                                     &completed_execution,
                                     path_index,
@@ -4653,7 +4678,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut visits_selected_capture = false;
                     let mut surface_post_choices = Vec::new();
                     let mut batch_previous_capture = None;
-                    // Consecutive `known` closers only discharge claims;
+                    // Consecutive `close()` closers only discharge claims;
                     // they do not change the outcome or its ambient facts.
                     // A failed whole-contract transition must not be retried
                     // once per returned member in an expanded solve proof.
@@ -4707,14 +4732,16 @@ pub(super) fn finish_ordered_proof<'a>(
                             .map_or_else(|| proof.facts().clone(), |root| root.facts().clone());
                         if !matches!(
                             deferred.tactic,
-                            PostExecutionTactic::Leaf(ProofTactic::Known | ProofTactic::Close)
+                            PostExecutionTactic::Leaf(
+                                ProofTactic::CloseByFact | ProofTactic::Close
+                            )
                         ) {
                             known_transition_attempted = false;
                         }
                         if !matches!(
                             deferred.tactic,
                             PostExecutionTactic::Leaf(
-                                ProofTactic::Known
+                                ProofTactic::CloseByFact
                                     | ProofTactic::Close
                                     | ProofTactic::Enumerate
                                     | ProofTactic::ArithmeticUsing(_)
@@ -4826,12 +4853,13 @@ pub(super) fn finish_ordered_proof<'a>(
                         {
                             return Err(root.step_error(format!("`{closer}` requires a proposition goal; the current contract-closing goal is {}; use `close()` for this closing operation", kind.description())));
                         }
-                        // Written `known` and `solve` select the same closing goal.
+                        // Written `close()` and `solve` select the same closing goal.
                         // The implicit solver schedules that primitive for every omitted proof.
                         if matches!(
                             post_tactic,
-                            PostExecutionTactic::Leaf(ProofTactic::Known | ProofTactic::Close)
-                                | PostExecutionTactic::Solve
+                            PostExecutionTactic::Leaf(
+                                ProofTactic::CloseByFact | ProofTactic::Close
+                            ) | PostExecutionTactic::Solve
                                 | PostExecutionTactic::ImplicitSolve
                         ) && !matches!(post_tactic, PostExecutionTactic::ImplicitSolve)
                             && prove_next_contract_closing_goal(
@@ -4850,7 +4878,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 path_capture,
                                 post_execution_index,
                                 *tactic_index,
-                                ProofTactic::Known,
+                                ProofTactic::CloseByFact,
                             );
                             continue;
                         }
@@ -5405,7 +5433,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 }
                             }
                             PostExecutionTactic::Leaf(
-                                ProofTactic::Known
+                                ProofTactic::CloseByFact
                                 | ProofTactic::Close
                                 | ProofTactic::Enumerate
                                 | ProofTactic::ArithmeticUsing(_)
@@ -5413,7 +5441,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             )
                             | PostExecutionTactic::Both(_) => {
                                 // The written closers that apply one step to
-                                // the main goal. Only `known` reads
+                                // the main goal. Only `close()` reads
                                 // a resource claim and the outcome's recorded
                                 // lowerings.
                                 let is_close = matches!(
@@ -5423,7 +5451,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let is_known = matches!(
                                     post_tactic,
                                     PostExecutionTactic::Leaf(
-                                        ProofTactic::Known | ProofTactic::Close
+                                        ProofTactic::CloseByFact | ProofTactic::Close
                                     )
                                 );
                                 let closer_name = match post_tactic {
@@ -5435,7 +5463,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 // tactic's.
                                 let closer_step = match post_tactic {
                                     PostExecutionTactic::Leaf(ProofTactic::Close) => {
-                                        ProofStep::Known
+                                        ProofStep::CloseByFact
                                     }
                                     PostExecutionTactic::Leaf(tactic) => {
                                         SourceContext::PostExecution.leaf_step(tactic).expect(
@@ -5443,7 +5471,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                         )
                                     }
                                     // The conjunction path applies its written arms.
-                                    PostExecutionTactic::Both(_) => ProofStep::Known,
+                                    PostExecutionTactic::Both(_) => ProofStep::CloseByFact,
                                     _ => unreachable!("matched a closer above"),
                                 };
                                 if let Some(certificate) = continue_outcome_claim_proof(
@@ -5486,7 +5514,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 // transition, which `solve` applies before
                                 // closing claims against the outcome. The
                                 // closure `solve` records for such a claim is
-                                // spelled `known`, so the same reading of
+                                // spelled `close()`, so the same reading of
                                 // the outcome has to be available here: without
                                 // it an expanded `solve` cannot reproduce the
                                 // claim its own certificate reports closed.
@@ -5532,7 +5560,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     path_index,
                                 )?;
                                 let mut retained_certificate = None;
-                                // An `known` that closes no goal keeps
+                                // An `close()` that closes no goal keeps
                                 // one fresh goal's checked context.
                                 let mut failed_known = None;
                                 // A `both` that closes no goal and was refused
@@ -5643,7 +5671,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                                         surface_goal,
                                                     )?
                                                     .driver()
-                                                    .apply_step(ProofStep::Known);
+                                                    .apply_step(ProofStep::CloseByFact);
                                                 if let Ok(proof) = candidate {
                                                     retained_certificate =
                                                         Some(proof.certificate());
@@ -5765,7 +5793,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                                 );
                                             if is_known {
                                                 format!(
-                                                    "`known` found no available fact or held instance for the current goal `{goal}`"
+                                                    "`close()` found no available fact or held instance for the current goal `{goal}`"
                                                 )
                                             } else {
                                                 format!(
@@ -6906,7 +6934,7 @@ mod tests {
             vec![
                 ProofTactic::Step,
                 if value {
-                    ProofTactic::Known
+                    ProofTactic::CloseByFact
                 } else {
                     ProofTactic::Enumerate
                 },
@@ -6930,7 +6958,7 @@ mod tests {
         assert_eq!(actual, &condition);
         assert_eq!(
             then_proof.steps(),
-            &[ProofStep::Known, ProofStep::Enumerate]
+            &[ProofStep::CloseByFact, ProofStep::Enumerate]
         );
         assert_eq!(
             else_proof.steps(),

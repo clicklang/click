@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod closed_word32_tests;
-mod shared;
+pub(in crate::kernel::proof) mod shared;
 pub(in crate::kernel) use shared::canonical_index as canonical_pointer_index;
 
 /// Only a selected native leaf needs the written pattern and replacement.
@@ -389,8 +389,21 @@ pub(crate) fn rewrite_proposition_by_exact_equality(
 /// uses it to skip a rewrite that cannot apply; it has no proof authority,
 /// and the checked `rewrite` step decides.
 pub(crate) fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
-    !equality_is_vacuous(equality)
-        && rewrite_with_admitted_equality(goal, equality).is_ok_and(|rewritten| rewritten != *goal)
+    equality_rewrite_result(goal, equality).is_some()
+}
+
+/// The goal that `equality` rewrites `goal` to, when it replaces some
+/// occurrence. Like `equality_rewrite_applies`, it has no proof authority.
+pub(crate) fn equality_rewrite_result(
+    goal: &Proposition,
+    equality: &Proposition,
+) -> Option<Proposition> {
+    if equality_is_vacuous(equality) {
+        return None;
+    }
+    rewrite_with_admitted_equality(goal, equality)
+        .ok()
+        .filter(|rewritten| rewritten != goal)
 }
 
 /// Rewrite `goal` by an admitted equality. A native comparison goal is the
@@ -845,18 +858,15 @@ fn rewrite_through_load_variable(
     if rewritten == pointer {
         return None;
     }
-    // Address substitution preserves this observation's byte dependency.
-    // Without recording it at the new address, naming an otherwise unseen
-    // int32 read defaults to the eight-byte legacy pointer footprint. That
-    // makes rewrite/replay depend on which reads smart search tried first.
+    // Address substitution preserves this observation's byte dependency:
+    // the read at the new address accesses what the original read did.
     let bytes = crate::kernel::registered_load_bytes_for_variable(variable)?;
-    crate::kernel::eval::record_load_access_width(&rewritten, bytes);
     // The read at the rewritten address is named as lowering names it: by
     // its version, never by a value its cell holds, so the rewritten goal
     // is the one writing the new address gives (`a[j]` to `a[i]`, not to
     // what `a[i]` stores).
-    Some(crate::kernel::canonical_form_of_load_at(
-        &point, rewritten, kind,
+    Some(crate::kernel::eval::canonical_form_of_load_at_width(
+        &point, rewritten, kind, bytes,
     ))
 }
 
@@ -1030,6 +1040,14 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
     fn pointer(term: MachineOperandView<'_>) -> Option<&Address> {
         match term {
             MachineOperandView::Old(term) => term.address_pointer(),
+            MachineOperandView::Shared(term)
+                if matches!(
+                    term.node(),
+                    KernelTermNode::BoolCast { .. } | KernelTermNode::IntegerToMachine { .. }
+                ) =>
+            {
+                None
+            }
             MachineOperandView::Shared(term) => term.machine_conversion_leaf()?.address_pointer(),
         }
     }
@@ -1496,7 +1514,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
         && (condition.operand_view().pointer_addresses().is_some()
             || condition.operand_view().pointer_values().is_some())
         && let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+            // A complete 64-bit word can also be the numeric address of a
+            // pointer. Rewriting it retains the pointer's provenance.
+            MachineIntegerType::Int32
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt64,
             CompareRelation::Equal,
             [left, right],
             true,
@@ -2933,8 +2956,13 @@ mod tests {
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
             );
             let address = base.offset_by_int32_elements(index.clone());
-            crate::kernel::eval::record_load_access_width(&address, bytes);
-            let read = canonical_form_of_load(memory.clone(), address, LoadKind::Int32);
+            // The read's producer records that it accesses `bytes` bytes.
+            let read = crate::kernel::eval::canonical_form_of_load_at_width(
+                &ProgramPoint::at(&memory),
+                address,
+                LoadKind::Int32,
+                bytes,
+            );
             let goal = Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(read, 7u32.into()),
                 true,
@@ -4500,7 +4528,6 @@ mod tests {
             } else {
                 LoadKind::Int32
             };
-            crate::kernel::eval::declare_load_access_width(&pointer, if wide { 8 } else { 4 });
             let load = |memory: &SymbolicMemory, pointer: Address, kind| {
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
@@ -4593,7 +4620,6 @@ mod tests {
     fn compound_read_rewrite_work_is_local_to_selected_expressions() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new("compound-rewrite-work".into(), AddressOffset::constant(0));
-        crate::kernel::eval::declare_load_access_width(&pointer, 8);
         let before = SymbolicMemory::new().with_block("compound-rewrite-work", 8);
         let after = before.clone().store(
             pointer.clone(),
@@ -4718,7 +4744,6 @@ mod tests {
         // The load is an `int32` one. A stored value answers only for a read
         // of its own width, and a load whose width nobody recorded is taken
         // as the widest scalar access, which no `int32` store supplies.
-        crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let memory = SymbolicMemory::new()
             .with_block("rewrite-presentation", 4)
             .store(
@@ -5018,6 +5043,45 @@ mod numeric_address_annotation_tests {
             Address::from_integer_address(OldMachineTerm::var(Variable(998_823))),
             Address::from_integer_address(OldMachineTerm::var(Variable(998_824))),
         );
+    }
+}
+
+#[cfg(test)]
+mod numeric_pointer_rewrite_tests {
+    use super::*;
+
+    #[test]
+    fn unsigned_word_equality_rewrites_a_pointer_goal() {
+        let _session = VerificationSession::enter();
+        let source = OldMachineTerm::var(Variable(998_830));
+        let replacement = OldMachineTerm::var(Variable(998_831));
+        let masked = |word| {
+            Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
+                word,
+                OldMachineTerm::uint64_constant(!3),
+            ))
+        };
+        let left = Pointer::new(masked(source.clone()), ProgramType::Int32Pointer)
+            .with_provenance(Address::symbolic(Variable(998_833)));
+        let right = Pointer::new(
+            Address::symbolic(Variable(998_832)),
+            ProgramType::Int32Pointer,
+        );
+        let goal = Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&left, &right),
+            false,
+        );
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::uint64_equal(source, replacement.clone()),
+            true,
+        );
+        let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &equality).unwrap();
+        let ([actual, other], false) = rewritten.written_pointer_equality().unwrap() else {
+            panic!("the pointer goal must keep its false polarity");
+        };
+        assert_eq!(actual.address(), &masked(replacement));
+        assert_eq!(actual.provenance(), left.provenance());
+        assert_eq!(other, right);
     }
 }
 

@@ -215,7 +215,9 @@ fn preserve_definedness(
         return None;
     }
     let (pointer, bytes) = observation_footprint(kept)?;
-    if bytes != value_type.byte_width() {
+    // The cell starts the separated range, whose trailing bytes may be a
+    // field slot's padding.
+    if bytes < value_type.byte_width() {
         return None;
     }
     let defined = |point: &ProgramPoint, memory: &SymbolicMemory| Proposition::MemoryReadDefined {
@@ -325,23 +327,35 @@ fn preserve_field(
     Some(Proposition::condition_is(condition, true))
 }
 
-// A native comparison selects its own format. A promoted byte or halfword
-// comparison must name two widenings of the same type, since the footprint's
-// width alone cannot distinguish signed from unsigned reads.
+// The goal's reads select the observation: a native comparison its own
+// format, a promoted byte or halfword comparison its narrow reads, which
+// must be two widenings of the same type, since a width alone cannot
+// distinguish signed from unsigned reads. The separated range starts at
+// that cell and must contain it. A scalar field's slot runs to the next
+// field or the end of the struct, so its trailing bytes are padding that
+// the observation does not read.
 fn observation_type(comparison: ReadType, bytes: u32, result: &Proposition) -> Option<ReadType> {
-    match (comparison, bytes) {
-        (ReadType::Integer(MachineIntegerType::Int32), 1 | 2) => {
-            let Proposition::ConditionIs(condition, true) = result else {
-                return None;
-            };
-            let (_, _, [left, right]) = condition.operand_view().comparison()?;
-            let (left, _) = left.narrow_widening32_operand()?;
-            let (right, _) = right.narrow_widening32_operand()?;
-            (left == right && left.program_type().byte_width() == bytes)
-                .then_some(ReadType::Integer(left))
-        }
-        (kind, bytes) if kind.bytes() == bytes => Some(kind),
-        _ => None,
+    let observed = match comparison {
+        ReadType::Integer(MachineIntegerType::Int32) => int32_observation(result)?,
+        kind => kind,
+    };
+    (observed.bytes() <= bytes).then_some(observed)
+}
+
+fn int32_observation(result: &Proposition) -> Option<ReadType> {
+    let native = ReadType::Integer(MachineIntegerType::Int32);
+    let Proposition::ConditionIs(condition, true) = result else {
+        return None;
+    };
+    let Some((_, _, [left, right])) = condition.operand_view().comparison() else {
+        return Some(native);
+    };
+    match (
+        left.narrow_widening32_operand(),
+        right.narrow_widening32_operand(),
+    ) {
+        (Some((left, _)), Some((right, _))) => (left == right).then_some(ReadType::Integer(left)),
+        _ => Some(native),
     }
 }
 
@@ -519,7 +533,10 @@ mod tests {
                 let comparison = read_type(&goal).unwrap();
                 assert_eq!(comparison, ReadType::Integer(T::Int32));
                 assert_eq!(observation_type(comparison, 1, &goal), expected);
-                assert_eq!(observation_type(comparison, 2, &goal), None);
+                // A byte field's slot can end in padding; the range
+                // still starts at the byte the goal reads.
+                assert_eq!(observation_type(comparison, 2, &goal), expected);
+                assert_eq!(observation_type(comparison, 4, &goal), expected);
                 assert_eq!(
                     read_type(&Proposition::condition_is(condition, false)),
                     None
@@ -949,7 +966,7 @@ mod tests {
         address: &Address,
         ty: ProgramType,
     ) -> ProgramValue {
-        let value = observe(point.memory(), address, ty);
+        let value = observe(point.seen_memory().memory(), address, ty);
         typed_reads::record_at(point, address, &value);
         value
     }

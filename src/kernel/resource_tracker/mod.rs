@@ -269,7 +269,7 @@ impl Stop {
     /// none — so a refusal explains the answer the term actually got rather
     /// than a second opinion about it.
     fn at_point(point: &ProgramPoint, resource: TrackedResource<'_>) -> Self {
-        let Some(derivation) = point.shared_memory().derivation() else {
+        let Some(derivation) = point.seen_memory().derivation() else {
             return Self {
                 change: Change::BeginningOfHistory,
                 reason: StopReason::HistoryEnds,
@@ -279,7 +279,7 @@ impl Stop {
         let reason =
             match step_effect::affects(
                 derivation.as_ref(),
-                point.shared_memory(),
+                &point.seen_memory(),
                 resource,
                 &step_effect::Evidence {
                     assumptions: &naming_context(),
@@ -572,9 +572,9 @@ pub(crate) fn cell_version_on_path(
             }
             crate::instrumentation::record_deterministic_work(1);
             visited.push(key);
-            let next = match current.predecessors() {
+            let next = match &*current.predecessors() {
                 [] => None,
-                [_, _] => current.split().cloned().filter(|split| {
+                [_, _] => current.split().filter(|split| {
                     current
                         .predecessors()
                         .iter()
@@ -621,7 +621,7 @@ fn point_leaves_cell(
             point
                 .predecessors()
                 .iter()
-                .all(|predecessor| predecessor.matches_indexed_view(memory))
+                .all(|predecessor| predecessor.matches_indexed_view(&memory))
         }),
     }
 }
@@ -641,14 +641,14 @@ fn arm_leaves_cell_back_to(
         if current.id() == split.id() {
             return true;
         }
-        current = match current.predecessors() {
+        current = match &*current.predecessors() {
             [only] if point_leaves_cell(&current, cell, evidence) => only.clone(),
             [left, right] => match current.split() {
                 Some(inner)
-                    if arm_leaves_cell_back_to(left, inner, cell, evidence)
-                        && arm_leaves_cell_back_to(right, inner, cell, evidence) =>
+                    if arm_leaves_cell_back_to(left, &inner, cell, evidence)
+                        && arm_leaves_cell_back_to(right, &inner, cell, evidence) =>
                 {
-                    inner.clone()
+                    inner
                 }
                 _ => return false,
             },
@@ -957,9 +957,9 @@ fn explanation_for(
 /// an ancestor of `from`, which is what the two answers that report no step
 /// already say.
 fn recorded_steps_between(from: &ProgramPoint, to: &ProgramPoint) -> usize {
-    let mut current = from.shared_memory().clone();
+    let mut current = from.seen_memory();
     for crossed in 0..MAX_REPORTED_STEPS {
-        if &current == to.shared_memory() {
+        if current == to.seen_memory() {
             return crossed;
         }
         let Some(derivation) = current.derivation() else {

@@ -130,8 +130,6 @@ pub(crate) use memory_loads::check_canonical_at_creation;
 #[cfg(test)]
 pub(crate) use memory_loads::count_canonical_at_creation_violations;
 #[cfg(test)]
-pub(in crate::kernel) use memory_loads::declare_load_access_width;
-#[cfg(test)]
 pub(crate) use memory_loads::duplicate_read_names;
 #[cfg(test)]
 pub(super) use memory_loads::evaluate_logical_memory_load_paths;
@@ -140,10 +138,8 @@ pub(super) use memory_loads::evaluate_memory_load_paths;
 pub(crate) use memory_loads::is_load_variable;
 pub(crate) use memory_loads::is_load_variable_defining_fact;
 pub(crate) use memory_loads::is_store_fact;
-pub(crate) use memory_loads::load_access_width_or_widest;
 #[cfg(test)]
 pub(crate) use memory_loads::load_registry_entry_count;
-pub(crate) use memory_loads::load_term_access_width;
 pub(crate) use memory_loads::load_term_access_width_at;
 #[cfg(test)]
 pub(crate) use memory_loads::load_variable_fact_census;
@@ -163,14 +159,12 @@ pub(in crate::kernel) use memory_loads::observed_scalar_read_width;
 pub(crate) use memory_loads::offsets_have_same_canonical_form;
 #[cfg(test)]
 pub(crate) use memory_loads::proposition_mentions_scalar_read;
-pub(crate) use memory_loads::read_over_write_execution_value;
-pub(in crate::kernel) use memory_loads::record_load_access_width;
 #[cfg(test)]
+pub(crate) use memory_loads::read_access_width;
+pub(crate) use memory_loads::read_over_write_execution_value;
 #[cfg(test)]
 pub(crate) use memory_loads::record_load_variable_defining_fact;
 pub(in crate::kernel) use memory_loads::record_read_access_width;
-#[cfg(test)]
-pub(crate) use memory_loads::recorded_load_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
 #[cfg(test)]
@@ -178,7 +172,6 @@ pub(crate) use memory_loads::registered_load_origin_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
 pub(in crate::kernel) use memory_loads::select_graph_scalar_reads;
-pub(in crate::kernel) use memory_loads::symbolic_load_value_unrecorded;
 pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
 pub(crate) use memory_loads::terms_have_same_canonical_form;
 pub(crate) use memory_loads::viewed_as_memory_load;
@@ -204,7 +197,8 @@ pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, symbolic_storage_cell_value,
 };
 pub(crate) use memory_loads::{
-    canonical_cell_value, canonical_form_of_load_at, point_named_pointer_cell_read,
+    canonical_cell_value, canonical_form_of_load_at, canonical_form_of_load_at_width,
+    point_named_pointer_cell_read,
 };
 pub(super) use memory_loads::{
     canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,
@@ -247,7 +241,8 @@ pub(super) use statements::{
 pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
 pub(crate) use memory_loads::{
-    pointer_read_over_immediate_store, pointer_read_over_write_program_value, stored_slice_of_load,
+    call_kept_pointer_read_source, call_kept_scalar_read_source, pointer_read_over_immediate_store,
+    pointer_read_over_write_program_value, stored_slice_of_load,
 };
 
 #[cfg(test)]

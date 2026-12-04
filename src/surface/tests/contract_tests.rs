@@ -3493,3 +3493,40 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
         "an unproved footprint is refused before contract registration"
     );
 }
+
+/// A memory range whose carrier is its allocation raises through the
+/// allocation's byte view. The Linux `container_of` contract names
+/// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
+/// allocation. Their base used to be spelled through `(void *)`, which keeps
+/// the parameter's own carrier, so the raised subject lowered to a range
+/// over a different carrier.
+#[test]
+fn an_allocation_carried_range_raises_through_its_byte_view() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/contract_object_pointer_casts.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let memory_records = lines
+        .iter()
+        .filter(|line| {
+            matches!(
+                line.split('\t').nth(2),
+                Some("ResourceContains" | "ResourceSeparate")
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !memory_records.is_empty(),
+        "the contract's ranges are raised"
+    );
+    let differing = memory_records
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(differing.is_empty(), "ranges round-trip: {differing:#?}");
+}

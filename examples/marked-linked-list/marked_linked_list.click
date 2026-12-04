@@ -1,4 +1,5 @@
 import click::separation;
+import click::integer;
 
 resource marked_list(node: struct node*) {
     if node != 0 {
@@ -50,9 +51,12 @@ struct node* list_prepend(int32 value, struct node* tail) {
             rewrite(result->word, address(tail));
             close();
         }
-        have ((result->word & ~1) as (struct node *)) == tail by {
+        have (result->word & ~1) == address(tail) by {
             rewrite(result->word, address(tail));
             deduce(aligned(tail, 8));
+        }
+        have ((result->word & ~1) as (struct node *)) == tail by {
+            close();
         }
         fold(marked_list(result));
     }
@@ -64,7 +68,44 @@ void list_mark(struct node* node) {
 
     ensures (node->word & 1) != 0;
 } by {
-    unfold(marked_list(node));
+    let { next: child } = unfold(marked_list(node));
+    step_until(function.exit);
+    have node->word == (at(function.entry, node->word) | 1u64) by close();
+    have (address(child) & 1u64) == 0u64 by deduce(aligned(child, 8));
+    have at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64)) by {
+        apply(integer::uint64_or_masked(address(child), at(function.entry, node->word), 1u64));
+    }
+    have (at(function.entry, node->word) & ~1) == address(child) by {
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+    have (node->word & ~1) == address(child) by {
+        have (node->word & ~1) == (at(function.entry, node->word) & ~1) by {
+            rewrite(node->word, at(function.entry, node->word) | 1u64);
+            close();
+        }
+        rewrite(node->word & ~1, at(function.entry, node->word) & ~1);
+        close();
+    }
+    have node->word == (address(child) | 1u64) by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+    have node->word == address(child) + (node->word & 1) by {
+        rewrite(node->word, address(child) | 1u64);
+        apply(integer::uint64_or_disjoint(address(child), 1u64));
+    }
+    have ((node->word & ~1) as (struct node *)) == child by close();
+    fold(marked_list(node));
+    have (node->word & 1) != 0 by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        close();
+    }
 }
 
 int32 list_is_marked(struct node* node) {

@@ -60,6 +60,14 @@ theorem viewable_restrict(A: Resource, B: Resource) {
     ensures viewable(B);
 }
 
+// Two pure viewability facts at one point give viewability of their
+// conjunction. The star only names both regions; it asserts no disjointness.
+theorem viewable_star(A: Resource, B: Resource) {
+    requires viewable(A);
+    requires viewable(B);
+    ensures viewable(A * B);
+}
+
 // No pointer to an object is null (C11 6.3.2.3p3). A nonempty viewable range
 // lies in a live object, and so does every address from its start through one
 // past its end (C11 6.5.6p8, 6.5.9p6).

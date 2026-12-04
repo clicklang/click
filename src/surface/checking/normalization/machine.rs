@@ -13,17 +13,20 @@ fn format(root: &KernelTerm) -> MachineIntegerType {
 pub(super) fn opaque_word(root: &KernelTerm) -> bool {
     use KernelTermNode as N;
     matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
-        && matches!(
-            root.node(),
+        && match root.node() {
+            // The only operand is an already-selected read. Normalizing
+            // the written spelling would reconstruct that same read.
+            N::FloatConvert { operand, .. } => matches!(operand.node(), N::FloatRead(_)),
             N::Call { .. }
-                | N::MemoryLoad { .. }
-                | N::IntegerAddress { .. }
-                | N::Match(_)
-                | N::ThreadHandle(_)
-                | N::Variable(_)
-                | N::ApplicationCount(_)
-                | N::IntegerToMachine { .. }
-        )
+            | N::MemoryLoad { .. }
+            | N::IntegerAddress { .. }
+            | N::Match(_)
+            | N::ThreadHandle(_)
+            | N::Variable(_)
+            | N::ApplicationCount(_)
+            | N::IntegerToMachine { .. } => true,
+            _ => false,
+        }
 }
 
 /// The Surface word constructors leave the selected declaration or load
@@ -80,8 +83,67 @@ fn checked_operator_children(root: &KernelTerm) -> Option<&[KernelTerm]> {
             operand,
             ..
         } => Some(std::slice::from_ref(operand)),
+        KernelTermNode::MachineBinary {
+            format,
+            operator,
+            arguments,
+        } if format.format().bits() < 32 && crate::kernel::is_native_narrow_operator(*operator) => {
+            Some(arguments)
+        }
+        KernelTermNode::MachineUnary {
+            format, operand, ..
+        } if format.format().bits() < 32 => Some(std::slice::from_ref(operand)),
         _ => None,
     }
+}
+
+/// Fold only literal operands of a narrow operator. The original narrow format
+/// and the shift count's independent width survive a symbolic or refused fold.
+fn normalize_narrow_operator(term: &KernelTerm, children: &[KernelTerm]) -> KernelTerm {
+    use KernelTermNode as N;
+    let literal = |format, child| match MachineOperandView::Shared(child).written_literal_bits() {
+        Some((written, bits)) if written == format => Some(bits),
+        _ => None,
+    };
+    let result = match (term.node(), children) {
+        (
+            N::MachineBinary {
+                format, operator, ..
+            },
+            [left, right],
+        ) => {
+            let count = || {
+                if *operator != MachineBinaryOp::ShiftLeft {
+                    return None;
+                }
+                MachineOperandView::Shared(right)
+                    .word32_constant()
+                    .map(u128::from)
+            };
+            let folded = literal(*format, left).and_then(|left| {
+                operator.evaluate_narrow(*format, left, literal(*format, right).or_else(count)?)
+            });
+            if let Some(bits) = folded {
+                KernelTerm::written_machine_literal(*format, bits)
+            } else {
+                KernelTerm::machine_binary_shared(*format, *operator, [left.clone(), right.clone()])
+            }
+        }
+        (
+            N::MachineUnary {
+                format, operator, ..
+            },
+            [operand],
+        ) => {
+            if let Some(bits) = literal(*format, operand) {
+                KernelTerm::written_machine_literal(*format, !bits & format.format().mask())
+            } else {
+                KernelTerm::machine_unary_shared(*format, *operator, operand.clone())
+            }
+        }
+        _ => unreachable!("narrow operator and its operands"),
+    };
+    result.with_machine_observation_type(format(term))
 }
 
 pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
@@ -253,10 +315,18 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     .iter()
                     .map(|child| values[&child.id()].clone())
                     .collect();
-                let result = crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(
-                    term, &children,
-                )
-                .expect("checked machine operator and its operands");
+                let result = if matches!(
+                    term.node(),
+                    N::MachineBinary { format, .. } | N::MachineUnary { format, .. }
+                    if format.format().bits() < 32
+                ) {
+                    normalize_narrow_operator(term, &children)
+                } else {
+                    crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(
+                        term, &children,
+                    )
+                    .expect("checked machine operator and its operands")
+                };
                 (term, result)
             }
             Work::WordCall(term, name, arguments) => {

@@ -124,7 +124,7 @@ impl TermRewrite<'_> {
             }
             _ => return None,
         };
-        Self::empty().reduce_retained_match(matched).ok()?
+        Self::reduce_constructor_match(matched)
     }
 
     pub(crate) fn reduce_known_integer_match(
@@ -162,6 +162,10 @@ impl TermRewrite<'_> {
             return Err(refusal);
         }
         result.ok_or(RewriteRefusal::UnsupportedScope)
+    }
+
+    pub(in crate::kernel) fn reduce_constructor_match(matched: &KernelMatch) -> Option<KernelTerm> {
+        Self::empty().reduce_retained_match(matched).ok().flatten()
     }
 
     /// Select only a checked constructor and substitute its fields simultaneously.
@@ -608,6 +612,97 @@ mod tests {
                 }
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            }
+        }
+    }
+
+    #[test]
+    fn written_match_comparisons_admit_both_wide_field_carriers() {
+        let _session = VerificationSession::enter();
+        let formats = [MachineIntegerType::Int128, MachineIntegerType::UInt128];
+        let carriers = formats.map(MachineIntegerType::program_type);
+        let bindings = [Variable(996_041), Variable(996_042)];
+        let payloads = [Variable(996_043), Variable(996_044)];
+        let fields = |values: [Variable; 2]| {
+            formats
+                .into_iter()
+                .zip(values)
+                .map(|(format, variable)| {
+                    AlgebraicValue::Program(format.value_from_term(OldMachineTerm::var(variable)))
+                })
+                .collect()
+        };
+        let symbolic =
+            KernelMatch::test_scrutinee(carriers.map(AlgebraicValueType::Program).to_vec());
+        let known = AlgebraicTerm {
+            algebraic_type: symbolic.algebraic_type.clone(),
+            node: AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: fields(payloads),
+            },
+        };
+        for (index, format) in formats.into_iter().enumerate() {
+            let ty = KernelType::Program(format.program_type());
+            let other = KernelTerm::variable(ty.clone(), Variable(996_045));
+            for (scrutinee, expected) in [(&known, payloads[index]), (&symbolic, bindings[index])] {
+                let word = OldMachineTerm::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee.clone()),
+                    arms: vec![AlgebraicBitvectorMatchArm {
+                        variant: "Arm".into(),
+                        bindings: fields(bindings),
+                        body: OldMachineTerm::var(bindings[index]),
+                        binding_names: BindingNames::written(&["signed".into(), "unsigned".into()]),
+                    }],
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let arm_outputs = KernelMatch::scalar_output_count();
+                let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format,
+                    CompareRelation::LessThan,
+                    [
+                        MachineOperandView::Old(&word),
+                        MachineOperandView::Shared(&other),
+                    ],
+                );
+                let (_, _, [MachineOperandView::Shared(original), _]) =
+                    fact.producer_view().comparison().unwrap()
+                else {
+                    panic!("retained comparison");
+                };
+                let KernelTermNode::Match(matched) = original.node() else {
+                    panic!("retained original match");
+                };
+                for (binding, carrier) in matched.arms[0].bindings.iter().zip(carriers) {
+                    assert_eq!(binding.ty(), &KernelType::Program(carrier));
+                }
+                let rewritten = TermRewrite::empty().rewrite_written_field(&fact);
+                let (_, _, [MachineOperandView::Shared(result), _]) =
+                    rewritten.producer_view().comparison().unwrap()
+                else {
+                    panic!("retained rewritten comparison");
+                };
+                let selected = if scrutinee == &known {
+                    result
+                } else {
+                    let KernelTermNode::Match(matched) = result.node() else {
+                        panic!("symbolic match");
+                    };
+                    &matched.arguments[1]
+                };
+                assert_eq!(selected.ty(), &ty);
+                assert_eq!(
+                    MachineOperandView::Shared(selected).variable(),
+                    Some(&expected)
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+                let (_, [actual, _]) = fact.written_machine_predicate_operands().unwrap();
+                assert_eq!(actual, &word);
+                let OldMachineTerm::AlgebraicMatch { arms, .. } = actual else {
+                    panic!("written arms");
+                };
+                assert_eq!(arms[0].binding_names.get(0), Some("signed"));
+                assert_eq!(arms[0].binding_names.get(1), Some("unsigned"));
             }
         }
     }

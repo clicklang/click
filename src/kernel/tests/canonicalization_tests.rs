@@ -887,10 +887,11 @@ fn load_variables_compare_as_loads_under_bounds_pinned_indices() {
 }
 
 #[test]
-fn load_variable_free_variables_include_its_state_cells() {
-    // A load variable over a state whose cells mention a loop counter
-    // denotes a term mentioning that counter: goal-directed substitutions
-    // and other variable-sensitive rules must see it through the load.
+fn load_variable_free_variables_exclude_its_state_cells() {
+    // A load variable over a state whose cells mention a loop counter: the
+    // load's point fixes the state, so the counter is not free in it; only
+    // its address's variables are (`design/point-named-reads.md`, 4g).
+    // Substitution keeps the point and rewrites only the address.
     let counter = Variable(11);
     let written = SymbolicMemory::new().with_block("p", 12).store(
         Address::new(
@@ -907,7 +908,7 @@ fn load_variable_free_variables_include_its_state_cells() {
     assert!(matches!(load_variable, OldMachineTerm::MemoryLoad(..)));
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::collect_bitvector_variables(&load_variable, &mut variables);
-    assert!(variables.contains(&counter));
+    assert!(!variables.contains(&counter));
 }
 
 #[test]

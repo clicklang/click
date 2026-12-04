@@ -1570,7 +1570,7 @@ fn smart_have_inside_an_open_scope_audits_instead_of_reporting_a_missing_tactic(
     // so audit failed the site with `has no source tactic 1` while `click
     // verify` accepted the same sidecar. The grouped closer in the same proof
     // covers the produced resource claim whose closure the certificate spells
-    // `known`.
+    // `close()`.
     let directory =
         std::env::temp_dir().join(format!("click-audit-scope-have-{}", std::process::id()));
     if directory.exists() {

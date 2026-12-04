@@ -77,6 +77,24 @@ int32 once(int32 i, int32 x) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: growing generated loop-bundle expansion and checked work"]
 fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
+    // Warm the session's one-time work (prelude, theorem and library
+    // tables) outside the samples. Without it the first sample carried that
+    // work and measured more than the larger ones, e.g. 925531 units at 32
+    // members against 626298 at 48 in the 2026-12-03 nightly.
+    {
+        let (source, proof) = wide_loop_invariant_fixture(8);
+        let sources = [("bundle.c", source.as_str())];
+        crate::surface::expand_c_claim_source_by_label(
+            &proof,
+            &sources,
+            &crate::surface::claim_labels::claim(
+                &proof,
+                &sources,
+                "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
+            ),
+        )
+        .unwrap();
+    }
     let mut samples = Vec::new();
     for size in [32, 48, 64] {
         let (source, proof) = wide_loop_invariant_fixture(size);

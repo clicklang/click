@@ -311,7 +311,7 @@ pub(super) fn origin_for_cell(
         // the arena add no execution history for framing.
         let same_entry =
             point.is_entry_read() && point.memory_point_id() == record.origin.memory_point_id();
-        (record.epoch == epoch && !same_entry).then(|| record.origin.shared_memory().clone())
+        (record.epoch == epoch && !same_entry).then(|| record.origin.seen_memory())
     })
 }
 
@@ -433,7 +433,7 @@ mod tests {
                     }
                     let observation = for_operand(MachineOperandView::Shared(root)).unwrap();
                     assert_eq!(observation.point.read_version_id(), site.read_version_id());
-                    assert_eq!(observation.point.shared_memory(), site.shared_memory());
+                    assert_eq!(observation.point.seen_memory(), site.seen_memory());
                     assert_eq!(
                         observation.origin.as_ref().and_then(ProgramPoint::id),
                         origin.id()
@@ -535,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_producer_replaces_an_untyped_canonical_reads_guessed_width() {
+    fn a_wider_observation_of_an_untyped_read_stays_conservative() {
         let _session = VerificationSession::enter();
         let memory = intern_memory(SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(998_709));
@@ -550,25 +550,17 @@ mod tests {
                 .bytes,
             8
         );
-        record_load_access_width(&pointer, 4);
-        let typed = canonical_scalar_read(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            pointer.clone(),
-            LoadKind::Int32,
-        ));
-        assert_eq!(
-            for_operand(MachineOperandView::Old(&typed)).unwrap().bytes,
-            4
-        );
         // A genuine wider observation remains conservative when a narrower
         // producer later names the same descriptor.
-        let OldMachineTerm::MemoryLoad(selected, address, kind) = &typed else {
+        let OldMachineTerm::MemoryLoad(selected, address, kind) = &untyped else {
             unreachable!()
         };
-        record(selected.shared_memory(), address, *kind, &memory, 8);
-        record(selected.shared_memory(), address, *kind, &memory, 4);
+        record(&selected.seen_memory(), address, *kind, &memory, 8);
+        record(&selected.seen_memory(), address, *kind, &memory, 4);
         assert_eq!(
-            for_operand(MachineOperandView::Old(&typed)).unwrap().bytes,
+            for_operand(MachineOperandView::Old(&untyped))
+                .unwrap()
+                .bytes,
             8
         );
     }
@@ -709,7 +701,7 @@ mod tests {
         let second = ProgramPoint::starting_at(&memory).for_exact_read();
         let pointer = Address::symbolic(Variable(998_707));
         let kind = LoadKind::Bits64;
-        assert_eq!(first.shared_memory(), second.shared_memory());
+        assert_eq!(first.seen_memory(), second.seen_memory());
         let first_id = record_at(&first, &pointer, kind, &first, 4);
         let second_id = record_at(&second, &pointer, kind, &second, 8);
         assert_ne!(first_id, second_id);
@@ -790,11 +782,7 @@ mod tests {
             };
             assert_eq!(address.as_ref(), &pointer);
             assert_eq!(
-                canonical_form_of_load(
-                    retained_state.shared_memory().clone(),
-                    pointer.clone(),
-                    *kind
-                ),
+                canonical_form_of_load(retained_state.seen_memory(), pointer.clone(), *kind),
                 read
             );
             assert!(facts.is_empty());

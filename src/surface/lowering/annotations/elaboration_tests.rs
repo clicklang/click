@@ -47,6 +47,25 @@ impl Declared {
         pointer_elements: &[PointerElementDeclaration],
         elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T,
     ) -> T {
+        self.run_in(pointer_elements, None, elaborate)
+    }
+
+    /// Elaborate in the scope a clause lowered in `context` is written in,
+    /// as a proof driver does before lowering it.
+    fn run_in_context<T>(
+        &self,
+        context: &SpecElaborationContext,
+        elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T,
+    ) -> T {
+        self.run_in(&[], Some(context), elaborate)
+    }
+
+    fn run_in<T>(
+        &self,
+        pointer_elements: &[PointerElementDeclaration],
+        context: Option<&SpecElaborationContext>,
+        elaborate: impl FnOnce(&Elaborator<'_>, &TypingEnvironment<'_>) -> T,
+    ) -> T {
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
         let elaborator = Elaborator {
@@ -86,7 +105,17 @@ impl Declared {
             capture_referenced_names: None,
             type_inference_failure: Default::default(),
         };
-        let mut typing = TypingEnvironment::in_scope(&NoOuterNames);
+        let scope = context.map(|context| {
+            super::declared_scope::DeclaredScope::of_context(
+                &elaborator.declarations,
+                context,
+                None,
+            )
+        });
+        let mut typing = match &scope {
+            Some(scope) => TypingEnvironment::in_scope(scope),
+            None => TypingEnvironment::in_scope(&NoOuterNames),
+        };
         for (name, declared) in &self.binders {
             typing.declare(*name, declared.clone());
         }
@@ -692,6 +721,7 @@ fn a_field_of_a_pointer_parameter_is_the_read_the_front_end_resolved() {
         pointee_struct: None,
         base: Box::new(c_variable("pool")),
         field: "capacity".into(),
+        field_type: None,
         lowered: read.clone(),
         offset_bytes: 4.into(),
     };
@@ -725,6 +755,7 @@ fn a_field_of_a_type_parameter_value_is_the_read_the_front_end_resolved() {
         pointee_struct: None,
         base: Box::new(c_variable("x")),
         field: "value".into(),
+        field_type: None,
         lowered: read.clone(),
         offset_bytes: 0.into(),
     };
@@ -994,4 +1025,65 @@ fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
     assert!(typed.refines(&typed));
     assert!(!untyped_operand.refines(&typed));
     assert!(!typed.refines(&comparison(x, ComparisonKind::Integer)));
+}
+
+/// `program::iterations` names the C binding even where the clause's
+/// context binds a Click Integer of that spelling, such as a loop's pass
+/// count: it is typed by the C declaration, as the lowering context types it
+/// from the program value it binds.
+#[test]
+fn a_program_binding_is_typed_beside_a_click_integer_of_its_spelling() {
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("iterations", ProgramType::Int32)],
+    };
+    let mut context = SpecElaborationContext::default();
+    context.integer_values.insert(
+        "iterations",
+        crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(Variable(
+            1_904_001,
+        ))),
+    );
+    let left = SyntaxTerm::ProgramBinding("iterations".into());
+    let right = literal("3");
+    let surface = declared.run_in_context(&context, |elaborator, typing| {
+        elaborator.elaborate_comparison(&left, ComparisonOperator::LessEqual, &right, typing)
+    });
+    assert!(
+        matches!(
+            &surface,
+            Ok(SurfaceProposition::Comparison {
+                left: SurfaceTerm::ProgramBinding { name, ty: ProgramType::Int32 },
+                ..
+            }) if name == "iterations"
+        ),
+        "{surface:?}"
+    );
+}
+
+/// C pointer arithmetic uses the static type, so a local declared
+/// `struct rb_node *` steps by its struct in the lowering context and in the
+/// declared scope alike, whatever its value was made from: rbtree's
+/// `parent = __rb_parent(pc)` makes it from an integer, and a lowering
+/// context that read the value stepped by the four-byte carrier.
+#[test]
+fn a_c_pointer_local_steps_by_its_declared_struct_in_every_scope() {
+    let owner = crate::kernel::LocalFunctionId::new(None, "erase".into());
+    let parent = crate::kernel::LocalBindingId::new(owner, false, 2, Some("parent".into()));
+    parent.initialize_program_type(ProgramType::Int32Pointer);
+    parent.initialize_struct_name("rb_node");
+    let name = crate::kernel::BindingName::Local(parent);
+    let expected = Some(crate::surface::PointerElement::Struct("rb_node".into()));
+    let context = SpecElaborationContext::default();
+    assert_eq!(
+        typing_environment::TypeScope::bound_pointer_element(&context, &name),
+        expected
+    );
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![],
+    };
+    declared.run_in_context(&context, |_, typing| {
+        assert_eq!(typing.bound_pointer_element(&name), expected);
+    });
 }

@@ -3310,7 +3310,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::CheckTerminationLocal(_)
             | ProofTactic::CheckTerminationComponent { .. }
             | ProofTactic::CheckTerminationCallbacks
-            | ProofTactic::Known
+            | ProofTactic::CloseByFact
             | ProofTactic::Close
             | ProofTactic::CloseUnreachable
             | ProofTactic::ArithmeticUsing(_)
@@ -3437,7 +3437,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::CheckTerminationComponent { .. } => "check_termination_component",
         ProofTactic::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofTactic::Close | ProofTactic::CloseUnreachable => "close",
-        ProofTactic::Known => "known",
+        ProofTactic::CloseByFact => "close",
         ProofTactic::ArithmeticUsing(_) => "arithmetic",
         ProofTactic::Intro
         | ProofTactic::IntroAs(_)

@@ -63,6 +63,21 @@ impl DeclaredScope<'_> {
         {
             return None;
         }
+        self.program_name(name)
+    }
+
+    /// The C declaration `name` spells here as a program binding reads it,
+    /// even where a Click Integer or algebraic binder has the same spelling:
+    /// `program::iterations` inside a loop whose pass count is `iterations`.
+    /// The lowering context answers a program binding from `values` alone,
+    /// where no such binder is kept.
+    fn program_name(
+        &self,
+        name: &dyn crate::surface::binders::BinderKey,
+    ) -> Option<crate::kernel::BindingName> {
+        let crate::surface::binders::BinderKeyRef::Written(spelling) = name.binder_key()? else {
+            return None;
+        };
         Some(self.declarations.source_binding(spelling.into()))
     }
 
@@ -75,11 +90,20 @@ impl DeclaredScope<'_> {
     /// The struct a resolved C declaration of struct or struct-pointer type
     /// names, or that a parameter or the result points to as declared.
     fn declared_struct(&self, name: &dyn crate::surface::binders::BinderKey) -> Option<String> {
+        let resolved = self.c_name(name)?;
+        self.declared_struct_of(name, resolved)
+    }
+
+    fn declared_struct_of(
+        &self,
+        name: &dyn crate::surface::binders::BinderKey,
+        resolved: crate::kernel::BindingName,
+    ) -> Option<String> {
         let spelling = match name.binder_key()? {
             crate::surface::binders::BinderKeyRef::Written(spelling) => spelling,
             _ => return None,
         };
-        let name = self.c_name(name)?;
+        let name = resolved;
         name.local_id()
             .and_then(|id| id.struct_name())
             .or_else(|| name.static_id().and_then(|id| id.struct_name()))
@@ -153,8 +177,14 @@ impl TypeScope for DeclaredScope<'_> {
         {
             return Some(declared.clone());
         }
-        let declared = self.declared_type(name)?;
-        let struct_name = self.declared_struct(name);
+        let resolved = self.program_name(name)?;
+        // As a C name is read: declared where the clause is written, or a
+        // local of the recorded state an enclosing `at` reads.
+        let declared = self
+            .declarations
+            .c_variable_type(resolved.clone())
+            .or_else(|| self.point_local_type(resolved.named()?))?;
+        let struct_name = self.declared_struct_of(name, resolved.clone());
         if declared.is_pointer() {
             let interface_type = generics::interface_type_from_program_type(declared);
             return Some(match struct_name {
@@ -167,9 +197,9 @@ impl TypeScope for DeclaredScope<'_> {
         }
         // A struct-valued local has no scalar value; a struct-valued
         // parameter's value is the pointer to its storage.
-        let parameter = self
-            .c_name(name)
-            .and_then(|name| name.local_id().map(|id| id.is_parameter()))
+        let parameter = resolved
+            .local_id()
+            .map(|id| id.is_parameter())
             .unwrap_or(false);
         if struct_name.is_some() && !parameter {
             return None;
@@ -184,25 +214,29 @@ impl TypeScope for DeclaredScope<'_> {
         ))
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
-        let ty = self
-            .declarations
-            .c_variable_type(self.declarations.source_binding(name.clone()))
-            .filter(|ty| ty.is_pointer())?;
         let name = self.declarations.source_binding(name.clone());
-        let struct_name = name
-            .local_id()
-            .and_then(|id| id.struct_name())
-            .or_else(|| name.static_id().and_then(|id| id.struct_name()))
-            .or_else(|| {
-                name.named().and_then(|spelling| {
-                    self.declarations
-                        .declared_pointer_struct(spelling, self.contract_result_in_scope)
-                })
-            });
-        Some(match struct_name {
-            Some(struct_name) => PointerElement::Struct(struct_name.to_owned()),
-            None => PointerElement::Pointee(ty.pointee_type()),
-        })
+        // A name with no C declaration of its own is a parameter or
+        // `result` a function's contract spells, whose value the function
+        // declares: its struct, or its declared type's pointee.
+        PointerElement::of_name(
+            &name,
+            || self.declarations.c_variable_type(name.clone()),
+            || {
+                let ty = self
+                    .declarations
+                    .c_variable_type(name.clone())
+                    .filter(|ty| ty.is_pointer())?;
+                Some(
+                    match name.named().and_then(|spelling| {
+                        self.declarations
+                            .declared_pointer_struct(spelling, self.contract_result_in_scope)
+                    }) {
+                        Some(struct_name) => PointerElement::Struct(struct_name.to_owned()),
+                        None => PointerElement::Pointee(ty.pointee_type()),
+                    },
+                )
+            },
+        )
     }
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
         Ok(Box::new(self.clone()))

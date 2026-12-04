@@ -4869,6 +4869,10 @@ id = "library.theorem.separation::viewable_restrict"
 path = "reference/library/index.md#separationviewable_restrict"
 
 [[item]]
+id = "library.theorem.separation::viewable_star"
+path = "reference/library/index.md#separationviewable_star"
+
+[[item]]
 id = "library.theorem.separation::viewable_offset_nonnull"
 path = "reference/library/index.md#separationviewable_offset_nonnull"
 
@@ -4929,6 +4933,10 @@ id = "library.theorem.integer::equal_le"
 path = "reference/library/index.md#integerequal_le"
 
 [[item]]
+id = "library.theorem.integer::equal_ge"
+path = "reference/library/index.md#integerequal_ge"
+
+[[item]]
 id = "language.word.float32_from_bits"
 path = "reference/language/grammar.md#exact-float-bit-literals"
 
@@ -4967,6 +4975,10 @@ path = "reference/library/index.md#integerle_difference"
 [[item]]
 id = "library.theorem.integer::difference_le"
 path = "reference/library/index.md#integerdifference_le"
+
+[[item]]
+id = "library.theorem.integer::le_rearrange"
+path = "reference/library/index.md#integerle_rearrange"
 
 [[item]]
 id = "language.word.prop"
@@ -5498,16 +5510,56 @@ id = "library.resource.stream"
 path = "reference/library/index.md#writeattempt-and-stream"
 
 [[item]]
+id = "library.type.FormatState"
+path = "reference/library/index.md#formatstate"
+
+[[item]]
+id = "library.function.stdio::field_width"
+path = "reference/library/index.md#stdiofield_width"
+
+[[item]]
+id = "library.function.stdio::argument_negative"
+path = "reference/library/index.md#stdioargument_negative"
+
+[[item]]
+id = "library.function.stdio::argument_magnitude"
+path = "reference/library/index.md#stdioargument_magnitude"
+
+[[item]]
+id = "library.function.stdio::number_length"
+path = "reference/library/index.md#stdionumber_length"
+
+[[item]]
+id = "library.function.stdio::field_length"
+path = "reference/library/index.md#stdiofield_length"
+
+[[item]]
+id = "library.function.stdio::field_char"
+path = "reference/library/index.md#stdiofield_char"
+
+[[item]]
+id = "library.function.stdio::field_output"
+path = "reference/library/index.md#stdiofield_output"
+
+[[item]]
+id = "library.function.stdio::argument_output"
+path = "reference/library/index.md#stdioargument_output"
+
+[[item]]
+id = "library.function.stdio::argument_length"
+path = "reference/library/index.md#stdioargument_length"
+
+[[item]]
+id = "library.function.stdio::format_accepts"
+path = "reference/library/index.md#stdioformat_accepts"
+
+[[item]]
 id = "library.function.stdio::format_output"
-path = "reference/library/index.md#stdioformat_output-stdioformat_length-and-stdioliteral_format"
+path = "reference/library/index.md#stdioformat_output"
 
 [[item]]
 id = "library.function.stdio::format_length"
-path = "reference/library/index.md#stdioformat_output-stdioformat_length-and-stdioliteral_format"
-
-[[item]]
-id = "library.function.stdio::literal_format"
-path = "reference/library/index.md#stdioformat_output-stdioformat_length-and-stdioliteral_format"
+path = "reference/library/index.md#stdioformat_length"
 
 [[item]]
 id = "library.function.stdio::write_requests"

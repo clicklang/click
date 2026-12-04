@@ -56,6 +56,22 @@ impl ExecutionValue {
             Self::Native(_) => None,
         }
     }
+    /// Test the selected complete word without assembling a retained scalar.
+    pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
+        match self {
+            Self::Native(value) => matches!(value, ProgramValue::PointerInteger(_)),
+            Self::Shared(root) => {
+                if let Some(slot) = root.written_scalar_slot() {
+                    return slot.is_pointer_integer();
+                }
+                matches!(
+                    root.written_argument(),
+                    Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                )
+            }
+        }
+    }
+
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         match self {
             Self::Native(value) => Some(value),
@@ -117,6 +133,27 @@ impl ExecutionValue {
         }
     }
 
+    /// Read the pointer's class without exporting its address, bounds or count.
+    pub(crate) fn pointer_object_class(
+        &self,
+    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+        if let Some(pointer) = self.shared_pointer() {
+            return pointer
+                .retained_nonaddress_metadata()
+                .object_class()
+                .cloned();
+        }
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        let Some(PureFunctionArgument::Value(ProgramValue::Pointer(pointer))) =
+            root.written_argument()
+        else {
+            return None;
+        };
+        pointer.object_class()
+    }
+
     /// The defining cell of an undisplaced pointer read at an outcome boundary.
     pub(crate) fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
         let pointer = self.shared_pointer()?;
@@ -142,7 +179,8 @@ impl ExecutionValue {
     }
 
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
-        Some(match self.shared_pointer()?.element_count_operand()? {
+        let count = self.shared_pointer()?.selected_element_count_operand()?;
+        Some(match count {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),
             MachineOperandView::Old(word) => Self::Native(ProgramValue::UInt64(word.clone())),
         })
@@ -152,6 +190,12 @@ impl ExecutionValue {
     /// boundary. Imported arguments can retain their own carrier and spelling.
     pub(crate) fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         if let Self::Shared(root) = self {
+            if let Some(slot) = root.written_machine_slot()
+                && let Some(producer) = slot.root()
+            {
+                let format = MachineIntegerType::from_program_type(slot.program_type())?;
+                return Some((format, MachineOperandView::Shared(producer)));
+            }
             if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
                 let crate::kernel::integer_c_value!(word) = value else {
                     return None;
@@ -595,6 +639,18 @@ impl StoredMemoryValue {
     }
     pub(crate) fn byte_width(&self) -> u32 {
         self.program_type().byte_width()
+    }
+
+    /// Width of the cell's complete written representation, read from storage.
+    pub(in crate::kernel) fn physical_cell_width(&self) -> u32 {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => crate::kernel::C_POINTER_BYTE_WIDTH,
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => value.byte_width(),
+            StoredProgramPayload::Value(value) if value.is_pointer_integer() => {
+                crate::kernel::C_POINTER_BYTE_WIDTH
+            }
+            _ => self.byte_width(),
+        }
     }
 }
 impl From<ProgramValue> for StoredMemoryValue {
@@ -1972,6 +2028,9 @@ impl RetainedProgramValue {
         };
         let written = match value {
             ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root) if root.written_machine_slot().is_some() => {
+                return self.clone();
+            }
             ExecutionValue::Shared(root) => match root.written_argument() {
                 Some(PureFunctionArgument::Value(value)) => Some(value),
                 _ => None,
@@ -1985,6 +2044,17 @@ impl RetainedProgramValue {
 
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
+    }
+
+    pub(crate) fn pointer_object_class(
+        &self,
+    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.pointer_object_class(),
+            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
+                None
+            }
+        }
     }
 
     pub(crate) fn root(&self) -> Option<&KernelTerm> {

@@ -103,7 +103,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .try_fold(proof.clone(), |proof, bound| {
                                 proof
                                     .driver()
-                                    .apply_step(have(bound.clone(), vec![ProofStep::Known]))
+                                    .apply_step(have(bound.clone(), vec![ProofStep::CloseByFact]))
                                     .ok()
                             });
                     if let Some(observed) = bounded.as_ref().and_then(observe) {
@@ -158,7 +158,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         expression: operation.clone(),
                     };
                     let scope = next.driver().open_have(domain)?;
-                    let defined = scope.driver().apply_step(ProofStep::Known)?.join()?;
+                    let defined = scope.driver().apply_step(ProofStep::CloseByFact)?.join()?;
                     return Ok(observe(&defined));
                 }
                 // An unsigned operation that does not wrap: a sum at most
@@ -187,7 +187,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 };
                 if let Ok(next) = proof
                     .driver()
-                    .apply_step(have(guard.clone(), vec![ProofStep::Known]))
+                    .apply_step(have(guard.clone(), vec![ProofStep::CloseByFact]))
                 {
                     return unsigned(&next);
                 }
@@ -268,29 +268,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// has the requested disequality as a fact.
     pub(in crate::surface::proof) fn disequality_by_refutation(
         search_input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Option<Result<Proof<'a>, ClickError>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("disequality_by_refutation");
         let (_, equality) =
             crate::kernel::search::ProofSearch::disequality_goal_equality(search_input)?;
-        let mut listed = premises.to_vec();
-        listed.push(equality.clone());
         Some((|| {
             let (split_proof, split, ids) = search_input.split_focused_if(equality.clone())?;
             let marker = split_proof.checkpoint();
             let equal_arm = split_proof.focus_branch(ids[0])?;
+            let mut listed = premises.to_vec();
+            listed.push(equal_arm.cite_premise(equality.clone(), "refuted equality")?);
             let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
             let refuted_scope = equal_arm.driver().open_have(falsehood)?;
             let refuted = refuted_scope
                 .driver()
-                .apply_step(ProofStep::ArithmeticUsing(listed))?
+                .apply_cited_arithmetic(&listed)?
                 .join()?;
-            let equal_done = refuted.driver().apply_step(ProofStep::Known)?;
+            let equal_done = refuted.driver().apply_step(ProofStep::CloseByFact)?;
             let unequal_done = equal_done
                 .focus_branch(ids[1])?
                 .driver()
-                .apply_step(ProofStep::Known)?;
+                .apply_step(ProofStep::CloseByFact)?;
             unequal_done.join_focused_if(&marker, split, ids, equality)
         })())
     }
@@ -317,8 +317,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             // An order that is itself a fact is not among the premises the
-            // arithmetic selects; `known` states it.
-            let closed = match scope.driver().apply_step(ProofStep::Known) {
+            // arithmetic selects; `close()` states it.
+            let closed = match scope.driver().apply_step(ProofStep::CloseByFact) {
                 Ok(closed) => closed,
                 Err(_) => {
                     let Some(closed) = (scope).driver().try_selected_arithmetic()? else {
@@ -328,6 +328,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             };
             let Ok(ordered) = closed.join() else {
+                continue;
+            };
+            let Ok(order) = ordered.cite_premise(order, "refuting order") else {
                 continue;
             };
             if let Some(Ok(closed)) =
@@ -378,7 +381,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     carried.push(Carried {
                         establish: Establish::Steps(vec![have(
                             surface.clone(),
-                            vec![ProofStep::Known],
+                            vec![ProofStep::CloseByFact],
                         )]),
                         surface,
                     });
@@ -647,7 +650,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // A goal that is one of the identities needs no bounds.
                 Some(identities) => {
                     if let Some(closed) = attempt::candidate_outcome(
-                        identities.driver().apply_step(ProofStep::Known),
+                        identities.driver().apply_step(ProofStep::CloseByFact),
                     )? {
                         return Ok(Some(closed));
                     }
@@ -690,7 +693,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     /// A goal that restates an available fact through one connected
     /// equality, such as `f(Node(..)) == 1` beside `f(t) == 1` and
-    /// `t == Node(..)`: one `rewrite` and `known`. `solve` tries it
+    /// `t == Node(..)`: one `rewrite` and `close()`. `solve` tries it
     /// before the connected-equality chain, which would prove it too, at
     /// greater cost. At most `SINGLE_REWRITES` rewrites.
     pub(in crate::surface::proof) fn try_single_rewrite_closure(
@@ -748,7 +751,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 else {
                     continue;
                 };
-                if let Ok(closed) = rewritten.driver().apply_step(ProofStep::Known)
+                if let Ok(closed) = rewritten.driver().apply_step(ProofStep::CloseByFact)
                     && (closed.focused_discharged() || closed.is_complete())
                 {
                     return Ok(Some(closed));
@@ -759,7 +762,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// Rewrite the goal by the equality facts connected to it until
-    /// `known` or another checked closer finishes it: the
+    /// `close()` or another checked closer finishes it: the
     /// congruence step `solve` takes only once its decider has selected the
     /// premises, here offered every connected equality, algebraic `==` facts
     /// included. Each rewrite is an ordinary checked step.
@@ -850,6 +853,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut budget = RewriteBudget {
             attempts: REWRITE_ATTEMPTS,
             solve_closures: REWRITE_SOLVE_CLOSURES,
+            stops_at_refutation: true,
         };
         crate::kernel::search::ProofSearch::rewrite_search(
             search_input,
@@ -889,6 +893,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut budget = RewriteBudget {
             attempts: REWRITE_ATTEMPTS,
             solve_closures: REWRITE_SOLVE_CLOSURES,
+            stops_at_refutation: false,
         };
         let mut seen =
             std::collections::BTreeMap::from([(RewriteGoalKey::new(goal), candidates.len())]);
@@ -1086,7 +1091,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     vec![
                         ProofStep::Rewrite(first_fact.clone()),
                         ProofStep::Rewrite(second_fact.clone()),
-                        ProofStep::Known,
+                        ProofStep::CloseByFact,
                     ],
                 )) else {
                     continue;
@@ -1110,7 +1115,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Where every way through the definition's `if`s that does not take
     /// the goal's `then` arm ends in a constant other than `k`, the fact
     /// forces the goal. The proof is the one written by hand: `if` the goal
-    /// holds, `known`; otherwise split on each condition met before the
+    /// holds, `close()`; otherwise split on each condition met before the
     /// goal's. At each leaf, unfold to the known branch value and use it
     /// to prove `f(args) != k` before applying `contradiction`.
     pub(in crate::surface::proof) fn try_definition_condition_closure(
@@ -1258,7 +1263,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         restated_call
                     },
                 };
-                rewrites.push(ProofStep::Known);
+                rewrites.push(ProofStep::CloseByFact);
                 readings.push((restated, restated_fact, Some(rewrites)));
             }
             for (arguments, fact, restatement) in readings {
@@ -1364,7 +1369,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let marker = split_proof.checkpoint();
         let Some(then_done) = split_proof
             .focus_branch(ids[0])
-            .and_then(|branch| branch.driver().apply_step(ProofStep::Known))
+            .and_then(|branch| branch.driver().apply_step(ProofStep::CloseByFact))
             .ok()
             .filter(Proof::focused_discharged)
         else {
@@ -1569,14 +1574,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .apply_step(ProofStep::UnfoldFunction(application.clone()))?;
                     }
                     if !scope.is_complete() {
-                        if let Ok(closed) = scope.driver().apply_step(ProofStep::Known) {
+                        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
                             scope = closed;
                         } else if let Some(rewritten) =
                             scope.driver().try_rewrite_conditional_arms_using(taken)?
                         {
                             scope = rewritten;
                             if !scope.is_complete() {
-                                scope = scope.driver().apply_step(ProofStep::Known)?;
+                                scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
                             }
                         }
                     }
@@ -1592,7 +1597,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let mut differs = proof.driver().open_have(refutation.differs.clone())?;
                     differs = differs.driver().apply_step(ProofStep::Rewrite(equation))?;
                     if !differs.is_complete() {
-                        differs = differs.driver().apply_step(ProofStep::Known)?;
+                        differs = differs.driver().apply_step(ProofStep::CloseByFact)?;
                     }
                     let branch = differs.join()?;
                     Self::close_refuted_fact(&branch, &refutation.fact)
@@ -1652,6 +1657,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// checked step. A goal already reached with at least as many rewrites
     /// left is not explored again, and the whole search tries at most
     /// `REWRITE_ATTEMPTS` rewrites.
+    ///
+    /// When `budget.stops_at_refutation` is set, every rewrite this level can
+    /// take is computed first, without a checked step. If one of them leaves
+    /// a goal that computes false, the goal holds only in a contradictory
+    /// context: the closers try that rewritten goal once, and the whole
+    /// search ends.
     pub(super) fn rewrite_search(
         search_input: &Proof<'a>,
         candidates: &[Vec<(Proposition, SyntaxProposition)>],
@@ -1666,15 +1677,49 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(current) = search_input.goal() else {
             return Ok(None);
         };
+        // Which rewrites apply here, computed without a checked step. A goal
+        // that one leaves computing false holds only in a contradictory
+        // context, as in a case arm that cannot occur. If there is one, only
+        // such rewrites are tried, each once with no rewrite after it, and
+        // the search ends.
+        let mut applies = Vec::with_capacity(candidates.len());
+        let mut refutes = Vec::with_capacity(candidates.len());
+        for (index, forms) in candidates.iter().enumerate() {
+            let mut form_applies = Vec::with_capacity(forms.len());
+            let mut form_refutes = Vec::with_capacity(forms.len());
+            for (kernel, _) in forms {
+                check_verification_deadline()?;
+                let rewritten = (!used[index])
+                    .then(|| {
+                        crate::kernel::proof::equality_rewrite::equality_rewrite_result(
+                            current, kernel,
+                        )
+                    })
+                    .flatten();
+                form_refutes.push(
+                    budget.stops_at_refutation
+                        && rewritten.as_ref().is_some_and(|rewritten| {
+                            crate::kernel::proof::fact_reasoning::computes_leaf(&Proposition::Not(
+                                Box::new(rewritten.clone()),
+                            ))
+                        }),
+                );
+                form_applies.push(rewritten.is_some());
+            }
+            applies.push(form_applies);
+            refutes.push(form_refutes);
+        }
+        let refuted = refutes.iter().flatten().any(|refutes| *refutes);
+        if refuted {
+            applies = refutes;
+        }
         for (index, forms) in candidates.iter().enumerate() {
             if used[index] {
                 continue;
             }
-            for (kernel, surface) in forms {
+            for ((_, surface), applies) in forms.iter().zip(&applies[index]) {
                 check_verification_deadline()?;
-                if !crate::kernel::proof::equality_rewrite::equality_rewrite_applies(
-                    current, kernel,
-                ) {
+                if !applies {
                     continue;
                 }
                 if budget.attempts == 0 {
@@ -1708,7 +1753,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
                 seen.insert(goal, left);
-                if depth > 1 {
+                if depth > 1 && !refuted {
                     used[index] = true;
                     let found = crate::kernel::search::ProofSearch::rewrite_search(
                         &(rewritten),
@@ -1725,6 +1770,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
             }
+        }
+        if refuted {
+            // Spending the remaining attempts stops every enclosing level.
+            budget.attempts = 0;
         }
         Ok(None)
     }
@@ -1748,7 +1797,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 || premise_pairs
                     .iter()
                     .any(|(premise, _)| premise == goal || Some(premise) == mirrored.as_ref()))
-            .then(|| search_input.driver().apply_step(ProofStep::Known).ok())
+            .then(|| {
+                search_input
+                    .driver()
+                    .apply_step(ProofStep::CloseByFact)
+                    .ok()
+            })
             .flatten()
             .filter(closes));
         }
@@ -1818,7 +1872,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     });
             return Ok(closed.filter(closes));
         }
-        if let Ok(closed) = search_input.driver().apply_step(ProofStep::Known)
+        if let Ok(closed) = search_input.driver().apply_step(ProofStep::CloseByFact)
             && closes(&closed)
         {
             return Ok(Some(closed));
@@ -1902,7 +1956,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     base.lower_cited_surface_proposition(&defined, "signed read domain")?;
                 if matches!(kernel, Proposition::MemoryReadDefined { .. }) {
                     let scope = base.driver().open_have(defined)?;
-                    let closed = scope.driver().apply_step(ProofStep::Known)?;
+                    let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
                     base = closed.join()?;
                 }
             }
@@ -2137,13 +2191,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let carry = match relation {
                 // A comparison of exact observations is the native
                 // comparison itself, a fact already.
-                Relation::Less | Relation::LessEqual => vec![ProofStep::Known],
+                Relation::Less | Relation::LessEqual => vec![ProofStep::CloseByFact],
                 // Equal values have equal observations: rewriting by the
                 // fact, stated the way round it is written, leaves an
                 // identity.
                 Relation::Equal => {
                     let stated = relate(lower.clone(), upper.clone(), relation);
-                    vec![ProofStep::Rewrite(stated), ProofStep::Known]
+                    vec![ProofStep::Rewrite(stated), ProofStep::CloseByFact]
                 }
             };
             let steps = vec![have(observed.clone(), carry)];

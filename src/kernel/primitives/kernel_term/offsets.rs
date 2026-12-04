@@ -27,6 +27,10 @@ pub(crate) enum KernelAddressOffset {
 pub struct SharedAddressOffset(Arc<OffsetData>);
 struct OffsetData {
     id: OffsetIdentity,
+    /// A fixed-key hash of `node` over its children's own fingerprints,
+    /// computed once here. `Hash` writes it instead of the interned id, an
+    /// allocation counter that depends on what the process interned before.
+    fingerprint: u64,
     node: KernelAddressOffset,
     constant: Option<i64>,
     /// A scaled node's written index carrier ([`AddressOffset`]): the one it
@@ -43,8 +47,11 @@ struct OffsetData {
 }
 impl OffsetData {
     fn new(id: OffsetIdentity, node: KernelAddressOffset, constant: Option<i64>) -> Self {
+        let mut hasher = crate::id_hash::FingerprintHasher::default();
+        node.hash(&mut hasher);
         Self {
             id,
+            fingerprint: hasher.finish(),
             node,
             constant,
             index: Default::default(),
@@ -74,7 +81,7 @@ impl PartialEq for SharedAddressOffset {
 impl Eq for SharedAddressOffset {}
 impl Hash for SharedAddressOffset {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.id.hash(state);
+        self.0.fingerprint.hash(state);
     }
 }
 /// The structural order of the written offset ([`AddressOffset`]), so a
@@ -276,6 +283,10 @@ impl OffsetTree for SharedAddressOffset {
     }
 }
 
+/// The process-wide offset interner. Each key in `nodes` has exactly one
+/// entry in `cleanup`, and a key leaves `cleanup` once it leaves `nodes`.
+static OFFSET_INTERNER: std::sync::OnceLock<Mutex<OffsetInterner>> = std::sync::OnceLock::new();
+
 #[derive(Default)]
 struct OffsetInterner {
     nodes: HashMap<KernelAddressOffset, Weak<OffsetData>>,
@@ -302,8 +313,7 @@ impl SharedAddressOffset {
     }
 
     fn intern_node(node: KernelAddressOffset, charge: bool) -> Self {
-        static INTERNER: std::sync::OnceLock<Mutex<OffsetInterner>> = std::sync::OnceLock::new();
-        let mut interner = INTERNER
+        let mut interner = OFFSET_INTERNER
             .get_or_init(Default::default)
             .lock()
             .expect("offset interner");
@@ -315,16 +325,16 @@ impl SharedAddressOffset {
             crate::instrumentation::record_deterministic_work(8);
         }
         // As with the common term arena, bounded upkeep never scans the arena.
+        // A queued key holds its children, so a key that left the map leaves
+        // the queue too.
         for _ in 0..interner.cleanup.len().min(8) {
             let key = interner.cleanup.pop_front().unwrap();
-            if interner
-                .nodes
-                .get(&key)
-                .is_some_and(|value| value.strong_count() == 0)
-            {
-                interner.nodes.remove(&key);
-            } else {
-                interner.cleanup.push_back(key);
+            match interner.nodes.get(&key) {
+                Some(value) if value.strong_count() > 0 => interner.cleanup.push_back(key),
+                Some(_) => {
+                    interner.nodes.remove(&key);
+                }
+                None => {}
             }
         }
         let id = interner.next_id;
@@ -335,8 +345,15 @@ impl SharedAddressOffset {
             node.clone(),
             constant,
         ));
-        interner.nodes.insert(node.clone(), Arc::downgrade(&value));
-        interner.cleanup.push_back(node);
+        // A dead value can be replaced before its key reaches the front of
+        // the queue. The existing queue entry will examine the replacement.
+        if interner
+            .nodes
+            .insert(node.clone(), Arc::downgrade(&value))
+            .is_none()
+        {
+            interner.cleanup.push_back(node);
+        }
         Self(value)
     }
 }
@@ -436,6 +453,45 @@ impl KernelAddressOffset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key that dies and is interned again keeps one cleanup entry, and the
+    /// queue holds no key the map has dropped: a queued key holds its
+    /// children's handles, so an orphaned entry would pin them for the life
+    /// of the process.
+    #[test]
+    fn reinterning_a_dead_offset_keeps_one_cleanup_entry() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let repeated = KernelAddressOffset::Variable(Variable(995_000));
+        // Live keys ahead in the queue keep the bounded upkeep from reaching
+        // the repeated key before it is interned again.
+        let live = (0..64)
+            .map(|index| SharedAddressOffset::variable(Variable(995_100 + index)))
+            .collect::<Vec<_>>();
+        for _ in 0..64 {
+            drop(SharedAddressOffset::variable(Variable(995_000)));
+        }
+        let interner = OFFSET_INTERNER
+            .get()
+            .expect("offsets were interned")
+            .lock()
+            .expect("offset interner");
+        assert!(
+            interner
+                .cleanup
+                .iter()
+                .filter(|key| **key == repeated)
+                .count()
+                <= 1
+        );
+        assert!(
+            interner
+                .cleanup
+                .iter()
+                .all(|key| interner.nodes.contains_key(key))
+        );
+        drop(interner);
+        drop(live);
+    }
 
     /// The derived-trait reference for written offsets: the variants, field
     /// order and derived `Eq`, `Hash`, `Ord` and `Debug` that [`AddressOffset`]

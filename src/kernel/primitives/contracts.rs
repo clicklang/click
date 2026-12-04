@@ -2679,7 +2679,8 @@ impl MemoryRange {
         )
     }
 
-    /// Wide bounds read signed inputs by sign extension. Two constants that
+    /// Wide bounds read signed inputs by sign extension and `uint32` inputs by
+    /// zero extension. Two constants that
     /// fit an int32 stay narrow unless both were written as uint64.
     pub(crate) fn from_retained_address_bounds(
         base: Address,
@@ -2701,7 +2702,10 @@ impl MemoryRange {
             if !both_unsigned
                 && (start.narrow_range_bits().is_some() && end.narrow_range_bits().is_some()
                     || ![&start, &end].iter().any(|v| {
-                        matches!(v.program_type(), ProgramType::Int64 | ProgramType::UInt64)
+                        matches!(
+                            v.program_type(),
+                            ProgramType::UInt32 | ProgramType::Int64 | ProgramType::UInt64
+                        )
                     }))
             {
                 return None;
@@ -2820,6 +2824,16 @@ impl MemoryRange {
         }
     }
 
+    /// The type parameter this range is one whole value of,
+    /// `[p, p + sizeof(T))` in bytes.
+    pub(crate) fn parameter_object(&self) -> Option<super::TypeParameterName> {
+        let (start, end) = self.wide_bounds()?;
+        if self.element_width != 1 || start.uint64_as_const() != Some(0) {
+            return None;
+        }
+        super::TypeParameterName::of_size_term(end)
+    }
+
     /// The object and field this range is exactly, when it is all the bytes
     /// of one field of a symbolic layout: at `object + offsetof(L, f)`,
     /// spanning `f`'s extent, in bytes or in whole elements.
@@ -2917,6 +2931,16 @@ impl MemoryRange {
 
     pub(crate) fn carrier_has_known_bounds(&self) -> bool {
         self.carrier.is_allocation()
+    }
+
+    /// Whether a pointer at this range's base address carries its whole
+    /// allocation by itself, as a local, static or heap object's address does.
+    /// A parameter's pointee has an extent the pointer alone does not know, so
+    /// only a byte view of it (C11 6.3.2.3p7) carries the allocation.
+    pub(crate) fn base_pointer_carries_allocation(&self) -> bool {
+        Pointer::new(self.base.clone(), ProgramType::VoidPointer)
+            .array_object()
+            .is_allocation()
     }
 
     pub(in crate::kernel) fn with_bounds_owner(
@@ -4022,6 +4046,8 @@ impl ExecutionValue {
         let encoding = match source {
             T::UInt64 => return Some(self),
             T::Int32 => MachineCastSpelling::UInt64FromInt32,
+            // An unsigned 32-bit bound zero-extends: every value is kept.
+            T::UInt32 => MachineCastSpelling::UInt64From32,
             T::Int64 => MachineCastSpelling::UInt64FromInt64,
             _ => return None,
         };

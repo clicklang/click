@@ -1286,11 +1286,7 @@ fn rewrite_contract_expression_exact(
             let (operand, changed) = unary(operand);
             let fragment = match contract_expression_as_program_expression(&operand) {
                 Some(fragment) => fragment,
-                None if matches!(
-                    lowered,
-                    ProgramExpression::Cast { .. } | ProgramExpression::TypedLoad { .. }
-                ) =>
-                {
+                None if keeps_placeholder_operand(lowered) => {
                     crate::kernel::program_expression::int32_literal(0)
                 }
                 None => return (expression.clone(), false),
@@ -3815,6 +3811,18 @@ pub(in crate::surface) fn contract_c_unary(
     }
 }
 
+/// Whether the parser keeps this unary C operation over a placeholder
+/// operand when its operand is not a C expression, such as a recorded
+/// `region(N).result` under a cast, a typed load or `byte_offset`.
+fn keeps_placeholder_operand(lowered: &ProgramExpression) -> bool {
+    matches!(
+        lowered,
+        ProgramExpression::Cast { .. }
+            | ProgramExpression::TypedLoad { .. }
+            | ProgramExpression::PointerOffsetBytes { .. }
+    )
+}
+
 pub(in crate::surface) fn c_unary_with_operand(
     lowered: &ProgramExpression,
     operand: ProgramExpression,
@@ -4015,11 +4023,7 @@ fn substitute_contract_expression_node(
             let operand = substitute_contract_expression_in(operand, substitutions)?;
             let fragment = match contract_expression_as_program_expression(&operand) {
                 Some(fragment) => fragment,
-                None if matches!(
-                    lowered,
-                    ProgramExpression::Cast { .. } | ProgramExpression::TypedLoad { .. }
-                ) =>
-                {
+                None if keeps_placeholder_operand(lowered) => {
                     crate::kernel::program_expression::int32_literal(0)
                 }
                 None => return Err("C unary operand is not a C expression".to_string()),
@@ -4189,6 +4193,7 @@ fn substitute_contract_expression_node(
         SyntaxTerm::Field {
             base,
             field,
+            field_type,
             lowered,
             offset_bytes,
             pointee_struct,
@@ -4211,6 +4216,7 @@ fn substitute_contract_expression_node(
                 pointee_struct: pointee_struct.clone(),
                 base: Box::new(substituted_base),
                 field: field.clone(),
+                field_type: *field_type,
                 lowered: if state_base
                     || (substitutions.is_contract_result_binding()
                         && contract_expression_has_explicit_program_result_base(base))

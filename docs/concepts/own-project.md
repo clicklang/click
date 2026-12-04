@@ -413,7 +413,7 @@ A call to another project function applies that function's contract, so
 rather than re-executing its body. That is why both files are in one sidecar:
 Click must see a function to verify a call to it. With only `label_copy.c`
 in the sidecar, the same proof stops with
-``no C source defines `label_fit` ``.
+``unknown function `label_fit`: no verified source defines it and the sidecar declares no contract for it``.
 
 A function whose body is outside the program you verify, such as one from
 another library, gets an `extern` contract instead: an `extern` block states

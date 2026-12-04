@@ -174,3 +174,105 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
         "{ambient:?}"
     );
 }
+
+#[test]
+fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
+    use crate::kernel::{PureFunctionArgument, SharedPureApplication};
+
+    let work = [4, 16, 64].map(|arity| {
+        let _session = VerificationSession::enter();
+        let cell = Address::new("slice_data_read_cell".into(), AddressOffset::constant(0));
+        let data = Pointer::new(
+            Address::symbolic(Variable(1_006_496)),
+            ProgramType::UInt8Pointer,
+        );
+        let stored = data
+            .clone()
+            .with_element_count(OldMachineTerm::uint64_constant(7));
+        let memory = SymbolicMemory::new()
+            .with_block(
+                "slice_data_read_cell",
+                crate::kernel::WIDE_POINTER_BYTE_WIDTH,
+            )
+            .store(cell.clone(), ProgramValue::Pointer(stored.clone()));
+        let point = ExecutionState::new().with_memory(memory).program_point();
+        let read = Pointer::slice_read(point, &cell, stored.program_type());
+        let application = SharedPureApplication::intern(
+            "selected_count".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Void); arity],
+        );
+        let count = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            OldMachineTerm::PureApplicationCount(application.clone()),
+        );
+        let side = read.clone().with_replaced_typed_count(count.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            slice_read_side_over_write_value(&side).expect("selected slice data")
+        });
+        assert_eq!(resolved.as_ptr(), data);
+        let written_pointer = resolved.shared().export().unwrap();
+        assert_eq!(
+            written_pointer.counted_application().unwrap().payload_id(),
+            application.payload_id(),
+        );
+        let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
+            panic!("written count slot");
+        };
+        assert!(written.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        work
+    });
+    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
+}
+
+#[test]
+fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
+    let costs = [4, 16, 64].map(|size| {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let mut count = KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt64),
+            Variable(1_006_497),
+        );
+        for bits in 1..=size {
+            count = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [count, KernelTerm::written_machine_literal(format, bits)],
+            );
+        }
+        let cell = Address::new("stored_slice_count".into(), AddressOffset::constant(0));
+        let data = Pointer::new(
+            Address::symbolic(Variable(1_006_498)),
+            ProgramType::UInt8Pointer,
+        );
+        let slice = data.shared().with_element_count(count.clone());
+        let value = ExecutionValue::Shared(KernelTerm::shared_pointer_value(slice.clone()));
+        let memory = SymbolicMemory::new()
+            .with_block("stored_slice_count", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
+            .store_retained(cell.clone(), value.clone());
+        let point = ExecutionState::new().with_memory(memory).program_point();
+        let read = OldMachineTerm::read_named(point, cell, LoadKind::SliceCount);
+        let inspect = |operand: MachineOperandView<'_>| {
+            let MachineOperandView::Shared(selected) = operand else {
+                panic!("retained slice count");
+            };
+            assert_eq!(selected, &count);
+            Some(())
+        };
+        assert_eq!(with_read_over_write_operand(&read, inspect), Some(()));
+        slice.export().unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            with_read_over_write_operand(&read, inspect)
+        });
+        assert_eq!(result, Some(()));
+        assert_eq!(value.slice_length().unwrap().shared(), Some(&count));
+        let value = read_over_write_execution_value(ProgramValue::UInt64(read).into());
+        assert_eq!(value.shared(), Some(&count));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        work
+    });
+    assert_eq!(costs, [costs[0]; 3]);
+}

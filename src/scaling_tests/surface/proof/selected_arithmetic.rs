@@ -58,7 +58,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
         );
         let surface_goal = relate(successor.clone(), integer_literal("0"), Relation::LessEqual);
         let lowering = Proof::for_pure_goal(
-            crate::surface::claim_labels::ClaimId::test("unprovable bridge"),
+            crate::surface::ClaimId::test("unprovable bridge"),
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
@@ -69,7 +69,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             .lower_surface_proposition(&surface_goal, "test goal")
             .unwrap();
         let proof = Proof::for_pure_surface_goal(
-            crate::surface::claim_labels::ClaimId::test("unprovable bridge"),
+            crate::surface::ClaimId::test("unprovable bridge"),
             &facts,
             goal,
             surface_goal,
@@ -95,7 +95,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             .lower_surface_proposition(&positive_surface, "positive bridge goal")
             .unwrap();
         let positive = Proof::for_pure_surface_goal(
-            crate::surface::claim_labels::ClaimId::test("one selected bridge"),
+            crate::surface::ClaimId::test("one selected bridge"),
             &facts,
             positive_goal,
             positive_surface,
@@ -192,7 +192,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             right: written("j"),
         };
         let lowering = Proof::for_pure_goal(
-            crate::surface::claim_labels::ClaimId::test("disequality"),
+            crate::surface::ClaimId::test("disequality"),
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
@@ -203,7 +203,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             .lower_surface_proposition(&surface_goal, "test goal")
             .unwrap();
         let proof = Proof::for_pure_surface_goal(
-            crate::surface::claim_labels::ClaimId::test("disequality"),
+            crate::surface::ClaimId::test("disequality"),
             &facts,
             goal,
             surface_goal,
@@ -351,5 +351,90 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
     assert!(
         samples[0] > 0 && samples[1] <= 5 * samples[0] && samples[2] <= 5 * samples[1],
         "{samples:?}"
+    );
+}
+
+/// A false claim `(x & 1u64) == 0u64` beside `x == (p | 1u64)`, `related`
+/// equalities `y == x` connected to it, and `unrelated` equalities on other
+/// values. Rewriting `x` by `p | 1u64` gives a goal that computes false.
+/// Returns the work of the refusal, and its message.
+#[cfg(not(feature = "fast-gate"))]
+fn refuted_rewrite_chain_work(related: usize, unrelated: usize) -> (usize, String) {
+    let (result, work) = rewrite_chain_theorem_work(related, unrelated, "(x & 1u64) == 0u64");
+    (work, result.expect_err("the claim is false"))
+}
+
+/// The work of verifying `ensures claim;` beside the facts that
+/// `refuted_rewrite_chain_work` states.
+#[cfg(not(feature = "fast-gate"))]
+fn rewrite_chain_theorem_work(
+    related: usize,
+    unrelated: usize,
+    claim: &str,
+) -> (Result<(), String>, usize) {
+    let parameters = (0..related)
+        .map(|index| format!(", y{index}: uint64"))
+        .chain((0..unrelated).map(|index| format!(", z{index}: uint64")))
+        .collect::<String>();
+    let requirements = (0..related)
+        .map(|index| format!("requires y{index} == x; "))
+        .chain((0..unrelated).map(|index| format!("requires z{index} == q; ")))
+        .collect::<String>();
+    let source = format!(
+        "theorem wrong_low_bit(x: uint64, p: uint64, q: uint64{parameters}) {{ \
+         requires x == (p | 1u64); requires (x & 1u64) == 1u64; {requirements}\
+         ensures {claim}; }}"
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        crate::surface::verify_c_sources(&source, &[])
+    });
+    (result.map(|_| ()).map_err(|error| error.to_string()), work)
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refused claims beside growing connected equalities take 1.1s"]
+fn connected_rewrite_chain_stops_at_a_rewrite_that_computes_false() {
+    // The first call pays one-time setup.
+    refuted_rewrite_chain_work(0, 0);
+    let sizes = [4, 16, 32];
+    let samples = sizes.map(|related| refuted_rewrite_chain_work(related, 0));
+    for (sample, _) in samples.iter().zip(sizes) {
+        assert!(
+            !sample.1.contains("budget"),
+            "the refusal must not exhaust a budget: {}",
+            sample.1
+        );
+    }
+    for (pair, size) in samples.windows(2).zip(sizes.windows(2)) {
+        // Linear in the connected equalities: once a rewrite computes
+        // false, the search stops instead of trying every short chain.
+        assert!(
+            pair[1].0 * size[0] <= pair[0].0 * size[1],
+            "the chain kept searching a refuted goal: {:?}",
+            samples.each_ref().map(|sample| sample.0)
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refused and proved claims beside growing unrelated equalities take 1.2s"]
+fn connected_rewrite_chain_refutation_ignores_unrelated_equalities() {
+    refuted_rewrite_chain_work(0, 0);
+    // Stating more facts costs the same with any claim; subtract the work of
+    // the same theorem with a claim that closes directly.
+    let samples = [0, 16, 64].map(|unrelated| {
+        let (stated, baseline) = rewrite_chain_theorem_work(4, unrelated, "x == x");
+        stated.expect("the claim holds");
+        refuted_rewrite_chain_work(4, unrelated)
+            .0
+            .saturating_sub(baseline)
+    });
+    assert!(
+        samples
+            .iter()
+            .all(|work| *work <= samples[0] + samples[0] / 4),
+        "the refusal read unrelated equalities: {samples:?}"
     );
 }

@@ -94,6 +94,36 @@ fn full_and_concise_reports_keep_named_pointer_prerequisites() {
     }
 }
 
+/// A cell behind the second pointer parameter is spelled from that parameter,
+/// whose base its address retains, not as a difference from the first
+/// (`dst[((… + k) - …)]`), and a separation goal keeps its `memory(...)`
+/// subjects, so the goal can be written back as Click.
+#[test]
+fn separation_goal_spells_a_cell_from_the_parameter_it_is_formed_from() {
+    let c = "void put(int32 dst[], int32 src[], int32 k) { dst[0] = 1; }";
+    let source = r#"
+        verifying "put.c";
+        void put(int32 dst[], int32 src[], int32 k) {
+            requires 0 <= k and k < 4;
+            consumes dst[0..1];
+            views src[0..4];
+        } by {
+            step();
+            have separate(statement(0).footprint, memory(src[k])) by {
+                close();
+            }
+        }
+    "#;
+    let error = verify_c_sources(source, &[("put.c", c)]).unwrap_err();
+    for report in [error.concise_report(), error.report()] {
+        assert!(
+            report.contains("goal: separate(region(0).footprint, memory(src[k]))"),
+            "{report}"
+        );
+        assert!(!report.contains("dst[(("), "{report}");
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
@@ -473,9 +503,9 @@ fn implicit_loop_closure_is_smart() {
     assert!(
         !events.iter().any(|event| matches!(event,
             VerificationEvent::TacticStarted(tactic)
-                if tactic.tactic_name == "known" && tactic.class == "simple"
+                if tactic.tactic_name == "close" && tactic.class == "simple"
         )),
-        "smart planning must not inherit a simple known budget"
+        "smart planning must not inherit a simple close budget"
     );
 }
 
@@ -641,6 +671,60 @@ fn wide_arithmetic_unavailable_premise_returns_one_diagnostic() {
         "{error:?}"
     );
     assert!(error.message().contains("goal: x <= 1000u64"), "{error:?}");
+}
+
+/// A step that proof search planned is Click's construction. When the
+/// checker refuses it, Click failed: report an internal error naming the
+/// planned step, not a tactic error in the written proof. Here the implicit
+/// tail's Integer algebra plans an `apply` whose operand raises a byte read
+/// as a raw load, which does not lower back with its definedness in scope.
+#[test]
+#[ignore = "nightly: 0.7s in the gate; planned_steps unit tests cover the classification"]
+fn a_refused_planned_step_is_an_internal_error_naming_the_step() {
+    let source = r#"
+import click::integer;
+
+function byte_sum(bytes: uint8[], end: int32) -> Integer {
+ (0..end).fold(0, |acc, k| { acc + to_integer(bytes[k] as int32) })
+}
+theorem planned(bytes: uint8[], n: int32, x: Integer) {
+ requires 0 < n;
+ ensures x * byte_sum(bytes, n - 1) + x * to_integer(bytes[n - 1] as int32) == x * (byte_sum(bytes, n - 1) + to_integer(bytes[n - 1] as int32)) by {
+  if n <= 0 {
+  } else {
+   have defined(n - 1) by { deduce(0 < n); }
+   close();
+  }
+ }
+}
+"#;
+    let error = verify_click_theorems(source).expect_err("the planned step is refused");
+    assert_eq!(
+        error.verification_diagnostic().outcome(),
+        VerificationOutcome::InternalError,
+        "{error:?}"
+    );
+    let report = error.concise_report();
+    assert!(report.starts_with("internal error:"), "{report}");
+    assert!(report.contains("this is a Click defect"), "{report}");
+    assert!(report.contains("planned step: apply("), "{report}");
+}
+
+/// `defined(f(c) - 1)` bounds the `to_integer(f(c))` a goal spells, in
+/// either orientation, as it does for a variable operand. The bound's call
+/// operand once observed a different identity from the call written alone,
+/// so the mirrored lower bound and the operation identity missed, and in a
+/// large context the identity's search ran to its budget.
+#[test]
+fn a_definedness_bound_over_a_call_operand_names_the_written_call() {
+    let source = r#"
+function idc(c: int32) -> int32 { c }
+theorem identity(c: int32) {
+ requires defined(idc(c) - 1);
+ ensures to_integer(idc(c) - 1) == to_integer(idc(c)) - to_integer(1) by { close(); }
+}
+"#;
+    verify_click_theorems(source).expect("the identity closes from the definedness bounds");
 }
 
 /// A tiny budget stops `deduce` on a wide arithmetic goal before it
@@ -2350,11 +2434,16 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
         let source = fixture.click_source.unwrap();
         let (source, c_sources) = if fixture_name.ends_with("owns.md") {
             // The written steps stop after the first callback; the script's
-            // implicit solve tail must finish the remaining valid callbacks.
+            // implicit solve tail must finish the remaining valid callbacks
+            // and carry the table's fields across them.
+            let open = "    with(callback_suite(augment)) {\n";
+            let body = source.find(open).expect("the fixture opens the suite") + open.len();
+            let end = body
+                + source[body..]
+                    .find("    }\n}")
+                    .expect("the fixture closes the suite");
             (
-                source
-                    .replace("step_until(function.exit);", "step(); step(); step();")
-                    .replace("close();", ""),
+                format!("{}        step();\n{}", &source[..body], &source[end..]),
                 fixture.c_sources,
             )
         } else {
@@ -2619,7 +2708,7 @@ fn induction_failure_trace_retains_the_constructor_equation() {
     "#;
     with_proof_trace("induction_trace", || {
         let error = verify_click_theorems(source).expect_err("the false claim must be refused");
-        assert!(error.message().contains("`known` requires"), "{error}");
+        assert!(error.message().contains("`close()` requires"), "{error}");
         let trace = error.trace_context_report().expect("failure trace");
         assert!(trace.contains("adds: xs == Chain::End"), "{trace}");
     });
@@ -4738,4 +4827,121 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
             "{trace}"
         );
     });
+}
+
+// A return place has no source name: diagnostics spell what it holds by
+// where it came from, `old(*b)`, never by a `<return storage>` placeholder.
+#[test]
+fn a_return_place_is_not_a_naming_entry() {
+    use crate::kernel::{
+        Address, AddressBase, AddressOffset, LocalBindingId, LocalFunctionId, Pointer, ProgramType,
+    };
+    let pointer = ProgramValue::Pointer(Pointer::new(
+        Address::new(
+            AddressBase::Concrete("box".into()),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::Int32Pointer,
+    ));
+    let owner = LocalFunctionId::new(None, "unboxed".into());
+    let state = ExecutionState::new()
+        .with_local(LocalBindingId::return_place(owner), pointer.clone())
+        .with_local("b", pointer);
+    let (parameters, _) = super::diagnostics::local_naming_tables_with_source(&state, None);
+    let names = parameters
+        .iter()
+        .map(|parameter| parameter.binding_name().to_string())
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name.contains('b')), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name.contains("return")),
+        "{names:?}"
+    );
+}
+
+/// A report is rendered after verification returns, when the library values'
+/// names are no longer entered; it must still spell `stdout`'s value as
+/// `stdout`, not as a report-local `<pointer A>`. The false postcondition
+/// fails with the held `stream(stdout)` among the rendered resource facts.
+#[test]
+fn a_lazily_rendered_report_names_the_stdout_library_value() {
+    const C: &[(&str, &str)] = &[(
+        "say.c",
+        "#include <stdio.h>\nint say(const char *message) { return printf(message); }\n",
+    )];
+    let source = r#"verifying "say.c";
+        import click::c::string::{cstr_at};
+        int32 say(const char* message) {
+            let m: uint64;
+            views cstr_at(message, m);
+            requires m <= 100u64;
+            requires click::c::stdio::format_accepts(message as (uint8*), 0u64, m as int32, List<VarArg>::Nil, FormatState::Text);
+            owns out: click::c::stdio::stream(stdout);
+            ensures false;
+        }
+    "#;
+    let report = verify_c_sources(source, C).unwrap_err().report();
+    assert!(report.contains("stream(stdout)"), "{report}");
+    assert!(!report.contains("<pointer"), "{report}");
+}
+
+#[test]
+fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
+    // Selecting a function for verification walks the calls it requires. A
+    // contract for a prototype-only function, and a call to one with no
+    // contract, are refusals that name the `extern` spelling, not
+    // unclassified internal errors.
+    for (fixture, function, expected) in [
+        (
+            "mdtests/a_contract_for_a_prototype_only_function_is_written_extern.md",
+            "change",
+            "`change` is not defined by any `verifying` source, so its contract has no body to verify",
+        ),
+        (
+            "mdtests/a_call_to_a_prototype_only_function_needs_an_extern_contract.md",
+            "f",
+            "unknown function `change`: no verified source defines it",
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let program = inputs.program_inputs();
+        let project = crate::surface::ClickProject::new(
+            "proof.click",
+            [crate::surface::ClickModuleSource::new(
+                "proof.click",
+                fixture.click_source.as_deref().unwrap(),
+                [],
+            )],
+        );
+        let error =
+            crate::surface::verify_project_functions(&project, &program, [function.to_owned()])
+                .expect_err("a function without a C definition is refused");
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+        assert!(report.contains(expected), "{report}");
+        assert!(!report.contains("did not classify"), "{report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.7s in the parallel gate"]
+fn fold_refusal_names_an_owner_read_through_a_match_binder() {
+    let (source, sources) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let report = verify_c_sources(&source, &sources)
+        .unwrap_err()
+        .concise_report();
+    assert!(
+        report.contains("goal: owns (*((char *)iid + 8))[0..1]"),
+        "{report}"
+    );
+    assert!(!report.contains("owns …"), "{report}");
 }

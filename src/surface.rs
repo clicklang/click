@@ -3604,6 +3604,10 @@ pub enum SyntaxTerm {
         pointee_struct: Option<String>,
         base: Box<SyntaxTerm>,
         field: String,
+        /// The field's declared C type, as the front end resolved it. A
+        /// read of the field has this type, so elaboration types it from
+        /// the term alone.
+        field_type: Option<InterfaceType>,
         lowered: ProgramExpression,
         /// Byte offset of `field` from the address denoted by `base`.
         /// Keeping this separately lets lowering rebuild the field load when
@@ -5298,27 +5302,32 @@ impl RecordedStates {
     }
 
     /// The region a footprint runs across, which `R.footprint` names: the
-    /// region its entry point is recorded as entering, when that region's
-    /// recorded exit is the footprint's end point and its recorded footprint
+    /// region its entry point is recorded at, when that region's recorded
+    /// entry and exit are the footprint's points and its recorded footprint
     /// is this one. A point can carry several names (a statement and the
-    /// call it makes end together), so the exit is confirmed by its identity
-    /// rather than read from the point's name.
+    /// call it makes end together, and a region that makes no transition
+    /// enters and exits at one point, recorded under its exit), so the
+    /// region is read from the point's name and both ends are confirmed by
+    /// their identity.
     pub(in crate::surface) fn footprint_region(
         &self,
         footprint: &crate::kernel::RegionFootprint,
     ) -> Option<CodeRegionRef> {
-        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region,
-            kind: ProgramPointKind::Entry,
-        }) = self.point_names.get(&footprint.before_point.id()?)?
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, .. }) =
+            self.point_names.get(&footprint.before_point.id()?)?
         else {
             return None;
         };
-        let exit = ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: region.clone(),
-            kind: ProgramPointKind::Exit,
-        });
-        if self.get(&exit)?.observation_point_id() != footprint.after_point.id() {
+        let point = |kind| {
+            self.get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            }))?
+            .observation_point_id()
+        };
+        if point(ProgramPointKind::Entry) != footprint.before_point.id()
+            || point(ProgramPointKind::Exit) != footprint.after_point.id()
+        {
             return None;
         }
         // A region of several recorded effects has a combined footprint of
@@ -5527,16 +5536,14 @@ impl RecordedStates {
             }
         }
         self.last_resources = Some(state.resources().clone());
-        for term in state
+        for fingerprint in state
             .memory()
-            .changed_cell_integers(self.last_memory.as_ref())
+            .changed_cell_integer_fingerprints(self.last_memory.as_ref())
         {
             crate::instrumentation::record_deterministic_work(1);
             let newest_first = usize::MAX - self.cell_points.len();
-            self.cell_points.insert(
-                (crate::kernel::held_term_fingerprint(term), newest_first),
-                selector.clone(),
-            );
+            self.cell_points
+                .insert((fingerprint, newest_first), selector.clone());
         }
         self.last_memory = Some(state.memory().clone());
     }
@@ -6751,7 +6758,7 @@ pub enum ProofTactic {
     /// A checked execution-path refutation carried through certificate rendering.
     /// The parser reads its written `close()` as `Close`.
     CloseUnreachable,
-    Known,
+    CloseByFact,
     ArithmeticUsing(Vec<SyntaxProposition>),
     /// An internal introduction step used while building a checked scope.
     Intro,
@@ -6852,7 +6859,7 @@ pub enum SimpleTactic {
     LetSatisfy,
     Choose,
     Termination,
-    Known,
+    CloseByFact,
     Intro,
     Enumerate,
     Rewrite,
@@ -7307,7 +7314,9 @@ impl ProofTactic {
             Self::CheckTerminationLocal(_)
             | Self::CheckTerminationComponent { .. }
             | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
-            Self::Known | Self::CloseUnreachable => TacticClass::Simple(SimpleTactic::Known),
+            Self::CloseByFact | Self::CloseUnreachable => {
+                TacticClass::Simple(SimpleTactic::CloseByFact)
+            }
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
             Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
@@ -8704,6 +8713,33 @@ impl PointerElement {
             _ => Self::Pointee(pointer.program_type().pointee_type()),
         }
     }
+
+    /// What a pointer read through `name` steps by, decided by the kind of
+    /// name it is. C pointer arithmetic uses the static type, so a C
+    /// declaration (a local, parameter or static) steps by its declared
+    /// type, its struct included, whatever its value was made from, such as
+    /// an integer cast to the pointer type. `declared_type` gives that type
+    /// where the name does not carry it. A Click binder or an instantiated
+    /// value has no C declaration and steps by what its value, which
+    /// `value` reads, steps by.
+    /// `None` for a declaration that is not a pointer, such as an array.
+    fn of_name(
+        name: &crate::kernel::BindingName,
+        declared_type: impl FnOnce() -> Option<ProgramType>,
+        value: impl FnOnce() -> Option<Self>,
+    ) -> Option<Self> {
+        if name.local_id().is_none() && name.static_id().is_none() {
+            return value();
+        }
+        let ty = name
+            .program_type()
+            .or_else(declared_type)
+            .filter(|ty| ty.is_pointer())?;
+        Some(match name.struct_name() {
+            Some(tag) => Self::Struct(tag.to_owned()),
+            None => Self::Pointee(ty.pointee_type()),
+        })
+    }
 }
 
 /// The pure definitions a specification is lowered against: its predicates
@@ -9547,10 +9583,18 @@ pub enum ProofKind {
     LoopVerification,
 }
 
+/// The captured names a report is rendered with, entered until it drops.
+struct ReportScope {
+    _model_accessors: Option<diagnostics::ModelAccessorScope>,
+    _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct ReportDetail {
     /// The prepared program's accessor spellings, retained for lazy reports.
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
+    /// The library values' names, such as `stdout`, retained for lazy reports.
+    c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
     implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
     /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
@@ -9575,19 +9619,29 @@ struct ReportDetail {
     written_goal: Option<String>,
     /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
     live_view_write_overlap: Option<bool>,
+    /// The step a proof search planned that the checker refused, as
+    /// `click expand` writes it.
+    planned_step: Option<proof::PlannedStep>,
+    /// A selected source location names no proof: a mistake in the
+    /// command, not a verifier failure.
+    location_selection: bool,
 }
 
 impl ReportDetail {
     fn capture() -> Option<std::sync::Arc<Self>> {
         let model_accessors = diagnostics::CapturedModelAccessors::capture();
+        let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
         let implicit_step = proof_trace::implicit_step();
-        (model_accessors.is_some() || implicit_step.is_some()).then(|| {
-            std::sync::Arc::new(Self {
-                model_accessors,
-                implicit_step,
-                ..Self::default()
-            })
-        })
+        (model_accessors.is_some() || c_library_pointers.is_some() || implicit_step.is_some()).then(
+            || {
+                std::sync::Arc::new(Self {
+                    model_accessors,
+                    c_library_pointers,
+                    implicit_step,
+                    ..Self::default()
+                })
+            },
+        )
     }
 }
 
@@ -11639,7 +11693,7 @@ impl ClickError {
     pub fn message(&self) -> &str {
         if let Some(diagnostic) = &self.diagnostic {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_terminal_message(
                     &self.message,
                     diagnostic,
@@ -11651,7 +11705,7 @@ impl ClickError {
             })
         } else if let Some(failures) = &self.search_failures {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_search_failures(
                     &self.message,
                     failures,
@@ -11667,7 +11721,7 @@ impl ClickError {
     /// was attempted. `message()` stays the stable cause text used by tools
     /// that compare or aggregate diagnostics.
     pub fn report(&self) -> String {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         // A requested proof trace keeps its typed notation throughout.
         let typed_trace = self
             .diagnostic
@@ -11748,7 +11802,7 @@ impl ClickError {
         outcome: VerificationOutcome,
         missing_classification: bool,
     ) -> (String, Vec<String>) {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let reason = if self.verification_stopped() {
             self.message.as_str()
         } else {
@@ -11804,6 +11858,11 @@ impl ClickError {
         if missing_classification {
             report.push_str("\n  Click did not classify this verifier failure.");
         }
+        if self.kind == ClickErrorKind::Internal && self.planned_step().is_some() {
+            report.push_str(
+                "\n  proof search planned a step that Click's own check refused; this is a Click defect, not an error in the proof",
+            );
+        }
         for (nested, line) in concise_reason_lines(reason) {
             report.push_str(if nested { "\n    " } else { "\n  " });
             report.push_str(line);
@@ -11824,6 +11883,9 @@ impl ClickError {
         }
         if let Some(tactic) = self.failed_tactic {
             context.push(format!("tactic: {tactic}"));
+        }
+        if let Some(step) = self.planned_step() {
+            context.push(format!("planned step: {}", step.text()));
         }
         if let Some(required) = self.missing_tactic_requirement() {
             context.push(format!("requires: {required}"));
@@ -12005,7 +12067,7 @@ impl ClickError {
         have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
         target: Option<&crate::source::SourcePosition>,
     ) -> Option<String> {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let diagnostic = self.diagnostic.as_ref()?;
         if !matches!(
             self.kind,
@@ -12071,6 +12133,21 @@ impl ClickError {
             Some(VerificationStop::WallClock) => ClickErrorKind::TimedOut,
             None => self.kind,
         }
+    }
+
+    /// Whether a selected source location names no proof the verifier can
+    /// select. The command line reports it as its own mistake, at the
+    /// location as written.
+    pub fn is_location_selection(&self) -> bool {
+        self.report_detail
+            .as_ref()
+            .is_some_and(|detail| detail.location_selection)
+    }
+
+    pub(crate) fn as_location_selection(mut self) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).location_selection =
+            true;
+        self
     }
 
     /// Whether this error came from a budget or crash-containment stop.
@@ -12250,6 +12327,19 @@ impl ClickError {
             .map(|diagnostic| &diagnostic.claim_label)
     }
 
+    /// The step a proof search planned that the checker refused, if this
+    /// failure is that refusal.
+    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+        self.report_detail.as_ref()?.planned_step.as_ref()
+    }
+
+    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
+            Some(step);
+        self.rendered = std::sync::OnceLock::new();
+        self
+    }
+
     pub(crate) fn with_kind(mut self, kind: ClickErrorKind) -> Self {
         if self.kind != ClickErrorKind::Internal {
             self.kind = kind;
@@ -12399,14 +12489,17 @@ impl ClickError {
         }
     }
 
-    fn report_model_accessor_scope(&self) -> Option<diagnostics::ModelAccessorScope> {
-        Some(
-            self.report_detail
-                .as_ref()?
-                .model_accessors
-                .as_ref()?
-                .enter(),
-        )
+    /// Enters the names the failure captured, for rendering its report.
+    fn report_scope(&self) -> ReportScope {
+        let detail = self.report_detail.as_deref();
+        ReportScope {
+            _model_accessors: detail
+                .and_then(|detail| detail.model_accessors.as_ref())
+                .map(diagnostics::CapturedModelAccessors::enter),
+            _c_library_pointers: detail
+                .and_then(|detail| detail.c_library_pointers.as_ref())
+                .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+        }
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the

@@ -6810,7 +6810,7 @@ fn cpp_reference_parameters_are_declared_and_named_as_their_referents() {
 
     let as_pointer = refusal(&SIDECAR.replace("int32& value", "int32* value"));
     assert!(
-        as_pointer.contains(".click has Int32Pointer value, C has Int32& value"),
+        as_pointer.contains(".click has `int *value`, C has `int& value`"),
         "{as_pointer}"
     );
     let indexed = refusal(&SIDECAR.replace("requires value <", "requires value[0] <"));
@@ -21305,7 +21305,7 @@ fn diagnostics_print_record_types_by_their_cpp_paths() {
     let shown = click::surface::display_source_names(&error.to_string()).into_owned();
     assert!(
         shown.contains(
-            ".click has const Box<WeightTag, true>& left, C has const Box<SizeTag, true>& left"
+            ".click has `const Box<WeightTag, true>& left`, C has `const Box<SizeTag, true>& left`"
         ),
         "{shown}"
     );

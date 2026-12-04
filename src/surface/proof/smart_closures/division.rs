@@ -97,7 +97,7 @@ fn have(p: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
     super::super::wide_arithmetic::have(p, steps)
 }
 fn known(steps: &mut Vec<ProofStep>, p: SyntaxProposition) {
-    steps.push(have(p, vec![ProofStep::Known]));
+    steps.push(have(p, vec![ProofStep::CloseByFact]));
 }
 fn proved(
     steps: &mut Vec<ProofStep>,
@@ -312,7 +312,7 @@ fn positive_interval(
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_division_bound_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_division_bound_using");
@@ -368,7 +368,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let mut sources = Vec::new();
-        for source in premises {
+        for source in premises.iter().map(|premise| &premise.spelling) {
             let Some(written) = integer_composition::canonical_surface(source) else {
                 continue;
             };
@@ -663,7 +663,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if proof.focused_discharged() {
             Ok(proof)
         } else {
-            proof.driver().apply_step(ProofStep::Known)
+            proof.driver().apply_step(ProofStep::CloseByFact)
         }
     }
 
@@ -689,7 +689,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
         }
         if !scope.body().focused_discharged() {
-            scope = scope.driver().apply_step(ProofStep::Known)?;
+            scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
         }
         scope.join()
     }

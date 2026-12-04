@@ -135,6 +135,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Ok(cases)
             };
             let obligation_failed = std::cell::Cell::new(false);
+            let condition_failed = std::cell::RefCell::new(None);
             let fork = partition_outcome_cases(
                 &nodes,
                 Some(root),
@@ -176,9 +177,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         )
                     };
                     lowered.map_err(|message| {
-                        driver_proof.step_error(format!(
+                        let message = left_scope_local(condition, context.parsed_function, bindings)
+                            .map_or(message, |local| {
+                                format!(
+                                    "`{local}` is a local of `{function}`, and it left scope when `{function}` returned, at `function.exit`; after the return a condition names only the parameters and `result`, so read `{local}` at an earlier point with `at(...)`",
+                                    function = context.parsed_function.name(),
+                                )
+                            });
+                        let error = driver_proof.step_error(format!(
                             "post-execution case split could not lower its condition: {message}"
-                        ))
+                        ));
+                        *condition_failed.borrow_mut() = Some(message);
+                        error
                     })
                 },
                 &match_cases,
@@ -290,6 +300,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .map_err(|error| {
                 if obligation_failed.get() {
                     OutcomeSplitFailure::Obligation(error)
+                } else if let Some(message) = condition_failed.take() {
+                    OutcomeSplitFailure::Condition(message)
                 } else {
                     OutcomeSplitFailure::Partition(error)
                 }
@@ -334,4 +346,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             node: driver_proof.node.clone(),
         })
     }
+}
+
+/// The first local of `function`'s body a post-execution condition names
+/// while no proof binding shadows it: a C local the function's return took
+/// out of scope.
+fn left_scope_local<'f>(
+    condition: &SyntaxProposition,
+    function: &'f crate::languages::interface::ImportedFunction,
+    bindings: Option<&PersistentBinderMap<SyntaxTerm>>,
+) -> Option<&'f str> {
+    let mut names = BinderSet::new();
+    collect_click_proposition_referenced_binders(condition, &mut names);
+    let parameters = function.parameter_scope();
+    function
+        .body_end_scope()?
+        .keys()
+        .map(String::as_str)
+        .filter(|name| names.contains(*name))
+        .filter(|name| !parameters.is_some_and(|scope| scope.contains_key(*name)))
+        .find(|name| !bindings.is_some_and(|bindings| bindings.get(*name).is_some()))
 }

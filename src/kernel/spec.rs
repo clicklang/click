@@ -31,6 +31,12 @@ pub(super) struct SpecPropositionPath {
     pub(super) proposition: Proposition,
     pub(super) facts: ExecutionFacts,
     pub(super) obligations: Vec<ProofObligation>,
+    /// The number of conjuncts of `proposition`, counted to one past
+    /// [`GUARDED_CONJUNCTION_LIMIT`](crate::kernel::GUARDED_CONJUNCTION_LIMIT):
+    /// set by the conjunction rule from its sides' counts, so a chain's guard
+    /// is never walked again. `None` when the path's constructor did not
+    /// count it; the conjunction rule then counts it once.
+    pub(super) conjuncts: Option<usize>,
     /// The head chain of `proposition`, outermost first, recorded by the
     /// lowering step that built each node. A consumer that introduces the
     /// head of this proposition reads which nodes lowering inserted and
@@ -1111,6 +1117,7 @@ fn wrap_spec_negation_path(path: SpecPropositionPath) -> SpecPropositionPath {
         ),
     };
     SpecPropositionPath {
+        conjuncts: None,
         proposition,
         facts: path.facts,
         obligations: path.obligations,
@@ -1176,6 +1183,7 @@ fn lower_guarded_conjunct_in(
 ) -> ExecutionResult<()> {
     let right_assumptions =
         assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
+    let left_conjuncts = path_conjuncts(left_path);
     for right_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
         right,
@@ -1183,10 +1191,12 @@ fn lower_guarded_conjunct_in(
         budget,
     )? {
         if (!right_path.obligations.is_empty() || right_path.facts.has_path_conditions())
-            && guard_exceeds_conjunction_limit(&left_path.proposition)
+            && left_conjuncts > crate::kernel::GUARDED_CONJUNCTION_LIMIT
         {
             return Err(ExecutionLimit::GuardedConjunctionTooLong);
         }
+        let conjuncts = (left_conjuncts + path_conjuncts(&right_path))
+            .min(crate::kernel::GUARDED_CONJUNCTION_LIMIT + 1);
         let mut guarded_right_obligations =
             guard_right_obligations(&left_path.proposition, right_path.obligations);
         let right_facts = guard_right_facts(
@@ -1203,6 +1213,7 @@ fn lower_guarded_conjunct_in(
             &right_assumptions,
         ) {
             paths.push(SpecPropositionPath {
+                conjuncts: Some(conjuncts),
                 introductions: Vec::new(),
                 proposition: Proposition::And(
                     Box::new(left_path.proposition.clone()),
@@ -1216,12 +1227,17 @@ fn lower_guarded_conjunct_in(
     Ok(())
 }
 
-/// Whether `guard` has more than [`GUARDED_CONJUNCTION_LIMIT`](crate::kernel::GUARDED_CONJUNCTION_LIMIT) conjuncts. Each
-/// domain a right side owes copies its whole guard, so a chain whose later
-/// conjuncts owe domains grows with the square of its length; the count stops
-/// one past the limit, so it never walks a long guard.
-fn guard_exceeds_conjunction_limit(guard: &Proposition) -> bool {
-    let mut pending = vec![guard];
+/// The conjuncts of `path`'s proposition, to one past
+/// [`GUARDED_CONJUNCTION_LIMIT`](crate::kernel::GUARDED_CONJUNCTION_LIMIT).
+/// Each domain a right side owes copies its whole guard, so a chain whose
+/// later conjuncts owe domains grows with the square of its length past the
+/// limit. A path the conjunction rule built carries its count; any other is
+/// counted here, stopping one past the limit, so it never walks a long guard.
+fn path_conjuncts(path: &SpecPropositionPath) -> usize {
+    if let Some(conjuncts) = path.conjuncts {
+        return conjuncts;
+    }
+    let mut pending = vec![&path.proposition];
     let mut conjuncts = 0;
     while let Some(proposition) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
@@ -1230,12 +1246,12 @@ fn guard_exceeds_conjunction_limit(guard: &Proposition) -> bool {
             _ => {
                 conjuncts += 1;
                 if conjuncts > crate::kernel::GUARDED_CONJUNCTION_LIMIT {
-                    return true;
+                    break;
                 }
             }
         }
     }
-    false
+    conjuncts
 }
 
 /// The path facts of a side read only where `guard` holds. Its logical read
@@ -1444,6 +1460,7 @@ fn wrap_spec_universal_path(
         .ok_or(ExecutionLimit::QuantifierDoesNotClose)
     };
     Ok(SpecPropositionPath {
+        conjuncts: None,
         proposition: close(&body)?,
         facts: Vec::new().into(),
         obligations: path
@@ -1535,6 +1552,7 @@ fn lower_simple_spec_implication_chain_in(
         lowered = Proposition::Implies(Box::new(antecedent), Box::new(lowered));
     }
     Ok(Some(vec![SpecPropositionPath {
+        conjuncts: None,
         proposition: lowered,
         facts: Vec::new().into(),
         obligations: Vec::new(),
@@ -1605,6 +1623,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                     let (condition, truth) =
                         retained_integer_comparison(&left_path.value, *operator, &right_path.value);
                     result.push(SpecPropositionPath {
+                        conjuncts: None,
                         introductions: Vec::new(),
                         proposition: Proposition::condition_is(condition, truth),
                         facts,
@@ -1672,6 +1691,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
         // A written literal is the constant condition itself; no comparison
         // is formed or folded.
         SpecProposition::Truth(value) => Ok(vec![SpecPropositionPath {
+            conjuncts: None,
             proposition: Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(*value),
                 true,
@@ -1735,6 +1755,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                     ),
                 };
                 SpecPropositionPath {
+                    conjuncts: None,
                     proposition,
                     facts: path.facts,
                     obligations: path.obligations,
@@ -1775,6 +1796,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                         let mut introductions = vec![LoweringIntroduction::WrittenImplication];
                         introductions.extend(right_path.introductions);
                         paths.push(SpecPropositionPath {
+                            conjuncts: None,
                             proposition: Proposition::Implies(
                                 Box::new(left_path.proposition.clone()),
                                 Box::new(right_path.proposition),
@@ -1820,6 +1842,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 .ok_or(ExecutionLimit::QuantifierDoesNotClose)
             };
             Ok(SpecPropositionPath {
+                conjuncts: None,
                 proposition: close(&body)?,
                 facts: Vec::new().into(),
                 obligations: path
@@ -1871,6 +1894,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 .ok_or(ExecutionLimit::QuantifierDoesNotClose)
             };
             Ok(SpecPropositionPath {
+                conjuncts: None,
                 proposition: close(&body)?,
                 facts: Vec::new().into(),
                 obligations: path
@@ -1966,6 +1990,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 .ok_or(ExecutionLimit::QuantifierDoesNotClose)
             };
             Ok(SpecPropositionPath {
+                conjuncts: None,
                 proposition: close(&body)?,
                 facts: Vec::new().into(),
                 obligations: path
@@ -2125,19 +2150,24 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             point: memory,
             resource,
         } => {
+            let seen_memory;
             let (memory, memory_point) = match memory {
                 SpecPoint::Current => (scope.state.memory(), scope.state.memory_point()),
                 SpecPoint::FunctionEntry | SpecPoint::LoopEntry => match scope.loop_entry_state {
                     Some(entry) => (entry.memory(), entry.memory_point()),
                     None => return Ok(Vec::new()),
                 },
-                SpecPoint::At(point) => (point.memory(), point.path_link().clone()),
+                SpecPoint::At(point) => {
+                    seen_memory = point.seen_memory();
+                    (seen_memory.memory(), point.path_link().clone())
+                }
             };
             let mut paths = Vec::new();
             for (resource, facts, obligations) in
                 evaluate_spec_resource_at_state_in(scope, resource, assumptions, budget)?
             {
                 paths.push(SpecPropositionPath {
+                    conjuncts: None,
                     introductions: Vec::new(),
                     proposition: crate::kernel::resource_viewable(
                         memory,
@@ -2191,6 +2221,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 &mut checked,
             )?;
             Ok(vec![SpecPropositionPath {
+                conjuncts: None,
                 introductions: Vec::new(),
                 proposition: definedness_claim(paths),
                 facts: Vec::new().into(),
@@ -2267,6 +2298,27 @@ fn proposition_or_all(mut propositions: Vec<Proposition>) -> Proposition {
         propositions = next;
     }
     propositions.pop().expect("nonempty disjunction level")
+}
+
+/// The domain of alternative evaluation paths, from each path's
+/// restrictions: their disjunction, `Some(None)` when there are no paths. A
+/// path with no restriction makes the domain hold outright, so there is
+/// nothing to require and the result is `None`.
+fn paths_domain(
+    restrictions: impl Iterator<Item = Vec<Proposition>>,
+) -> Option<Option<Proposition>> {
+    let mut domain = None;
+    for restriction in restrictions {
+        if restriction.is_empty() {
+            return None;
+        }
+        let path = proposition_and_all(restriction);
+        domain = Some(match domain {
+            Some(left) => Proposition::Or(Box::new(left), Box::new(path)),
+            None => path,
+        });
+    }
+    Some(domain)
 }
 
 fn retain_required_integer_obligation(
@@ -2380,42 +2432,37 @@ fn evaluate_spec_integer_expression_paths_in(
             // This is a mandatory condition, not an assumption supplied by the
             // conversion's own successful evaluation path.
             let single_path = paths.len() == 1;
-            let domain = paths
-                .iter()
-                .map(|path| {
-                    proposition_and_all(
-                        path.facts
+            let domain = paths_domain(paths.iter().map(|path| {
+                path.facts
+                    .iter()
+                    // Certified consequences describe the result;
+                    // only unproved path guards restrict its domain.
+                    .filter(|fact| !fact.is_certified())
+                    .map(|fact| fact.proposition().clone())
+                    .chain(
+                        path.obligations
                             .iter()
-                            // Certified consequences describe the result;
-                            // only unproved path guards restrict its domain.
-                            .filter(|fact| !fact.is_certified())
-                            .map(|fact| fact.proposition().clone())
-                            .chain(
-                                path.obligations
-                                    .iter()
-                                    // One path already retains these mandatory debts.
-                                    // Only alternatives need their coupled domains.
-                                    .filter(|_| !single_path)
-                                    .map(|obligation| obligation.proposition().clone()),
-                            )
-                            .collect(),
+                            // One path already retains these mandatory debts.
+                            // Only alternatives need their coupled domains.
+                            .filter(|_| !single_path)
+                            .map(|obligation| obligation.proposition().clone()),
                     )
-                })
-                .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
-                .unwrap_or(Proposition::condition_is(
+                    .collect()
+            }))
+            .map(|domain| {
+                domain.unwrap_or(Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(false),
                     true,
-                ));
+                ))
+            });
             paths
                 .into_iter()
                 .map(|path| {
                     let value = path.value.observe().ok_or(ExecutionLimit::Paths)?;
                     let mut obligations = path.obligations;
-                    retain_required_integer_obligation(
-                        &mut obligations,
-                        assumptions,
-                        domain.clone(),
-                    );
+                    if let Some(domain) = domain.clone() {
+                        retain_required_integer_obligation(&mut obligations, assumptions, domain);
+                    }
                     Ok(SpecIntegerPath {
                         value: value.into(),
                         facts: path.facts,
@@ -3798,6 +3845,7 @@ fn lower_spec_algebraic_comparison_at_state_in(
                 algebraic_output(right_path.value.into_kernel()),
             );
             paths.push(SpecPropositionPath {
+                conjuncts: None,
                 introductions: if equal {
                     Vec::new()
                 } else {
@@ -4864,6 +4912,7 @@ fn lower_spec_sequence_membership_at_state_in(
                 sequence_membership_disjunction(&element, &sequence_path.value)
             };
             paths.push(SpecPropositionPath {
+                conjuncts: None,
                 introductions: Vec::new(),
                 proposition,
                 facts,
@@ -5084,6 +5133,7 @@ fn lower_spec_sequence_comparison_at_state_in(
                 finite_sequence_equality(&left_path.value, &right_path.value)
             };
             paths.push(SpecPropositionPath {
+                conjuncts: None,
                 introductions: if equal {
                     Vec::new()
                 } else {
@@ -5499,6 +5549,7 @@ fn literal_float_predicate_path(
         budget.consume_expression_step()?;
     }
     Ok(vec![SpecPropositionPath {
+        conjuncts: None,
         introductions: Vec::new(),
         proposition: Proposition::condition_is(
             StoredConditionTerm::from_root(root).expect("float predicate"),
@@ -5537,6 +5588,7 @@ fn lower_spec_float_classification_proposition_at_state_in(
             StoredConditionTerm::from_root(operand.evaluated_classification(classification))
                 .expect("logical float classification");
         Some(SpecPropositionPath {
+            conjuncts: None,
             introductions: Vec::new(),
             proposition: Proposition::condition_is(condition, true),
             facts: path.facts,
@@ -5805,6 +5857,7 @@ fn lower_spec_resource_relation_at_state_in(
             };
             let proposition = relation(left.clone(), right);
             paths.push(SpecPropositionPath {
+                conjuncts: None,
                 introductions: Vec::new(),
                 proposition,
                 facts,
@@ -5829,13 +5882,17 @@ fn lower_spec_memory_loadable_at_state_in(
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
     let state = scope.state;
     let loop_entry_state = scope.loop_entry_state;
+    let seen_memory;
     let (memory, memory_point) = match memory {
         SpecPoint::Current => (state.memory(), state.memory_point()),
         SpecPoint::FunctionEntry | SpecPoint::LoopEntry => match loop_entry_state {
             Some(entry) => (entry.memory(), entry.memory_point()),
             None => return Ok(Vec::new()),
         },
-        SpecPoint::At(point) => (point.memory(), point.path_link().clone()),
+        SpecPoint::At(point) => {
+            seen_memory = point.seen_memory();
+            (seen_memory.memory(), point.path_link().clone())
+        }
     };
     Ok(evaluate_spec_retained_values_at_state_in(
         scope,
@@ -5889,6 +5946,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 }
             }
             return Some(SpecPropositionPath {
+                conjuncts: None,
                 introductions: Vec::new(),
                 proposition: range.loadable_fact(memory, memory_point.clone()),
                 facts: path.facts,
@@ -5967,6 +6025,7 @@ fn lower_spec_memory_loadable_at_state_in(
             }
         }
         Some(SpecPropositionPath {
+            conjuncts: None,
             introductions: Vec::new(),
             proposition: Proposition::MemoryLoadable {
                 memory: memory.clone(),
@@ -6000,22 +6059,18 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
                 &path_assumptions,
                 budget,
             )?;
-            let domain = argument_paths
-                .iter()
-                .map(|path| {
-                    proposition_and_all(
-                        path.facts
+            let domain = paths_domain(argument_paths.iter().map(|path| {
+                path.facts
+                    .iter()
+                    .map(|fact| fact.proposition().clone())
+                    .chain(
+                        path.obligations
                             .iter()
-                            .map(|fact| fact.proposition().clone())
-                            .chain(
-                                path.obligations
-                                    .iter()
-                                    .map(|obligation| obligation.proposition().clone()),
-                            )
-                            .collect(),
+                            .map(|obligation| obligation.proposition().clone()),
                     )
-                })
-                .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)));
+                    .collect()
+            }))
+            .flatten();
             let argument_paths = argument_paths
                 .into_iter()
                 .map(|mut path| {
@@ -6177,6 +6232,7 @@ fn lower_spec_disjunction_at_state_in(
                 assumptions,
             ) {
                 paths.push(SpecPropositionPath {
+                    conjuncts: None,
                     introductions: Vec::new(),
                     proposition: Proposition::Or(
                         Box::new(left_path.proposition.clone()),
@@ -6263,6 +6319,7 @@ fn lower_spec_comparison_proposition_at_state_in(
         if budget.checked_reads || !spec_scalar_match_is_pure_int32(scrutinee, arms) {
             // Other scalar match forms still use the compatibility reflexivity rule.
             return Ok(vec![SpecPropositionPath {
+                conjuncts: None,
                 introductions: Vec::new(),
                 proposition: Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::constant(
@@ -6316,6 +6373,7 @@ fn lower_spec_comparison_proposition_at_state_in(
                 budget.conditional_guard,
             )? {
                 paths.push(SpecPropositionPath {
+                    conjuncts: None,
                     introductions: Vec::new(),
                     proposition,
                     facts,
@@ -6380,6 +6438,7 @@ fn lower_mutex_held_at_state_in(
                     .satisfies_fact(&guard, &PureFactContext::new())
                 {
                     return SpecPropositionPath {
+                        conjuncts: None,
                         introductions: Vec::new(),
                         proposition: Proposition::condition_is(
                             StoredConditionTerm::constant(true),
@@ -6400,6 +6459,7 @@ fn lower_mutex_held_at_state_in(
                 |ledger| ledger.held_condition(mutex.address()),
             );
             SpecPropositionPath {
+                conjuncts: None,
                 introductions: Vec::new(),
                 proposition: Proposition::condition_is(held, true),
                 facts: path.facts,
@@ -6425,6 +6485,7 @@ fn lower_spec_predicate_proposition_at_state_in(
             return Ok(Vec::new());
         }
         return Ok(vec![SpecPropositionPath {
+            conjuncts: None,
             introductions: Vec::new(),
             proposition: Proposition::Predicate {
                 name: name.into(),
@@ -6448,6 +6509,7 @@ fn lower_spec_predicate_proposition_at_state_in(
         )?
         .into_iter()
         .map(|path| SpecPropositionPath {
+            conjuncts: None,
             introductions: Vec::new(),
             proposition: Proposition::Predicate {
                 name: name.to_string(),
@@ -6470,6 +6532,7 @@ fn lower_spec_predicate_proposition_at_state_in(
         state.resource_state_source()
     };
     let mut paths = vec![SpecPropositionPath {
+        conjuncts: None,
         introductions: Vec::new(),
         proposition: Proposition::Predicate {
             name: name.to_string(),
@@ -6538,6 +6601,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                 }
                 arguments.push(Term::ProgramValue(argument_path.value.clone().into()));
                 next_paths.push(SpecPropositionPath {
+                    conjuncts: None,
                     introductions: Vec::new(),
                     proposition: Proposition::Predicate { name, arguments },
                     facts,
@@ -6587,6 +6651,7 @@ fn invalid_mutex_held_path(
     obligation.invalid_mutex_held_observation = true;
     obligations.push(obligation);
     SpecPropositionPath {
+        conjuncts: None,
         introductions: Vec::new(),
         proposition: refusal,
         facts,
@@ -8495,6 +8560,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         pointer.into_pointer()
                     }
                 };
+                let seen_memory;
                 let (memory_view, selected_state) = match memory {
                     SpecPoint::Current => (state.memory(), Some(state)),
                     SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
@@ -8503,7 +8569,10 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         };
                         (entry.memory(), Some(entry))
                     }
-                    SpecPoint::At(point) => (point.memory(), None),
+                    SpecPoint::At(point) => {
+                        seen_memory = point.seen_memory();
+                        (seen_memory.memory(), None)
+                    }
                 };
                 let memory_point = match memory {
                     SpecPoint::At(point) => point.path_link().clone(),
@@ -9256,7 +9325,7 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
     // The legacy block selector has only a memory view. If it stops at the
     // recorded start itself, keep the point from which that view came.
     match version {
-        Some(version) if version.shared_memory().arena_id() != start.shared_memory().arena_id() => {
+        Some(version) if version.seen_memory().arena_id() != start.seen_memory().arena_id() => {
             version
         }
         _ => start,
@@ -10002,6 +10071,7 @@ fn evaluate_spec_program_expression_paths_in(
             .into_iter()
             .map(|path| {
                 Ok(SpecPropositionPath {
+                    conjuncts: None,
                     proposition: path.value.program_truth_claim()?,
                     facts: path.facts,
                     obligations: path.obligations,
@@ -11743,10 +11813,7 @@ fn native_narrow_comparison_operands(
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
                 &literal_word.written_literal_bits() =>
         {
-            let value = i128::from(constant_u32(*bits) as i32);
-            let (low, high) = format.format().bounds();
-            (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)
-                .then(|| OldMachineTerm::narrow_constant(format, value as u128))
+            narrow_comparison_literal(format, *bits)
         }
         _ => None,
     };
@@ -11756,6 +11823,13 @@ fn native_narrow_comparison_operands(
         (None, Some((format, b))) => Some((format, literal(format, left)?, b)),
         (None, None) => None,
     }
+}
+
+fn narrow_comparison_literal(format: MachineIntegerType, bits: u128) -> Option<OldMachineTerm> {
+    let value = i128::from(constant_u32(bits) as i32);
+    let (low, high) = format.format().bounds();
+    (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)
+        .then(|| OldMachineTerm::narrow_constant(format, value as u128))
 }
 
 /// The term an integer operand of at most 32 bits has at the comparison's

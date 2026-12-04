@@ -2057,6 +2057,27 @@ impl Parser {
                     reference: false,
                 }));
             }
+            // A raw pointer to a box, `*mut Box<u32>`, the binder of a box of
+            // a box's type resource: the address of the box's address.
+            if self.peek_ident() == Some("Box") && self.peek_next() == Some(&Token::LessThan) {
+                let boxed = self.parse_rust_type()?;
+                let interface_type = if boxed.struct_name.is_some() {
+                    InterfaceType::Int32PointerPointer
+                } else {
+                    boxed
+                        .interface_type
+                        .pointer_type()
+                        .ok_or_else(|| self.error("a pointer to this box is not supported"))?
+                };
+                return Ok(Some(ParsedType {
+                    interface_type,
+                    struct_pointer: boxed.struct_name.is_some(),
+                    struct_name: boxed.struct_name,
+                    constant: false,
+                    pointee_constant: !mutable,
+                    reference: false,
+                }));
+            }
             // A raw pointer to a crate struct, `*const crate::S`, as a
             // `fn` signature reads its references to one.
             if self

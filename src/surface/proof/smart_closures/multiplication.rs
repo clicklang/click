@@ -5,7 +5,7 @@ use crate::kernel::IntegerComparisonOperator as Op;
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_multiply_order_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_multiply_order_using");
@@ -39,7 +39,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         }
         let mut orders = Vec::new();
-        for source in premises {
+        for source in premises.iter().map(|premise| &premise.spelling) {
             let Some(canonical) = integer_composition::canonical_surface(source) else {
                 continue;
             };
@@ -135,7 +135,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(Some(if proof.focused_discharged() {
                     proof
                 } else {
-                    proof.driver().apply_step(ProofStep::Known)?
+                    proof.driver().apply_step(ProofStep::CloseByFact)?
                 }));
             }
         }

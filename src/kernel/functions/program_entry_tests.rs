@@ -603,7 +603,7 @@ fn function_static_storage_is_installed_as_one_region() {
         )]);
     let start = ExecutionState::new().begin_function_entry_memory();
     let entry = initialize_program_function_globals(&start, &function);
-    let [from] = entry.path_link().predecessors() else {
+    let [from] = &*entry.path_link().predecessors() else {
         panic!("a function's static storage reaches one new point");
     };
     assert_eq!(from.id(), start.program_point_id());
@@ -626,7 +626,7 @@ fn a_callees_static_storage_is_installed_at_its_callers_entry_without_binding() 
         .with_callee_static_storage(vec![callee.static_storage_only()]);
     let start = ExecutionState::new().begin_function_entry_memory();
     let entry = initialize_program_function_globals(&start, &caller);
-    let [from] = entry.path_link().predecessors() else {
+    let [from] = &*entry.path_link().predecessors() else {
         panic!("a caller's and its callees' static storage reach one new point");
     };
     assert_eq!(from.id(), start.program_point_id());

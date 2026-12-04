@@ -6,6 +6,42 @@ use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::surface::tests::raw_machine_comparison;
 
 #[test]
+fn point_keyed_byte_test_does_not_raise_as_a_boolean_cell() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local(
+            "byte",
+            ProgramValue::typed_pointer(cell.clone(), ProgramType::UInt8Pointer),
+        )
+        .begin_function_entry_memory();
+    let kind = crate::kernel::LoadKind::UInt8;
+    let point = state
+        .program_point()
+        .point_for_read(&cell, kind)
+        .expect("the byte's entry read");
+    assert!(point.read_version_id().is_some());
+    let format = MachineIntegerType::UInt8;
+    let read = crate::kernel::KernelMemoryRead::at(point, &cell).scalar_operand(format, kind);
+    let zero = crate::kernel::KernelTerm::written_machine_literal(format, 0);
+    let zero_test = StoredConditionTerm::written_machine_comparison(
+        format,
+        CompareRelation::Equal,
+        [&read, &zero].map(MachineOperandView::Shared),
+    );
+    let _synthesis = SurfaceSynthesisScope::enter();
+    assert!(
+        synthesize_boolean_cell_read(
+            zero_test.producer_view(),
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn loadable_byte_displacement_raises_through_its_bound_pointer() {
     let _session = crate::kernel::VerificationSession::enter();
     let definition = Variable(1_083_335);
@@ -147,6 +183,144 @@ fn parameter_naming_uses_the_selected_algebraic_variable() {
     assert!(!compound.has_cached_native_argument());
     assert!(!variable.has_cached_native_argument());
     assert!(!read.has_cached_machine_leaf());
+}
+
+#[test]
+fn selected_scalar_reads_raise_at_each_recorded_point_with_cold_leaves() {
+    use crate::kernel::{KernelTermExport, StoredMachineTerm, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    for (format, pointer_type) in [
+        (MachineIntegerType::UInt8, ProgramType::UInt8Pointer),
+        (MachineIntegerType::Int32, ProgramType::Int32Pointer),
+        (MachineIntegerType::UInt32, ProgramType::UInt32Pointer),
+        (MachineIntegerType::UInt64, ProgramType::UInt64Pointer),
+    ] {
+        let entry = ExecutionState::new()
+            .with_local("p", ProgramValue::typed_pointer(cell.clone(), pointer_type))
+            .begin_function_entry_memory();
+        let first = local_read_test_store(&entry, &cell, format.program_type(), 7);
+        let current = local_read_test_store(&first, &cell, format.program_type(), 9);
+        let selector = ProgramPointSelector::Mark("before_store".into());
+        let mut points = RecordedStates::new();
+        points.insert(selector.clone(), first.clone());
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let reads =
+            [&first, &current].map(|state| StoredMachineTerm::read_at(state, &cell, format));
+        assert_ne!(reads[0].root(), reads[1].root());
+
+        let exports = KernelTermExport::machine_export_count();
+        for (index, read) in reads.iter().enumerate() {
+            let root = read.root().expect("retained scalar read");
+            let raised = raise_kernel_term(
+                root,
+                ParameterBinding::default(),
+                &current,
+                &BTreeMap::new(),
+            )
+            .expect("the selected scalar read has a point spelling");
+            assert_eq!(
+                matches!(&raised, SyntaxTerm::At { selector: actual, .. } if actual == &selector),
+                index == 0,
+                "{raised:?}"
+            );
+            let (point, address, kind) = root.written_read_descriptor().unwrap();
+            assert_eq!(
+                kind,
+                crate::kernel::LoadKind::of_type(format.program_type()).unwrap()
+            );
+            let value_type = match format {
+                MachineIntegerType::UInt64 => ProgramType::UInt64,
+                _ => kind.scalar_read_type().unwrap(),
+            };
+            assert_eq!(
+                Some(raised),
+                synthesize_point_read(
+                    point,
+                    &address,
+                    value_type,
+                    ParameterBinding::default(),
+                    &current,
+                    &BTreeMap::new(),
+                )
+            );
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!root.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let function =
+        syntax::parse_function("struct Cursor { int32* data; }; void read(struct Cursor* c) {}")
+            .unwrap();
+    let parameter = Address::symbolic(Variable(997_105));
+    let variable = Variable(997_106);
+    let arguments = [ProgramExpression::value(ProgramValue::pointer(
+        parameter.clone(),
+    ))];
+    let state = ExecutionState::new()
+        .with_local("c", ProgramValue::pointer(parameter.clone()))
+        .with_local("index", int32(OldMachineTerm::var(variable)))
+        .begin_function_entry_memory();
+    let loaded = Address::loaded_value_at(&state.program_point(), &parameter);
+    assert!(loaded.as_loaded_value().unwrap().identity.is_point_named());
+
+    let format = MachineIntegerType::Int32;
+    let index = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
+            KernelTerm::int32_literal(1),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    for stride in [4, 2] {
+        let pointer = loaded.with_offset(AddressOffset::int32_scaled(
+            MachineOperandView::Shared(&index).retain(format),
+            stride,
+        ));
+        let _scope = SurfaceSynthesisScope::enter();
+        let raised = synthesize_surface_pointer_expression_routes(
+            &pointer,
+            ParameterBinding::new(function.parameters(), &arguments),
+            &state,
+            &BTreeMap::new(),
+        )
+        .expect("the point-named field and its scaled displacement have source spellings");
+        let SyntaxTerm::Add(base, offset) = raised else {
+            panic!("the loaded pointer offset must be additive");
+        };
+        let cast_type = match base.as_ref() {
+            SyntaxTerm::CUnary {
+                lowered: ProgramExpression::Cast { target_type, .. },
+                ..
+            } => Some(target_type),
+            _ => None,
+        };
+        assert_eq!(
+            cast_type,
+            (stride == 2).then_some(&ProgramType::UInt16Pointer)
+        );
+        let base = diagnostics::describe_contract_expression(&base);
+        let offset = diagnostics::describe_contract_expression(&offset);
+        assert!(base.contains("c->data"), "{base}");
+        assert_eq!(base.contains("as (uint16 *)"), stride == 2, "{base}");
+        assert!(
+            offset.contains("index") && offset.contains("+ 1"),
+            "{offset}"
+        );
+        assert!(!index.has_cached_native_argument());
+        assert!(!index.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
@@ -2382,6 +2556,86 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
 }
 
 #[test]
+fn mixed_calls_raise_boxed_word_arguments_without_export() {
+    use crate::kernel::{
+        IntegerTerm, KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView,
+        PureFunctionArgument, SharedMachineIntegerTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = SurfaceSynthesisScope::enter();
+    let variable = Variable(1_017_201);
+    let word = OldMachineTerm::PureFunctionApplication {
+        name: "boxed_word".into(),
+        arguments: vec![OldMachineTerm::PureFunctionApplication {
+            name: "nested_word".into(),
+            arguments: vec![OldMachineTerm::var(variable)],
+        }],
+    };
+    let arguments = vec![
+        PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+        PureFunctionArgument::Value(ProgramValue::Int32(word)),
+    ];
+    let format = MachineIntegerType::UInt32;
+    let word = OldMachineTerm::ClickFunctionApplication {
+        name: "observed_mixed".into(),
+        arguments,
+    };
+    let observation = SharedMachineIntegerTerm::intern(format, word.clone());
+    let application = observation.captured_machine_application().unwrap().clone();
+    let root = KernelTerm::machine_observation_leaf(format, observation);
+    let state = ExecutionState::new();
+    let bound = BTreeMap::from([(variable, SurfaceBinder::from("x"))]);
+    let exports = KernelTermExport::machine_export_count();
+    let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &bound).unwrap();
+    let SyntaxTerm::Call { name, arguments } = &raised else {
+        panic!("mixed application");
+    };
+    assert_eq!(name, "observed_mixed");
+    let [
+        SyntaxTerm::IntegerLiteral(integer),
+        SyntaxTerm::Call { name, arguments },
+    ] = arguments.as_slice()
+    else {
+        panic!("Integer and boxed word arguments");
+    };
+    assert_eq!(integer, "17");
+    assert_eq!(name, "boxed_word");
+    let [SyntaxTerm::Call { name, arguments }] = arguments.as_slice() else {
+        panic!("nested unsized call");
+    };
+    assert_eq!(name, "nested_word");
+    assert!(
+        matches!(&arguments[..], [SyntaxTerm::ProgramExpression(ProgramExpression::Variable(variable))] if variable == &"x".into())
+    );
+    assert!(!application.has_native_call_output());
+    let producer = application.retained_compound_machine_argument(1).unwrap();
+    assert!(!producer.node().written_call_has_native_output());
+
+    let wrapper = OldMachineTerm::PureFunctionApplication {
+        name: "wrapper".into(),
+        arguments: vec![word],
+    };
+    let wrapped = KernelTermImport::default().machine(format, &wrapper);
+    let raised_wrapper =
+        raise_kernel_term(&wrapped, ParameterBinding::default(), &state, &bound).unwrap();
+    assert_eq!(
+        raised_wrapper,
+        SyntaxTerm::Call {
+            name: "wrapper".into(),
+            arguments: vec![raised]
+        }
+    );
+    let (_, slots) = MachineOperandView::Shared(&wrapped).word_call().unwrap();
+    let mixed = slots.retained_untyped_mixed_call(0).unwrap();
+    let producer = mixed.argument(1, &mut KernelTermImport::default());
+    assert!(!producer.node().written_call_has_native_output());
+    assert!(!mixed.has_native_output());
+    assert!(!wrapped.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn function_call_synthesis_scales_with_named_arguments() {
     let state = ExecutionState::new();
     let mut previous = None;
@@ -2614,7 +2868,7 @@ fn load_defining_equation_round_trips() {
         unreachable!()
     };
     let defining_load = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+        crate::kernel::ProgramPoint::from(memory).seen_memory(),
         address.into(),
         kind,
     );
@@ -4444,6 +4698,7 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
         &pointer.offset_by_bytes(8),
         ProgramType::Int32,
         ParameterBinding::new(&parameters, &arguments),
+        &state,
     )
     .expect("a pointer parameter's nominal layout names its field");
     let expected = SyntaxProposition::Defined {
@@ -4469,6 +4724,26 @@ fn pointee_layout_spells_a_field_load_at_its_byte_offset() {
         relower_written_proposition(&expected, &state)
     );
     assert!(relower_written_proposition(&surface, &state).is_ok());
+
+    // Once the function reassigns `p`, `p->side` reads through the new
+    // pointer, so the passed pointer's field is not spelled that way.
+    let other = ProgramValue::typed_pointer(
+        Address::new(
+            AddressBase::Concrete("other".into()),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::UInt8Pointer,
+    );
+    let reassigned = ExecutionState::new().with_local("p", other);
+    assert!(
+        synthesize_parameter_field_load(
+            &pointer.offset_by_bytes(8),
+            ProgramType::Int32,
+            ParameterBinding::new(&parameters, &arguments),
+            &reassigned,
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -11685,8 +11960,8 @@ fn declared_predicate_array_raises_and_lowers_its_entry_point() {
         entry.observation_point_id()
     );
     assert_ne!(
-        entry_view.program_point().shared_memory().arena_id(),
-        entry.program_point().shared_memory().arena_id()
+        entry_view.program_point().seen_memory().arena_id(),
+        entry.program_point().seen_memory().arena_id()
     );
     let file = crate::surface::parse(
         "predicate first_is(p: int32[], value: int32) { p[0] == value }
@@ -12557,4 +12832,64 @@ fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
             );
         }
     }
+}
+
+#[test]
+fn declared_resource_raises_retained_machine_arguments() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, ResourceArguments,
+        StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let definition = Variable(1_083_334);
+    let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), definition);
+    let increment = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [word.clone(), KernelTerm::int32_literal(1)],
+    );
+    let narrow = KernelTerm::written_machine_literal(MachineIntegerType::UInt8, 251);
+    let resource = Resource::Token {
+        name: "entry".into(),
+        arguments: ResourceArguments::from_stored([
+            StoredResourceField::from_program(ExecutionValue::Shared(increment.clone())),
+            StoredResourceField::from_program(ExecutionValue::Shared(narrow.clone())),
+        ]),
+    };
+    let exports = KernelTermExport::machine_export_count();
+    let Some(ResourceSubject::Declared {
+        kind,
+        name,
+        arguments,
+        ..
+    }) = synthesize_surface_resource_subject(
+        &resource,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::from([(definition, SurfaceBinder::from("value"))]),
+    )
+    else {
+        panic!("the declared resource and both arguments should raise");
+    };
+    assert_eq!(kind, crate::surface::ResourceKind::Token);
+    assert_eq!(name, "entry");
+    let [
+        SyntaxTerm::Add(left, _),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(literal)),
+    ] = arguments.as_slice()
+    else {
+        panic!("the arguments should keep their addition and typed literal forms");
+    };
+    assert_eq!(
+        **left,
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            SurfaceBinder::from("value").into()
+        ))
+    );
+    assert_eq!(literal.program_type(), ProgramType::UInt8);
+    assert!(!increment.has_cached_native_argument());
+    assert!(!word.has_cached_native_argument());
+    assert!(!narrow.has_cached_native_argument());
+    assert_eq!(exports, KernelTermExport::machine_export_count());
 }

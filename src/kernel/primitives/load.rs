@@ -92,7 +92,7 @@ impl Load {
         #[cfg(test)]
         if point.read_version_id().is_none() && !CROSS_ARENA_LOADS.with(std::cell::Cell::get) {
             assert_eq!(
-                point.shared_memory().arena_id().0,
+                point.seen_memory().arena_id().0,
                 super::memory_arena_token(),
                 "a load of a memory from another arena"
             );
@@ -204,11 +204,17 @@ impl PartialOrd for Load {
 
 /// Ordering is by content, never by id: proof search is sensitive to
 /// iteration order, and an id is a probe slot that depends on what the
-/// session interned before. Two loads compare by their content hash, and on
-/// a tie by point (`ProgramPoint`'s order, by memory content for a legacy
-/// point) and then cell. One id is one point key and cell, so this agrees
-/// with equality; the id breaks only the tie of equal-content memories of two
-/// arenas, which never meet in one proof.
+/// session interned before. Two loads compare first by their content hash,
+/// an O(1) key. The cell's terms hash by their stored content fingerprints,
+/// never by allocation ids, so the cell's part of the hash does not depend
+/// on what the process interned before. The point's part still hashes its
+/// program point id, an allocation counter.
+///
+/// The point (`ProgramPoint`'s order, by memory content for a legacy point)
+/// and then the cell break ties, so they run only when two content hashes
+/// collide. One id is one point key and cell, so this agrees with equality.
+/// The id breaks only the tie of equal-content memories of two arenas, which
+/// never meet in one proof.
 impl Ord for Load {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         if self.node.id == other.node.id {

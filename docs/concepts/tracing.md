@@ -493,7 +493,10 @@ intervening statement.
 When the implicit tail's store search could not prove that disequality, a
 refusal whose goal reads the dropped cell adds a line naming the statement
 and the fact as the search stated it (in a trace, a `store search:` line
-under the memory-history check). A proof `if` is recorded at its own line, so
+under the memory-history check). Where the refusal's own facts already hold
+that fact, a case split learned it after the statement; the line then says it
+holds here but was not known before the statement, and asks for the split
+before it or a `preserve` across it. A proof `if` is recorded at its own line, so
 `--trace-to` a tactic in either arm selects that arm.
 
 A step that a search produced says which one. A step that smart work checked

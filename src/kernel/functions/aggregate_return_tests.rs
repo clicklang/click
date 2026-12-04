@@ -1517,7 +1517,6 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
         &state.program_point(),
         &source,
         ProgramType::Int32Pointer,
-        true,
     )
     .unwrap();
     let checked = prove_symbolic_program_execution_paths_with_environment(
@@ -1621,7 +1620,6 @@ fn copying_unknown_uint32_pointer_field_keeps_its_value_and_initialization_check
         &site,
         &source,
         ProgramType::UInt32Pointer,
-        true,
     )
     .unwrap();
     let copied = copy_aggregate_fields_checked(&site, &source, &target, &layout)

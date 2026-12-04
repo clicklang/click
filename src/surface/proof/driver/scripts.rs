@@ -913,7 +913,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     }
 
     pub(in crate::surface::proof) fn apply_close(&self) -> Result<Proof<'a>, ClickError> {
-        match self.apply_step(ProofStep::Known) {
+        match self.apply_step(ProofStep::CloseByFact) {
             Ok(closed) => Ok(closed),
             Err(error)
                 if error.verification_stopped()
@@ -1084,7 +1084,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 // Any other suffix names the tactic that closed the goal.
                 if matches!(
                     tactic,
-                    ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
+                    ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
                 ) {
                     // The harmless closer checks nothing: its expansion is
                     // empty.

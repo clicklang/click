@@ -4,37 +4,59 @@
 
 use super::*;
 
-/// Collecting the variables of a load counts each state the load reaches
-/// once, not once per path to it. Each level of the DAG is reached through
-/// two cells of the level above, so walking it as a tree visited `2^depth`
-/// states, uncharged; depth 32 did not finish.
+/// Collecting the variables of a load stops at the load: its point names a
+/// place, not a term, so the states behind it are not walked
+/// (`design/point-named-reads.md`, 4g). Each level of this DAG is reached
+/// through two cells of the level above; walking it as a tree visited
+/// `2^depth` states. Collecting the load's variables now does not depend on
+/// the depth at all; a freshness ceiling counts each state once, linear in
+/// the depth.
 #[test]
-fn variable_collection_walks_a_shared_state_dag_once() {
+fn variable_collection_stops_at_a_shared_state_dag() {
     let samples = [8usize, 16, 32, 64].map(|depth| {
         let load = nested_state_load(depth);
         crate::kernel::reasoning::variable_collection::clear_shared_memory_variables();
-        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+        let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut variables = BTreeSet::new();
             crate::kernel::reasoning::collect_bitvector_variables(&load, &mut variables);
+            variables
         });
-        (depth, work)
+        assert!(variables.is_empty(), "depth {depth}: {variables:?}");
+        // A freshness ceiling still reaches every state behind the load,
+        // through each state's remembered bound: each state is counted once.
+        crate::kernel::reasoning::variable_collection::clear_shared_memory_variables();
+        let (_, ceiling_work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::reasoning::variable_collection::execution_variable_ceiling(
+                None,
+                |variables| crate::kernel::reasoning::collect_bitvector_variables(&load, variables),
+            )
+        });
+        (depth, work, ceiling_work)
     });
-    for (depth, work) in samples {
-        assert!(work >= depth, "counting a state is charged: {samples:?}");
+    assert!(
+        samples.iter().all(|(_, work, _)| *work == samples[0].1),
+        "collection should not depend on the DAG depth: {samples:?}"
+    );
+    for (depth, _, ceiling_work) in samples {
+        assert!(
+            ceiling_work >= depth,
+            "counting a state is charged: {samples:?}"
+        );
     }
     for pair in samples.windows(2) {
-        let ((_, work), (_, next_work)) = (pair[0], pair[1]);
+        let ((_, _, work), (_, _, next_work)) = (pair[0], pair[1]);
         assert!(
             next_work <= 2 * work + 8,
-            "collection should be linear in the DAG depth: {samples:?}"
+            "a ceiling should be linear in the DAG depth: {samples:?}"
         );
     }
 }
 
 /// A state one store past a counted one is counted from that one's
 /// variables by the entries the store changed, not by walking every cell:
-/// collecting the variables of a load after the store costs the same beside
-/// 16 to 1024 unrelated cells. Counting each reached state whole made the
+/// counting the state after the store costs the same beside 16 to 1024
+/// unrelated cells. (A read no longer counts its state, 4g; whole-state
+/// facts and a nodeless read's ceiling still do.) Counting each reached state whole made the
 /// collection linear in the unrelated cells, which is what made a round
 /// trip's extra copy grow with the unrelated allocations beside it.
 #[test]
@@ -52,12 +74,8 @@ fn variable_collection_after_a_store_costs_the_store() {
         let before = crate::kernel::intern_memory(memory.clone());
         crate::kernel::reasoning::variable_collection::clear_shared_memory_variables();
         let mut variables = BTreeSet::new();
-        crate::kernel::reasoning::collect_bitvector_variables(
-            &OldMachineTerm::read_named(
-                ProgramPoint::at(&before),
-                Box::new(at(0)),
-                crate::kernel::LoadKind::Int32,
-            ),
+        crate::kernel::reasoning::variable_collection::collect_shared_memory_bitvector_variables(
+            &before,
             &mut variables,
         );
         assert_eq!(variables.len(), cells);
@@ -65,14 +83,13 @@ fn variable_collection_after_a_store_costs_the_store() {
             at(0),
             ProgramValue::Int32(OldMachineTerm::var(Variable(7_900_000))),
         );
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-            Box::new(at(4)),
-            crate::kernel::LoadKind::Int32,
-        );
+        let after = crate::kernel::intern_memory(after);
         let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut variables = BTreeSet::new();
-            crate::kernel::reasoning::collect_bitvector_variables(&load, &mut variables);
+            crate::kernel::reasoning::variable_collection::collect_shared_memory_bitvector_variables(
+                &after,
+                &mut variables,
+            );
             variables
         });
         assert!(variables.contains(&Variable(7_900_000)));

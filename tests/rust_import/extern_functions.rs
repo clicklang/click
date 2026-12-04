@@ -48,7 +48,7 @@ fn charon_extern_block_calls_meet_their_extern_contract() {
         .expect_err("the interface must match the Rust declaration");
     assert!(
         format!("{error:?}")
-            .contains("parameter 1 in `ffi.rs`: .click has UInt32 raw, C has Int32 raw"),
+            .contains("parameter 1 in `ffi.rs`: .click has `unsigned int raw`, C has `int raw`"),
         "{error:?}"
     );
 

@@ -319,11 +319,7 @@ impl TermRewrite<'_> {
                     if let Some((point, address, kind)) = view.written_read_point()
                         && let Some((replacement, variables)) =
                             self.comparison_reads.and_then(|reads| {
-                                reads.get(&(
-                                    point.shared_memory().arena_id(),
-                                    address.clone(),
-                                    kind,
-                                ))
+                                reads.get(&(point.seen_memory().arena_id(), address.clone(), kind))
                             })
                         && !variables.is_bound_in(&self.scope)
                     {
@@ -414,6 +410,17 @@ impl TermRewrite<'_> {
                     KernelTerm::application_count(&self.rewrite_application(&count.application)?)
                         .with_machine_observation_type(format)
                 }
+                node if let Some(WrittenWordSlot::Count(application, _)) =
+                    node.written_word_slot() =>
+                {
+                    let rewritten = self.rewrite_application(application)?;
+                    if rewritten.payload_id() == application.payload_id() {
+                        term.clone()
+                    } else {
+                        KernelTerm::application_count(&rewritten)
+                            .with_machine_observation_type(format)
+                    }
+                }
                 KernelTermNode::MachineObservationInput { observation, .. }
                     if let Some(application) = observation.captured_machine_application() =>
                 {
@@ -477,7 +484,10 @@ impl TermRewrite<'_> {
                     let [left, right] = arguments
                         .each_ref()
                         .map(|arg| get(arg).expect("visited operand"));
-                    if self.comparison_arithmetic {
+                    if let Some(folded) = wide_bitwise(*operation_format, *operator, &left, &right)
+                    {
+                        folded
+                    } else if self.comparison_arithmetic {
                         comparison_binary(*operation_format, *operator, left, right)
                     } else if self.conditions.is_some()
                         && let Some(folded) =
@@ -1000,6 +1010,29 @@ fn selected_literal_binary(
         op,
         [left.clone(), right.clone()],
     ))
+}
+
+/// A wide bitwise node rebuilt after substitution takes the constant folds its
+/// lowering applies, so `(x | 1) & ~1` reaches the term lowering builds for
+/// the same surface form, `x & ~1`. The folds read only term structure.
+fn wide_bitwise(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> Option<KernelTerm> {
+    (matches!(
+        format,
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64
+    ) && matches!(op, MachineBinaryOp::BitwiseAnd | MachineBinaryOp::BitwiseOr))
+    .then(|| {
+        crate::kernel::proof::equality_rewrite::shared::binary(
+            format,
+            op,
+            left.clone(),
+            right.clone(),
+        )
+    })
 }
 
 fn comparison_binary(

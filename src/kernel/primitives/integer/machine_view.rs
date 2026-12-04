@@ -836,6 +836,14 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {
                 Some((name, MachineCallWords::Written(slots)))
             }
+            Self::Shared(root)
+                if let Some(call) = root
+                    .written_machine_slot()
+                    .and_then(|slot| slot.root())
+                    .and_then(|producer| Self::Shared(producer).word_call()) =>
+            {
+                Some(call)
+            }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))
@@ -989,9 +997,13 @@ impl<'a> MachineOperandView<'a> {
         let written = match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
-                _ => root
-                    .written_machine_input()
-                    .or_else(|| root.retained_non_call_input())?,
+                node => {
+                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
+                        return Some(application);
+                    }
+                    root.written_machine_input()
+                        .or_else(|| root.retained_non_call_input())?
+                }
             },
             Self::Old(written) => written,
         };
@@ -1155,9 +1167,9 @@ impl<'a> MachineOperandView<'a> {
 
     /// Native compatibility view of a selected read. Shared addresses are adapted
     /// once at the read leaf; surrounding arithmetic is never exported.
-    pub(crate) fn read(self) -> Option<(&'a SharedMemory, &'a Address, LoadKind)> {
+    pub(crate) fn read(self) -> Option<(SharedMemory, &'a Address, LoadKind)> {
         let (point, address, kind) = self.read_point()?;
-        Some((point.shared_memory(), address, kind))
+        Some((point.seen_memory(), address, kind))
     }
 
     /// Inspect the original word inside a generic scalar or call argument.
@@ -1704,10 +1716,12 @@ impl<'a> MachineOperandView<'a> {
             if ty.format().bits() == 128 {
                 return None;
             }
-            return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
-                ty,
-                term.with_machine_observation_type(ty),
-            )?));
+            return Some(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::observe_call_root(
+                    ty,
+                    term.with_machine_observation_type(ty),
+                )?,
+            ));
         }
         if let Self::Shared(term) = self
             && let Some(value) = term.machine_conversion_leaf()

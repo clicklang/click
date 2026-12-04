@@ -77,8 +77,10 @@ prints a reproduce command for each failing site, and writes every failing
 site or container to `expansion.failures.tsv` in the same columns.
 
 Each `raise-lower.tsv` record ends with the reasons the raiser noted for
-reads it could not spell while raising that fact, separated by `; ` (the
-eleventh field, empty when it noted none), then the claim's printed name,
+reads it could not spell while raising that fact, for an `unraised` record
+with no such reason the innermost term it could not spell, and, for an
+`unlowered` record, the lowering error, separated by `; ` (the eleventh field,
+empty when there are none), then the claim's printed name,
 `PATH:LINE:COLUMN (in OWNER)` (the twelfth field; the claim field holds the
 bare `PATH:LINE:COLUMN` that `--claim` takes):
 
@@ -88,8 +90,9 @@ bare `PATH:LINE:COLUMN` that `--claim` takes):
 | `point read: its named point has no recorded state` | a selector names the version point, but no state is recorded under it |
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
-| `snapshot pointer load: ...` | the same, for a memory-named pointer load in a pointer comparison |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
+| `lowering: ...` | on an `unlowered` record, the first line of the error lowering the raised form reported: the step and its cause |
+| `unspelled: <sort> <constructor>` | on an `unraised` record no other reason explains, the innermost term the raiser failed to spell on the chain that failed: its sort (`proposition`, `term`, `machine`, `integer`, `bool`, `algebraic`, `pointer`) and kernel constructor, such as `unspelled: machine IntegerAddress`; a proposition names its census kind, such as `unspelled: proposition condition:Compare(int32 <=)`, when no term in it failed |
 
 Count them over a run with, for example,
 `awk -F'\t' '$1 != "same" && $11 != "" { n[$11]++ } END { for (r in n) print n[r], r }' raise-lower.tsv`.

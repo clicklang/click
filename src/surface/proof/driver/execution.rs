@@ -33,6 +33,9 @@ pub(in crate::surface::proof) enum Decline {
     /// A terminal proposition split has a written continuation.
     TerminalIfContinuation(usize),
     TerminalCasesContinuation(usize),
+    /// Tactics follow a call's `outcomes` inside an arm of a C `branch`,
+    /// where the continuing outcome stops at the shared continuation.
+    OutcomesContinuationInBranchArm(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -92,6 +95,23 @@ fn if_ensuring_arm_did_not_end() -> ClickError {
     ClickError::new(
         "an arm of this proof `if` did not end at a program point the other arm can rejoin: with `ensuring`, both arms must stop before function exit, at the same statement",
     ).with_failed_tactic("if").with_proof_refusal(ProofRefusal::Tactic)
+}
+
+/// A post-execution split whose written condition does not lower at the
+/// function exit, reported at that split rather than at the step before it.
+fn unlowered_condition(
+    proof: &Proof<'_>,
+    source_index: usize,
+    tactic: &'static str,
+    reason: &str,
+) -> ClickError {
+    proof.at_source_tactic(source_index).attach_step_diagnostic(
+        ClickError::new(format!(
+            "post-execution case split could not lower its condition: {reason}"
+        ))
+        .with_failed_tactic(tactic)
+        .with_proof_refusal(ProofRefusal::Tactic),
+    )
 }
 
 /// The refusal for a proof `if` after execution whose condition is open on
@@ -208,7 +228,7 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
                     | ProofTactic::ApplyFact(_)
                     | ProofTactic::ApplyTheorem(_)
                     | ProofTactic::Instantiate { .. }
-            ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::Known)
+            ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact)
         })
         .then_some(steps)
 }
@@ -225,7 +245,7 @@ fn preservation_join_prefix(body: &InternalProofNode) -> bool {
 fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
     let steps = fact_interface_steps(body, explicit)?;
     let mut body: Vec<_> = steps.iter().map(|step| step.tactic.clone()).collect();
-    body.push(ProofTactic::Known);
+    body.push(ProofTactic::CloseByFact);
     Some(body)
 }
 
@@ -345,7 +365,7 @@ fn close_return_group_arm_interface(
         .to_vec();
     if tactics
         .last()
-        .is_some_and(|step| matches!(step.tactic, ProofTactic::Close | ProofTactic::Known))
+        .is_some_and(|step| matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact))
     {
         return arm.clone();
     }
@@ -608,7 +628,9 @@ fn defer_post_execution_case_split<'a>(
     let needs_join = deferred.reads_deferred_binding
         || match &split {
             Some(Ok(split)) => outcome_path_count(split) > before,
-            Some(Err(OutcomeSplitFailure::Partition(_))) => !disjunction,
+            Some(Err(OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_))) => {
+                !disjunction
+            }
             _ => false,
         };
     if needs_join
@@ -635,6 +657,9 @@ fn defer_post_execution_case_split<'a>(
             }
             Ok(split) => proof = split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+            Err(OutcomeSplitFailure::Condition(reason)) => {
+                return Err(unlowered_condition(&proof, source_index, "if", &reason));
+            }
             Err(OutcomeSplitFailure::Partition(error)) if disjunction => return Err(error),
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
@@ -707,7 +732,7 @@ fn group_return_match_arms(
                 proposition: belongs,
                 proof: SourceProof::Script(vec![
                     ProofTactic::Rewrite(equality),
-                    ProofTactic::Known,
+                    ProofTactic::CloseByFact,
                 ]),
             }),
         });
@@ -840,6 +865,9 @@ fn defer_post_execution_match<'a>(
         let split = match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+            Err(OutcomeSplitFailure::Condition(reason)) => {
+                return Err(unlowered_condition(&proof, source_index, "match", &reason));
+            }
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
                 return decline();
@@ -868,6 +896,13 @@ pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError 
         "a proof `if` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
     )
     .with_failed_tactic("if")
+    .with_proof_refusal(ProofRefusal::Tactic)
+}
+
+pub(in crate::surface::proof) fn outcomes_branch_arm_continuation_error() -> ClickError {
+    ClickError::new(
+        "this tactic after `outcomes` runs past the end of its `branch` arm: the C `if` arm ends where the call's continuing outcome reaches the `if`'s shared continuation, so the shared continuation goes after the proof `if`",
+    )
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
@@ -1381,7 +1416,7 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
             proposition: crate::surface::proof::driver::fact_application_parts(fact).1,
             proof: SourceProof::Script(vec![
                 ProofTactic::ApplyFact(fact.clone()),
-                ProofTactic::Known,
+                ProofTactic::CloseByFact,
             ]),
         })),
         ProofTactic::ApplyTheorem(application) => {
@@ -3041,11 +3076,21 @@ fn try_check_structural_function_proof_inner<'a>(
                 // A following proof `if` can be the continuing arm of an
                 // earlier return. Keep that continuation in this cursor:
                 // the C branch route would recurse once per finished case.
-                if expanded_execution_if_has_branch_prefix(
+                let branch_prefix = expanded_execution_if_has_branch_prefix(
                     then_branch,
                     else_branch,
                     ensuring.is_none(),
-                ) && expanded_execution_if_steps(then_branch, else_branch).is_none()
+                );
+                let expanded_steps = if branch_prefix || ensuring.is_none() {
+                    match expanded_execution_if_steps(then_branch, else_branch) {
+                        Ok(steps) => steps,
+                        Err(decline) => return Ok(Err(decline)),
+                    }
+                } else {
+                    None
+                };
+                if branch_prefix
+                    && expanded_steps.is_none()
                     && proof.frontier_is_execution_branch(condition)?
                 {
                     let owner = proof.clone();
@@ -3103,8 +3148,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     continue;
                 }
                 if ensuring.is_none()
-                    && let Some((then_steps, else_steps)) =
-                        expanded_execution_if_steps(then_branch, else_branch)
+                    && let Some((then_steps, else_steps)) = expanded_steps
                     && proof.frontier_is_execution_branch(condition)?
                 {
                     proof = proof.driver().apply_expanded_execution_if(
@@ -3922,11 +3966,16 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         owning_source_index,
                         0,
                     )?;
-                    if let Ok(joined) = joined {
+                    if let Ok((joined, refuted)) = joined {
                         if let (Some(capture), Some(updated)) =
                             (expansion_capture.as_deref_mut(), captured)
                         {
                             *capture = updated;
+                        }
+                        if refuted {
+                            let execution = joined.execution_view()?.execution.clone();
+                            refuted_case_paths.push((execution, joined.path_certificate()?));
+                            return Ok(joined);
                         }
                         proof = joined;
                         node = continuation;
@@ -4141,6 +4190,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                     Err(Decline::TerminalCasesContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_cases_continuation_error()),
+                                    Err(Decline::OutcomesContinuationInBranchArm(site)) => proof.clone()
+                                        .at_source_tactic(site)
+                                        .attach_step_diagnostic(outcomes_branch_arm_continuation_error()),
                                     Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_match_continuation_error()),
@@ -4251,7 +4303,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                             // an explicit check. A miss can use the existing
                             // deferred region solver.
                             match proof.driver().apply_close_invariants_body(
-                                &[ProofTactic::Known], None, false,
+                                &[ProofTactic::CloseByFact], None, false,
                             ) {
                                 Ok(closed) => {
                                     proof = closed.record_invariant_closer(indexed.index, indexed.source_index)?;
@@ -4365,7 +4417,16 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 // Only proof `if` can spell this checked C split.
                 if !disjunction
                     && let Some((then_steps, else_steps)) =
-                        expanded_execution_if_steps(then_branch, else_branch)
+                        expanded_execution_if_steps(then_branch, else_branch).map_err(|_| {
+                            ClickError::new(format!(
+                                "`{claim_label}` tactic {index}: proof `if` nests past the checked execution region depth"
+                            ))
+                            .with_context(format!(
+                                "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
+                            ))
+                            .with_failed_tactic(tactic)
+                            .with_kind(ClickErrorKind::Unsupported)
+                        })?
                     && proof.frontier_is_execution_branch(condition)?
                 {
                     proof =
@@ -5188,9 +5249,9 @@ fn advance_execution_match<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
-) -> Driven<Proof<'a>> {
+) -> Driven<(Proof<'a>, bool)> {
     let proof = proof.prepare_execution_match(source.ensuring.is_some(), source_index)?;
-    let (proof, _) = driven!(advance_prepared_execution_match(
+    advance_prepared_execution_match(
         proof,
         source,
         arms,
@@ -5200,8 +5261,7 @@ fn advance_execution_match<'a>(
         proof_site,
         owning_source_index,
         depth,
-    ));
-    Ok(Ok(proof))
+    )
 }
 
 fn close_refuted_arm<'a>(proof: &Proof<'a>, source_index: usize) -> Result<Proof<'a>, ClickError> {
@@ -5304,11 +5364,6 @@ fn advance_prepared_execution_match<'a>(
             );
         }
     }
-    if plan.live_cases().is_empty() {
-        return Err(ClickError::new(
-            "proof match with every constructor excluded is not yet supported",
-        ));
-    }
     // A checked refutation covers its dead constructor without a C outcome,
     // so only the live arms are executed and joined. Certificates are placed by
     // constructor index, not by the order the live arms are visited.
@@ -5316,6 +5371,16 @@ fn advance_prepared_execution_match<'a>(
         .map(|index| plan.excluded_certificate(index).cloned())
         .collect();
     let live = plan.live_cases();
+    if live.is_empty() {
+        let certificates = certificates
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| proof.step_error("match lost a checked constructor refutation"))?;
+        let proof = proof.finish_refuted_execution_match(&plan)?;
+        let proof =
+            proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
+        return Ok(Ok((proof, true)));
+    }
     let finishing_arms: Vec<_> = live
         .iter()
         .copied()
@@ -5722,7 +5787,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 }
                 let owner = proof.clone();
                 let at_match = proof.with_execution_tactic_index(*index)?;
-                let matched = driven!(advance_execution_match(
+                let (matched, refuted) = driven!(advance_execution_match(
                     at_match,
                     proof_match,
                     *source_index,
@@ -5735,6 +5800,9 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 ));
                 // A rejoined `match` leaves its continuation to run once.
                 proof = matched.restore_execution_tactic_attribution(&owner)?;
+                if refuted {
+                    return join_terminal_execution_cases(proof, &mut terminal_cases);
+                }
                 region = continuation;
                 branch_continuation = None;
             }
@@ -5904,7 +5972,12 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         return decline();
                     };
                     if !matches!(continuation.as_ref(), InternalProofNode::Done) {
-                        return decline();
+                        return Ok(Err(execution_region_leading_tactic(continuation).map_or(
+                            Decline::Shape,
+                            |indexed| {
+                                Decline::OutcomesContinuationInBranchArm(indexed.source_index)
+                            },
+                        )));
                     }
                     let mut continuing = advanced
                         .focus_split_arm(&record, !returned_exit)?
@@ -6034,12 +6107,21 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 if ensuring.is_some() {
                     proof_at_if = proof_at_if.prepare_entry_interface()?;
                 }
-                if expanded_execution_if_has_branch_prefix(
+                let branch_prefix = expanded_execution_if_has_branch_prefix(
                     then_branch,
                     else_branch,
                     ensuring.is_none(),
-                ) && matches!(continuation.as_ref(), InternalProofNode::Done)
-                    && expanded_execution_if_steps(then_branch, else_branch).is_none()
+                ) && matches!(continuation.as_ref(), InternalProofNode::Done);
+                let expanded_steps = if branch_prefix || ensuring.is_none() {
+                    match expanded_execution_if_steps(then_branch, else_branch) {
+                        Ok(steps) => steps,
+                        Err(decline) => return Ok(Err(decline)),
+                    }
+                } else {
+                    None
+                };
+                if branch_prefix
+                    && expanded_steps.is_none()
                     && proof_at_if.frontier_is_execution_branch(condition)?
                 {
                     let (split, record) = proof_at_if.split_focused_execution_branch()?;
@@ -6095,8 +6177,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     continue;
                 }
                 if ensuring.is_none()
-                    && let Some((then_steps, else_steps)) =
-                        expanded_execution_if_steps(then_branch, else_branch)
+                    && let Some((then_steps, else_steps)) = expanded_steps
                     && proof_at_if.frontier_is_execution_branch(condition)?
                 {
                     proof = proof_at_if
@@ -6512,26 +6593,44 @@ fn advance_checked_branch_arms<'a>(
     }))
 }
 
+/// Why an arm does not spell simple expanded execution steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArmStepsMiss {
+    /// The arm holds a tactic or region the expanded form does not spell.
+    Shape,
+    /// The arm nests proof `if`s past the checked region depth. Its shape
+    /// below the bound is not read, so no other route may claim it: the
+    /// bound refuses the proof rather than choosing what it means.
+    Depth,
+}
+
 /// The simple execution steps an expanded arm spells: its simple tactics,
 /// and a nested proof `if` whose arms each spell simple steps that advance
 /// execution (a case split inside the arm, or a nested C branch). Anything
 /// else, including an `if` after the path has exited, is left to the
 /// structural driver.
-fn arm_execution_steps(node: &InternalProofNode, depth: usize) -> Option<Vec<ProofStep>> {
+fn arm_execution_steps(
+    node: &InternalProofNode,
+    depth: usize,
+) -> Result<Vec<ProofStep>, ArmStepsMiss> {
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
-        return None;
+        return Err(ArmStepsMiss::Depth);
     }
     let mut steps = Vec::new();
     let mut node = node;
     loop {
         match node {
-            InternalProofNode::Done => return Some(steps),
+            InternalProofNode::Done => return Ok(steps),
             InternalProofNode::Linear {
                 tactics,
                 continuation,
             } => {
                 for indexed in tactics {
-                    steps.push(SourceContext::ExecutionFrontier.leaf_step(&indexed.tactic)?);
+                    steps.push(
+                        SourceContext::ExecutionFrontier
+                            .leaf_step(&indexed.tactic)
+                            .ok_or(ArmStepsMiss::Shape)?,
+                    );
                 }
                 node = continuation;
             }
@@ -6542,21 +6641,41 @@ fn arm_execution_steps(node: &InternalProofNode, depth: usize) -> Option<Vec<Pro
                 continuation,
                 ..
             } => {
-                let then_steps = arm_execution_steps(then_branch, depth + 1)?;
-                let else_steps = arm_execution_steps(else_branch, depth + 1)?;
+                let (then_steps, else_steps) = both_arm_execution_steps(
+                    arm_execution_steps(then_branch, depth + 1),
+                    arm_execution_steps(else_branch, depth + 1),
+                )?;
                 if !steps_advance_execution(&then_steps) || !steps_advance_execution(&else_steps) {
-                    return None;
+                    return Err(ArmStepsMiss::Shape);
                 }
+                let certificate = |steps| {
+                    ProofCertificate::from_steps(steps)
+                        .map(Box::new)
+                        .map_err(|_| ArmStepsMiss::Shape)
+                };
                 steps.push(ProofStep::If {
                     condition: condition.clone(),
                     ensuring: None,
-                    then_proof: Box::new(ProofCertificate::from_steps(then_steps).ok()?),
-                    else_proof: Box::new(ProofCertificate::from_steps(else_steps).ok()?),
+                    then_proof: certificate(then_steps)?,
+                    else_proof: certificate(else_steps)?,
                 });
                 node = continuation;
             }
-            _ => return None,
+            _ => return Err(ArmStepsMiss::Shape),
         }
+    }
+}
+
+/// A shape miss in either arm decides that the expanded form does not
+/// apply; only when neither arm misses on shape does a depth miss refuse.
+fn both_arm_execution_steps(
+    then_steps: Result<Vec<ProofStep>, ArmStepsMiss>,
+    else_steps: Result<Vec<ProofStep>, ArmStepsMiss>,
+) -> Result<(Vec<ProofStep>, Vec<ProofStep>), ArmStepsMiss> {
+    match (then_steps, else_steps) {
+        (Ok(then_steps), Ok(else_steps)) => Ok((then_steps, else_steps)),
+        (Err(ArmStepsMiss::Shape), _) | (_, Err(ArmStepsMiss::Shape)) => Err(ArmStepsMiss::Shape),
+        _ => Err(ArmStepsMiss::Depth),
     }
 }
 
@@ -6634,16 +6753,26 @@ fn checked_expanded_execution_arm_prefix<'a, 'r>(
     ))
 }
 
+/// The expanded C branch a proof `if` spells, if it spells one. Whether it
+/// does is read from the written arms alone. Arms that nest past the checked
+/// region depth refuse with `Decline::RegionDepth`: falling through would let
+/// the bound hand the same proof to a route that reads its arms differently.
 fn expanded_execution_if_steps(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
-) -> Option<(Vec<ProofStep>, Vec<ProofStep>)> {
-    let then_steps = arm_execution_steps(then_branch, 0)?;
-    let else_steps = arm_execution_steps(else_branch, 0)?;
-    (expanded_execution_arm_supported(&then_steps)
+) -> Result<Option<(Vec<ProofStep>, Vec<ProofStep>)>, Decline> {
+    let (then_steps, else_steps) = match both_arm_execution_steps(
+        arm_execution_steps(then_branch, 0),
+        arm_execution_steps(else_branch, 0),
+    ) {
+        Ok(steps) => steps,
+        Err(ArmStepsMiss::Shape) => return Ok(None),
+        Err(ArmStepsMiss::Depth) => return Err(Decline::RegionDepth),
+    };
+    Ok((expanded_execution_arm_supported(&then_steps)
         && expanded_execution_arm_supported(&else_steps)
         && !(then_steps.is_empty() && else_steps.is_empty()))
-    .then_some((then_steps, else_steps))
+    .then_some((then_steps, else_steps)))
 }
 /// Advances a linear resource scope one checked node at a time. A nested
 /// `have` is joined back through the scope API, so its selected theorem steps
@@ -7294,7 +7423,10 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
         && let Some((then_steps, else_steps)) =
-            expanded_execution_if_steps(then_branch, else_branch)
+            match expanded_execution_if_steps(then_branch, else_branch) {
+                Ok(steps) => steps,
+                Err(decline) => return Ok(Err(decline)),
+            }
         && scope.frontier_is_execution_branch(condition)?
     {
         let scope =
