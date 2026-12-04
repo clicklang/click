@@ -8,7 +8,11 @@ fn var(id: u64) -> OldMachineTerm {
     OldMachineTerm::var(Variable(id))
 }
 
-fn order(context: PureFactContext, lower: OldMachineTerm, upper: OldMachineTerm) -> PureFactContext {
+fn order(
+    context: PureFactContext,
+    lower: OldMachineTerm,
+    upper: OldMachineTerm,
+) -> PureFactContext {
     context.assume_condition_field(StoredConditionTerm::signed_less_equal(lower, upper), true)
 }
 
@@ -38,9 +42,9 @@ fn tree_model(depth: u64) -> crate::kernel::AlgebraicTerm {
         name: "Tree".into(),
         arguments: vec![],
         variants: variants.clone(),
-        schemas: std::sync::Arc::new(AlgebraicSchemas::new(
-            std::collections::BTreeMap::from([(nominal, variants)]),
-        )),
+        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([(
+            nominal, variants,
+        )]))),
     };
     (0..depth).fold(
         AlgebraicTerm {
@@ -69,7 +73,9 @@ fn order_path_edge_work_is_independent_of_endpoint_size() {
         // rbtree proofs: keying it from its view re-interns the whole model.
         let large = OldMachineTerm::ClickFunctionApplication {
             name: "model_size".into(),
-            arguments: vec![crate::kernel::PureFunctionArgument::Algebraic(tree_model(size))],
+            arguments: vec![crate::kernel::PureFunctionArgument::Algebraic(tree_model(
+                size,
+            ))],
         };
         let start = var(764_000);
         let middle = var(764_001);
