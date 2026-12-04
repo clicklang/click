@@ -2532,7 +2532,7 @@ fn complete_loaded_word(
     ProgramValue::PointerInteger(PointerIntegerValue {
         numeric: Box::new(value),
         pointer: Box::new(pointer),
-        kind: PointerIntegerKind::Word { changed_bits: 0 },
+        kind: PointerIntegerKind::unchanged_word(),
     })
 }
 
