@@ -7225,8 +7225,32 @@ fn synthesize_spelled_point_read(
                 .as_ref()
                 == Some(version)
     };
+    // A pointer place's plain read names the version
+    // `ProgramPoint::place_read_version` gives at the type the place is
+    // spelled at, the version lowering builds; otherwise only an exact read
+    // of this point spells it.
+    let pointer_place = value_type.is_pointer();
+    let place_names = |state: &ExecutionState, ty: ProgramType| {
+        state
+            .program_point()
+            .place_read_version(pointer, ty)
+            .as_ref()
+            == Some(version)
+    };
+    let exact_names = |state: &ExecutionState| {
+        version.is_exact_read() && state.program_point().names_exact_read(version)
+    };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
+        if pointer_place {
+            return if place_names(state, ty) {
+                Some((expression, ty))
+            } else if exact_names(state) {
+                Some((SyntaxTerm::Exact(Box::new(expression)), ty))
+            } else {
+                None
+            };
+        }
         if unchanged_at(state) {
             return Some((expression, ty));
         }
@@ -7247,6 +7271,10 @@ fn synthesize_spelled_point_read(
     };
     let selects_version = |state: &ExecutionState| {
         let point = state.program_point();
+        if pointer_place {
+            return exact_names(state)
+                || place(state).is_some_and(|(_, ty)| place_names(state, ty));
+        }
         if unchanged_at(state) {
             true
         } else if version.is_exact_read() {

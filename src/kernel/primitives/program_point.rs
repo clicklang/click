@@ -2672,6 +2672,65 @@ impl ProgramPoint {
             .or_else(|| self.entry_cell_version(pointer, value_type))
     }
 
+    /// The version a read of the place `cell`, decoded at `ty`, names from
+    /// this point: the one question lowering's pointer place reads and the
+    /// raiser's spelling of them both ask, so a raised read lowers back to
+    /// the load it names (`docs/internals/raise-lower-principle.md`). In order:
+    ///
+    /// 1. a read of `cell` the memory already holds in `cell` itself (a
+    ///    materialized read, or the load variable registered for it): the
+    ///    memory states that value, so a read names it rather than a second
+    ///    load of the same bytes;
+    /// 2. the version the point indexes select for `ty`
+    ///    ([`Self::ordinary_typed_version`]);
+    /// 3. the cell's function-entry version, when the path leaves a caller
+    ///    cell unchanged ([`Self::entry_cell_version`]);
+    /// 4. the last change to any byte of the pointer cell
+    ///    ([`Self::pointer_read_point`]).
+    ///
+    /// Each step reads only program state (memory contents and the point
+    /// indexes), never facts, so lowering stays fact-stable. Pointer places
+    /// only: integer reads still ask [`Self::read_version`] and
+    /// [`Self::point_for_read`] (`design/point-named-reads.md`).
+    pub(crate) fn place_read_version(&self, cell: &Address, ty: ProgramType) -> Option<Self> {
+        if !ty.is_pointer() {
+            return None;
+        }
+        self.materialized_self_read(cell)
+            .or_else(|| self.ordinary_typed_version(cell, ty))
+            .or_else(|| self.entry_cell_version(cell, ty))
+            .or_else(|| self.id().map(|_| self.pointer_read_point(cell)))
+    }
+
+    /// The point of the read of `cell` that this point's memory holds in
+    /// `cell` itself, as a loaded value or as its registered load variable.
+    pub(in crate::kernel) fn materialized_self_read(&self, cell: &Address) -> Option<Self> {
+        let Some(ProgramValue::Pointer(stored)) = self.seen_memory().memory().known_value(cell)
+        else {
+            return None;
+        };
+        let address = stored.address();
+        if let Some(read) = address.as_loaded_value() {
+            return (read.defining_address == *cell
+                && matches!(read.displacement.view(), OffsetView::Constant(0)))
+            .then_some(read.point);
+        }
+        let crate::kernel::AddressParts {
+            base: AddressBase::Symbolic(variable),
+            offset,
+            ..
+        } = &**address
+        else {
+            return None;
+        };
+        if !matches!(offset.view(), OffsetView::Constant(0)) {
+            return None;
+        }
+        let (point, registered) =
+            crate::kernel::eval::registered_load_point_for_variable(variable)?;
+        (registered == *cell).then_some(point)
+    }
+
     pub(crate) fn ordinary_typed_version(
         &self,
         pointer: &Address,

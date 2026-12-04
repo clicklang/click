@@ -551,6 +551,14 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
 
 **Follow-ups.**
 
+- Pointer places read through one function, `ProgramPoint::place_read_version`:
+  the cell's own stored read, then `ordinary_typed_version`, then
+  `entry_cell_version`, then `pointer_read_point`. Logical pointer reads
+  (`symbolic_pointer_version_load`), `point_named_pointer_cell_read` and the
+  raiser's spelling of a pointer place all call it, so a raised read lowers
+  back to its load. Integer reads still name their version through
+  `read_version` and `point_for_read`; moving them to the same function is
+  the next step, alongside 4f.
 - Unselected points compare by memory (`PartialEq for ProgramPoint`) until
   4f, which makes them compare by id. A census on the full gate after
   clicklang/click#5374 found this viable:

@@ -9098,7 +9098,12 @@ impl ProgramPoint {
             {
                 ProgramValue::Pointer(stored.with_type(value_type))
             }
-            _ => self.symbolic_pointer_load(pointer, value_type),
+            _ => match self.place_read_version(pointer, value_type) {
+                Some(version) => {
+                    ProgramValue::Pointer(Pointer::from_point_read(version, value_type, pointer))
+                }
+                None => self.symbolic_pointer_load(pointer, value_type),
+            },
         }
     }
 
