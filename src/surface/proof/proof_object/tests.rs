@@ -5963,15 +5963,17 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
             then_outcome.refresh_outcome_from(&else_outcome).is_err(),
             "a retained judgment cannot adopt its sibling's result or resources"
         );
+        // Opening an ordinary outcome forks a return rewrite producer into a
+        // copy of the frontier's execution state (b9f7bc12); the C state in
+        // that copy is still the frontier's own.
+        let frontier = terminal
+            .branch_execution()
+            .expect("the terminal frontier owns its state");
         for outcome in [&then_outcome, &else_outcome] {
-            assert!(Arc::ptr_eq(
-                outcome
-                    .branch_execution()
-                    .expect("each outcome borrows the frontier state"),
-                terminal
-                    .branch_execution()
-                    .expect("the terminal frontier owns its state"),
-            ));
+            let opened = outcome
+                .branch_execution()
+                .expect("each outcome opens the frontier state");
+            assert!(opened.core.state.shares_storage_with(&frontier.core.state));
         }
         assert!(
             outcomes.split_function_outcomes().is_err(),
@@ -6114,10 +6116,6 @@ fn fixed_state_apply_search_uses_indexes_and_retains_its_checked_successor() {
             apply_using(&extracted, &missing_application, vec![premise.clone()]).is_none(),
             "an unavailable fixed-state theorem premise must not manufacture a descendant"
         );
-        let step = ProofStep::ApplyTheoremUsing {
-            application: application.clone(),
-            premises: vec![premise.clone()],
-        };
         let tactics = [
             ProofTactic::Have(ProofHave {
                 proposition: premise.clone(),
@@ -6140,18 +6138,16 @@ fn fixed_state_apply_search_uses_indexes_and_retains_its_checked_successor() {
             "size {size} mixed fixed-state script allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert!(complete.is_complete());
+        // The smart application replays as a bare theorem step; its premise
+        // is the checked `have` before it (4e6a8754).
         assert_eq!(
             complete.certificate().steps().first(),
             Some(&known_have_step(premise.clone()))
         );
         assert_eq!(
             complete.certificate().steps().get(1),
-            Some(&ProofStep::Have {
-                proposition: premise.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
-            })
+            Some(&ProofStep::ApplyTheorem(application.clone()))
         );
-        assert_eq!(complete.certificate().steps().get(2), Some(&step));
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
     }
@@ -8952,18 +8948,18 @@ fn surface_structural_solve_retains_recursive_child_proofs_and_scales() {
         operator: ComparisonOperator::LessThan,
         right: expression(OldMachineTerm::constant(0)),
     };
-    let reflexive = SyntaxProposition::Comparison {
-        left: expression(left_value.clone()),
-        operator: ComparisonOperator::Equal,
-        right: expression(left_value),
-    };
     let conjunction = SyntaxProposition::And(
         Box::new(left_nonnegative.clone()),
         Box::new(right_nonnegative),
     );
-    let disjunction = SyntaxProposition::Or(Box::new(left_nonnegative.clone()), Box::new(negative));
-    let implication =
-        SyntaxProposition::Implies(Box::new(reflexive), Box::new(left_positive.clone()));
+    let disjunction = SyntaxProposition::Or(
+        Box::new(left_nonnegative.clone()),
+        Box::new(negative.clone()),
+    );
+    // `known` closes an implication whose consequent is available
+    // (f839056d), so the consequent here is no fact: only the introduced
+    // antecedent proves it, and the solve must retain the `IntroBlock` child.
+    let implication = SyntaxProposition::Implies(Box::new(negative.clone()), Box::new(negative));
     let lower = |surface: &SyntaxProposition| {
         lower_fixed_state_proposition_with_assumptions(
             surface,
@@ -11017,13 +11013,23 @@ fn contextual_store_step_scales_with_unrelated_named_facts() {
         assert!(root.certificate().steps().is_empty());
         let certificate = stepped.certificate();
         // A bare `step()` names no premise: the statement runs in the
-        // whole context and selection cannot leak an unrelated fact.
-        let [ProofStep::Step] = certificate.steps() else {
+        // whole context and selection cannot leak an unrelated fact. Its
+        // store obligation is retained as a proof that cites no fact
+        // (the obligation driver, 2f7f0ec89).
+        let [
+            ProofStep::StepProved {
+                step,
+                proof: StepProofCertificate::By(obligation),
+            },
+        ] = certificate.steps()
+        else {
             panic!(
-                "the selected store should retain one bare statement step: {:#?}",
+                "the selected store should retain one statement step with its obligation: {:#?}",
                 certificate.steps()
             );
         };
+        assert_eq!(**step, ProofStep::Step);
+        assert_eq!(obligation.steps(), [ProofStep::Known]);
     }
 
     let (_, base_height, base_allocations) = samples[0];
