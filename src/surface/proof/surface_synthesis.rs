@@ -11700,6 +11700,7 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
             click_type: Some(ClickType::Program(
                 crate::surface::generics::interface_type_from_program_type(interface_type),
             )),
+            point_scoped: false,
         }))
     };
     let minted = origin.minted_holder();
@@ -12057,6 +12058,7 @@ fn synthesize_surface_algebraic_unaudited(
                     click_type: Some(ClickType::Algebraic(surface_algebraic_type(
                         &term.algebraic_type,
                     )?)),
+                    point_scoped: false,
                 }))
             };
             let minted = origin.minted_holder();

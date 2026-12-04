@@ -2481,6 +2481,10 @@ pub struct ResourceFieldAccess {
     field: String,
     field_index: usize,
     click_type: Option<ClickType>,
+    /// Written inside `at(point, ..)` with an owner name whose block had
+    /// ended: lowering takes the instance from the names in scope at the
+    /// point, and `identity` is the parser's placeholder of the same resource.
+    point_scoped: bool,
 }
 
 impl ResourceFieldAccess {
@@ -3929,6 +3933,8 @@ struct RecordedRegionPoints {
         Option<RecordedCallResults>,
     )>,
     call_results: Vec<(usize, RetainedProgramValue)>,
+    /// The proof names in scope at each of those points where it was recorded.
+    scopes: Vec<(ProgramPointSelector, ProofScopeNames)>,
 }
 
 #[derive(Default)]
@@ -4061,6 +4067,14 @@ struct RecordedStates {
     /// The memory of the state inserted last, against which the next insert
     /// finds the cells it changed.
     last_memory: Option<crate::kernel::SymbolicMemory>,
+    /// The proof's resource instance names in scope on this path now. A
+    /// binding inserts its name as it takes effect; a block's end restores
+    /// the enclosing scope's map.
+    scope_names: ProofScopeNames,
+    /// The names in scope at each recorded point, as `scope_names` stood
+    /// when the point was recorded: `at(point, name.field)` reads a name
+    /// whose block has ended through the point's entry here.
+    scope_at: imbl::OrdMap<ProgramPointSelector, ProofScopeNames>,
 }
 
 /// The kind of recorded point a mint is spelled at.
@@ -4070,6 +4084,11 @@ pub(in crate::surface) enum MintPlace {
     LoopExit,
     CallExit,
 }
+
+/// Resource instance names in a proof scope: each name's instance and the
+/// resource it is. Persistent, so recording a point's scope is one clone.
+pub(crate) type ProofScopeNames =
+    crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
@@ -4129,6 +4148,8 @@ impl Default for RecordedStates {
             last_locals: None,
             cell_points: crate::persistent::PersistentMap::default(),
             last_memory: None,
+            scope_names: ProofScopeNames::default(),
+            scope_at: imbl::OrdMap::new(),
         }
     }
 }
@@ -4182,6 +4203,54 @@ fn recorded_state_node_allocations() -> usize {
 }
 
 impl RecordedStates {
+    /// Puts `name` in the path's current proof scope, naming `identity` of
+    /// `resource`, where a binding takes effect.
+    pub(crate) fn bind_scope_name(
+        &mut self,
+        name: &str,
+        identity: crate::kernel::InstanceId,
+        resource: &str,
+    ) {
+        self.scope_names
+            .insert(name.to_string(), (identity, resource.to_string()));
+    }
+
+    /// Puts the instances a call step or tactic application produces in
+    /// the path's proof scope under their `let` names. They take effect
+    /// before the step runs, so the points it records have them in scope.
+    pub(crate) fn bind_produced_scope_names(&mut self, produced: &[CallBinderBinding]) {
+        for binding in produced {
+            crate::instrumentation::record_deterministic_work(1);
+            if let (Some(identity), Some(resource)) =
+                (binding.identity().instance(), binding.family())
+                && !binding.instance().contains('.')
+            {
+                self.bind_scope_name(binding.instance(), identity, resource);
+            }
+        }
+    }
+
+    /// The path's current proof scope, for a block to restore at its end.
+    pub(crate) fn scope_names(&self) -> &ProofScopeNames {
+        &self.scope_names
+    }
+
+    /// Restores the proof scope a block began in, as the block ends.
+    pub(crate) fn restore_scope_names(&mut self, names: ProofScopeNames) {
+        self.scope_names = names;
+    }
+
+    /// The instance and resource `name` named in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_name_at(
+        &self,
+        selector: &ProgramPointSelector,
+        name: &str,
+    ) -> Option<&(crate::kernel::InstanceId, String)> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.get(name)
+    }
+
     fn record_effect(&mut self, effect: Option<&std::sync::Arc<crate::kernel::RegionFootprint>>) {
         if let Some(effect) = effect {
             let gap = self.effect_log.back().is_some_and(|previous| {
@@ -4381,6 +4450,9 @@ impl RecordedStates {
             source_layout: self.source_layout.clone(),
             loop_iterations: self.loop_iterations.clone(),
             loop_iteration_variables: self.loop_iteration_variables.clone(),
+            // Marks read from the common tree read their names from it too.
+            scope_names: self.scope_names.clone(),
+            scope_at: common.scope_at.clone(),
             ..Self::new()
         };
         records.effect_offsets.insert(selector.clone(), 0);
@@ -4800,6 +4872,9 @@ impl RecordedStates {
                     state.clone(),
                     self.call_result_snapshots.get(&entry.selector).cloned(),
                 ));
+                if let Some(scope) = self.scope_at.get(&entry.selector) {
+                    points.scopes.push((entry.selector.clone(), scope.clone()));
+                }
                 if *kind == ProgramPointKind::Exit
                     && let Some(value) = self.call_results.get(index)
                 {
@@ -4844,6 +4919,9 @@ impl RecordedStates {
         for (selector, state, results) in &points.retained_states {
             self.insert(selector.clone(), state.clone());
             self.set_call_result_snapshot(selector, results.clone());
+        }
+        for (selector, scope) in &points.scopes {
+            self.scope_at.insert(selector.clone(), scope.clone());
         }
         for (index, value) in &points.call_results {
             self.record_retained_call_result(*index, Some(value.clone()));
@@ -5730,6 +5808,8 @@ impl RecordedStates {
     ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
         self.ambiguous_exit_points.remove(&selector);
+        self.scope_at
+            .insert(selector.clone(), self.scope_names.clone());
         self.effect_offsets
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
@@ -5845,6 +5925,7 @@ impl RecordedStates {
         let selector = self.recorded_spelling(key.to_selector());
         let prior = self.get(key).cloned();
         self.call_result_snapshots.remove(&selector);
+        self.scope_at.remove(&selector);
         self.update_allocation_result(&selector, prior.as_ref(), None);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -5947,6 +6028,16 @@ impl RecordedStates {
                     ) =>
                 {
                     common.insert(selector.clone(), left.clone());
+                    // The point keeps the names in scope there when both
+                    // arms recorded it under the same names.
+                    match (self.scope_at.get(&selector), other.scope_at.get(&selector)) {
+                        (Some(left), Some(right)) if left == right => {
+                            common.scope_at.insert(selector.clone(), left.clone());
+                        }
+                        _ => {
+                            common.scope_at.remove(&selector);
+                        }
+                    }
                     if let (Some(left), Some(right)) = (
                         self.call_result_snapshots.get(&selector),
                         other.call_result_snapshots.get(&selector),

@@ -6402,6 +6402,36 @@ impl AnnotationLowerer<'_> {
     /// held, so a proof that unfolded and refolded the binder before the loop
     /// changed what `old(...)` meant, and the frontier and contract
     /// certification lowered the same invariant two ways.
+    /// The instance a point-scoped `at(point, name.field)` names: the one
+    /// `name` named in the proof scope at the point. One lookup in the
+    /// point's recorded scope; a name not in it is refused.
+    fn point_scoped_instance(
+        &self,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::InstanceId, String> {
+        let owner = &access.owner;
+        let Some(point) = environment.call_result_point.as_ref() else {
+            return Err(format!(
+                "the resource instance `{owner}` is out of scope here: `at(point, name.field)` reads a name whose block has ended only at a point the proof recorded inside that block"
+            ));
+        };
+        let point_text = crate::surface::diagnostics::describe_program_point_selector(point);
+        match self
+            .retained_states
+            .and_then(|states| states.scope_name_at(point, owner))
+        {
+            Some((identity, resource)) if *resource == access.resource_name => Ok(*identity),
+            Some((_, resource)) => Err(format!(
+                "`{owner}` names a `{resource}` instance at `{point_text}`, not the `{}` instance it named where its block ended",
+                access.resource_name
+            )),
+            None => Err(format!(
+                "the resource instance `{owner}` is not in scope at `{point_text}`: `at(point, name.field)` reads a name whose block has ended only at a point inside that block"
+            )),
+        }
+    }
+
     fn fixed_resource_field(
         &self,
         access: &ResourceFieldAccess,
@@ -6413,19 +6443,24 @@ impl AnnotationLowerer<'_> {
         // fresh field variables were registered under. One insert per access,
         // so that a refusal downstream can spell a model-field variable
         // instead of printing it (`crate::kernel::model_fields`).
-        if let Some(identity) = access.identity.instance() {
+        let identity = if access.point_scoped {
+            self.point_scoped_instance(access, environment)?.into()
+        } else {
+            access.identity
+        };
+        if let Some(identity) = identity.instance() {
             crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
         }
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
                 state
-                    .resource_witness(access.identity, &access.children, &access.field)
+                    .resource_witness(identity, &access.children, &access.field)
                     .cloned()
                     .map(AlgebraicValue::Program)
             } else {
                 state
                     .projected_resource_field(
-                        access.identity,
+                        identity,
                         &access.children,
                         access.field_index,
                         access.projected_name().as_deref(),

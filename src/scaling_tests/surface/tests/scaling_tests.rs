@@ -2711,6 +2711,87 @@ fn recorded_state_branch_merge_visits_only_fork_local_changes() {
     }
 }
 
+/// Recording a point keeps the proof names in scope there by sharing the
+/// path's persistent name map, and `at(point, name.field)` reads a name with
+/// one logarithmic lookup in that point's map. Neither grows with the number
+/// of recorded points or with the other names in scope; a branch merge keeps
+/// a point's names when both arms recorded the same map.
+#[test]
+fn recorded_point_scopes_share_the_path_map_and_look_up_logarithmically() {
+    let mark = |name: String| ProgramPointSelector::Mark(name);
+    let mut samples = Vec::new();
+    for size in [16_usize, 64, 256, 1024, 4096] {
+        let mut states = RecordedStates::new();
+        for index in 0..size {
+            states.bind_scope_name(
+                &format!("name{index:05}"),
+                crate::kernel::InstanceId::from_variable(crate::kernel::Variable(index as u64)),
+                "cell",
+            );
+            let selector = mark(format!("point{index:05}"));
+            states.insert(selector.clone(), ExecutionState::new());
+            // The snapshot is the path's map itself, not a copy of it.
+            assert!(
+                states
+                    .scope_at
+                    .get(&selector)
+                    .expect("the point's scope is recorded")
+                    .shares_root_with(&states.scope_names)
+            );
+        }
+        let middle = mark(format!("point{:05}", size / 2));
+        let earlier = format!("name{:05}", size / 4);
+        let later = format!("name{:05}", size - 1);
+        assert_eq!(
+            states
+                .scope_name_at(&middle, &earlier)
+                .map(|(identity, _)| *identity),
+            Some(crate::kernel::InstanceId::from_variable(
+                crate::kernel::Variable((size / 4) as u64)
+            ))
+        );
+        // A name bound after the point is not in scope there.
+        assert!(states.scope_name_at(&middle, &later).is_none());
+        let comparisons = states
+            .scope_at
+            .get(&middle)
+            .unwrap()
+            .lookup_comparisons(&earlier);
+        samples.push((
+            size,
+            (usize::BITS - size.leading_zeros()) as usize,
+            comparisons,
+        ));
+
+        // Two arms that record one point under one map keep it at the join;
+        // the names each arm bound end there.
+        let ancestor = states.clone();
+        let mut left = ancestor.clone();
+        let mut right = ancestor.clone();
+        let joined = mark("joined".to_string());
+        left.insert(joined.clone(), ExecutionState::new());
+        right.insert(joined.clone(), ExecutionState::new());
+        left.bind_scope_name(
+            "arm",
+            crate::kernel::InstanceId::from_variable(crate::kernel::Variable(u64::MAX)),
+            "cell",
+        );
+        let merged = left
+            .common_descendant(&right, &ancestor)
+            .expect("fork siblings share an exact ancestor");
+        assert!(merged.scope_name_at(&joined, &earlier).is_some());
+        assert!(merged.scope_names().get("arm").is_none());
+    }
+    let (_, base_height, base_comparisons) = samples[0];
+    for (size, height, comparisons) in samples {
+        let bound = base_comparisons + 2 * (height - base_height);
+        assert!(
+            comparisons <= bound,
+            "size {size} point-scope lookup made {comparisons} comparisons (logarithmic bound {bound})"
+        );
+    }
+}
+
 /// A ranked loop's back-edge bundle cites its arithmetic premises, so the
 /// ranking members cost the same whatever else is in scope. Growing the
 /// function's unrelated inequalities must not grow the work of checking that
