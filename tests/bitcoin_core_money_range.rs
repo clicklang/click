@@ -4062,10 +4062,11 @@ fn check_generic_span_cases(cases: Vec<GenericSpanCase>) {
         let parsed = read_click_project(&sidecar, &source).unwrap();
         verify_program_prepared_project(&parsed, &import)
             .unwrap_or_else(|error| panic!("{}: {}\n{source}", case.name, error.message()));
-        let claims = project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(&import))
+        let inputs = ProgramInputs::program(&import);
+        let claims = project_smart_tactic_source_sites(&parsed, &inputs)
             .unwrap()
             .into_iter()
-            .filter(|site| site.claim_label.starts_with("probe."))
+            .filter(|site| claims::site_owner(&parsed, &inputs, site) == "probe")
             .map(|site| site.claim_label)
             .collect::<std::collections::BTreeSet<_>>();
         assert!(

@@ -1242,6 +1242,76 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
+    /// A model-field value its binder no longer holds is spelled by the
+    /// mint that introduced it: the contract's `b.tag` as `old(b.tag)` once
+    /// `b` is consumed, and the first call's `c.tag` at that call's exit once
+    /// the second call consumes `c`.
+    #[test]
+    fn a_consumed_model_field_is_raised_by_its_mint() {
+        let c = "struct node { struct node *next; };\n\
+                 void touch(struct node *child) {}\n\
+                 void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
+        let source = r#"
+import click::separation;
+verifying "named.c";
+resource box(p: struct node*) {
+    field tag: int32;
+    owns p->next;
+}
+void touch(struct node* child) {
+    consumes b: box(child);
+    produces c: box(child);
+    ensures c.tag >= 0;
+} by {
+    unfold(b);
+    let c = fold(box(child), { tag: 0 });
+}
+void caller(struct node* child, int32* slot) {
+    consumes b: box(child);
+    requires b.tag > 0;
+    owns *slot;
+    produces c: box(child);
+} by {
+    unfold(b);
+    step();
+    fold(b);
+    let { c: c } = step(touch, { b: b });
+    let { c: c } = step(touch, { b: c });
+    have old(b.tag) > 0 by { close(); }
+    have at(statement(1).exit, c.tag) >= 0 by { close(); }
+}
+"#;
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(source, &[("named.c", c)]);
+        });
+        let rows = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .map(|fields| {
+                (
+                    fields[0].to_string(),
+                    fields[7].to_string(),
+                    fields[10].trim_end().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            rows.iter()
+                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("old(b.tag)")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(statement(1).exit, c.tag)")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|(outcome, _, reason)| outcome == "same" || !reason.contains("model field")),
+            "{rows:#?}"
+        );
+    }
+
     /// A memory range whose base raises (`dst->data`, read at the version
     /// the plain read names) but whose end bound, an integer read of the
     /// marked parameter, has no spelling names the bound as the reason.
@@ -1670,6 +1740,28 @@ int32 keep(int32* p) {
         assert!(
             compared.iter().all(|(outcome, _)| outcome == "same"),
             "{compared:#?}"
+        );
+    }
+
+    #[test]
+    fn an_execution_theorem_names_its_target_binder_entry_model() {
+        // `lift` executes against `Progress`, whose `owns cell` the
+        // conclusion renames `k`. The entry model of `k` was minted with the
+        // contract's schema, and only the verified function's own binders
+        // were registered, so every fact over it raised to nothing. The
+        // theorem registers its target's binders where it builds its proof.
+        let lines = round_trips(
+            "c_contract_executes_counter.md",
+            include_str!("../../../mdtests/c_contract_executes_counter.md"),
+        );
+        let entry = lines
+            .iter()
+            .filter(|(_, original)| original.contains("old(k.revision)"))
+            .collect::<Vec<_>>();
+        assert!(!entry.is_empty(), "{lines:#?}");
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
         );
     }
 
