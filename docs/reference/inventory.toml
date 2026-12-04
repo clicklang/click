@@ -4933,6 +4933,10 @@ id = "library.theorem.integer::equal_le"
 path = "reference/library/index.md#integerequal_le"
 
 [[item]]
+id = "library.theorem.integer::equal_ge"
+path = "reference/library/index.md#integerequal_ge"
+
+[[item]]
 id = "language.word.float32_from_bits"
 path = "reference/language/grammar.md#exact-float-bit-literals"
 
@@ -4971,6 +4975,10 @@ path = "reference/library/index.md#integerle_difference"
 [[item]]
 id = "library.theorem.integer::difference_le"
 path = "reference/library/index.md#integerdifference_le"
+
+[[item]]
+id = "library.theorem.integer::le_rearrange"
+path = "reference/library/index.md#integerle_rearrange"
 
 [[item]]
 id = "language.word.prop"

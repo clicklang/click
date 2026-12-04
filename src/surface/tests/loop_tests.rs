@@ -438,7 +438,7 @@ fn lexicographic_ranking_bundle_prints_its_pivot_arm() {
     );
     assert!(
         expanded.contains("close();"),
-        "each pivot is proved in a `have` and closed by `known`: {expanded}"
+        "each pivot is proved in a `have` and closed by `close()`: {expanded}"
     );
     verify_c_sources(&expanded, &sources).unwrap_or_else(|error| {
         panic!(
@@ -2500,7 +2500,7 @@ fn changed_break_exit_does_not_label_head_invariants_as_exit_facts() {
         assert_ne!(source, false_have);
         let error = verify_c_sources(&false_have, &sources).unwrap_err();
         assert!(
-            error.message().contains("`known` requires"),
+            error.message().contains("`close()` requires"),
             "{}",
             error.message()
         );
@@ -3025,6 +3025,45 @@ fn recorded_states_find_the_point_reading_a_memory() {
     assert!(retained_states.point_reading_memory(&memory(100)).is_none());
 }
 
+/// A pointer field read at a loop head is named at the head's point, which
+/// no recording names; the loop body's entry is reached from it through cell
+/// observations alone, and the point after the loop through no step at all.
+/// Both recordings name the head too, so a fact about the field at its entry
+/// value raises at a recorded point and lowers back to the same read.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.7s in a debug build; verifies a whole loop mdtest"]
+fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/loop_frame_keeps_a_two_hop_map_beside_a_written_array.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let records = |fact: &str| {
+        lines
+            .iter()
+            .filter(|line| line.split('\t').nth(6) == Some(fact))
+            .map(|line| line.split('\t').next().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    for fact in [
+        "arena->data == old(arena->data)",
+        "arena->occupied == old(arena->occupied)",
+    ] {
+        let outcomes = records(fact);
+        assert!(!outcomes.is_empty(), "`{fact}` is raised");
+        assert!(
+            outcomes.iter().all(|outcome| outcome == "same"),
+            "`{fact}` round-trips: {outcomes:?}"
+        );
+    }
+}
+
 /// The indexed clause list binds, orders and answers label, scope and
 /// rebinding questions exactly as the whole-list fold and walks it
 /// replaced, over a long sequence of binds that rebind loops, move labels
@@ -3211,4 +3250,39 @@ fn shared_post_test_scope_retires_storage_after_a_switch_continue() {
         "{}",
         error.message()
     );
+}
+
+/// `program::iterations` names the C local even inside a loop whose pass
+/// count binds `iterations`, and under `at(..)` of a point where the local
+/// is recorded but not in scope where the clause is written. Elaborating a
+/// clause from declarations left it untyped in both places, so in debug
+/// builds the declared elaboration did not refine the lowering context's
+/// and lowering stopped (`mdtests/a_c_local_named_iterations_is_written_program_iterations.md`).
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 2.2s alone"]
+fn program_iterations_is_typed_beside_the_pass_count() {
+    let c = "int32 count(int32 n) {
+    int32 iterations;
+    iterations = 0;
+    while (iterations < n) {
+        iterations = iterations + 1;
+    }
+    return iterations;
+}";
+    let click = r#"verifying "named.c";
+
+int32 count(int32 n) {
+    requires n >= 0 and n <= 1000;
+    ensures result == n;
+} by {
+    step();
+    step();
+    loop {
+        decreases n - program::iterations;
+        invariant 0 <= program::iterations and program::iterations <= n;
+        invariant program::iterations == iterations;
+    }
+}"#;
+    verify_c_sources(click, &[("named.c", c)]).unwrap();
 }

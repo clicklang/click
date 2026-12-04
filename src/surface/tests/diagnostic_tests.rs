@@ -473,9 +473,9 @@ fn implicit_loop_closure_is_smart() {
     assert!(
         !events.iter().any(|event| matches!(event,
             VerificationEvent::TacticStarted(tactic)
-                if tactic.tactic_name == "known" && tactic.class == "simple"
+                if tactic.tactic_name == "close" && tactic.class == "simple"
         )),
-        "smart planning must not inherit a simple known budget"
+        "smart planning must not inherit a simple close budget"
     );
 }
 
@@ -2649,7 +2649,7 @@ fn induction_failure_trace_retains_the_constructor_equation() {
     "#;
     with_proof_trace("induction_trace", || {
         let error = verify_click_theorems(source).expect_err("the false claim must be refused");
-        assert!(error.message().contains("`known` requires"), "{error}");
+        assert!(error.message().contains("`close()` requires"), "{error}");
         let trace = error.trace_context_report().expect("failure trace");
         assert!(trace.contains("adds: xs == Chain::End"), "{trace}");
     });

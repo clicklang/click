@@ -1576,10 +1576,10 @@ impl PureFactStore {
         Some(view.integer_proposition())
     }
 
-    /// Availability of a proposition to the explicit pure `known`
+    /// Availability of a proposition to the explicit pure `close()`
     /// judgment used inside fixed-state proofs. This deliberately excludes
     /// cross-effect state transport: such a transport needs its own
-    /// retained proof step before a later `known` step may consume it.
+    /// retained proof step before a later `close()` step may consume it.
     pub(crate) fn pure_known_available(&self, required: &Proposition) -> bool {
         self.materialization_available(required)
             || self.integer_alpha_fact_available(required)
@@ -1813,7 +1813,7 @@ impl PureFactStore {
     ///
     /// One probe of the projection index selects the candidates, and each is
     /// accepted only when one of its own projections is binder-equivalent to
-    /// `required` by the same check `known` applies to quantified facts.
+    /// `required` by the same check `close()` applies to quantified facts.
     /// A different guard, binder sort, or conjunct has a different key or
     /// fails that check. The returned fact is not itself `required`; the
     /// caller must still establish the weakening with checked steps.
@@ -2060,7 +2060,7 @@ impl PureFactStore {
     /// admits a binder-equivalent quantified fact. Every `using` list checks
     /// its premises through this one method, so a premise is accepted by one
     /// list exactly when it is accepted by another. Goal-closing tactics such
-    /// as `known` use the same scoped equality knowledge directly.
+    /// as `close()` use the same scoped equality knowledge directly.
     pub(crate) fn listed_premise_available(
         &self,
         premise: &Proposition,
@@ -3089,7 +3089,7 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
             std::hash::Hash::hash(pointer.as_ref(), &mut hasher);
             std::hash::Hash::hash(kind, &mut hasher);
             Some(BitvectorEqualityAtomKey::MemoryLoad {
-                memory: memory.shared_memory().arena_id(),
+                memory: memory.seen_memory().arena_id(),
                 pointer_hash: std::hash::Hasher::finish(&hasher),
             })
         }

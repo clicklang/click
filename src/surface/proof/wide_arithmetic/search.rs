@@ -9,7 +9,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// stopped it.
     pub(in crate::surface::proof) fn try_wide_arithmetic_using(
         search_input: &Proof<'a>,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Proof<'a>, Option<String>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_wide_arithmetic_using");
@@ -63,15 +63,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let stated = surface_premises
             .iter()
-            .find_map(|premise| {
-                search_input
-                    .lower_cited_surface_proposition(premise, "`deduce` premise")
-                    .ok()
-                    .as_ref()
-                    .and_then(Carrier::of)
-            })
+            .find_map(|premise| Carrier::of(&premise.kernel))
             .or_else(|| search_input.surface_goal().and_then(written))
-            .or_else(|| surface_premises.iter().find_map(written));
+            .or_else(|| {
+                surface_premises
+                    .iter()
+                    .find_map(|premise| written(&premise.spelling))
+            });
         if let Some(carrier) = stated {
             return crate::kernel::search::ProofSearch::wide_arithmetic_with(
                 search_input,
@@ -107,7 +105,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn wide_arithmetic_with(
         search_input: &Proof<'a>,
         carrier: Carrier,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Proof<'a>, Option<String>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("wide_arithmetic_with");
@@ -132,9 +130,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .driver()
                 .apply_step(have(
                     forward,
-                    vec![ProofStep::ArithmeticUsing(surface_premises.to_vec())],
+                    vec![ProofStep::ArithmeticUsing(
+                        crate::surface::proof::smart_closures::CitedPremise::spellings(
+                            surface_premises,
+                        ),
+                    )],
                 ))
-                .and_then(|proof| proof.driver().apply_step(ProofStep::Known))
+                .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact))
                 .map_err(|error| Some(error.raw_summary().to_string()));
         }
 
@@ -154,16 +156,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut operations = Vec::new();
         let mut atoms = Vec::new();
         let literal = |text: &str| SyntaxTerm::IntegerLiteral(text.to_string());
-        for premise in surface_premises {
-            let kernel = search_input
-                .lower_cited_surface_proposition(premise, "`deduce` premise")
-                .map_err(|error| {
-                    Some(format!(
-                        "the premise `{}` could not be read: {}",
-                        spell(premise),
-                        error.raw_summary()
-                    ))
-                })?;
+        for cited in surface_premises {
+            let kernel = cited.kernel.clone();
+            let premise = &cited.spelling;
             let equality = kernel.machine_comparison_kind()
                 == Some((MachineIntegerType::Int64, CompareRelation::Equal, true));
             // An equality the kernel already holds by identity: a local
@@ -210,7 +205,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let upper = carrier.typed_literals(&upper);
             // An order written the other way round, `i > 0` or `not (i <
             // n)`, is carried below by first restating it the bridge's way
-            // round, which `known` closes from the listed fact.
+            // round, which `close()` closes from the listed fact.
             collect_operations(&lower, &mut operations);
             collect_operations(&upper, &mut operations);
             collect_atoms(&lower, &mut atoms);
@@ -291,14 +286,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         let restated = if premise != &stated && !compares_observations(premise) {
                             proof
                                 .driver()
-                                .apply_step(have(stated.clone(), vec![ProofStep::Known]))
+                                .apply_step(have(stated.clone(), vec![ProofStep::CloseByFact]))
                         } else {
                             Ok(proof.clone())
                         };
                         // A comparison of exact observations is the native
                         // comparison of their carriers, so the Integer
                         // order is the stated premise itself.
-                        let carried = vec![ProofStep::Known];
+                        let carried = vec![ProofStep::CloseByFact];
                         restated
                             .and_then(|proof| {
                                 proof.driver().apply_step(have(observed.clone(), carried))
@@ -360,7 +355,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         // are its definedness, which they now file as a
                         // fact. Where an operand is itself a sum, being
                         // defined also says that sum is, which is a fact by
-                        // now, and `known` joins the two.
+                        // now, and `close()` joins the two.
                         let bounded = match carrier {
                             Carrier::UInt64 | Carrier::UInt32 => bounded,
                             Carrier::Int64 => bounded.and_then(|proof| {
@@ -369,7 +364,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 };
                                 proof
                                     .driver()
-                                    .apply_step(have(defined, vec![ProofStep::Known]))
+                                    .apply_step(have(defined, vec![ProofStep::CloseByFact]))
                                     .map_err(|error| {
                                         format!("{}: {}", out_of_range(&upper), error.raw_summary())
                                     })
@@ -482,7 +477,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let _ = (goal_lower, goal_upper);
         let applied = proof
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .map_err(|error| {
                 Some(format!(
                     "the Integer claim could not be carried back: {}",

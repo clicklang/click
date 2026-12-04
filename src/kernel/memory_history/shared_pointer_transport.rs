@@ -264,7 +264,7 @@ mod tests {
                 panic!("retained read index")
             };
             let (memory, _, _) = value.operand_view().read().expect("historical read");
-            assert_eq!(memory, &before);
+            assert_eq!(&memory, &before);
         }
     }
     #[test]

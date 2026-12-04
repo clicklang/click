@@ -53,10 +53,15 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
         .old_reference_state(&execution.core.frontier, state)
         .clone();
     let mut step_facts = Vec::new();
-    // Membership of the list as it grows: a step lists every case of its
-    // path, and scanning the list for each would cost the cases' square.
+    // Membership of the list as it grows, without scanning it per entry.
     let mut listed = std::collections::HashSet::new();
-    for case in &execution.presentation.case_assumptions {
+    // Cases listed by an earlier statement on this path are already in its
+    // facts and presentation; list only those opened since.
+    let opened_cases = execution
+        .presentation
+        .case_assumptions
+        .suffix_after_shared(&execution.presentation.listed_case_assumptions);
+    for case in &opened_cases {
         if case.is_match_continuation() {
             continue;
         }
@@ -114,6 +119,8 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
         Some(assumptions),
     )?;
     let mut completed = successor.execution;
+    completed.presentation.listed_case_assumptions =
+        completed.presentation.case_assumptions.clone();
     let mut facts = requirement_pure_facts.publish_statement_view(
         successor.pure_facts.into_store(),
         &completed.core.publication_case_prefix(),
@@ -155,4 +162,9 @@ pub(in crate::surface::proof) fn check_statement_step_with_policy(
         facts,
         added_facts: successor.introduced_facts,
     })
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/proof/checked_drivers/statement_step_tests.rs");
 }

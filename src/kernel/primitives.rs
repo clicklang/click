@@ -316,6 +316,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::held_term_fingerprint;
+pub(crate) use memory_state::placing_kept_range;
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
@@ -2328,7 +2329,6 @@ pub(crate) struct LoadedPointerView {
     /// The load itself. It has no category or pointee type: both belong
     /// to the `Pointer` term that decodes it (`design/loads.md`).
     pub(crate) identity: Load,
-    pub(crate) defining_memory: SharedMemory,
     pub(crate) point: ProgramPoint,
     pub(crate) defining_address: Address,
     pub(crate) displacement: AddressOffset,
@@ -2629,7 +2629,7 @@ impl Pointer {
     /// The read that introduced this complete pointer's opaque domain when
     /// its numeric address alone names a different read version. This is
     /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<(SharedMemory, Address)> {
+    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
         if self.bounds_owner() != Some(self.provenance())
             || self.address().object_identity() == *self.provenance()
         {
@@ -2643,7 +2643,7 @@ impl Pointer {
         {
             return None;
         }
-        Some((origin.defining_memory, origin.defining_address))
+        Some(origin)
     }
 
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {
@@ -2853,7 +2853,15 @@ impl Pointer {
         map: impl FnMut(&Address) -> Address,
         count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        let mapped = self.map_pointers(map, count);
+        self.map_addresses_only(map).map_element_count(count)
+    }
+
+    /// Re-spell physical addresses while keeping the selected count intact.
+    pub(in crate::kernel) fn map_addresses_only(
+        &self,
+        map: impl FnMut(&Address) -> Address,
+    ) -> Self {
+        let mapped = self.map_address_fields(map);
         let array = mapped
             .array_object()
             .with_owner(self.array_object().owner().cloned());

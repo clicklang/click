@@ -182,14 +182,28 @@ impl ApplicationSlot {
         }
     }
 
-    pub(super) fn retained_match_argument(&self) -> Option<&KernelTerm> {
+    fn machine_producer(&self) -> Option<&crate::kernel::RetainedProgramValue> {
         let producer = self.scalar_producer()?;
         if producer.is_pointer_integer() {
             return None;
         }
         MachineIntegerType::from_program_type(producer.program_type())?;
-        let root = producer.root()?;
+        Some(producer)
+    }
+
+    fn retained_match_argument(&self) -> Option<&KernelTerm> {
+        let root = self.machine_producer()?.root()?;
         matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
+    }
+
+    /// A boxed argument already owns the written match arms or call slots.
+    pub(in crate::kernel) fn retained_compound_machine_argument(&self) -> Option<&KernelTerm> {
+        let root = self.machine_producer()?.root()?;
+        (matches!(
+            root.node(),
+            KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
+        ) || root.node().written_word_slots().is_some())
+        .then_some(root)
     }
 }
 
@@ -617,12 +631,17 @@ impl SharedPureApplication {
         &self,
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
-        let producer = self.written_scalar_argument(index)?;
-        if producer.is_pointer_integer() {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return None;
-        }
-        MachineIntegerType::from_program_type(producer.program_type())?;
-        Some(producer)
+        };
+        slots[index].machine_producer()
+    }
+
+    pub(crate) fn retained_compound_machine_argument(&self, index: usize) -> Option<&KernelTerm> {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return None;
+        };
+        slots[index].retained_compound_machine_argument()
     }
 
     pub(crate) fn retained_match_argument(&self, index: usize) -> Option<&KernelTerm> {

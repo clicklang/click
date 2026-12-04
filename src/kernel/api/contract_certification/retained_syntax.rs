@@ -506,7 +506,7 @@ impl Comparison {
 
     fn same_read_version(left: &ProgramPoint, right: &ProgramPoint) -> bool {
         left.read_version_id() == right.read_version_id()
-            && left.shared_memory().arena_id() == right.shared_memory().arena_id()
+            && left.seen_memory().arena_id() == right.seen_memory().arena_id()
     }
 
     /// Call slots that would export as a program word compare under the same

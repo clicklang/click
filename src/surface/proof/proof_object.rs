@@ -146,6 +146,9 @@ pub(super) type ExecutionSplit<'a> = Arc<ExecutionSplitData<'a>>;
 /// prevents every nested execution driver from reserving them on its stack.
 pub(super) struct ExecutionSplitData<'a> {
     marker: ProofCheckpoint<'a>,
+    /// The private terminal route of a C branch, recorded in each arm when
+    /// it opens; a call-outcome split has none.
+    route: Option<usize>,
     split: SplitId,
     arm_branches: [Option<BranchId>; 2],
     condition_theorems: [Option<Theorem>; 2],
@@ -252,6 +255,8 @@ pub(super) type ExecutionProofCaseSplit<'a> = Box<ExecutionProofCaseSplitData<'a
 /// retain only its handle, just as they do for a checked C split.
 pub(super) struct ExecutionProofCaseSplitData<'a> {
     marker: ProofCheckpoint<'a>,
+    /// The private terminal route, recorded in each arm when it opens.
+    route: usize,
     split: SplitId,
     arm_branches: [BranchId; 2],
     case_condition: ProofCaseCondition,
@@ -599,6 +604,10 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
         PersistentSequence<crate::surface::proof::resources::ResourceClausePresentation>,
     /// Case assumptions introduced on this path by proof-level splits.
     pub(in crate::surface::proof) case_assumptions: PersistentSequence<CaseAssumption>,
+    /// The case assumptions as the path's last checked statement listed
+    /// them. A statement lists only the cases opened since: earlier ones
+    /// are already in the path's facts and presentation.
+    pub(in crate::surface::proof) listed_case_assumptions: PersistentSequence<CaseAssumption>,
     /// The C `if` conditions this path took, in the order it took them, each
     /// spelled at the branching statement's entry state and carrying the
     /// polarity of the arm the path entered. A C branch the body took is as
@@ -899,6 +908,7 @@ impl ExecutionProofState {
                 surface_propositions,
                 resource_body_clauses: PersistentSequence::default(),
                 case_assumptions: PersistentSequence::default(),
+                listed_case_assumptions: PersistentSequence::default(),
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
                 finished_by_loop_guard: false,
@@ -1058,7 +1068,9 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
     ordered: PersistentSequence<ExecutionBranchDecision>,
-    by_route: PersistentMap<usize, Arc<ExecutionBranchDecision>>,
+    /// The arm each terminal route's split took, recorded when the arm
+    /// opens so every path the arm completes shares it.
+    by_route: PersistentMap<usize, bool>,
     by_condition: PersistentMap<u64, Vec<Arc<ExecutionBranchDecision>>>,
 }
 
@@ -1129,25 +1141,15 @@ impl ExecutionBranchDecisions {
         self.ordered.iter()
     }
 
-    fn record_route(&mut self, route: usize, decision: Arc<ExecutionBranchDecision>) {
-        self.by_route = self.by_route.with_inserted(route, decision);
+    fn record_route(&mut self, route: usize, value: bool) {
+        self.by_route = self.by_route.with_inserted(route, value);
     }
 
-    fn value_for_route(
-        &self,
-        route: usize,
-        condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        let decision = self
-            .by_route
+    fn value_for_route(&self, route: usize) -> Result<bool, ClickError> {
+        self.by_route
             .get(&route)
-            .ok_or_else(|| ClickError::new("terminal cursor lost its checked execution route"))?;
-        if &decision.condition != condition {
-            return Err(ClickError::new(
-                "terminal cursor names a different checked execution condition",
-            ));
-        }
-        Ok(decision.value)
+            .copied()
+            .ok_or_else(|| ClickError::new("terminal cursor lost its checked execution route"))
     }
 
     #[cfg(test)]
@@ -1915,7 +1917,7 @@ fn register_state_names(
                     labels.fallback_source_name(variable, format!("at({point}, {name})"), ty);
                 }
                 Some(DiagnosticSourceValue::Read(read)) => {
-                    if !labels.names_memory(read.0.parts().0.memory()) {
+                    if !labels.names_memory(read.0.parts().0.seen_memory().memory()) {
                         labels.fallback_read_name(read, format!("at({point}, {name})"));
                     }
                 }
@@ -4197,7 +4199,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationLocal(_) => "check_termination_local",
         ProofStep::CheckTerminationComponent { .. } => "check_termination_component",
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
-        ProofStep::Known => "close()",
+        ProofStep::CloseByFact => "close()",
         ProofStep::ArithmeticUsing(_) => "deduce",
         ProofStep::Preserve(_) => "preserve",
 
@@ -4260,6 +4262,7 @@ pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
 mod fact_index;
 mod fixed_state_steps;
+pub(in crate::surface::proof) use fixed_state_steps::frontier_returned_value;
 mod lineage;
 mod outcomes_and_focus;
 pub(in crate::surface::proof) use lineage::ProofCheckpoint;

@@ -113,7 +113,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 crate::surface::printing::source_click_proposition(disjunction)
             ))
         };
-        if let Ok(closed) = scope.driver().apply_step(ProofStep::Known) {
+        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
             return closed.join();
         }
         if super::execution_statements::implicit_solve_disabled() {
@@ -791,7 +791,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // diagnostic below.
         let attempted = {
             if crate::surface::proof::implicit_solve_scope::checked_only()
-                && matches!(body, [ProofTactic::Solve | ProofTactic::Known])
+                && matches!(body, [ProofTactic::Solve | ProofTactic::CloseByFact])
             {
                 // Expanded maintain scripts publish the individual members
                 // at the back edge. Rebuild their guards with checked steps.
@@ -919,7 +919,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             "surface",
             "close invariants",
             "close invariants: exact facts",
-            || attempt::candidate_outcome(driver_proof.driver().apply_step(ProofStep::Known)),
+            || attempt::candidate_outcome(driver_proof.driver().apply_step(ProofStep::CloseByFact)),
         )? {
             return Ok(Some(closed));
         }
@@ -935,7 +935,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // the kernel, so descend that structure directly and retain the
         // ordinary Both/Intro certificate nodes.
         // The bundle is closed member by member, `have m by { ... }` for
-        // each and then `known`, as a function's exit closes its
+        // each and then `close()`, as a function's exit closes its
         // `ensures`; expansion writes those `have`s at the back edge. A
         // member's own proof does not take this path again.
         if !checked_only
@@ -954,7 +954,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 proof = closed.join()?;
             }
             if let Some(closed) =
-                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))?
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))?
             {
                 return Ok(Some(closed));
             }
@@ -1277,7 +1277,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // replay that certification must use the facts directly.
             let checked_only = crate::surface::proof::implicit_solve_scope::checked_only();
             let closer = if checked_only {
-                ProofTactic::Known
+                ProofTactic::CloseByFact
             } else {
                 ProofTactic::Solve
             };

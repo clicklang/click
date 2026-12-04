@@ -238,7 +238,7 @@ fn initialize_script_layout<'a>(
         && rest[invariant_items.len()..].iter().all(|tactic| {
             matches!(
                 tactic,
-                ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
+                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
             )
         });
     let mut grouped: Vec<Vec<(usize, &SourceProof)>> = Vec::new();
@@ -261,7 +261,7 @@ fn initialize_script_layout<'a>(
         && rest[consumed..].iter().all(|tactic| {
             matches!(
                 tactic,
-                ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
+                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
             )
         });
     let invariant_bodies = names_every_invariant.then_some(grouped);

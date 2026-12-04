@@ -2738,7 +2738,8 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
     if left == right {
         return true;
     }
-    let (left_memory, right_memory) = (left_point.memory(), right_point.memory());
+    let (left_seen, right_seen) = (left_point.seen_memory(), right_point.seen_memory());
+    let (left_memory, right_memory) = (left_seen.memory(), right_seen.memory());
     let relation_facts = crate::instrumentation::measure_operation(
         "kernel",
         "resource context equality",

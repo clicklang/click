@@ -352,11 +352,11 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
                     .focus_branch(ids[0])
                     .unwrap()
                     .driver()
-                    .apply_step(ProofStep::Known)
+                    .apply_step(ProofStep::CloseByFact)
                     .unwrap();
                 let right = left_done.focus_branch(ids[1]).unwrap();
                 assert!(!right.facts().contains(&truth));
-                let done = right.driver().apply_step(ProofStep::Known).unwrap();
+                let done = right.driver().apply_step(ProofStep::CloseByFact).unwrap();
                 let joined = done.join_focused_both(&marker, split, ids).unwrap();
                 (joined, split_proof, left_done, marker, split, ids)
             });
@@ -367,7 +367,7 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
             .focus_branch(ids[1])
             .unwrap()
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .unwrap();
         assert!(
             done.join_focused_both(&foreign.checkpoint(), foreign_split, foreign_ids)
@@ -448,7 +448,10 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             (scope).driver().try_solve_closure().unwrap().unwrap()
         });
-        assert_eq!(checked.body().certificate().steps(), &[ProofStep::Known]);
+        assert_eq!(
+            checked.body().certificate().steps(),
+            &[ProofStep::CloseByFact]
+        );
         let completion = checked.completed_loop_entry_goal().unwrap();
         assert_eq!(completion.proposition(), &goal);
         assert!(
@@ -478,7 +481,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let missing = missing
             .begin_loop_entry_goal(surface.clone(), &obligation)
             .unwrap();
-        assert!(missing.driver().apply_step(ProofStep::Known).is_err());
+        assert!(missing.driver().apply_step(ProofStep::CloseByFact).is_err());
         assert!(missing.join().is_err());
     }
 }
@@ -705,7 +708,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
         let body_kernel = root.lower_surface_goal(&body_surface, "test body").unwrap();
         let scope = root.driver().open_have(surface.clone()).unwrap();
         assert!(scope.clone().join().is_err());
-        let closed = scope.driver().apply_step(ProofStep::Known).unwrap();
+        let closed = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let (joined, work) =
             crate::instrumentation::measure_deterministic_work(|| closed.join().unwrap());
         samples.push(work);
@@ -725,7 +728,9 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
             .driver()
             .apply_step(ProofStep::Have {
                 proposition: surface.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                proof: Box::new(
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
+                ),
             })
             .unwrap();
         assert!(explicit.facts().contains(&body_kernel));
@@ -823,7 +828,7 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
         );
         let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
             root.driver()
-                .apply_close_invariants_body(&[ProofTactic::Known], None, false)
+                .apply_close_invariants_body(&[ProofTactic::CloseByFact], None, false)
                 .unwrap()
         });
         assert!(root.certificate().steps().is_empty());
@@ -866,7 +871,7 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
         assert!(
             closed
                 .driver()
-                .apply_close_invariants_body(&[ProofTactic::Known], None, false)
+                .apply_close_invariants_body(&[ProofTactic::CloseByFact], None, false)
                 .is_err()
         );
         assert!(
@@ -1286,7 +1291,10 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             &closed.certificate().steps()[0],
             ProofStep::Rewrite(_)
         ));
-        assert!(matches!(&closed.certificate().steps()[1], ProofStep::Known));
+        assert!(matches!(
+            &closed.certificate().steps()[1],
+            ProofStep::CloseByFact
+        ));
         costs.push(work);
     }
     assert!(
@@ -1383,7 +1391,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
                 .begin_loop_entry_goal(surface.clone(), &obligation)
                 .unwrap();
             let before = scope.body().clone();
-            let completed = before.driver().apply_step(ProofStep::Known).unwrap();
+            let completed = before.driver().apply_step(ProofStep::CloseByFact).unwrap();
             let retained = before.retain_completed_goal(&completed, &[]).unwrap();
             assert!(retained.facts().contains(&goal));
         });
@@ -1450,7 +1458,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
                 .unwrap(),
             old_goal
         );
-        let completed = root.driver().apply_step(ProofStep::Known).unwrap();
+        let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let (retained, units) = crate::instrumentation::measure_deterministic_work(|| {
             root.retain_completed_goal(&completed, &[]).unwrap()
         });
@@ -1472,7 +1480,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
             &theorems,
             &[],
         );
-        let completed = wrong.driver().apply_step(ProofStep::Known).unwrap();
+        let completed = wrong.driver().apply_step(ProofStep::CloseByFact).unwrap();
         assert!(wrong.retain_completed_goal(&completed, &[]).is_err());
     }
     assert!(
@@ -2507,7 +2515,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                         &[],
                         Some(facts),
                     );
-                    proof.apply_known().is_ok()
+                    proof.apply_close_by_fact().is_ok()
                 });
                 assert_eq!(holds, exact);
                 samples.push(work);
@@ -2589,14 +2597,17 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
                         .unwrap()
                 })
             };
-            let (_, known_work) = check(ProofTactic::Known);
+            let (_, known_work) = check(ProofTactic::CloseByFact);
             let (close, close_work) = check(ProofTactic::Close);
-            assert_eq!(close.certificate().steps(), &[ProofStep::Known]);
+            assert_eq!(close.certificate().steps(), &[ProofStep::CloseByFact]);
             assert_eq!(close_work, known_work, "related={related}, size={size}");
             let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
                 scope.driver().try_solve_closure().unwrap().unwrap()
             });
-            assert_eq!(closed.body().certificate().steps(), &[ProofStep::Known]);
+            assert_eq!(
+                closed.body().certificate().steps(),
+                &[ProofStep::CloseByFact]
+            );
             assert!(root.certificate().steps().is_empty());
             if let Some(previous) = previous {
                 assert!(
@@ -2687,7 +2698,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
             .apply_theorem_application(&application)
             .unwrap();
         assert!(!applied.is_complete());
-        let completed = applied.driver().apply_step(ProofStep::Known).unwrap();
+        let completed = applied.driver().apply_step(ProofStep::CloseByFact).unwrap();
         assert!(completed.is_complete());
         let tactics = completed.certificate().to_proof_tactics();
         assert!(matches!(tactics.first(), Some(ProofTactic::Have(_))));
@@ -2719,6 +2730,100 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
                 .is_err()
         );
         assert!(missing.certificate().steps().is_empty());
+    }
+}
+
+// A generated `using` application is presented bare when a bare replay
+// would reconstruct it. The checked application notes what that replay owes,
+// so the presentation costs no second preparation of the application: the
+// generated step does the work of the same written step.
+#[test]
+fn generated_application_presents_bare_without_preparing_it_again() {
+    let file = crate::surface::parse(
+        "theorem nonnegative(n: int32) { requires n >= 0; ensures n >= 0 by close(); }",
+    )
+    .unwrap();
+    let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let theorem_definitions = proof_theorem_definitions(&file).unwrap();
+    let theorems = TheoremEnvironment::new(&theorem_definitions);
+    let value = ProgramValue::Int32(OldMachineTerm::var(Variable(8_910_000)));
+    let state = ExecutionState::new().with_local("x", value.clone());
+    let arguments = vec![ProgramExpression::value(value)];
+    let binding = ParameterBinding::new(parsed.parameters(), &arguments);
+    let retained_states = RecordedStates::new();
+    let premise = SyntaxProposition::Comparison {
+        left: SyntaxTerm::Binding("x".into()),
+        operator: ComparisonOperator::GreaterEqual,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    };
+    let lower = |p: &SyntaxProposition| {
+        lower_fixed_state_proposition_with_assumptions(
+            p,
+            &PureFactContext::new(),
+            binding,
+            FixedStateFrame::new(&state, &state, None, &retained_states),
+            definitions,
+        )
+        .unwrap()
+    };
+    let premise_kernel = lower(&premise);
+    let mut forms = SurfacePropositionMap::default();
+    forms.record_lowering(&premise, &premise_kernel).unwrap();
+    let tactics = [
+        ProofTactic::ApplyTheoremUsing {
+            application: TheoremApplication {
+                name: "nonnegative".into(),
+                arguments: vec![SyntaxTerm::Binding("x".into())],
+            },
+            premises: vec![premise.clone()],
+        },
+        ProofTactic::CloseByFact,
+    ];
+    for size in [4u32, 16, 64] {
+        let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
+        facts.push(premise_kernel.clone());
+        let root = Proof::for_fixed_state_goal(
+            crate::surface::ClaimId::test("generated theorem presentation"),
+            0,
+            &facts,
+            premise_kernel.clone(),
+            binding,
+            &state,
+            &state,
+            &retained_states,
+            &forms,
+            definitions,
+            &theorems,
+            &[],
+        );
+        let (written, written_work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::surface::without_implicit_solve(|| {
+                root.driver().try_authoritative_linear_script(&tactics)
+            })
+        });
+        let written = written.unwrap().unwrap();
+        assert!(matches!(
+            written.certificate().steps(),
+            [ProofStep::ApplyTheoremUsing { .. }, ..]
+        ));
+        let (generated, generated_work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                crate::surface::without_implicit_solve(|| {
+                    root.driver().try_generated_linear_script(&tactics)
+                })
+            });
+        let generated = generated.unwrap().unwrap();
+        assert!(matches!(
+            generated.certificate().steps(),
+            [ProofStep::ApplyTheorem(_), ..]
+        ));
+        assert!(
+            generated_work <= written_work + written_work / 8,
+            "{size} facts: generated step work {generated_work}, written step work {written_work}"
+        );
     }
 }
 

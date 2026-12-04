@@ -169,7 +169,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     let decode = |value: &Address| {
         value
             .as_loaded_value()
-            .map(|read| (read.defining_memory.arena_id(), read.defining_address))
+            .map(|read| (read.point.seen_memory().arena_id(), read.defining_address))
     };
     let original = decode(&left).unwrap();
     assert_eq!(original.1, address);
@@ -930,7 +930,9 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
                 StoredConditionTerm::address_equal(&alias.clone(), &address.clone()),
                 true,
             );
-        let initial = ProgramPoint::starting_at(&memory);
+        // The explicit frames below name memory-only points. The first
+        // checked read must name that same chain of read versions.
+        let initial = ProgramPoint::of_memory(&memory);
         let initial_read = Address::loaded_value_at(&initial, &address);
         context.register_checked_pointer_read_at(&initial_read, &initial, &address);
         assert!(context.pointers_known_equal(&stored, &initial_read));
@@ -1015,7 +1017,10 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         );
         let changed = logical_pointer_read(&later, &address, &context);
         let later_read = Address::symbolic(Variable(98_000 + count));
-        let later_point = ProgramPoint::starting_at(&later);
+        // Register the checked read at the point used by the logical read.
+        // A fresh path starting at the same memory names a distinct read.
+        let later_point = ProgramPoint::of_memory(&later);
+        assert_eq!(changed, Address::loaded_value_at(&later_point, &address));
         context.register_checked_pointer_read_at(&later_read, &later_point, &address);
         assert!(proven_equal(&changed, &replacement, &context));
         assert!(!context.pointers_known_equal(&stored, &changed));

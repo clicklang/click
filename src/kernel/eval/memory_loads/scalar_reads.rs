@@ -76,8 +76,8 @@ impl<'a> ScalarReadDescriptor<'a> {
 
     fn holds_integer_arithmetic(self) -> bool {
         use crate::kernel::{KernelTermNode, MachineOperandView};
-        let Some((format, word)) = self
-            .point
+        let seen_memory = self.point.seen_memory();
+        let Some((format, word)) = seen_memory
             .memory()
             .cells
             .concrete()
@@ -134,6 +134,7 @@ impl<'a> ScalarReadDescriptor<'a> {
                 .read_point()
                 .expect("selected scalar read");
             point
+                .seen_memory()
                 .memory()
                 .known_value(address)
                 .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))

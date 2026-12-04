@@ -120,6 +120,14 @@ function erase_spine_parent(spine: EraseSpine, anchor: struct rb_node*) -> struc
     }
 }
 
+// The spine one frame up from `spine`'s focus.
+function erase_spine_up(spine: EraseSpine) -> EraseSpine {
+    match spine {
+        EraseSpine::Top => EraseSpine::Top,
+        EraseSpine::Left(identity, grandparent, color, sibling, up) => up,
+    }
+}
+
 theorem erase_spine_focus_parent_consistent(spine: EraseSpine, tree: RbTree, anchor: struct rb_node*) {
     requires rb_parent_consistent(plug(erase_context(spine), tree), anchor) == 1;
     ensures rb_parent_consistent(tree, erase_spine_parent(spine, anchor)) == 1 by {

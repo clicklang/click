@@ -389,8 +389,21 @@ pub(crate) fn rewrite_proposition_by_exact_equality(
 /// uses it to skip a rewrite that cannot apply; it has no proof authority,
 /// and the checked `rewrite` step decides.
 pub(crate) fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
-    !equality_is_vacuous(equality)
-        && rewrite_with_admitted_equality(goal, equality).is_ok_and(|rewritten| rewritten != *goal)
+    equality_rewrite_result(goal, equality).is_some()
+}
+
+/// The goal that `equality` rewrites `goal` to, when it replaces some
+/// occurrence. Like `equality_rewrite_applies`, it has no proof authority.
+pub(crate) fn equality_rewrite_result(
+    goal: &Proposition,
+    equality: &Proposition,
+) -> Option<Proposition> {
+    if equality_is_vacuous(equality) {
+        return None;
+    }
+    rewrite_with_admitted_equality(goal, equality)
+        .ok()
+        .filter(|rewritten| rewritten != goal)
 }
 
 /// Rewrite `goal` by an admitted equality. A native comparison goal is the
@@ -1027,6 +1040,14 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
     fn pointer(term: MachineOperandView<'_>) -> Option<&Address> {
         match term {
             MachineOperandView::Old(term) => term.address_pointer(),
+            MachineOperandView::Shared(term)
+                if matches!(
+                    term.node(),
+                    KernelTermNode::BoolCast { .. } | KernelTermNode::IntegerToMachine { .. }
+                ) =>
+            {
+                None
+            }
             MachineOperandView::Shared(term) => term.machine_conversion_leaf()?.address_pointer(),
         }
     }

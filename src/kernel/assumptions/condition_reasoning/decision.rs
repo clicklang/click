@@ -3129,7 +3129,11 @@ impl PureFactContext {
 fn has_symbolic_machine_match_scrutinee(matched: &crate::kernel::KernelMatch) -> bool {
     matches!(
         matched.arguments[0].node(),
-        KernelTermNode::Variable(_) | KernelTermNode::AlgebraicCall(_)
+        KernelTermNode::Variable(_)
+            | KernelTermNode::AlgebraicCall(_)
+            | KernelTermNode::AlgebraicRead(_)
+            | KernelTermNode::AlgebraicIf { .. }
+            | KernelTermNode::Match(_)
     )
 }
 

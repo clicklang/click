@@ -39,10 +39,15 @@ int32 run(int32 value) {
     ensures to_integer(result) == to_integer(value + 2);
 } by {
     let { result: r } = step();
+    have to_integer(r) == to_integer(value + 1) by close();
     have to_integer(value + 1) <= to_integer(99);
     have r < 100 by { deduce(to_integer(r) == to_integer(value + 1), to_integer(value + 1) <= 99); }
     step();
     step();
+    have to_integer(result) == to_integer(r + 1) by close();
+    have to_integer(r + 1) == to_integer(value + 2) by {
+        deduce(to_integer(r) == to_integer(value + 1));
+    }
     close();
 }
 ```

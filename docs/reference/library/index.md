@@ -865,6 +865,29 @@ theorem difference_le(a:Integer,b:Integer,value:Integer) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
+### `integer::le_rearrange`
+
+```click
+theorem le_rearrange(a: Integer, b: Integer, c: Integer, d: Integer) {
+ requires a <= b;
+ requires a - b == c - d;
+ ensures c <= d by {
+  have a - b <= 0 by {
+   apply(click::integer::le_difference(a, b, a - b));
+   close();
+  }
+  apply(click::integer::difference_le(c, d, a - b));
+  close();
+ }
+}
+```
+
+**Kind:** proved theorem. An order whose difference is the same Integer as
+another order's difference. A signed arithmetic certificate sums its premises
+in written order and uses this law once to state the sum as the goal.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `integer::equal_difference`
 
 ```click
@@ -923,6 +946,21 @@ theorem equal_le(a: Integer, b: Integer) {
 **Kind:** proved theorem. These congruence and substitution laws keep affine
 composition explicit, including applications whose concrete equality guards
 evaluate to `true`.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
+### `integer::equal_ge`
+
+```click
+theorem equal_ge(a: Integer, b: Integer) {
+    requires a == b;
+    ensures b <= a by { rewrite(a, b); close(); }
+}
+```
+
+**Kind:** proved theorem. The reverse direction of `equal_le`. A signed
+arithmetic certificate uses it to read an equality premise as the bound
+`b <= a` without first moving it to difference form.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
