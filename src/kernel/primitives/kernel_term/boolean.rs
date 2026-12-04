@@ -833,7 +833,6 @@ impl KernelTermExport {
     pub(crate) fn stored_condition(term: &KernelTerm) -> Result<StoredConditionTerm, &'static str> {
         StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
     }
-
 }
 
 impl KernelTerm {

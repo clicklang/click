@@ -28,7 +28,6 @@ impl KernelTerm {
 }
 
 impl StoredConditionTerm {
-
     pub(in crate::kernel) fn written_word32_equality_operands(
         &self,
     ) -> Option<[&OldMachineTerm; 2]> {
@@ -40,7 +39,6 @@ impl StoredConditionTerm {
         self.written_comparison_operands()
             .map(|(_, _, operands)| operands)
     }
-
 }
 
 impl<'a> BooleanOperandView<'a> {

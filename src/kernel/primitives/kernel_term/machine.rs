@@ -1464,7 +1464,6 @@ impl KernelTermExport {
     pub(crate) fn machine_export_count() -> usize {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
     }
-
 }
 
 #[cfg(test)]

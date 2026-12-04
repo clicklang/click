@@ -1262,7 +1262,6 @@ impl Ord for AddressObjectClass {
     }
 }
 
-
 /// The derived `Debug` spelling of every variant, except that a constant
 /// keeps the spelling of the per-format variant it had before decision G9
 /// (`Constant(7)`, `UInt32Constant(7)`, `Int64Constant(-1)`,
