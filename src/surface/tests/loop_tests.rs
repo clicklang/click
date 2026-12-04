@@ -82,6 +82,91 @@ fn scoped_loop_facts_hide_an_intermediate_model_on_a_single_exit() {
 }
 
 #[test]
+fn a_break_claim_about_a_loop_assigned_pointer_is_exported() {
+    let c = r#"struct cell { int v; };
+
+void set_one(struct cell *node, int flag) {
+    while (1) {
+        if (flag != 0) {
+            node = node;
+            continue;
+        }
+        node->v = 1;
+        break;
+    }
+}
+"#;
+    let source = r#"verifying "program.c";
+
+spec enum Phase { Before, After }
+
+resource cell_at(p: struct cell*) {
+    field val: int32;
+    owns p->v;
+    fact p->v == val;
+}
+
+resource box_at(p: struct cell*) {
+    field phase: Phase;
+    field model: int32;
+    match phase {
+        Phase::Before => { owns inner: cell_at(p); fact inner.val == model; },
+        Phase::After => { owns inner: cell_at(p); fact inner.val == model; },
+    }
+}
+
+function tag(p: struct cell*, x: int32) -> int32 { x }
+
+void set_one(struct cell* node, int32 flag) {
+    owns s: box_at(node);
+    requires flag == 0;
+    requires s.phase == Phase::Before;
+    ensures s.phase == Phase::After;
+    ensures tag(node, s.model) == 1;
+} by {
+    loop {
+        decreases 0;
+        owns s: box_at(node);
+        invariant node == old(node);
+        invariant s.phase == Phase::Before;
+        initialize by close();
+        maintain by {
+            let { inner: c } = unfold(s);
+            unfold(c);
+            step();
+            step();
+            step();
+            let checked = fold(cell_at(node), { val: 1 });
+            let s = fold(box_at(node), { phase: Phase::After, model: checked.val, inner: checked });
+            have s.phase == Phase::After by close();
+            have tag(node, s.model) == 1 by { unfold(tag(node, s.model)); close(); }
+            step();
+        }
+    }
+    have tag(node, s.model) == 2 by close();
+    step();
+    close();
+}
+"#;
+    let premises = with_proof_trace("set_one", || {
+        verify_c_sources(source, &[("program.c", c)])
+            .expect_err("the claim after the loop is false")
+            .trace_context_report()
+            .expect("the proof refusal retains an exact premise list")
+            .split_once("premises in scope")
+            .expect("the failure records the loop's exported premises")
+            .1
+            .split("checks observed")
+            .next()
+            .unwrap()
+            .to_owned()
+    });
+    // `node` is assigned in the loop, so only the exit facts type it as a
+    // `struct cell`; the claim the break path proved must still be exported.
+    assert!(premises.contains("tag("), "{premises}");
+}
+
+#[test]
 fn loop_facts_keep_a_guard_disjunction_only_when_proved() {
     let c = "void walk(int n, int m) { while (n > 0 && m > 0) { n = 0; } }";
     let source = r#"verifying "program.c";
