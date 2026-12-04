@@ -21,7 +21,6 @@ impl Proof<'_> {
         let surface = crate::kernel::search::ProofSearch::available_surface_fact(
             self,
             view.surface_propositions,
-            None,
             &fact,
         )
         .or_else(|| {
@@ -32,20 +31,14 @@ impl Proof<'_> {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 self,
                 view.surface_propositions,
-                None,
                 &reversed,
             )
         });
         let surface = surface.or_else(|| {
-            let execution = self.branch_execution()?;
-            let anchor = ProgramPointRef {
-                region: CodeRegionRef::Region(execution.core.frontier.next_statement_index),
-                kind: ProgramPointKind::Entry,
-            };
+            self.branch_execution()?;
             crate::kernel::search::ProofSearch::available_surface_fact(
                 self,
                 view.surface_propositions,
-                Some(&anchor),
                 &fact,
             )
         });
