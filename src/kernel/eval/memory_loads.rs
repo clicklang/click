@@ -3754,7 +3754,7 @@ pub(crate) fn pointer_read_over_write_decoded_value(
     }
     // Only a cached pointer can be the stored pointer; anything else needs no
     // walk of the cell's history, nor a run's element built to look at.
-    if !holds_pointer_cell(read.point.memory(), &read.defining_address) {
+    if !holds_pointer_cell(read.point.seen_memory().memory(), &read.defining_address) {
         return None;
     }
     let stored = memory_shown_cell_value(

@@ -2322,7 +2322,11 @@ impl Printer<'_> {
         }
         // A pointer read from memory is the place it was read from.
         if let Some(read) = pointer.as_loaded_value() {
-            let place = self.pointer_cell(read.point.memory(), &read.defining_address, depth);
+            let place = self.pointer_cell(
+                read.point.seen_memory().memory(),
+                &read.defining_address,
+                depth,
+            );
             return Some(
                 if matches!(read.displacement.view(), OffsetView::Constant(0)) {
                     place
