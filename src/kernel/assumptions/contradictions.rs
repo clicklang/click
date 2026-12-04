@@ -27,7 +27,6 @@
 
 use super::contradiction_endpoints::{EndpointKeys, Key};
 use super::proposition_reasoning::normalized_contradiction_condition;
-#[cfg(test)]
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::MachineOperandView as V;
@@ -171,14 +170,21 @@ impl Contradictions {
             value,
         );
         if let Some((format, relation, operands)) = view.comparison()
-            && super::literal_machine_match_operand(format, relation, operands).is_some()
+            && super::is_opaque_machine_match_comparison(format, relation, operands)
         {
             if let Some(view) =
                 crate::kernel::machine_integer::comparison::comparison_field_view(view, value)
             {
-                self.adjust_equalities(view, false);
+                if matches!(view.relation, Relation::Less | Relation::LessEqual) {
+                    self.adjust_order(view);
+                } else {
+                    self.adjust_equalities(view, false);
+                }
+                return;
             }
-            return;
+            if relation == CompareRelation::Equal {
+                return;
+            }
         }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             let view = machine_comparison_view(
@@ -543,6 +549,48 @@ mod tests {
 
     fn var(index: u64) -> OldMachineTerm {
         OldMachineTerm::var(Variable(986_100 + index))
+    }
+
+    #[test]
+    fn reversed_signed_match_bounds_keep_their_contradiction_and_retained_operands() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, KernelMatch, KernelTerm, KernelTermExport,
+            VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let matched = KernelMatch::from_written_machine_arms(
+            format,
+            &KernelMatch::test_scrutinee(vec![]),
+            vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                body: var(4),
+                binding_names: Default::default(),
+            }],
+        )
+        .into_term();
+        let limit = KernelTerm::written_machine_literal(format, 7);
+        let bound = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::LessThan,
+            [&matched, &limit].map(V::Shared),
+        );
+        let reversed = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::GreaterThan,
+            [&limit, &matched].map(V::Shared),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let mut index = Contradictions::default();
+        index.adjust(&bound, true);
+        assert!(!index.is_contradictory());
+        index.adjust(&reversed, false);
+        assert!(index.is_contradictory());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
 
     /// A deterministic stream of facts over a few variables, constants, sums

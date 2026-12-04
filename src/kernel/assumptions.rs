@@ -799,11 +799,18 @@ fn condition_match_key_for_view(
 pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
-    [left, right]: [MachineOperandView<'a>; 2],
+    operands: [MachineOperandView<'a>; 2],
 ) -> Option<&'a crate::kernel::KernelMatch> {
     if relation != CompareRelation::Equal {
         return None;
     }
+    machine_match_with_literal(format, operands)
+}
+
+fn machine_match_with_literal<'a>(
+    format: MachineIntegerType,
+    [left, right]: [MachineOperandView<'a>; 2],
+) -> Option<&'a crate::kernel::KernelMatch> {
     for (matched, literal) in [(left, right), (right, left)] {
         if let MachineOperandView::Shared(root) = matched
             && let KernelTermNode::Match(matched) = root.node()
@@ -819,6 +826,15 @@ pub(in crate::kernel) fn literal_machine_match_operand<'a>(
         }
     }
     None
+}
+
+fn is_opaque_machine_match_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> bool {
+    (relation == CompareRelation::Equal || format == MachineIntegerType::Int32)
+        && machine_match_with_literal(format, operands).is_some()
 }
 
 pub(in crate::kernel) fn is_unsigned_match_lower_bound(
@@ -8909,14 +8925,13 @@ impl PureFactContext {
             crate::kernel::load_variable_fact_census::observe(&proposition);
         }
         let retained = condition.stored_field();
-        // An opaque match contributes no variable widths to a comparison.
-        // A literal opposite it has no additions or cast carriers to publish.
-        // Equalities and lower bounds also leave the unsigned upper-bound
-        // projection idle.
+        // An opaque match and a literal contribute no variable widths,
+        // additions or cast carriers. Only unsigned upper bounds can publish
+        // the additional signed range projection below.
         let comparison = if condition
             .comparison()
             .is_some_and(|(format, relation, operands)| {
-                literal_machine_match_operand(format, relation, operands).is_some()
+                is_opaque_machine_match_comparison(format, relation, operands)
                     || is_unsigned_match_lower_bound(format, relation, operands, value)
             }) {
             None
