@@ -169,7 +169,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     let decode = |value: &Address| {
         value
             .as_loaded_value()
-            .map(|read| (read.defining_memory.arena_id(), read.defining_address))
+            .map(|read| (read.point.seen_memory().arena_id(), read.defining_address))
     };
     let original = decode(&left).unwrap();
     assert_eq!(original.1, address);

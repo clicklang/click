@@ -6,7 +6,6 @@ use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{ExecutionFactSource, ExecutionFacts, StoredExecutionValue};
 use crate::surface::proof::driver::DriveProof as _;
@@ -54,6 +53,8 @@ pub(in crate::surface) mod program_termination;
 mod pure_theorems;
 pub(in crate::surface) use pure_theorems::kernel_law_index_types;
 mod raise_lower_audit;
+#[cfg(test)]
+pub(in crate::surface) use raise_lower_audit::capture as capture_raise_lower_audit;
 mod raise_lower_census;
 mod resources;
 mod selected_arithmetic;
@@ -2769,44 +2770,7 @@ fn evaluate_entry_resource_context(
             let Proposition::MemoryLoadable { base, bytes, .. } = fact else {
                 return None;
             };
-            let range = match bytes.old_form() {
-                binary_term!(Int32, Multiply, left, right)
-                    if **right == OldMachineTerm::constant(ProgramType::Int32.byte_width()) =>
-                {
-                    MemoryRange::new(
-                        base.clone(),
-                        OldMachineTerm::constant(0),
-                        left.as_ref().clone(),
-                    )
-                }
-                binary_term!(Int32, Multiply, left, right)
-                    if **left == OldMachineTerm::constant(ProgramType::Int32.byte_width()) =>
-                {
-                    MemoryRange::new(
-                        base.clone(),
-                        OldMachineTerm::constant(0),
-                        right.as_ref().clone(),
-                    )
-                }
-                literal_word
-                    if let Some(bytes) = &literal_word.written_word32_bits()
-                        && constant_u32(*bytes).is_multiple_of(ProgramType::Int32.byte_width()) =>
-                {
-                    MemoryRange::new(
-                        base.clone(),
-                        OldMachineTerm::constant(0),
-                        OldMachineTerm::constant(
-                            constant_u32(*bytes) / ProgramType::Int32.byte_width(),
-                        ),
-                    )
-                }
-                _ => MemoryRange::new_with_element_width(
-                    base.clone(),
-                    OldMachineTerm::constant(0),
-                    bytes.old_form().clone(),
-                    1,
-                ),
-            };
+            let range = crate::kernel::assumptions::entry_loadability_read_range(base, bytes);
             Some(ResourceFact::view_memory(range))
         })
         .collect::<Vec<_>>();

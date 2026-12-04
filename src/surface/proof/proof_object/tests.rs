@@ -4564,7 +4564,20 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 right: value(7),
             };
             let stronger_kernel = lower(&stronger);
-            let stronger_available = [kernel_quantified.clone(), stronger_kernel.clone()];
+            // The stronger premise is written, as a `requires` is, so the
+            // guard's `have` can cite it.
+            let mut stronger_surfaces = SurfacePropositionMap::default();
+            stronger_surfaces
+                .record_lowering(&stronger, &stronger_kernel)
+                .expect("the stronger premise should be indexed");
+            let stronger_available = [kernel_quantified.clone(), stronger_kernel];
+            // The guard's ordinary arithmetic proof applies the standard
+            // integer theorems.
+            let library_file = crate::surface::parse("")
+                .expect("an empty source should still admit the standard theorem prelude");
+            let library_theorems = proof_theorem_definitions(&library_file)
+                .expect("the standard integer theorems should load");
+            let library_environment = TheoremEnvironment::new(&library_theorems);
             let stronger_root = Proof::for_fixed_state_goal(
                 crate::surface::ClaimId::test("derived instantiate guard"),
                 0,
@@ -4574,21 +4587,39 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 &state,
                 &state,
                 &recorded_states,
-                &surface_propositions,
+                &stronger_surfaces,
                 SpecDefinitions::new(&predicate_environment, &click_function_environment),
-                &theorem_environment,
+                &library_environment,
                 &[],
             );
+            // Instantiation performs no guard discharge (`click docs
+            // instantiate`): a guard that only follows by arithmetic is
+            // proved first with `have`, after which the selected universal
+            // and its now-exact named guard close the goal.
+            let mut guarded = None;
+            let declined = stronger_root
+                .driver()
+                .try_authoritative_linear_script_leaving_open(
+                    &[ProofTactic::Have(ProofHave {
+                        proposition: premise.clone(),
+                        proof: SourceProof::Script(vec![ProofTactic::Solve]),
+                    })],
+                    &mut guarded,
+                    false,
+                )
+                .expect("the derived guard should prove");
+            assert!(declined.is_none(), "the guard alone leaves the goal open");
+            let guarded = guarded.expect("the guard `have` should leave the goal open");
             let pairs = vec![
                 (kernel_quantified.clone(), quantified_surface.clone()),
-                (stronger_kernel, stronger),
+                (kernel_premise.clone(), premise.clone()),
             ];
             let planned = crate::kernel::search::ProofSearch::try_selected_forall_instantiation(
-                &stronger_root,
+                &guarded,
                 &kernel_goal,
                 &pairs,
             )
-            .expect("a derived guard must become an ordinary have proof");
+            .expect("the proved guard should select the universal");
             assert!(matches!(
                 planned.certificate().steps(),
                 [
@@ -7579,70 +7610,91 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
     let kernel_increment_constant_upper_premise = lower(&increment_constant_upper_premise);
     let goals = [
         (
-            lower(&surface_bound_goal),
+            (lower(&surface_bound_goal), surface_bound_goal.clone()),
             "increment bound",
             &premise,
             &kernel_premise,
             ArithmeticProofShape::Direct,
         ),
         (
-            lower(&surface_strict_goal),
+            (lower(&surface_strict_goal), surface_strict_goal.clone()),
             "strict increment",
             &premise,
             &kernel_premise,
             ArithmeticProofShape::Direct,
         ),
         (
-            lower(&surface_defined_goal),
+            (lower(&surface_defined_goal), surface_defined_goal.clone()),
             "increment definedness",
             &definedness_premise,
             &kernel_definedness_premise,
             ArithmeticProofShape::IncrementDefinedness,
         ),
         (
-            lower(&surface_one_plus_defined_goal),
+            (
+                lower(&surface_one_plus_defined_goal),
+                surface_one_plus_defined_goal.clone(),
+            ),
             "one-plus definedness",
             &definedness_premise,
             &kernel_definedness_premise,
             ArithmeticProofShape::IncrementDefinedness,
         ),
         (
-            lower(&surface_one_plus_strict_goal),
+            (
+                lower(&surface_one_plus_strict_goal),
+                surface_one_plus_strict_goal.clone(),
+            ),
             "one-plus strict increase",
             &definedness_premise,
             &kernel_definedness_premise,
             ArithmeticProofShape::Direct,
         ),
         (
-            lower(&surface_nonnegative_goal),
+            (
+                lower(&surface_nonnegative_goal),
+                surface_nonnegative_goal.clone(),
+            ),
             "positive to nonnegative",
             &positive_premise,
             &kernel_positive_premise,
             ArithmeticProofShape::Direct,
         ),
         (
-            lower(&surface_adjacent_strict_goal),
+            (
+                lower(&surface_adjacent_strict_goal),
+                surface_adjacent_strict_goal.clone(),
+            ),
             "adjacent strict lower bound",
             &successor_lower_premise,
             &kernel_successor_lower_premise,
             ArithmeticProofShape::Direct,
         ),
         (
-            lower(&surface_nonnegative_goal),
+            (
+                lower(&surface_nonnegative_goal),
+                surface_nonnegative_goal.clone(),
+            ),
             "constant lower-bound weakening",
             &strong_constant_lower_premise,
             &kernel_strong_constant_lower_premise,
             ArithmeticProofShape::Direct,
         ),
         (
-            lower(&surface_successor_lower_goal),
+            (
+                lower(&surface_successor_lower_goal),
+                surface_successor_lower_goal.clone(),
+            ),
             "negated strict successor bound",
             &negated_successor_premise,
             &kernel_negated_successor_premise,
             ArithmeticProofShape::ComposedNegatedSuccessor,
         ),
         (
-            lower(&surface_increment_constant_upper_goal),
+            (
+                lower(&surface_increment_constant_upper_goal),
+                surface_increment_constant_upper_goal.clone(),
+            ),
             "increment under a larger constant",
             &increment_constant_upper_premise,
             &kernel_increment_constant_upper_premise,
@@ -7681,18 +7733,19 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
         )
         .expect("the exact constant upper-bound premise should be indexed");
 
-    for (goal, label, surface_premise, kernel_premise, shape) in goals {
+    for ((goal, surface_goal), label, surface_premise, kernel_premise, shape) in goals {
         if labels.is_some_and(|labels| !labels.contains(&label)) {
             continue;
         }
         for &size in sizes {
             let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
             facts.push(kernel_premise.clone());
-            let root = Proof::for_fixed_state_goal(
+            let root = Proof::for_fixed_state_surface_goal(
                 crate::surface::ClaimId::test("persistent fixed-state increment-bound solve"),
                 0,
                 &facts,
                 goal.clone(),
+                surface_goal.clone(),
                 ParameterBinding::new(parsed_function.parameters(), &arguments),
                 &state,
                 &state,
@@ -7744,10 +7797,11 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
                 surface_requirements: surface_propositions.clone(),
                 native_parameter_types: Default::default(),
             };
-            let pure_root = Proof::for_pure_goal(
+            let pure_root = Proof::for_pure_surface_goal(
                 crate::surface::ClaimId::test("persistent restricted increment-bound solve"),
                 &facts,
                 goal.clone(),
+                surface_goal.clone(),
                 &theorem_context,
                 SpecDefinitions::new(&predicate_environment, &click_function_environment),
                 &theorem_environment,
@@ -7989,7 +8043,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
     let kernel_upper = lower_surface(&upper_premise);
     let goals = surface_goals
         .iter()
-        .map(|(surface, label)| (lower_surface(surface), *label))
+        .map(|(surface, label)| (lower_surface(surface), surface, *label))
         .collect::<Vec<_>>();
     let mut surface_propositions = SurfacePropositionMap::default();
     surface_propositions
@@ -8003,14 +8057,15 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
     for size in LOCAL_PROOF_FACT_SIZES {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.extend([kernel_lower.clone(), kernel_upper.clone()]);
-        for (goal, label) in &goals {
-            let root = Proof::for_fixed_state_goal(
+        for (goal, surface, label) in &goals {
+            let root = Proof::for_fixed_state_surface_goal(
                 crate::surface::ClaimId::test(
                     "persistent fixed-state increment-bound-family solve",
                 ),
                 0,
                 &facts,
                 goal.clone(),
+                (*surface).clone(),
                 parameter_binding,
                 &state,
                 &state,
@@ -8064,10 +8119,11 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
                 surface_requirements: surface_propositions.clone(),
                 native_parameter_types: Default::default(),
             };
-            let pure_root = Proof::for_pure_goal(
+            let pure_root = Proof::for_pure_surface_goal(
                 crate::surface::ClaimId::test("persistent restricted increment-bound-family solve"),
                 &facts,
                 goal.clone(),
+                (*surface).clone(),
                 &theorem_context,
                 SpecDefinitions::new(&predicate_environment, &click_function_environment),
                 &theorem_environment,
@@ -8131,11 +8187,12 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
     for size in LOCAL_PROOF_FACT_SIZES {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.extend([kernel_strict_lower.clone(), kernel_upper.clone()]);
-        let root = Proof::for_fixed_state_goal(
+        let root = Proof::for_fixed_state_surface_goal(
             crate::surface::ClaimId::test("persistent fixed-state strict increment-bound solve"),
             0,
             &facts,
             strict_goal.clone(),
+            strict_goal_surface.clone(),
             parameter_binding,
             &state,
             &state,
@@ -8181,10 +8238,11 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
             surface_requirements: strict_surface_propositions.clone(),
             native_parameter_types: Default::default(),
         };
-        let pure_root = Proof::for_pure_goal(
+        let pure_root = Proof::for_pure_surface_goal(
             crate::surface::ClaimId::test("persistent restricted strict increment-bound solve"),
             &facts,
             strict_goal.clone(),
+            strict_goal_surface.clone(),
             &theorem_context,
             SpecDefinitions::new(&predicate_environment, &click_function_environment),
             &theorem_environment,
@@ -8661,7 +8719,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
         ),
     };
     let lower = |surface: &SyntaxProposition| {
-        lower_fixed_state_proposition_with_assumptions(
+        lower_arithmetic_fixture_goal(
             surface,
             &PureFactContext::new(),
             ParameterBinding::new(parsed_function.parameters(), &arguments),
@@ -9216,7 +9274,13 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
     let goals = surface_goals
         .iter()
         .map(|(surface, rule, selected, nested)| {
-            (lower_surface(surface), *rule, selected.clone(), *nested)
+            (
+                lower_surface(surface),
+                surface,
+                *rule,
+                selected.clone(),
+                *nested,
+            )
         })
         .collect::<Vec<_>>();
     let mut surface_propositions = SurfacePropositionMap::default();
@@ -9233,14 +9297,15 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
 
     for size in LOCAL_PROOF_FACT_SIZES {
         let unrelated_facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
-        for (goal, rule, selected, nested) in &goals {
+        for (goal, surface, rule, selected, nested) in &goals {
             let mut facts = unrelated_facts.clone();
             facts.extend(selected.iter().map(&lower_surface));
-            let root = Proof::for_fixed_state_goal(
+            let root = Proof::for_fixed_state_surface_goal(
                 crate::surface::ClaimId::test("persistent fixed-state predecessor solve"),
                 0,
                 &facts,
                 goal.clone(),
+                (*surface).clone(),
                 ParameterBinding::new(parsed_function.parameters(), &arguments),
                 &state,
                 &state,
@@ -9290,10 +9355,11 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
                 surface_requirements: surface_propositions.clone(),
                 native_parameter_types: Default::default(),
             };
-            let pure_root = Proof::for_pure_goal(
+            let pure_root = Proof::for_pure_surface_goal(
                 crate::surface::ClaimId::test("persistent restricted predecessor solve"),
                 &facts,
                 goal.clone(),
+                (*surface).clone(),
                 &theorem_context,
                 SpecDefinitions::new(&predicate_environment, &click_function_environment),
                 &theorem_environment,

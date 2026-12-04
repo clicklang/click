@@ -2293,6 +2293,35 @@ pub(super) fn signed_strict_parts(
     Some((left, right))
 }
 
+/// Read `left <= right` from an Integer comparison of two int32
+/// observations, the form a signed comparison lowers to when an operand is a
+/// retained non-atom. The operands are borrowed only inside `read`.
+fn observed_int32_nonstrict_parts(
+    proposition: &Proposition,
+    read: impl FnOnce(WrittenOperand<'_>, WrittenOperand<'_>) -> bool,
+) -> bool {
+    use crate::kernel::{IntegerComparisonOperator as Op, IntegerTerm};
+    let Some((operator, [first, second], true)) = proposition.written_integer_comparison() else {
+        return false;
+    };
+    let (left, right) = match operator {
+        Op::LessEqual => (first, second),
+        Op::GreaterEqual => (second, first),
+        _ => return false,
+    };
+    let (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) = (left.as_ref(), right.as_ref())
+    else {
+        return false;
+    };
+    if left.ty() != MachineIntegerType::Int32 || right.ty() != MachineIntegerType::Int32 {
+        return false;
+    }
+    read(
+        WrittenOperand(left.operand_view()),
+        WrittenOperand(right.operand_view()),
+    )
+}
+
 pub(super) fn signed_nonstrict_parts(
     proposition: &Proposition,
 ) -> Option<(WrittenOperand<'_>, WrittenOperand<'_>)> {
@@ -3848,18 +3877,19 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
         signed_nonstrict_parts(kernel)
             .is_some_and(|(left, right)| left == &zero && same_written_int32_operand(amount, right))
     })?;
+    // The headroom `MAX - amount` is a retained non-atom operand, so the
+    // premise lowers as an Integer comparison of the two int32 observations.
     let (_, headroom_surface) = premise_pairs.iter().find(|(kernel, _)| {
-        let Some((left, right)) = signed_nonstrict_parts(kernel) else {
-            return false;
-        };
-        let Some([maximum, subtracted]) =
-            right.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-        else {
-            return false;
-        };
-        same_written_int32_operand(value, left)
-            && maximum == &OldMachineTerm::constant(i32::MAX as u32)
-            && same_written_int32_operand(amount, subtracted)
+        observed_int32_nonstrict_parts(kernel, |left, right| {
+            let Some([maximum, subtracted]) =
+                right.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
+            else {
+                return false;
+            };
+            same_written_int32_operand(value, left)
+                && maximum == &OldMachineTerm::constant(i32::MAX as u32)
+                && same_written_int32_operand(amount, subtracted)
+        })
     })?;
     surface_nonstrict_parts(nonnegative_surface)?;
     surface_nonstrict_parts(headroom_surface)?;

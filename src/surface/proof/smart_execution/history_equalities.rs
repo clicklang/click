@@ -293,7 +293,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let named_region = records
             .point_naming_read(&current_read.point)
-            .or_else(|| records.point_reading_memory(&current_read.defining_memory))
             .and_then(|(selector, _)| source_region(selector));
         let recent = records.recent(point_limit);
         let candidate = named_region

@@ -150,7 +150,7 @@ impl MemoryStateLabels {
             return "null pointer (0)".into();
         }
         if let Some(read) = pointer.as_loaded_value() {
-            let retained_state = self.memory_state_name(read.defining_memory.memory());
+            let retained_state = self.memory_state_name(read.point.memory());
             let address = self.pointer_value_name(&read.defining_address);
             let displacement = self.legend_offset(&read.displacement, 4);
             return format!(
@@ -962,7 +962,7 @@ mod tests {
     fn legend_names_only_matching_recorded_memories() {
         let memory = SymbolicMemory::new().with_block("legend_recorded", 8);
         let mut labels = MemoryStateLabels::default();
-        let naming = std::sync::Arc::new((Vec::new(), Vec::new()));
+        let naming = StateNaming::ready(std::sync::Arc::new((Vec::new(), Vec::new())));
         labels.source_memories.push((
             SymbolicMemory::new(),
             "unrelated_point".into(),

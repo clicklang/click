@@ -212,6 +212,88 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
 }
 
 #[test]
+fn mixed_call_construction_borrows_boxed_word_call_producers() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let result = MachineIntegerType::UInt64;
+    let snapshot = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let cell = Address::symbolic(Variable(996_109));
+    let source = OldMachineTerm::read_named(snapshot.clone(), cell.clone(), LoadKind::UInt16);
+    let bare = Variable(996_110);
+    let nested = OldMachineTerm::PureFunctionApplication {
+        name: "unsized_child".into(),
+        arguments: vec![OldMachineTerm::var(bare), source.clone()],
+    };
+    let literal = OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 6);
+    for (words, has_unsized_child) in [(vec![literal], false), (vec![nested, source], true)] {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: "boxed_word_call".into(),
+            arguments: words,
+        };
+        let arguments = vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+        ];
+        let application = SharedPureApplication::intern("mixed_caller".into(), arguments.clone());
+        let producer = application
+            .written_machine_argument(0)
+            .unwrap()
+            .root()
+            .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let normal = KernelTermImport::default().machine_call(result, &application);
+        let exact = KernelTermImport::for_exact_field_inputs().machine_call(result, &application);
+        for call in [&normal, &exact] {
+            let arg = &call.children()[0];
+            assert_eq!(arg, producer);
+            assert_eq!(arg.ty(), &KernelType::Program(ProgramType::Int32));
+            let (name, slots) = MachineOperandView::Shared(arg).word_call().unwrap();
+            assert_eq!(name, "boxed_word_call");
+            if has_unsized_child {
+                let (carrier, selected) = slots.argument(1).unwrap();
+                assert_eq!(carrier, None);
+                let (point, address, kind) = selected.written_read_point().unwrap();
+                assert!(point.written_read_key() == snapshot.written_read_key());
+                assert_eq!((address, kind), (cell.clone(), LoadKind::UInt16));
+                let (format, nested_name, children) = slots.nested_call(0).unwrap();
+                assert_eq!((format, nested_name), (None, "unsized_child"));
+                let (format, variable) = children.argument(0).unwrap();
+                assert_eq!((format, variable.variable()), (None, Some(&bare)));
+                let MachineCallWords::Written(written) = &slots else {
+                    panic!("written slots of the unsized child");
+                };
+                let WrittenWordSlot::Call(nested) = &written[0] else {
+                    panic!("unsized child call");
+                };
+                let (_, [_, WrittenWordSlot::Read(_, read_output)]) = nested.parts() else {
+                    panic!("bare argument and a read sibling");
+                };
+                assert!(!nested.has_native_output());
+                assert!(read_output.get().is_none());
+            } else {
+                let (format, argument) = slots.argument(0).unwrap();
+                assert_eq!(format, Some(MachineIntegerType::UInt16));
+                assert_eq!(
+                    argument.written_literal_bits(),
+                    Some((MachineIntegerType::UInt16, 6))
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!application.has_native_call_output());
+        assert!(!application.has_written_scalar_argument_output(0));
+        for call in [normal, exact] {
+            assert_eq!(
+                KernelTermExport::machine(&call).unwrap(),
+                OldMachineTerm::ClickFunctionApplication {
+                    name: application.name().into(),
+                    arguments: arguments.clone(),
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn machine_call_roots_preserve_opaque_producer_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Pointer::new(Address::symbolic(Variable(995801)), ProgramType::VoidPointer);

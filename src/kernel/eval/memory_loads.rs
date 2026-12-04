@@ -3539,14 +3539,10 @@ pub(crate) fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Add
     {
         return Some(stored.address().clone());
     }
-    let source = crate::kernel::prelude::canonical_load_projection_source(
-        &read.defining_memory,
-        &read.defining_address,
-    );
-    let derivation = source
-        .as_ref()
-        .unwrap_or(&read.defining_memory)
-        .derivation()?;
+    let memory = read.point.seen_memory();
+    let source =
+        crate::kernel::prelude::canonical_load_projection_source(memory, &read.defining_address);
+    let derivation = source.as_ref().unwrap_or(memory).derivation()?;
     let MemoryDerivation::Store {
         pointer: written,
         value,
@@ -3758,7 +3754,7 @@ pub(crate) fn pointer_read_over_write_decoded_value(
     }
     // Only a cached pointer can be the stored pointer; anything else needs no
     // walk of the cell's history, nor a run's element built to look at.
-    if !holds_pointer_cell(read.defining_memory.memory(), &read.defining_address) {
+    if !holds_pointer_cell(read.point.memory(), &read.defining_address) {
         return None;
     }
     let stored = memory_shown_cell_value(
