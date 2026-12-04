@@ -5342,6 +5342,18 @@ fn transport_framed_atomic_condition(
             assumptions,
         )?);
     }
+    if let Some(root) = field.root()
+        && let crate::kernel::KernelTermNode::BoolCompare { arguments, .. } = root.node()
+        && arguments.iter().any(|argument| {
+            matches!(
+                argument.node(),
+                crate::kernel::KernelTermNode::MachineWordCall { .. }
+            )
+        })
+        && let Some(transported) = transport_framed_common_condition(root, after, assumptions)
+    {
+        return StoredConditionTerm::from_root(transported);
+    }
     if let Some((op, [left, right])) = field.written_machine_predicate_operands() {
         return Some(op.build(
             transport_framed_atomic_bitvector(left, after, assumptions)?,
@@ -7686,7 +7698,66 @@ mod retained_boolean_dependency_tests {
 #[cfg(test)]
 mod common_boolean_transport_tests {
     use super::*;
-    use crate::kernel::{KernelTermExport, KernelTermImport};
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, KernelType};
+
+    #[test]
+    fn comparison_frame_transports_the_selected_typed_pure_call_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let before = SymbolicMemory::new()
+            .with_block("typed-call-frame", 8)
+            .with_block("other-call-frame", 4);
+        let entry = ProgramPoint::of_memory(&before);
+        let cell = SymbolicMemory::global_pointer("typed-call-frame");
+        let after = ProgramPoint::of_memory(&before.store(
+            SymbolicMemory::global_pointer("other-call-frame"),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
+        ));
+        let kind = LoadKind::UInt16;
+        let read = KernelTermImport::default().machine(
+            MachineIntegerType::UInt16,
+            &OldMachineTerm::read_named(entry.clone(), cell.clone(), kind),
+        );
+        let sibling =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(972_031));
+        let format = MachineIntegerType::Int32;
+        let call = KernelTerm::machine_word_call(
+            format,
+            "transported_call".into(),
+            vec![read, sibling.clone()],
+        );
+        let constant = OldMachineTerm::constant(9);
+        let source = StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&call),
+                MachineOperandView::Old(&constant),
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let result = transport_framed_atomic_condition(&source, &after, None).unwrap();
+        let (found_format, relation, operands) = result.producer_view().comparison().unwrap();
+        assert_eq!((found_format, relation), (format, CompareRelation::Equal));
+        let (name, slots) = operands
+            .into_iter()
+            .find_map(|operand| operand.word_call())
+            .unwrap();
+        assert_eq!(name, "transported_call");
+        assert_eq!(slots.len(), 2);
+        let (read_format, read) = slots.argument(0).unwrap();
+        assert_eq!(read_format, Some(MachineIntegerType::UInt16));
+        let (point, address, read_kind) = read.written_read_point().unwrap();
+        let expected_point = after
+            .point_for_read(&cell, kind)
+            .unwrap_or_else(|| after.clone().for_exact_read());
+        assert!(point.written_read_key() == expected_point.written_read_key());
+        assert_eq!((address, read_kind), (cell, kind));
+        let (sibling_format, retained) = slots.argument(1).unwrap();
+        assert_eq!(sibling_format, Some(MachineIntegerType::UInt64));
+        assert!(matches!(retained, MachineOperandView::Shared(term) if term == &sibling));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!call.has_cached_native_argument());
+    }
 
     #[test]
     fn common_boolean_transport_matches_native_states_and_constructors() {

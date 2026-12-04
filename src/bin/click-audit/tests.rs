@@ -580,7 +580,7 @@ fn resume_command_retries_the_cursor_inclusively() {
     };
     assert_eq!(
         resume_command(&arguments, Some(&location)),
-        "click audit --session-work-limit 7000 --expansion-work-limit 8000 \
+        "click audit expansion --session-work-limit 7000 --expansion-work-limit 8000 \
              --verification-work-limit 9000 --performance-slack 1000 \
              --session-time-limit 30s --expansion-time-limit 2s \
              --verification-time-limit 3s --time-limit 10m \
@@ -588,6 +588,60 @@ fn resume_command_retries_the_cursor_inclusively() {
              --verbose --claim example.ensures_0 --changed-since 'HEAD~1' --max-sites 1 \
              --start-at /tmp/example.click:12:34 'examples with spaces'"
     );
+}
+
+/// The lowering audits take the shared options, accept `--keep-going` with
+/// no effect, and refuse the expansion audit's own options unless the
+/// expansion audit runs beside them.
+#[test]
+fn lowering_audits_take_the_shared_options() {
+    let words = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>()
+    };
+    let shared = words(&[
+        "--keep-going",
+        "--claim",
+        "f.contract",
+        "--time-limit",
+        "5m",
+        "--start-at",
+        "mdtests/b.md:3:1",
+        "--max-sites",
+        "2",
+        "mdtests",
+    ]);
+    assert_eq!(
+        lowering_arguments(&shared, false).unwrap(),
+        LoweringArguments {
+            path: PathBuf::from("mdtests"),
+            claims: vec!["f.contract".to_string()],
+            time_limit: Some(Duration::from_secs(300)),
+            start_at: Some(SourceLocation {
+                path: PathBuf::from("mdtests/b.md"),
+                line: 3,
+                column: 1,
+            }),
+            max_containers: Some(2),
+        }
+    );
+    let with_expansion_options = words(&["--verbose", "--exclude", "a", "mdtests"]);
+    let error = lowering_arguments(&with_expansion_options, false).unwrap_err();
+    assert!(
+        error.starts_with("`--verbose` is an expansion audit option"),
+        "{error}"
+    );
+    assert_eq!(
+        lowering_arguments(&with_expansion_options, true).unwrap(),
+        LoweringArguments {
+            path: PathBuf::from("mdtests"),
+            ..LoweringArguments::default()
+        }
+    );
+    let error = lowering_arguments(&words(&["--max-sites", "0", "mdtests"]), false).unwrap_err();
+    assert_eq!(error, "site count must be greater than zero");
 }
 
 #[test]

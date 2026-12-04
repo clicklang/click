@@ -1,4 +1,8 @@
 # A loop cannot invent a different output model
+
+The false post-test establishes `p == 0` at the loop exit. The final proof
+still rejects the impossible `whole.model == Path::Top()` output.
+
 ```c filename=walk.c
 struct Node { struct Node *next; };
 void walk(struct Node *p, int *marker) {
@@ -65,6 +69,9 @@ void walk(struct Node* p, int32* marker) {
                 },
             }
         }
+        otherwise {
+            have p == 0 by close();
+        }
     }
     have c.model != Path::Top by close();
     match c.model {
@@ -92,5 +99,6 @@ void walk(struct Node* p, int32* marker) {
 }
 ```
 ```expect
-fail: unclosed goal: whole.model == Path::Top()
+fail: unclosed goal
+  whole.model == Path::Top()
 ```

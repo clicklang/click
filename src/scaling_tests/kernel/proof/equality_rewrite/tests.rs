@@ -452,15 +452,30 @@ fn integer_equality_rewrite_scales_with_selected_dag_not_ambient_facts() {
 fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::new("rewrite-selected-read".into(), AddressOffset::constant(0));
-    let before = SymbolicMemory::new().with_block("rewrite-selected-read", 4);
-    let after = before.clone().with_block("local:rewrite-unrelated", 4);
-    let changed = after.clone().store(
-        pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(43)),
+    // Three states on one path: `after` adds an unrelated block, so the
+    // cell's last change is still `before`; `changed` stores to the cell.
+    let before = crate::kernel::ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("rewrite-selected-read", 4));
+    let after = before.clone().with_memory_continuing(
+        &before,
+        before
+            .memory()
+            .clone()
+            .with_block("local:rewrite-unrelated", 4),
     );
-    let load = |memory: &SymbolicMemory| {
+    let changed = after.clone().with_memory_continuing(
+        &after,
+        after.memory().clone().store(
+            pointer.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(43)),
+        ),
+    );
+    let load = |state: &crate::kernel::ExecutionState| {
+        let point = state.program_point();
         OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
+            point
+                .unchanged_since(&pointer, 4)
+                .unwrap_or_else(|| point.for_exact_read()),
             Box::new(pointer.clone()),
             crate::kernel::LoadKind::Int32,
         )

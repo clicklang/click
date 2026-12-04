@@ -560,6 +560,7 @@ fn field_pointer_bases(
                     pointee_struct: None,
                     base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
                     field: field_name.clone(),
+                    field_type: Some(field.interface_type()),
                     lowered: lowered.clone(),
                     offset_bytes: field.offset_bytes().into(),
                 },
@@ -700,34 +701,34 @@ impl Drop for SynthesisRecordedPointsScope {
     }
 }
 
-/// The recorded state whose structural read selection reproduces this read:
-/// the point recording its memory, or the projection's source memory.
+/// The recorded state at a read's version point, and the read of the same
+/// cell there: the point names the read, so its selector spells it.
 fn recorded_point_of_load(
     read: &OldMachineTerm,
 ) -> Option<(ProgramPointSelector, ExecutionState, OldMachineTerm)> {
-    let OldMachineTerm::MemoryLoad(memory, pointer, _) = read else {
+    let OldMachineTerm::MemoryLoad(point, _, _) = read else {
         return None;
     };
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         use crate::surface::proof::raise_lower_audit::note_reason;
         let slot = slot.borrow();
-        let Some((selector, state)) = slot.as_ref()?.point_reading_load(memory, pointer) else {
-            note_reason(|| {
-                format!(
-                    "snapshot read: its memory matches no recorded point (read site: {})",
-                    if memory.read_site().is_some() {
-                        "yes"
-                    } else {
-                        "no"
-                    }
-                )
-            });
+        let points = slot.as_ref()?;
+        let Some(selector) = point.id().and_then(|id| points.point_name(id)) else {
+            note_reason(|| "point read: its version point has no name".to_string());
             return None;
         };
-        let Some(load) = scalar_read_in_state(read, state) else {
+        let Some(state) = points.get_exact(selector) else {
+            note_reason(|| "point read: its named point has no recorded state".to_string());
+            return None;
+        };
+        let load = state
+            .program_point()
+            .names_read_view(point)
+            .then(|| scalar_read_in_state(read, state))
+            .flatten();
+        let Some(load) = load else {
             note_reason(|| {
-                "snapshot read: the recorded point with its memory names the cell differently"
-                    .to_string()
+                "point read: the recorded state at its point selects another version".to_string()
             });
             return None;
         };
@@ -816,7 +817,7 @@ fn synthesize_recorded_held_value_local(
     };
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.point_reading_load(memory, address)?;
+        let (selector, recorded) = slot.as_ref()?.point_naming_read(memory)?;
         Some(SyntaxTerm::At {
             selector: selector.clone(),
             expression: Box::new(synthesize_held_value_local(term, pointer, recorded)?),
@@ -4644,7 +4645,7 @@ fn raise_algebraic_read(
             } else {
                 points
                     .point_reading_memory(memory)
-                    .or_else(|| points.point_reading_load(point, &address.export().ok()?))
+                    .or_else(|| points.point_naming_read(point))
             }?;
             Some(SyntaxTerm::At {
                 selector: selector.clone(),
@@ -5761,11 +5762,14 @@ pub(super) fn synthesize_surface_resource_subject(
     // entry and exit it runs between; lowering reads that region's footprint
     // back from the same records.
     if let Resource::Footprint(footprint) = resource {
-        return SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            Some(ResourceSubject::Footprint(
-                slot.borrow().as_ref()?.footprint_region(footprint)?,
-            ))
-        });
+        let region = SYNTHESIS_RECORDED_POINTS
+            .with(|slot| slot.borrow().as_ref()?.footprint_region(footprint));
+        if region.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "footprint: no recorded region runs between its points".to_string()
+            });
+        }
+        return Some(ResourceSubject::Footprint(region?));
     }
     // A declared composite or token is its name applied to its arguments,
     // `list(node)` or `slot(&pool, p)`, which lowering reads back to the
@@ -6068,6 +6072,7 @@ fn synthesize_parameter_field_pointer_value(
                 pointee_struct: None,
                 base: Box::new(program_operand(base_expression)),
                 field: field_name.clone(),
+                field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(lowered_pointer),
                     value_type,
@@ -6105,6 +6110,7 @@ fn synthesize_parameter_field_pointer_value(
                 pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
                 field: field_name.clone(),
+                field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
                     value_type,
@@ -7953,6 +7959,7 @@ fn synthesize_local_struct_pointer_field(
                 pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
                 field: field_name.clone(),
+                field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
                     value_type,
@@ -8034,6 +8041,7 @@ fn synthesize_local_aggregate_field(
                         pointee_struct: None,
                         base: Box::new(SyntaxTerm::ProgramExpression(base)),
                         field: field.name().to_string(),
+                        field_type: None,
                         lowered: ProgramExpression::TypedLoad {
                             pointer: Box::new(lowered_pointer),
                             value_type: field.program_type(),
@@ -8271,6 +8279,7 @@ fn synthesize_parameter_field_load_matching(
             pointee_struct: None,
             base: Box::new(program_operand(base)),
             field: field_name.clone(),
+            field_type: Some(field.interface_type()),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(field_pointer),
                 value_type,
@@ -8326,6 +8335,7 @@ fn synthesize_local_field_load_matching(
             pointee_struct: None,
             base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
             field: field_name.clone(),
+            field_type: Some(field.interface_type()),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
                 value_type,
@@ -8479,6 +8489,7 @@ fn synthesize_owned_field_at_address(
         pointee_struct: None,
         base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
         field: field.name().to_string(),
+        field_type: None,
         lowered: ProgramExpression::TypedLoad {
             pointer: Box::new(owner_field_pointer(&base, field.offset())),
             value_type,
@@ -8541,6 +8552,7 @@ fn synthesize_owned_pointer_field(pointer: &Address, state: &ExecutionState) -> 
         pointee_struct: None,
         base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
         field: field.name().to_string(),
+        field_type: None,
         lowered: ProgramExpression::TypedLoad {
             pointer: Box::new(owner_field_pointer(&base, field.offset_bytes())),
             value_type: field.program_type(),
@@ -9368,11 +9380,8 @@ fn synthesize_surface_pointer_expression(
                         }
                     );
                 }
-                let recorded = points.is_some_and(|points| {
-                    points
-                        .point_reading_load(&read.point, &read.defining_address)
-                        .is_some()
-                });
+                let recorded =
+                    points.is_some_and(|points| points.point_naming_read(&read.point).is_some());
                 format!(
                     "pointer load at a snapshot: memory matches {} recorded point (read site: {})",
                     if recorded { "a" } else { "no" },
@@ -9646,6 +9655,7 @@ fn synthesize_copied_parameter_pointer(
                 name: parameter,
             }),
             field: field.name().to_owned(),
+            field_type: None,
             lowered: typed_load_expression(
                 owner_field_pointer(&ProgramExpression::Variable(name.clone()), field.offset()),
                 value_type,

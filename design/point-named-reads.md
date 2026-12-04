@@ -223,6 +223,22 @@ split further.
    of that state (a substitution, a projection for one read) or a state the
    legacy walk found, decide what that information becomes, case by case:
    usually a fact, or a different point.
+
+   Status (2026-12-03): every constructor that builds a point for a version
+   selected at another node holds no memory (clicklang/click#5403,
+   clicklang/click#5414). What remains are the state points (`of_state`,
+   `of_fact`, `with_renamed_memory`) that carry a verified `Materialized`
+   view: function-entry setup views (about 278k on the gate mdtests) and
+   unfold views (about 3.5k). They wait for step 4's memory-free reads. An
+   entry view holds the cells setup seeded, and each seeded cell is a read
+   named at the entry point itself. Making the entry node's recorded state
+   the finished setup view (tried 2026-12-03) therefore puts reads named at a
+   node inside that node's own state. Any walk from a read into its point's
+   memory, such as variable collection, then recurses without end, and the
+   node and its state hold each other by `Arc`. Once a read term reaches no
+   memory through its point (step 4), the entry node can record its finished
+   setup state with no cycle. The unfold views' named cells then become facts
+   at the existing point.
 4. **Remove the memory from read terms.** When the accessor has no callers
    that need the term's own memory, delete the field. Every read is shape 3,
    and the legacy walk, which starts from that memory, goes with it. Then
@@ -290,11 +306,26 @@ nothing, exactly as memory ids do; retained state holds only captured ids.
 Ids are never written out (see serialization below), so they need not be
 unique across sessions. They still carry no order that a decision may read.
 
-The table owns nodes until the session ends or restores. Today a node drops
-with the last state on its path, so a search branch's nodes drop when it is
-abandoned. Under the table they stay for the rest of the session, as interned
-memories already do. That is the main cost of this design. PR 4a measures it
-before anything depends on it.
+The table owns nodes until the session ends or restores. Before 4a a node
+dropped with the last state on its path, so a search branch's nodes dropped
+when it was abandoned. Under the table they stay for the rest of the session,
+as interned memories already do. Decided 2026-12-03 from 4a's measurement:
+accept that growth, and release nothing early. A weak table was never an
+option, because a term's id must always resolve. The measurement used a
+release build, ran each of the 59 examples in its own process, and compared
+nodes dropping as before against every node kept until its outermost session
+ended:
+
+| | nodes as before | every node kept |
+| --- | --- | --- |
+| peak RSS, summed over examples | 9,902 MB | 9,936 MB (+0.3%) |
+| largest one-example increase | | `arena`, 341 → 359 MB (+5%) |
+| wall time, all examples | 198 s | 195 s |
+
+The examples built 173,710 nodes in all. The most built in one session was
+8,607 (`bounded-pool`), and at most 474 were alive at once in any session.
+`click audit raise-lower` over 1,000 mdtests in one process stayed between
+260 and 320 MB either way.
 
 **Reaching the context without a new parameter.** No parameter is threaded.
 The kernel already reaches the memory arena from anywhere through its
@@ -329,12 +360,15 @@ materializations made elsewhere, or the selected-version constructors, so
 the question stays open until step 3 removes the variant. A term that carries a view tag beside its id
 has the same problem as a snapshot: the tag has no Surface form.
 
-`ReadSelection::IndexedWrite(Arc<MemoryDerivation>)` holds the version node's
-own last step (`indexed_version`, `indexed_whole_static_store`). It becomes a
-payload-free tag, and `indexed_write` reads the step from the node. A read
-term is then a point id, a selection tag, an address and a kind. The tag is
-part of the comparison key it already is (`written_read_key`) and holds no
-memory.
+`ReadSelection::IndexedWrite` held the selecting write's step
+(`indexed_version`, `indexed_whole_static_store`). Step 4d made it a tag
+holding only the write's position in its version node's own step log, counted
+from the newest step; `indexed_write` reads the step from the node. A node's
+log can be a batch, and every write in it is indexed with that node as its
+version, so the tag needs the position, not just "the node's last step". A
+read term is then a point id, a selection tag, an address and a kind. The tag
+is part of the comparison key it already is (`written_read_key`) and holds no
+memory. Finding the step walks at most the node's own batch.
 
 **Serialization and expansion replay.** No kernel term is serialized.
 `ProofCertificate` renders Surface tactics, and a point appears in them by
@@ -371,11 +405,6 @@ green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
 
 **Open questions.**
 
-- Retention (PR 4a). 4a measures the cost of keeping every node for the
-  session. If it is costly, the choices are: release a failed search
-  branch's nodes at its scope boundary, as `restore_state` does for a check,
-  or accept the growth as the arena does. A weak table is not one of them,
-  because a term's id must always resolve.
 - Follow-up: unselected points compare by memory (`PartialEq for
   ProgramPoint`), and step 4 keeps that. After 4f the comparison looks up
   both nodes, O(1) each. Comparing them by id instead would change which

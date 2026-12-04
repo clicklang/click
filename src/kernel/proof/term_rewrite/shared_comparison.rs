@@ -33,9 +33,18 @@ impl TermRewrite<'_> {
         &mut self,
         root: &KernelTerm,
     ) -> Option<KernelTerm> {
+        self.shared_machine_operand_with_match_policy(root, false)
+    }
+
+    pub(super) fn shared_machine_operand_with_match_policy(
+        &mut self,
+        root: &KernelTerm,
+        preserve_root_match: bool,
+    ) -> Option<KernelTerm> {
         // Only the ordinary comparison scope may share work between queries.
         // A nested binder's renamed/opaque reads use this traversal's own memo.
-        let cacheable = self.conditions.is_none()
+        let cacheable = !preserve_root_match
+            && self.conditions.is_none()
             && self.comparison_arithmetic
             && self.resolve_registered_loads
             && self.scope.program_values.iter().all(|(a, b)| a == b)
@@ -50,6 +59,7 @@ impl TermRewrite<'_> {
         let source_disabled = self.source_disabled;
         let integer_shadowed = self.integer_shadowed;
         let resolve_reads = self.resolve_registered_loads;
+        let preserve = |term: &KernelTerm| preserve_root_match && term == root;
         let key = |term: &KernelTerm| {
             (
                 term.id(),
@@ -57,7 +67,7 @@ impl TermRewrite<'_> {
                 source_disabled,
                 integer_shadowed,
                 resolve_reads,
-                false,
+                preserve(term),
             )
         };
         let get = |term: &KernelTerm| {
@@ -244,6 +254,11 @@ impl TermRewrite<'_> {
                 }
             }
             let value = match term.node() {
+                KernelTermNode::Match(matched) if preserve(&term) => self
+                    .retained_match_in(matched)
+                    .ok()?
+                    .into_term()
+                    .with_machine_observation_type(format),
                 KernelTermNode::Match(matched) => self
                     .rewrite_retained_match_value_in(matched, false)?
                     .with_machine_observation_type(format),

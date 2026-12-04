@@ -32,7 +32,7 @@ enum SurfaceRaisingPurpose {
 
 /// The region that last wrote the memory the goal comparison's one memory
 /// read is named in. The read's own point selects the newest recorded point
-/// with that memory by one index lookup (`RecordedStates::point_reading_load`);
+/// with that memory by one index lookup (`RecordedStates::point_naming_read`);
 /// no memory history is walked, since the kernel's naming already shows the
 /// read unchanged from there to the current state. Only a bounded run of
 /// write-free regions before that point is stepped over.
@@ -91,10 +91,10 @@ fn goal_comparison_reads(
 /// The region whose exit or effect is the newest recorded point with the
 /// read's memory.
 fn recorded_region_naming_read(records: &RecordedStates, read: &OldMachineTerm) -> Option<usize> {
-    let OldMachineTerm::MemoryLoad(point, pointer, _) = read else {
+    let OldMachineTerm::MemoryLoad(point, _, _) = read else {
         return None;
     };
-    let (selector, _) = records.point_reading_load(point, pointer)?;
+    let (selector, _) = records.point_naming_read(point)?;
     let ProgramPointSelector::ProgramPoint(ProgramPointRef {
         region: CodeRegionRef::Region(index),
         kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
@@ -1448,12 +1448,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // solve reaches the same failing frame question through several of
         // its strategies and candidates; one closure attempt answers each
         // exact failed question once (`with_closure_failure_memo`).
-        crate::kernel::search::proposition_search::with_solve_atomic_reduction_cache(|| {
-            crate::kernel::with_closure_failure_memo(|| {
-                Self::try_solve_closure_strategies(search_input, direct_logical_missed)
+        crate::surface::proof::planned_steps::within_search(|| {
+            crate::kernel::search::proposition_search::with_solve_atomic_reduction_cache(|| {
+                crate::kernel::with_closure_failure_memo(|| {
+                    Self::try_solve_closure_strategies(search_input, direct_logical_missed)
+                })
             })
         })
-        .map_err(|error| search_input.attach_step_diagnostic(error))
+        .map_err(|error| {
+            crate::surface::proof::planned_steps::classify_escaped(
+                search_input.attach_step_diagnostic(error),
+            )
+        })
     }
 
     /// Close a mathematical `Integer` bound goal with selected-premise arithmetic behind

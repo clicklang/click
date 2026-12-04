@@ -7308,10 +7308,40 @@ fn prepare_verified_function_call<'a>(
     // Reassemble the transition in source order from its role partitions.
     // This keeps the effect projection tied to the checked role-bearing
     // inputs rather than to a normalized context that erased source metadata.
+    // A call that consumes an object's allocation token and produces nothing
+    // frees that object: no byte of it ever returns to the caller, and every
+    // cell the caller keeps is disjoint from what it handed over. Its consumed
+    // cells are not writes the caller can observe, so they stay out of the
+    // write set; a call such as `Box::drop` then changes no cell the caller
+    // reads, whatever pointer named the freed object.
+    let freed_objects = if contract_interface.resource_ensures().is_empty()
+        && !contract_interface.fresh_result_allocation()
+    {
+        transfer
+            .consumed_inputs
+            .iter()
+            .filter_map(|input| input.fact.allocation_size())
+            .map(|(pointer, _)| pointer.address().base.clone())
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
+    let freed_cells = |input: &CheckedResourceFact| {
+        !freed_objects.is_empty()
+            && input
+                .fact
+                .memory_own_range()
+                .is_some_and(|range| freed_objects.contains(&range.base().base))
+    };
     let mut checked_transition_inputs = transfer
         .borrowed_inputs
         .iter()
-        .chain(&transfer.consumed_inputs)
+        .chain(
+            transfer
+                .consumed_inputs
+                .iter()
+                .filter(|input| !freed_cells(input)),
+        )
         .filter(|input| {
             !input
                 .section_index

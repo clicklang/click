@@ -94,13 +94,13 @@ kinds:
 | `BranchJoin` | An abstraction of all incoming memories. A selected read crosses only when typed preservation paths connect every input to a common state; cache presence is irrelevant. |
 | `Store` | One pointer was assigned a value. No fact context is recorded on the edge. |
 | `LoopHavoc` | A loop may have changed memory; verified whole-loop effects carry a checked write set. That set also holds every automatic object, record or array, the body may write through a pointer: one the body names, a bare object name being its address, or one whose address a local or cell holds at entry. A set derived from the function's resources alone covers only memory the function was given (`a_loop_call_writing_a_local_struct_forgets_its_earlier_value.md`). |
-| `CallHavoc` | A call may have changed the callee's owned ranges, and none of the memory its caller kept owning. |
+| `CallHavoc` | A call may have changed the callee's owned ranges, and none of the memory its caller kept owning. A call that consumes an object's allocation and produces nothing frees it, so that object's cells are left out: the caller can no longer read them (`a_released_block_leaves_a_fresh_cells_value.md`). |
 | `BlockDeclared` | A new non-havoc block entered the memory model. |
 | `ObjectInitializationRecorded` | Initialized-byte metadata was extended after writes already recorded in the DAG. Stored values are unchanged. |
 | `CellsForgotten` | Standalone cache projection used by bulk producers and symbolic-read reduction. Ordinary scalar program stores perform invalidation internally and record only `Store`. |
 | `HeapAllocationPending` | An allocation request has an unresolved base and size but no successful storage yet. |
 | `HeapAllocated` | A fresh allocation identity and size became live. |
-| `HeapFreed` | An allocation identity and size stopped being live. |
+| `HeapFreed` | An allocation identity and size stopped being live. No byte of any other object changes; the touch index records it on the freed object alone. |
 
 Entry states have no parent edge. Failed allocation returns to the existing
 pre-allocation identity instead of recording a backward edge.

@@ -49,6 +49,13 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 }
                 _ => MachineIntegerType::UInt8,
             };
+            if let KernelTermNode::MachineObservationInput { observation, .. } = term.node()
+                && let Some(application) = observation.captured_machine_application()
+            {
+                let normalized = SharedMachineIntegerTerm::application_observation(format, application);
+                roots.borrow_mut().insert(term.id(), normalized);
+                continue;
+            }
             if !finish
                 && matches!(term.node(), KernelTermNode::CallArgument(_) | KernelTermNode::ImportedScalar(_) | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_))
                 && machine_payload(&term).is_some()
