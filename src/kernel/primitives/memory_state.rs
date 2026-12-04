@@ -2162,7 +2162,10 @@ fn held_pointer_provenance(binding: &LocalBinding) -> Option<(AddressBase, Addre
 }
 
 fn insert_name<K: Clone + Ord>(
-    index: &mut crate::persistent::PersistentMap<K, crate::persistent::PersistentMap<BindingName, ()>>,
+    index: &mut crate::persistent::PersistentMap<
+        K,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
     key: &K,
     name: &BindingName,
 ) {
@@ -2172,7 +2175,10 @@ fn insert_name<K: Clone + Ord>(
 }
 
 fn remove_name<K: Clone + Ord>(
-    index: &mut crate::persistent::PersistentMap<K, crate::persistent::PersistentMap<BindingName, ()>>,
+    index: &mut crate::persistent::PersistentMap<
+        K,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
     key: &K,
     name: &BindingName,
 ) {

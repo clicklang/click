@@ -8996,81 +8996,79 @@ fn synthesize_surface_pointer(
         ),
         None => Box::new(state.locals().pointer_objects_in_block(&pointer.base)),
     };
-    if let Some(expression) = holders
-        .find_map(|(name, base)| {
-            crate::instrumentation::record_deterministic_work(1);
-            if !has_surface_iterator_binding(name) {
-                return None;
-            }
-            // A slice local names pointers into its data through its data
-            // pointer, `local.as_ptr() + k`, never as the slice itself
-            // (`design/rust-slice-values.md`, step 4b).
-            let slice_element = match base.program_type() {
-                ProgramType::SlicePointer(element) if base.is_wide() => Some(element),
-                _ => None,
-            };
-            let element_width = match slice_element {
-                Some(element) => element.thin_pointer_type().pointee_type()?.byte_width(),
-                None => base.program_type().pointee_type()?.byte_width(),
-            };
-            let size = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .and_then(|owners| owners.locals.get(name))
-                    .map(crate::languages::interface::RecordLayout::size)
-            });
-            let name = ProgramExpression::Variable(surface_local_name(name));
-            let name = if slice_element.is_some() {
-                ProgramExpression::SliceData(Box::new(name))
-            } else {
-                name
-            };
-            let element_width = match size {
-                None => element_width,
-                Some(crate::kernel::LayoutSize::Bytes(size)) => size,
-                // A symbolic struct has no element stride; its pointer is
-                // spelled only at its own address.
-                Some(crate::kernel::LayoutSize::Of(_)) => {
-                    return (pointer
-                        .element_index_from_base_with_width(base, 1)?
-                        .as_const()
-                        == Some(0))
-                    .then_some(name);
-                }
-            };
-            // Raising the displacement does not depend on the local name. Reuse a
-            // failed attempt only for the same address handle and stride.
-            if unspellable_index.as_ref().is_some_and(|(address, width)| {
-                *width == element_width && address.shared().same_handle(base.address().shared())
-            }) {
-                return None;
-            }
-            let Some(index) = synthesis_element_index(pointer, base, element_width) else {
-                let bytes = pointer
+    if let Some(expression) = holders.find_map(|(name, base)| {
+        crate::instrumentation::record_deterministic_work(1);
+        if !has_surface_iterator_binding(name) {
+            return None;
+        }
+        // A slice local names pointers into its data through its data
+        // pointer, `local.as_ptr() + k`, never as the slice itself
+        // (`design/rust-slice-values.md`, step 4b).
+        let slice_element = match base.program_type() {
+            ProgramType::SlicePointer(element) if base.is_wide() => Some(element),
+            _ => None,
+        };
+        let element_width = match slice_element {
+            Some(element) => element.thin_pointer_type().pointee_type()?.byte_width(),
+            None => base.program_type().pointee_type()?.byte_width(),
+        };
+        let size = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|owners| owners.locals.get(name))
+                .map(crate::languages::interface::RecordLayout::size)
+        });
+        let name = ProgramExpression::Variable(surface_local_name(name));
+        let name = if slice_element.is_some() {
+            ProgramExpression::SliceData(Box::new(name))
+        } else {
+            name
+        };
+        let element_width = match size {
+            None => element_width,
+            Some(crate::kernel::LayoutSize::Bytes(size)) => size,
+            // A symbolic struct has no element stride; its pointer is
+            // spelled only at its own address.
+            Some(crate::kernel::LayoutSize::Of(_)) => {
+                return (pointer
                     .element_index_from_base_with_width(base, 1)?
-                    .as_const()?;
-                return (bytes <= i32::MAX as u32).then(|| ProgramExpression::PointerOffsetBytes {
-                    pointer: Box::new(name),
-                    bytes: bytes.into(),
-                });
-            };
-            if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-                return Some(name);
+                    .as_const()
+                    == Some(0))
+                .then_some(name);
             }
-            let Some(index) = pointer_indices::raise(
-                index.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-            .as_ref()
-            .and_then(contract_expression_to_program_expression) else {
-                unspellable_index = Some((base.address().clone(), element_width));
-                return None;
-            };
-            Some(ProgramExpression::Add(Box::new(name), Box::new(index)))
-        })
-    {
+        };
+        // Raising the displacement does not depend on the local name. Reuse a
+        // failed attempt only for the same address handle and stride.
+        if unspellable_index.as_ref().is_some_and(|(address, width)| {
+            *width == element_width && address.shared().same_handle(base.address().shared())
+        }) {
+            return None;
+        }
+        let Some(index) = synthesis_element_index(pointer, base, element_width) else {
+            let bytes = pointer
+                .element_index_from_base_with_width(base, 1)?
+                .as_const()?;
+            return (bytes <= i32::MAX as u32).then(|| ProgramExpression::PointerOffsetBytes {
+                pointer: Box::new(name),
+                bytes: bytes.into(),
+            });
+        };
+        if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
+            return Some(name);
+        }
+        let Some(index) = pointer_indices::raise(
+            index.operand_view(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+        .as_ref()
+        .and_then(contract_expression_to_program_expression) else {
+            unspellable_index = Some((base.address().clone(), element_width));
+            return None;
+        };
+        Some(ProgramExpression::Add(Box::new(name), Box::new(index)))
+    }) {
         return Some(expression);
     }
     // Static scalar and aggregate storage has an indexed source slot too.
