@@ -4219,6 +4219,20 @@ removed once reads are named by the write that made their value
 have at(call(set, 0).effect, *p) == 7 by close();
 ```
 
+A loop proved by its rule also has a `.head` point: `loop(i).head` is the
+state of an arbitrary pass before its test, the state its invariants
+describe. It is named after the loop, where it is the head of the pass that
+exits, and inside the loop's `maintain` proof, where it is the head of the
+pass being preserved. A value the head introduced, such as a location the
+loop writes, is raised there. A loop whose passes are stepped one at a time
+reaches its head several times, so `loop(i).head` is refused for it
+(`mdtests/a_loop_proved_pass_by_pass_has_no_head.md`).
+
+<!-- verified-example: mdtests/a_loop_head_names_the_state_of_an_arbitrary_pass.md -->
+```click
+have at(loop(0).head, n) >= 0 by close();
+```
+
 A call's region also has a value: `R.result` is the result of the call `R`
 names, such as `statement(0).call(make, 0).result`. It is the value the
 call returned, retained at the region's exit even if the source discards it.

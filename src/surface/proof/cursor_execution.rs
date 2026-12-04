@@ -3018,6 +3018,15 @@ fn apply_certified_statement_successor(
             .recorded_states
             .record_loop_iterations_root(loop_index, iterations.clone());
     }
+    if let (Some(loop_index), Some(head)) = (loop_index, &transition.loop_head) {
+        record_loop_program_state(
+            &mut execution.presentation.recorded_states,
+            function_block,
+            loop_index,
+            ProgramPointKind::Head,
+            head.clone(),
+        );
+    }
 
     let footprint_bound = execution
         .core

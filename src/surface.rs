@@ -6639,6 +6639,8 @@ pub struct CertifiedStatementTransition {
     /// The loop head's pass count the facts state over, recorded so a proof
     /// past the loop spells it `loop(i).iterations`.
     pub(crate) loop_iterations: Option<crate::kernel::KernelTerm>,
+    /// The loop head state a loop rule's exit path left from: `loop(i).head`.
+    pub(crate) loop_head: Option<crate::kernel::ExecutionState>,
     pub(crate) prerequisite_derivations: Vec<PropositionDerivation>,
     /// Exact entry-state facts consumed while planning this
     /// transition. Kept outside the kernel theorem so collecting certificate
@@ -8167,6 +8169,9 @@ pub enum ProgramPointKind {
     /// `call(f, j).effect`. A migration measure: reads are named at it until
     /// they are named by the write that made their value.
     Effect,
+    /// The head of an arbitrary pass of a loop proved by its rule: the state
+    /// its invariants describe, before its test: `loop(i).head`.
+    Head,
 }
 
 /// A destination for forward execution. A loop back edge selects the

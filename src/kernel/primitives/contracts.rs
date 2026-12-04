@@ -4953,6 +4953,14 @@ impl VerifiedLoopRule {
             .as_ref()
     }
 
+    /// The loop's head state on this path, recorded as `loop(i).head`.
+    pub(crate) fn loop_head_state(&self, path_index: usize) -> Option<&ExecutionState> {
+        self.paths[path_index]
+            .loop_invariant_correspondence
+            .head
+            .as_deref()
+    }
+
     pub fn with_composite_resource_definitions(
         mut self,
         definitions: impl IntoIterator<Item = CompositeResourceDefinition>,

@@ -2697,6 +2697,7 @@ fn retained_loop_invariant_correspondence(
     LoopInvariantCorrespondence {
         invariants: (!correspondence.is_empty()).then(|| correspondence.into()),
         iterations: None,
+        head: None,
         finishes_guard_proof: false,
     }
 }
@@ -5036,10 +5037,12 @@ fn execute_program_loop_exit_paths(
         );
         iterations.push((head_point, writes.map(std::sync::Arc::new)));
     }
+    let head_state = std::sync::Arc::new(head.top.clone());
     for path in &mut paths {
         path.obligations
             .extend(head.borrow_requirements.iter().cloned());
         path.loop_invariant_correspondence.iterations = Some(head.iterations.clone());
+        path.loop_invariant_correspondence.head = Some(head_state.clone());
         if let Some(state) = path.outcome.state_mut() {
             for (head_point, writes) in &iterations {
                 state.record_point_writes(

@@ -8867,6 +8867,7 @@ pub(super) fn describe_program_point_ref_as_recorded(point: &ProgramPointRef) ->
         ProgramPointKind::Entry => "entry",
         ProgramPointKind::Exit => "exit",
         ProgramPointKind::Effect => "effect",
+        ProgramPointKind::Head => "head",
     };
     format!("{}.{}", describe_code_region_ref(&point.region), kind)
 }

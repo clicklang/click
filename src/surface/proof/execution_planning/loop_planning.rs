@@ -1097,6 +1097,15 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         parameter_naming: environment.parent_constants.parameter_naming.clone(),
         ..ExecutionProofConstants::default()
     };
+    // The head is recorded first: a name the body entry or the loop entry
+    // shares with it, by observation point or memory, stays theirs.
+    record_loop_program_state(
+        &mut recorded_states,
+        environment.function_block,
+        loop_index,
+        ProgramPointKind::Head,
+        preservation.head_state().clone(),
+    );
     record_statement_program_state(
         &mut recorded_states,
         environment.function_block,
@@ -1466,6 +1475,15 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         ..ExecutionProofConstants::default()
     };
     let mut surface_propositions = environment.surface_propositions.clone();
+    // The head is recorded first: a name the body entry or the loop entry
+    // shares with it, by observation point or memory, stays theirs.
+    record_code_region_program_state(
+        &mut recorded_states,
+        environment.function_block,
+        CodeRegion::Loop(loop_index),
+        ProgramPointKind::Head,
+        preservation.head_state().clone(),
+    );
     record_statement_program_state(
         &mut recorded_states,
         environment.function_block,
