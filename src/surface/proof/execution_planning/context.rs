@@ -1463,7 +1463,11 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
-            crate::kernel::load_access_width_or_widest(&pointer),
+            crate::kernel::load_term_access_width_at(
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &pointer,
+                crate::kernel::LoadKind::Int32,
+            ),
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         use crate::kernel::{
@@ -1537,7 +1541,11 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &dynamic_pointer,
             crate::kernel::LoadKind::Int32,
-            crate::kernel::load_access_width_or_widest(&dynamic_pointer),
+            crate::kernel::load_term_access_width_at(
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &dynamic_pointer,
+                crate::kernel::LoadKind::Int32,
+            ),
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let dynamic_load = Proposition::condition_is(

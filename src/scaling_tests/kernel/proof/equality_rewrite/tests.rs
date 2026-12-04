@@ -452,7 +452,6 @@ fn integer_equality_rewrite_scales_with_selected_dag_not_ambient_facts() {
 fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::new("rewrite-selected-read".into(), AddressOffset::constant(0));
-    crate::kernel::eval::declare_load_access_width(&pointer, 4);
     let before = SymbolicMemory::new().with_block("rewrite-selected-read", 4);
     let after = before.clone().with_block("local:rewrite-unrelated", 4);
     let changed = after.clone().store(

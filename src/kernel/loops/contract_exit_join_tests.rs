@@ -253,7 +253,6 @@ fn numeric_float_equality_does_not_materialize_positive_zero_bits() {
         &states[1].program_point(),
         &pointer,
         ProgramType::Float32,
-        true,
     )
     .unwrap();
     // This equation also permits a negative-zero representation. Filling
@@ -281,7 +280,7 @@ fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
     let pointer = Address::new("exit-read".into(), AddressOffset::constant(0));
     let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("exit-read", 4));
     let load =
-        symbolic_storage_cell_value(&state.program_point(), &pointer, ProgramType::Int32, true)
+        symbolic_storage_cell_value(&state.program_point(), &pointer, ProgramType::Int32)
             .unwrap();
     let ProgramValue::Int32(read) = &load else {
         panic!("expected a word read");
@@ -327,14 +326,12 @@ fn joined_call_epochs_do_not_transport_uncached_loads_or_hide_real_blocks() {
         &exits[0].program_point(),
         &pointer,
         ProgramType::Int32,
-        true,
     )
     .unwrap();
     let new_load = symbolic_storage_cell_value(
         &successor.program_point(),
         &pointer,
         ProgramType::Int32,
-        true,
     )
     .unwrap();
     let zero = int32(0);

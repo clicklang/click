@@ -66,9 +66,9 @@ fn reinterning_retained_memory_uses_shallow_component_identity() {
 fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
     let _session = crate::kernel::VerificationSession::enter();
     let cell = Address::new("local:touch-cells".into(), AddressOffset::constant(0));
-    // An `int32` read: a width-less load stands in eight bytes, which the
-    // store at offset four would overlap.
-    crate::kernel::eval::declare_load_access_width(&cell, 4);
+    // The reads are named at state points, where no producer recorded a
+    // width: each stands in eight bytes, so the other stores are eight bytes
+    // apart to stay disjoint from it.
     let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
         state.clone().with_memory(
             state
@@ -80,11 +80,11 @@ fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
     let mut samples = Vec::new();
     for count in [4u32, 64, 1024] {
         let entry = crate::kernel::ExecutionState::new()
-            .with_memory(SymbolicMemory::new().with_block("local:touch-cells", 4 * (count + 1)));
+            .with_memory(SymbolicMemory::new().with_block("local:touch-cells", 8 * (count + 1)));
         let written = store(&entry, cell.clone(), 1);
         let mut state = written.clone();
         for index in 1..=count {
-            state = store(&state, cell.offset_by_bytes(4 * index), index + 1);
+            state = store(&state, cell.offset_by_bytes(8 * index), index + 1);
         }
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::touch_load_equality(
@@ -659,7 +659,6 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
         }
         let assumptions =
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
-        crate::kernel::eval::declare_load_access_width(&read, 8);
         let after = crate::kernel::intern_memory_ref(&memory.without_local_block(&retired.base));
         use crate::kernel::resource_tracker::step_effect::{
             self, Separation, StepEffect::Separate,

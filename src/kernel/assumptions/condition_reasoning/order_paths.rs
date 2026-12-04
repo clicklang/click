@@ -4253,7 +4253,6 @@ mod shared_read_equality_rule_tests {
         let base = Address::new("selected-word".into(), AddressOffset::constant(0));
         let pointer = base.offset_by_elements(read_index.clone(), 4);
         let written = base.offset_by_elements(write_index.clone(), 4);
-        crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::signed_less_than(read_index, write_index),
             true,
@@ -4359,7 +4358,6 @@ mod shared_read_order_bridge_tests {
         let base = Address::new("order-read-bridge".into(), AddressOffset::constant(0));
         let pointer = base.offset_by_elements(read_index.clone(), 4);
         let write = base.offset_by_elements(write_index.clone(), 4);
-        crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let separation = StoredConditionTerm::signed_less_than(read_index, write_index);
         let separated = PureFactContext::new().assume_condition_field(separation, true);
         let before = SymbolicMemory::new().with_block("order-read-bridge", 64);

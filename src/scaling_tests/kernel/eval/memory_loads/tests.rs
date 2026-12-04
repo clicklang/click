@@ -1107,7 +1107,6 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
         );
         let projected = memory;
         let read = Address::symbolic(Variable(98_000 + u64::from(count)));
-        record_load_access_width(&address, 8);
         let at = |memory: SymbolicMemory| {
             crate::kernel::ExecutionState::new()
                 .with_memory(memory)
@@ -1135,7 +1134,6 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
                 ProgramValue::Int32(OldMachineTerm::constant(0)),
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
-        record_load_access_width(&address, 8);
         context.register_pointer_read_at(&changed_read, &at(changed), &address);
         assert!(
             !crate::kernel::memory_history::pointer_read_has_stored_value(
@@ -1173,7 +1171,6 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
             );
         }
         let read = Address::symbolic(Variable(99_200 + u64::from(count)));
-        record_load_access_width(&address, 8);
         let at = |memory: SymbolicMemory| {
             crate::kernel::ExecutionState::new()
                 .with_memory(memory)
@@ -1197,7 +1194,6 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
             ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
         );
         let read = Address::symbolic(Variable(101_000 + u64::from(count)));
-        record_load_access_width(&address, 8);
         let point = at(memory);
         assumptions.register_pointer_read_at(&read, &point, &address);
         for index in 0..count {
@@ -1899,9 +1895,17 @@ fn narrow_read_selection_ignores_unrelated_wide_observations() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = intern_memory_ref(&SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(995_000));
-        record_load_access_width(&pointer, 8);
+        // Wide reads at a selected point: one of the same address, and
+        // `size` of unrelated addresses.
+        let wide_site = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        crate::kernel::eval::record_read_access_width(&wide_site, &pointer, LoadKind::Bits64, 8);
         for i in 0..size {
-            record_load_access_width(&Address::symbolic(Variable(996_000 + i)), 8);
+            crate::kernel::eval::record_read_access_width(
+                &wide_site,
+                &Address::symbolic(Variable(996_000 + i)),
+                LoadKind::Bits64,
+                8,
+            );
         }
         let raw =
             scalar_read_for_exact_cell_at(&ProgramPoint::at(&memory), &pointer, LoadKind::UInt8, 1);
@@ -2111,20 +2115,20 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
         );
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                symbolic_load_value_unrecorded(&site, &cell, ProgramType::Bool).as_ref(),
+                symbolic_load_value(&site, &cell, ProgramType::Bool).as_ref(),
                 Some(&boolean)
             );
             assert_eq!(
-                symbolic_load_value_unrecorded(&site, &cell, ProgramType::Parameter(abstract_type))
+                symbolic_load_value(&site, &cell, ProgramType::Parameter(abstract_type))
                     .as_ref(),
                 Some(&opaque)
             );
             assert_eq!(
-                symbolic_load_value_unrecorded(&site, &cell, slice_type).as_ref(),
+                symbolic_load_value(&site, &cell, slice_type).as_ref(),
                 Some(&slice)
             );
             assert_eq!(
-                symbolic_storage_cell_value(&site, &cell, pointer_type, false).as_ref(),
+                symbolic_storage_cell_value(&site, &cell, pointer_type).as_ref(),
                 Some(&pointer)
             );
             assert_eq!(

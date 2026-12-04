@@ -95,16 +95,12 @@ fn authorized_access_element_length(byte_width: u32, element_width: u32) -> Opti
 }
 
 /// How many bytes the access at this address reads, for a separation question
-/// whose caller holds only the address.
-///
-/// The C type at an address does not vary with the state a framing walk
-/// happens to start from, so the address-keyed half of the record
-/// [`crate::kernel::eval::symbolic_load_value`] writes is the answer, and the
-/// widest scalar stands in where no typed load was ever seen. Over-stating a
-/// width can only shrink the set an exclusion rule calls separate, so the
-/// fallback is the safe direction.
-fn access_byte_width_for_separation(pointer: &Address) -> u32 {
-    crate::kernel::load_access_width_or_widest(pointer)
+/// whose caller holds only the address and names no read: the widest scalar.
+/// Over-stating a width can only shrink the set an exclusion rule calls
+/// separate, so this is the safe direction. A caller that holds the read
+/// asks with its width ([`PureFactContext::ranges_directly_disjoint_from_access`]).
+fn access_byte_width_for_separation(_pointer: &Address) -> u32 {
+    crate::kernel::resource_tracker::widest_scalar_access_bytes()
 }
 
 /// Arms [`FRAME_COMPOSITE_DEFINITIONS`] for the guard's lifetime. Definitions
@@ -5459,6 +5455,7 @@ impl PureFactContext {
         })
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn ranges_directly_disjoint_from_pointer(
         &self,
         ranges: &[MemoryRange],

@@ -413,10 +413,12 @@ The migration has three stages, in this order:
    `Unselected`, the point a state stands at before a read selects its
    version, and a read the index names no version for is named at that
    point itself (`for_exact_read`). `ReadKey::Memory` and the branches that
-   related memory-named reads to their projection sources are gone. What
-   remains keyed by memory is the load access-width table
-   (`record_load_access_width`), which moves to the read's own observation
-   next.
+   related memory-named reads to their projection sources are gone. The
+   address-keyed load access-width table is gone too: each read's producer
+   records its width keyed by the read (`record_read_access_width`), a
+   reader takes the read (`load_term_access_width_at`), and a read no
+   producer recorded, or a question that names no read, takes the
+   conservative width.
 
 #### Why points come first
 

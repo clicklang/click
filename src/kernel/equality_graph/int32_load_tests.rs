@@ -195,7 +195,6 @@ fn structural_word_read_requires_its_explicit_store_equation() {
             .store(pointer.clone(), ProgramValue::Int32(value.clone())),
     );
     // The typed word producer supplies its access width before graph queries.
-    crate::kernel::eval::record_load_access_width(&pointer, 4);
     let read = OldMachineTerm::read_named(
         ProgramPoint::at(&retained_state),
         Box::new(pointer),
@@ -232,28 +231,21 @@ fn structural_word_read_requires_its_explicit_store_equation() {
     assert_eq!(shared.machine_read_leaf(), Some(&read));
 }
 
-/// The access width recorded at an address belongs to the function being
-/// verified: a later function whose symbolic address recurs, or whose state
-/// interns to an earlier function's, reads its own cell, of its own type, and
-/// must not inherit the earlier load's width.
+/// A read's recorded access width belongs to the function being verified: a
+/// later function whose state interns to an earlier function's, and whose
+/// read has the same key, reads its own cell, of its own type, and must not
+/// inherit the earlier read's width.
 #[test]
-fn a_load_width_does_not_outlive_its_function() {
+fn a_read_width_does_not_outlive_its_function() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = address(993190);
+    let site = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let width = || crate::kernel::eval::read_access_width(&site, &pointer, LoadKind::Int32);
     crate::kernel::eval::begin_load_origin_epoch();
-    crate::kernel::eval::record_load_access_width(&pointer, 8);
-    assert_eq!(
-        crate::kernel::eval::recorded_load_access_width(&pointer),
-        Some(8)
-    );
+    crate::kernel::eval::record_read_access_width(&site, &pointer, LoadKind::Int32, 8);
+    assert_eq!(width(), Some(8));
     crate::kernel::eval::begin_load_origin_epoch();
-    assert_eq!(
-        crate::kernel::eval::recorded_load_access_width(&pointer),
-        None
-    );
-    crate::kernel::eval::record_load_access_width(&pointer, 4);
-    assert_eq!(
-        crate::kernel::eval::recorded_load_access_width(&pointer),
-        Some(4)
-    );
+    assert_eq!(width(), None);
+    crate::kernel::eval::record_read_access_width(&site, &pointer, LoadKind::Int32, 4);
+    assert_eq!(width(), Some(4));
 }
