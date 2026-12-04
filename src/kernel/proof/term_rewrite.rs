@@ -1101,7 +1101,14 @@ fn collect_written_compound_carriers(
                     return;
                 }
                 for binding in &arm.bindings {
-                    collect_algebraic_value_carriers(&binding.written(), variables, &mut seen);
+                    if let Some(variable) = binding.machine_variable() {
+                        if !variables.visit() {
+                            return;
+                        }
+                        collect_machine_variable_carriers(variable, variables);
+                    } else {
+                        collect_algebraic_value_carriers(&binding.written(), variables, &mut seen);
+                    }
                     if variables.exhausted() {
                         return;
                     }
