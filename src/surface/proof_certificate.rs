@@ -374,8 +374,9 @@ impl ProofCertificate {
     /// The bundle planner may split conjunctions and introduce the guards
     /// contributed by earlier invariants before reaching each member's `have`.
     /// At the back edge those earlier members are already established, so the
-    /// written proof needs their `have`s, not the bundle's `both`/`intro` shell.
-    /// Keep each member body opaque: introductions inside it still belong to
+    /// written proof needs their `have`s, not the bundle's `both`/`intro` shell,
+    /// nor the `intro` blocks that open a member's own guards. Keep each
+    /// member body otherwise opaque: introductions inside it still belong to
     /// that member's proof. Only walk this selected certificate, once.
     fn invariant_member_tactics(&self) -> Option<Vec<ProofTactic>> {
         let mut pending = vec![self.steps()];
@@ -394,12 +395,27 @@ impl ProofCertificate {
                 // bundle from its published members; they are not source
                 // operations at an execution frontier.
                 for step in &steps[..haves] {
-                    let ProofStep::Have { proof, .. } = step else {
+                    let ProofStep::Have { proposition, proof } = step else {
                         unreachable!()
                     };
-                    if !matches!(proof.steps(), [ProofStep::Known]) {
-                        members.push(step.to_proof_tactic());
+                    if matches!(proof.steps(), [ProofStep::Known]) {
+                        continue;
                     }
+                    // A member the planner guarded by earlier members, `have
+                    // g implies m by { intro() { ... } }`, is written as `have
+                    // m`: its guards are established here, and later proofs
+                    // at the back edge, such as the ranking measure's, cite
+                    // the member itself, as the bundle closure publishes it.
+                    let (mut proposition, mut proof) = (proposition, &**proof);
+                    while let SyntaxProposition::Implies(_, consequent) = proposition
+                        && let [ProofStep::IntroBlock { binder: None, body }] = proof.steps()
+                    {
+                        (proposition, proof) = (consequent, body);
+                    }
+                    members.push(ProofTactic::Have(ProofHave {
+                        proposition: proposition.clone(),
+                        proof: proof.to_source_proof(),
+                    }));
                 }
                 continue;
             }
