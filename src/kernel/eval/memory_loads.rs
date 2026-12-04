@@ -142,7 +142,8 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     byte_order: Option<ByteOrder>,
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
-    let memory = point.seen_memory().memory();
+    let seen_memory = point.seen_memory();
+    let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
     let _assumptions_id_scope = assumptions.enter_id_scope();
     if has_pending_reallocation_for_pointer(memory, &pointer) {
@@ -3551,8 +3552,8 @@ pub(crate) fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Add
     }
     let memory = read.point.seen_memory();
     let source =
-        crate::kernel::prelude::canonical_load_projection_source(memory, &read.defining_address);
-    let derivation = source.as_ref().unwrap_or(memory).derivation()?;
+        crate::kernel::prelude::canonical_load_projection_source(&memory, &read.defining_address);
+    let derivation = source.as_ref().unwrap_or(&memory).derivation()?;
     let MemoryDerivation::Store {
         pointer: written,
         value,
@@ -3942,7 +3943,7 @@ pub(crate) fn registered_load_for_variable(variable: &Variable) -> Option<(Share
         registry
             .borrow()
             .get(variable)
-            .map(|load| (load.point.seen_memory().clone(), load.pointer.clone()))
+            .map(|load| (load.point.seen_memory(), load.pointer.clone()))
     })
 }
 
@@ -4265,7 +4266,7 @@ pub(crate) fn registered_load_origin_for_variable(
     let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
         &OldMachineTerm::var(*variable),
     ))?;
-    Some((read.origin?.seen_memory().clone(), read.pointer))
+    Some((read.origin?.seen_memory(), read.pointer))
 }
 
 /// [`registered_load_origin_for_variable`] with the origin's point.
@@ -4309,7 +4310,8 @@ pub(crate) fn loaded_pointer_predates_block(variable: &Variable, block: &Address
     let Some((origin, _)) = registered_load_origin_point_for_variable(variable) else {
         return false;
     };
-    let origin = origin.seen_memory().memory();
+    let seen_memory = origin.seen_memory();
+    let origin = seen_memory.memory();
     match block {
         AddressBase::Heap(identity) => !origin.heap_identity_allocated(*identity),
         _ => !origin.has_block(block) && !origin.forgotten.ended_local_blocks.contains(block),
@@ -4334,14 +4336,13 @@ pub(crate) fn record_pointer_load_source(load: &Load, read: &OldMachineTerm) {
 fn pointer_load_origin(load: &Load) -> Option<SharedMemory> {
     // A version point is the state the value was read in.
     if load.is_point_named() {
-        return Some(load.point().seen_memory().clone());
+        return Some(load.point().seen_memory());
     }
     let observation = POINTER_LOAD_SOURCES.with(|sources| sources.borrow().get(load).copied())?;
     Some(
         read_observations::observation(observation)?
             .origin?
-            .seen_memory()
-            .clone(),
+            .seen_memory(),
     )
 }
 
@@ -5654,7 +5655,7 @@ pub(crate) fn load_variable_for_cell_with_origin(
         .or_else(|| at.point_for_read(pointer, kind))
         .unwrap_or_else(|| at.clone().for_exact_read());
     #[cfg(test)]
-    duplicate_read_names::observe(point.seen_memory(), pointer, kind);
+    duplicate_read_names::observe(&point.seen_memory(), pointer, kind);
     mint_load_variable_at(&point, pointer, kind, origin, bytes)
 }
 

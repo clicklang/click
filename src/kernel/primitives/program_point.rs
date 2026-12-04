@@ -525,7 +525,7 @@ impl ExternalEntryWrites {
 
     /// Keep the record only when every arm holds the same one.
     fn joining(points: &[ProgramPoint]) -> Option<Self> {
-        let at = |point: &ProgramPoint| Self::at(&point.path, point.seen_memory());
+        let at = |point: &ProgramPoint| Self::at(&point.path, &point.seen_memory());
         let (first, rest) = points.split_first()?;
         let record = at(first)?;
         for point in rest {
@@ -627,10 +627,10 @@ impl ArrayBlockVersions {
     /// with different versions on different arms receives the join's version.
     fn joining(points: &[ProgramPoint], joined: ProgramPointId) -> Option<Self> {
         let versions_at = |point: &ProgramPoint| {
-            if !point.path.matches_indexed_view(point.seen_memory()) {
+            if !point.path.matches_indexed_view(&point.seen_memory()) {
                 return None;
             }
-            Self::at_verified_view(&point.path, point.seen_memory())
+            Self::at_verified_view(&point.path, &point.seen_memory())
         };
         let (first, rest) = points.split_first()?;
         let base = versions_at(first)?;
@@ -1392,7 +1392,7 @@ fn join_point_read_indexes(points: &[ProgramPoint]) -> Option<PointReadIndex> {
         let node = point.path.0.as_ref()?;
         point
             .path
-            .matches_indexed_view(point.seen_memory())
+            .matches_indexed_view(&point.seen_memory())
             .then_some(&node.point_read_index)
     }
 
@@ -1522,13 +1522,13 @@ fn external_array_anchor(path: &PathLink, memory: &SharedMemory) -> Option<ReadV
 /// preserved external storage. The incoming points already own the anchors.
 fn joined_external_entry(points: &[ProgramPoint]) -> Option<ReadVersionPoint> {
     let (first, rest) = points.split_first()?;
-    let entry = external_array_anchor(&first.path, first.seen_memory())?;
+    let entry = external_array_anchor(&first.path, &first.seen_memory())?;
     if !session_nodes::node(entry.point)?.function_entry {
         return None;
     }
     for point in rest {
         crate::instrumentation::record_deterministic_work(1);
-        let other = external_array_anchor(&point.path, point.seen_memory())?;
+        let other = external_array_anchor(&point.path, &point.seen_memory())?;
         if entry.point != other.point || entry.memory.arena_id() != other.memory.arena_id() {
             return None;
         }
@@ -1917,7 +1917,7 @@ impl PartialOrd for ProgramPoint {
 impl Ord for ProgramPoint {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         match (self.read_version_id(), other.read_version_id()) {
-            (None, None) => self.seen_memory().cmp(other.seen_memory()),
+            (None, None) => self.seen_memory().cmp(&other.seen_memory()),
             (None, Some(_)) => std::cmp::Ordering::Less,
             (Some(_), None) => std::cmp::Ordering::Greater,
             (Some(_), Some(_)) => self.read_key().cmp(&other.read_key()),
@@ -2069,20 +2069,20 @@ impl ProgramPoint {
     }
 
     /// The memory this point sees: its own snapshot, or the state its node
-    /// recorded. Every use of a point's or a read's memory goes through here
-    /// (`design/point-named-reads.md`, plan step 2); its callers are the
-    /// work list for moving reads off their memory.
-    pub(crate) fn seen_memory(&self) -> &SharedMemory {
+    /// recorded, by value: no caller borrows the memory from the point, so the
+    /// point need not hold it. Every use of a point's or a read's memory goes
+    /// through here (`design/point-named-reads.md`, plan step 2); its callers
+    /// are the work list for moving reads off their memory.
+    pub(crate) fn seen_memory(&self) -> SharedMemory {
         match &self.memory {
-            PointMemory::Snapshot(memory) => memory,
-            PointMemory::OfPoint => {
-                &self
-                    .path
-                    .0
-                    .as_ref()
-                    .expect("a point holding no memory has a node")
-                    .memory
-            }
+            PointMemory::Snapshot(memory) => memory.clone(),
+            PointMemory::OfPoint => self
+                .path
+                .0
+                .as_ref()
+                .expect("a point holding no memory has a node")
+                .memory
+                .clone(),
         }
     }
 
@@ -2195,7 +2195,7 @@ impl ProgramPoint {
     fn recorded_touch_index(&self) -> Option<&touches::TouchIndex> {
         let node = self.path.0.as_ref()?;
         self.path
-            .matches_indexed_view(self.seen_memory())
+            .matches_indexed_view(&self.seen_memory())
             .then_some(&node.touch_index)
     }
 
@@ -2307,7 +2307,7 @@ impl ProgramPoint {
     }
 
     fn read_key_at(&self, id: ProgramPointId) -> ReadKey {
-        if self.path.matches_indexed_view(self.seen_memory()) {
+        if self.path.matches_indexed_view(&self.seen_memory()) {
             ReadKey::Point(id)
         } else {
             ReadKey::View(id, self.seen_memory().arena_id())
@@ -2380,7 +2380,7 @@ impl ProgramPoint {
             .path
             .0
             .as_ref()
-            .filter(|_| self.path.matches_indexed_view(self.seen_memory()))?
+            .filter(|_| self.path.matches_indexed_view(&self.seen_memory()))?
             .external_read_start
             .as_ref()?;
         session_nodes::node(anchor.point)?;
@@ -2392,7 +2392,7 @@ impl ProgramPoint {
         Some(ReadVersionPoint {
             point: self.path.0.as_ref()?.id,
             view: self.path.1.clone(),
-            memory: self.seen_memory().clone(),
+            memory: self.seen_memory(),
         })
     }
 
@@ -2404,7 +2404,7 @@ impl ProgramPoint {
         if !external_storage(block) {
             return None;
         }
-        let anchor = external_array_anchor(&self.path, self.seen_memory())?;
+        let anchor = external_array_anchor(&self.path, &self.seen_memory())?;
         let origin = session_nodes::node(anchor.point)?;
         if !origin.function_entry && *block != AddressBase::ExternalArgument {
             return None;
@@ -2417,7 +2417,7 @@ impl ProgramPoint {
     }
 
     fn indexed_block_array_version(&self, block: &AddressBase) -> Option<Self> {
-        if !self.path.matches_indexed_view(self.seen_memory()) {
+        if !self.path.matches_indexed_view(&self.seen_memory()) {
             return None;
         }
         let current = self.path.0.as_ref()?;
@@ -2486,7 +2486,7 @@ impl ProgramPoint {
         self.external_entry_read_from_suffix(pointer, allow_materialized_entry)
             .or_else(|| {
                 let bytes = bytes?;
-                if !self.path.matches_indexed_view(self.seen_memory()) {
+                if !self.path.matches_indexed_view(&self.seen_memory()) {
                     return None;
                 }
                 self.path
@@ -2531,7 +2531,7 @@ impl ProgramPoint {
 
     pub(crate) fn is_entry_read(&self) -> bool {
         matches!(self.read, ReadSelection::Entry)
-            && self.path.matches_indexed_view(self.seen_memory())
+            && self.path.matches_indexed_view(&self.seen_memory())
     }
 
     /// A rewritten address keeps this entry only when ordinary lowering can
@@ -2717,7 +2717,9 @@ impl ProgramPoint {
     fn whole_static_call_output(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         use crate::kernel::effective_type::CAccessClass;
 
-        let memory = self.seen_memory().memory();
+        let seen_memory = self.seen_memory();
+
+        let memory = seen_memory.memory();
         if !matches!(pointer.offset.view(), OffsetView::Constant(0))
             || memory.block_size(&pointer.base)?.as_const()? != bytes
             || !matches!(
@@ -2840,7 +2842,7 @@ impl ProgramPoint {
         }
         let bucket = read_bucket(&pointer.base)?;
         let node = self.path.0.as_ref()?;
-        if !self.path.matches_indexed_view(self.seen_memory()) {
+        if !self.path.matches_indexed_view(&self.seen_memory()) {
             return None;
         }
         let (anchor, start) = read_displacement(&pointer.offset)?;
@@ -2964,7 +2966,7 @@ impl ProgramPoint {
         let ReadSelection::IndexedWrite(position) = self.read else {
             return None;
         };
-        if !self.path.matches_indexed_view(self.seen_memory()) {
+        if !self.path.matches_indexed_view(&self.seen_memory()) {
             return None;
         }
         let mut log = self.path.0.as_ref()?.steps.as_deref()?;
@@ -3027,7 +3029,7 @@ mod tests {
         let point = written.program_point();
         assert!(point.is_point_only());
         assert_eq!(
-            point.seen_memory(),
+            &point.seen_memory(),
             &intern_memory(written.memory().clone())
         );
         let OldMachineTerm::MemoryLoad(read_point, _, _) =
@@ -3082,16 +3084,16 @@ mod tests {
             let mut steps = steps.newest_first();
             let (step, produced) = steps.next().unwrap();
             assert!(steps.next().is_none());
-            assert_eq!(produced, state.program_point().seen_memory());
+            assert_eq!(produced, &state.program_point().seen_memory());
             step.base().clone()
         };
         assert_eq!(
             base_of_only_step(&left),
-            *left_mid.program_point().seen_memory()
+            left_mid.program_point().seen_memory()
         );
         assert_eq!(
             base_of_only_step(&right),
-            *right_mid.program_point().seen_memory()
+            right_mid.program_point().seen_memory()
         );
         assert!(left.memory().pending_steps.is_none());
     }
@@ -3241,11 +3243,11 @@ mod tests {
             new_version.indexed_integer_store_bits(),
             Some(&OldMachineTerm::constant(7))
         );
-        let detached = ProgramPoint::detached(new_version.seen_memory());
+        let detached = ProgramPoint::detached(&new_version.seen_memory());
         assert!(new_version.names_detached_store_read(&detached, &pointer, LoadKind::Int32));
         assert!(!new_version.names_detached_store_read(&detached, &pointer, LoadKind::UInt32));
         assert!(!new_version.names_detached_store_read(
-            &ProgramPoint::at(version.seen_memory()),
+            &ProgramPoint::at(&version.seen_memory()),
             &pointer,
             LoadKind::Int32,
         ));

@@ -239,7 +239,7 @@ fn coordinate_reconstruction_keeps_the_selected_read_state() {
         let exports = KernelTermExport::machine_export_count();
         let result = exact_pointer_offset_i64_with_guards(&offset.clone(), &mut vec![]).unwrap();
         let (_, _, [operand, _]) = result.operand_view().binary().unwrap();
-        assert_eq!(operand.read().unwrap().0, &memory);
+        assert_eq!(&operand.read().unwrap().0, &memory);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         results.push(result);
     }

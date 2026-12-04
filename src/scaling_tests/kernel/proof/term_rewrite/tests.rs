@@ -271,9 +271,9 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
                 .unwrap()
                 .1
         );
-        assert_eq!(retained_state, &memory);
+        assert_eq!(&retained_state, &memory);
         assert!(pointer.offset.native_scaled_values_for_output().iter().all(
-            |value| matches!(value, OldMachineTerm::MemoryLoad(retained_state, _, _) if retained_state.seen_memory() == &memory)
+            |value| matches!(value, OldMachineTerm::MemoryLoad(retained_state, _, _) if retained_state.seen_memory() == memory)
         ));
         last_load = Some(load);
         work.push(measured);

@@ -11215,7 +11215,7 @@ impl ExecutionState {
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == &shared {
+        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == shared {
             base.path_link().clone()
         } else {
             base.path_link().after(shared, steps)

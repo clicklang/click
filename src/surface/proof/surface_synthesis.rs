@@ -2739,7 +2739,7 @@ fn synthesize_boolean_cell_read(
     // still uses a detached view. A certified point gives the spelling its
     // own point-keyed read.
     let selects_read = |state: &ExecutionState| {
-        &crate::kernel::intern_memory_ref(state.memory()) == point.seen_memory()
+        crate::kernel::intern_memory_ref(state.memory()) == point.seen_memory()
             && !state.program_point().has_certified_read_view()
     };
     let expression = |state: &ExecutionState| {
@@ -2763,7 +2763,7 @@ fn synthesize_boolean_cell_read(
     }
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.point_reading_memory(point.seen_memory())?;
+        let (selector, recorded) = slot.as_ref()?.point_reading_memory(&point.seen_memory())?;
         selects_read(recorded).then_some(())?;
         Some(SyntaxTerm::At {
             selector: selector.clone(),
@@ -4731,7 +4731,7 @@ fn raise_algebraic_read(
                 points.point_naming_read(point)
             } else {
                 points
-                    .point_reading_memory(memory)
+                    .point_reading_memory(&memory)
                     .or_else(|| points.point_naming_read(point))
             }?;
             Some(SyntaxTerm::At {
@@ -7848,7 +7848,7 @@ fn synthesize_at_read_origin(
     if point.id().is_some() {
         synthesize_at_program_point(point, state, raise)
     } else {
-        synthesize_at_memory(point.seen_memory(), state, raise)
+        synthesize_at_memory(&point.seen_memory(), state, raise)
     }
 }
 
@@ -8699,7 +8699,7 @@ fn pointer_read_address_in_state(pointer: &Address, state: &ExecutionState) -> O
             let read = pointer.as_loaded_value()?;
             // A retained read always names its exact defining state,
             // including a post-store read whose canonical value is now known.
-            (memory == *read.point.seen_memory()
+            (memory == read.point.seen_memory()
                 || Address::canonical_loaded_value(&state.program_point(), &read.defining_address)
                     == *pointer)
                 .then_some(read.defining_address)
@@ -10047,7 +10047,7 @@ fn raise_float_read(
         let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
             let slot = slot.borrow();
             let points = slot.as_ref()?;
-            let (selector, recorded) = points.point_reading_memory(memory)?;
+            let (selector, recorded) = points.point_reading_memory(&memory)?;
             reads_state(recorded).then(|| (selector.clone(), recorded.clone()))
         })?;
         return Some(SyntaxTerm::At {

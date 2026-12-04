@@ -6481,7 +6481,8 @@ pub(super) fn checked_interface_wide_read_equality(
         }
         crate::instrumentation::record_deterministic_work(1);
         let alias = graph.unique_exact_pointer_alias(address)?;
-        let cell = point.seen_memory().memory().indexed_scalar_value(alias)?;
+        let seen_memory = point.seen_memory();
+        let cell = seen_memory.memory().indexed_scalar_value(alias)?;
         kind.read_cell(cell)
             .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
     };

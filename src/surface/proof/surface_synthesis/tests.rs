@@ -2730,9 +2730,7 @@ fn load_defining_equation_round_trips() {
         unreachable!()
     };
     let defining_load = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory)
-            .seen_memory()
-            .clone(),
+        crate::kernel::ProgramPoint::from(memory).seen_memory(),
         address.into(),
         kind,
     );
