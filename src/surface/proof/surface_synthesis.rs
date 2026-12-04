@@ -11706,33 +11706,37 @@ fn recorded_point_of_pointer_read(
 /// state's does. One registry lookup and one instance lookup per state.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
     let origin = crate::kernel::model_fields::registered_model_field_origin(variable)?;
-    let owner = origin.owner_spelling()?;
-    let field_at = |state: &ExecutionState| {
-        let instance = state.resource_instance_at_path(origin.identity, &[])?;
+    // The current state holds the value where its last recorded move put it;
+    // the earlier states read below hold it where it was minted.
+    let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
+                    state: &ExecutionState| {
+        let owner = holder.owner.as_ref()?;
+        let instance = state.resource_instance_at_path(holder.identity, &[])?;
         matches!(
-            instance.fields().get(origin.field_index),
+            instance.fields().get(holder.field_index),
             Some(crate::kernel::ResourceFieldValue::Program(crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(held)))) if *held.variable() == variable
         )
         .then_some(())?;
         // The field's declared C type, as the parser's elaboration records it.
         let crate::kernel::ResourceFieldType::Program(interface_type) =
-            instance.schema().fields().get(origin.field_index)?.1
+            instance.schema().fields().get(holder.field_index)?.1
         else {
             return None;
         };
         Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
             owner: owner.to_string(),
             resource_name: instance.name().to_string(),
-            identity: origin.identity.into(),
+            identity: holder.identity.into(),
             children: vec![],
-            field: origin.field.to_string(),
-            field_index: origin.field_index,
+            field: holder.field.to_string(),
+            field_index: holder.field_index,
             click_type: Some(ClickType::Program(
                 crate::surface::generics::interface_type_from_program_type(interface_type),
             )),
         }))
     };
-    if let Some(field) = field_at(state) {
+    let minted = origin.minted_holder();
+    if let Some(field) = field_at(&origin.current_holder(), state) {
         return Some(field);
     }
     if let Some(field) = SYNTHESIS_REFERENCE_STATE.with(|slot| {
@@ -11740,14 +11744,17 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
         let (retained_state, selector) = slot.as_ref()?;
         Some(SyntaxTerm::At {
             selector: selector.clone(),
-            expression: Box::new(field_at(retained_state)?),
+            expression: Box::new(field_at(&minted, retained_state)?),
         })
     }) {
         return Some(field);
     }
     if let Some(field) = SYNTHESIS_ENTRY_STATE.with(|slot| {
         let slot = slot.borrow();
-        Some(SyntaxTerm::Old(Box::new(field_at(slot.as_ref()?)?)))
+        Some(SyntaxTerm::Old(Box::new(field_at(
+            &minted,
+            slot.as_ref()?,
+        )?)))
     }) {
         return Some(field);
     }
@@ -11757,7 +11764,7 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
         let (selector, recorded) = slot.as_ref()?.point_holding_field_value(variable)?;
         Some(SyntaxTerm::At {
             selector: selector.clone(),
-            expression: Box::new(field_at(recorded)?),
+            expression: Box::new(field_at(&minted, recorded)?),
         })
     })
 }
@@ -12027,10 +12034,13 @@ fn synthesize_surface_algebraic_unaudited(
                 return Some(local);
             }
             let origin = crate::kernel::model_fields::registered_model_field_origin(*variable)?;
-            let owner = origin.owner_spelling()?;
-            let field_at = |state: &ExecutionState| {
-                let instance = state.resource_instance_at_path(origin.identity, &[])?;
-                let held = instance.fields().get(origin.field_index)?;
+            // As for a scalar field: the current state holds the value where
+            // its last recorded move put it, earlier states where it was minted.
+            let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
+                            state: &ExecutionState| {
+                let owner = holder.owner.as_ref()?;
+                let instance = state.resource_instance_at_path(holder.identity, &[])?;
+                let held = instance.fields().get(holder.field_index)?;
                 let exact = match held {
                     crate::kernel::ResourceFieldValue::Algebraic(value) => value == term,
                     crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(value)) => {
@@ -12042,20 +12052,22 @@ fn synthesize_surface_algebraic_unaudited(
                 Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
                     owner: owner.to_string(),
                     resource_name: instance.name().to_string(),
-                    identity: origin.identity.into(),
+                    identity: holder.identity.into(),
                     children: vec![],
-                    field: origin.field.to_string(),
-                    field_index: origin.field_index,
+                    field: holder.field.to_string(),
+                    field_index: holder.field_index,
                     click_type: Some(ClickType::Algebraic(surface_algebraic_type(
                         &term.algebraic_type,
                     )?)),
                 }))
             };
-            if let Some(field) = field_at(state) {
+            let minted = origin.minted_holder();
+            if let Some(field) = field_at(&origin.current_holder(), state) {
                 return Some(field);
             }
             if let Some(field) = SYNTHESIS_ENTRY_STATE.with(|slot| {
                 Some(SyntaxTerm::Old(Box::new(field_at(
+                    &minted,
                     slot.borrow().as_ref()?,
                 )?)))
             }) {
@@ -12066,7 +12078,7 @@ fn synthesize_surface_algebraic_unaudited(
                 let (selector, recorded) = points.as_ref()?.point_holding_field_value(*variable)?;
                 Some(SyntaxTerm::At {
                     selector: selector.clone(),
-                    expression: Box::new(field_at(recorded)?),
+                    expression: Box::new(field_at(&minted, recorded)?),
                 })
             })
         }
