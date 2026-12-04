@@ -4762,7 +4762,8 @@ mod recovered_word_cast_tests {
 
     /// A cast of a stored word whose complete pointer the memory still holds,
     /// beside a pointer to `other` with the given provenance: the stored
-    /// pointer is `$integer-address(stored_word)` into `object`.
+    /// pointer is `$integer-address(stored_word)` into `object`. Each pointer
+    /// takes its object as both provenance and bounds owner.
     fn recovered_cast_and(
         stored_word: &OldMachineTerm,
         object: &Address,
@@ -4772,7 +4773,8 @@ mod recovered_word_cast_tests {
         let cell = Address::symbolic(Variable(994_900));
         let pointee = ProgramType::UInt64Pointer;
         let stored = Pointer::new(Address::from_integer_address(stored_word.clone()), pointee)
-            .with_provenance(object.clone());
+            .with_provenance(object.clone())
+            .with_bounds_owner(Some(object.clone()));
         let complete = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
                 stored.address().clone(),
@@ -4790,7 +4792,8 @@ mod recovered_word_cast_tests {
         let cast =
             Pointer::from_read_at(Address::from_integer_address(bits), pointee, &point, &cell);
         let other = Pointer::new(Address::from_integer_address(other.clone()), pointee)
-            .with_provenance(other_object.clone());
+            .with_provenance(other_object.clone())
+            .with_bounds_owner(Some(other_object.clone()));
         (cast, other)
     }
 
@@ -4807,7 +4810,9 @@ mod recovered_word_cast_tests {
         );
         let equal = StoredConditionTerm::written_pointer_equal(&cast, &other);
         assert_eq!(base.decide_boolean_operand(equal.producer_view()), None);
-        let known = base.assume_proposition(words_equal(a, b));
+        // A fresh context: queries against `base` register terms that
+        // another rule would then decide from, hiding this one.
+        let known = PureFactContext::new().assume_proposition(words_equal(a, b));
         // The words are one class, but `$integer-address(a)` and
         // `$integer-address(b)` stay distinct address terms; with matching
         // provenance their equal words decide the pointers equal.
