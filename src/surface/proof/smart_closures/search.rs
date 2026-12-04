@@ -10697,15 +10697,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let _qualified_sources =
             super::surface_synthesis::QualifiedSynthesisScope::enter(surface_facts);
-        // The spelling recorded with this fact where it was written or
-        // introduced is its provenance; it names values the state may not.
-        if let Some(surface) = surface_facts
-            .surfaces(kernel)
-            .chain(search_input.local_surface_facts().surfaces(kernel))
-            .next()
-        {
-            return Some(surface.clone());
-        }
         let (bound_variable_names, binder_names) = search_input.binder_variable_names();
         // One raising route per context, chosen by where the fact's values
         // are named: the proof's binders and source names in a pure proof,
