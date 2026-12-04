@@ -61,11 +61,8 @@ pub(crate) fn ordinary_bounds(format: MachineIntegerType, exact: IntegerTerm) ->
         (IntegerComparisonOperator::GreaterEqual, &range.minimum_term),
     ]
     .map(|(operator, limit)| {
-        let condition = StoredConditionTerm::integer_comparison(
-            operator,
-            exact.clone(),
-            limit.clone(),
-        );
+        let condition =
+            StoredConditionTerm::integer_comparison(operator, exact.clone(), limit.clone());
         Proposition::condition_is(condition, true)
     })
 }
