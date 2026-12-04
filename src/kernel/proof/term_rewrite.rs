@@ -2533,7 +2533,7 @@ pub(crate) struct TermRewrite<'a> {
     integer_cache: HashMap<(u64, u64, bool, bool), IntegerTerm>,
     fold_integer_bridge: KernelTermExport,
     application_rewrites: HashMap<(usize, u64, bool, bool), ApplicationRewrite>,
-    pointer_origin_cache: HashMap<(crate::kernel::Load, u64, bool, bool), AddressBase>,
+    pointer_origin_cache: HashMap<(crate::kernel::Load, u64, bool, bool, bool), AddressBase>,
     scope_renaming_max: u64,
     integer_body_summaries: crate::kernel::prelude::RetainedIntegerScopeSummaries,
     integer_variables: Option<IntegerVariableRewrite<'a>>,
@@ -6450,10 +6450,16 @@ impl<'a> TermRewrite<'a> {
             collect_pointer_carriers(address, &mut variables);
             self.reserve_source_variables(variables);
         }
-        self.pointer(address)
+        // Direct substitution keeps a certified exact point while rewriting
+        // the address expression. Other rewrites keep their version policy.
+        self.pointer_with_read_point(address, self.bitvector.is_some())
     }
 
     fn pointer(&mut self, p: &Address) -> Address {
+        self.pointer_with_read_point(p, false)
+    }
+
+    fn pointer_with_read_point(&mut self, p: &Address, preserve_exact: bool) -> Address {
         if self.checked_work_exhausted() {
             return exhausted_pointer();
         }
@@ -6492,18 +6498,19 @@ impl<'a> TermRewrite<'a> {
                 self.scope_id,
                 self.source_disabled,
                 self.resolve_registered_loads,
+                preserve_exact,
             );
             let offset = self.offset(&read.displacement);
             if let Some(block) = self.pointer_origin_cache.get(&key) {
                 self.changed |= block != &p.base;
                 return Address::new(block.clone(), offset);
             }
-            let address = self.pointer(&read.defining_address);
+            let address = self.pointer_with_read_point(&read.defining_address, preserve_exact);
             let block = if address != read.defining_address {
                 self.changed = true;
                 // Rewriting changes the selected address, not the read into
                 // its stored value. Keep the immutable defining state.
-                let point = if self.bitvector.is_some()
+                let point = if preserve_exact
                     && read.point.is_exact_read()
                     && read.point.has_certified_read_view()
                 {
