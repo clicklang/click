@@ -135,7 +135,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Ok(cases)
             };
             let obligation_failed = std::cell::Cell::new(false);
-            let condition_failed = std::cell::Cell::new(false);
+            let condition_failed = std::cell::RefCell::new(None);
             let fork = partition_outcome_cases(
                 &nodes,
                 Some(root),
@@ -177,7 +177,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         )
                     };
                     lowered.map_err(|message| {
-                        condition_failed.set(true);
                         let message = left_scope_local(condition, context.parsed_function, bindings)
                             .map_or(message, |local| {
                                 format!(
@@ -185,9 +184,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                                     function = context.parsed_function.name(),
                                 )
                             });
-                        driver_proof.step_error(format!(
+                        let error = driver_proof.step_error(format!(
                             "post-execution case split could not lower its condition: {message}"
-                        ))
+                        ));
+                        *condition_failed.borrow_mut() = Some(message);
+                        error
                     })
                 },
                 &match_cases,
@@ -299,8 +300,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .map_err(|error| {
                 if obligation_failed.get() {
                     OutcomeSplitFailure::Obligation(error)
-                } else if condition_failed.get() {
-                    OutcomeSplitFailure::Condition(error)
+                } else if let Some(message) = condition_failed.take() {
+                    OutcomeSplitFailure::Condition(message)
                 } else {
                     OutcomeSplitFailure::Partition(error)
                 }
