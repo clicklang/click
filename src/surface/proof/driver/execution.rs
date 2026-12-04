@@ -1981,6 +1981,37 @@ fn refuse_implicit_tail_when_disabled(proof: &Proof<'_>) -> Result<(), ClickErro
     Ok(())
 }
 
+/// A written closer may finish an impossible path at its current frontier.
+fn close_refuted_execution_path<'a>(
+    proof: &Proof<'a>,
+    indexed: &IndexedTactic,
+    expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+) -> Result<Option<Proof<'a>>, ClickError> {
+    if !matches!(
+        indexed.tactic,
+        ProofTactic::Close | ProofTactic::CloseUnreachable
+    ) {
+        return Ok(None);
+    }
+    let Some(closed) = proof.try_close_refuted_frontier(indexed.source_index)? else {
+        return Ok(None);
+    };
+    if indexed.source_index != owning_source_index
+        && let Some(site) = proof_site
+        && capture_selects_source(expansion_capture.as_deref(), site, indexed.source_index)
+    {
+        record_proof_site_tactic_expansion(
+            expansion_capture,
+            site,
+            indexed.source_index,
+            &[ProofTactic::CloseUnreachable],
+        );
+    }
+    Ok(Some(closed))
+}
+
 /// Advances the checked linear prefix following a structural branch. Every
 /// accepted explicit or smart operation returns the next Proof directly; the
 /// first unsupported tactic and its suffix remain untouched for the
@@ -2007,9 +2038,16 @@ fn advance_checked_linear_continuation<'a>(
                 .at_source_tactic(indexed.source_index)
                 .step_error("the loop's finishing guard leaves no continuation for this tactic"));
         }
-        // A written `close();` at a live frontier first executes the C that
-        // remains, as the implicit tail does, then closes the open goals at
-        // function exit like the `solve` an omitted proof stands for.
+        if let Some(closed) = close_refuted_execution_path(
+            &proof,
+            indexed,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        )? {
+            return Ok(Ok((closed, Vec::new())));
+        }
+        // The implicit tail runs the remaining C before closing outcome goals.
         if matches!(indexed.tactic, ProofTactic::ImplicitSolve) && !proof.is_at_function_exit() {
             check_verification_deadline()?;
             proof = proof.start_source_tactic(indexed.source_index)?;
@@ -2687,6 +2725,10 @@ fn try_check_structural_function_proof_inner<'a>(
     let mut remaining = Vec::new();
     let mut saw_structure = false;
     loop {
+        if proof.ends_with_frontier_close() {
+            saw_structure = true;
+            break;
+        }
         match current {
             InternalProofNode::Match {
                 index,
@@ -5049,6 +5091,15 @@ fn advance_focused_execution_arm_in_branch<'a>(
     enclosing_branch: Option<&ExecutionSplit<'a>>,
 ) -> Driven<Proof<'a>> {
     for indexed in tactics {
+        if let Some(closed) = close_refuted_execution_path(
+            &proof,
+            indexed,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        )? {
+            return Ok(Ok(closed));
+        }
         proof = proof.at_source_tactic(indexed.source_index);
         // The implicit closer at a live frontier first runs the C that
         // remains, as in a linear continuation, then closes at exit.
@@ -5753,6 +5804,9 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
         Proof<'a>,
     )> = Vec::new();
     'regions: loop {
+        if proof.ends_with_frontier_close() {
+            return join_terminal_execution_cases(proof, &mut terminal_cases);
+        }
         match region {
             InternalProofNode::Match {
                 index,
@@ -6440,6 +6494,7 @@ fn advance_checked_branch_arms<'a>(
     let owner = split.clone();
     let mut advanced = split;
     let mut explicitly_finishing_arms = 0;
+    let mut all_arms_refuted = true;
     for (take_then, region) in [(true, then_branch), (false, else_branch)] {
         if record.arm_id(take_then).is_none() {
             // The kernel proved this C path infeasible, so the arm's tactics
@@ -6500,6 +6555,7 @@ fn advance_checked_branch_arms<'a>(
             Ok(next) => next,
             Err(decline) => return Ok(Err(decline)),
         };
+        all_arms_refuted &= next.ends_with_frontier_close();
         advanced = next;
     }
     if record.is_direct_loop_body_branch()
@@ -6578,14 +6634,14 @@ fn advance_checked_branch_arms<'a>(
     }
     let empty = checked_execution_region_is_empty(then_branch)
         && checked_execution_region_is_empty(else_branch);
-    let join_interface = if consumed_continuation || all_arms_finish {
+    let join_interface = if consumed_continuation || all_arms_finish || all_arms_refuted {
         None
     } else {
         ensuring.clone()
     };
     Ok(Ok(AdvancedBranchArms {
         advanced,
-        consumed_continuation,
+        consumed_continuation: consumed_continuation || all_arms_refuted,
         continuation_arm,
         empty,
         join_interface,
@@ -6784,6 +6840,15 @@ fn advance_linear_open_scope<'a>(
     owning_source_index: usize,
 ) -> Driven<ProofScope<'a>> {
     for indexed in tactics {
+        if let Some(closed) = close_refuted_execution_path(
+            scope.body(),
+            indexed,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        )? {
+            return Ok(Ok(scope.join_nested_result(closed)?));
+        }
         // A back-edge closure plans and retains an invariant-body proof, which
         // this linear resource scope has no way to open. Decline rather than
         // record a bare closure request the certificate cannot spell.
@@ -7214,7 +7279,7 @@ fn advance_checked_open_scope<'a>(
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
 ) -> Driven<ProofScope<'a>> {
-    if matches!(body, InternalProofNode::Done) {
+    if scope.body().ends_with_frontier_close() || matches!(body, InternalProofNode::Done) {
         return Ok(Ok(scope));
     }
     if let Some(tactics) = linear_execution_tactics(body) {
