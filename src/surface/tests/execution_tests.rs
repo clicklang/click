@@ -2786,10 +2786,11 @@ test_batches! {
 #[test]
 fn recorded_points_are_named_by_the_point_each_path_reached() {
     let start = ExecutionState::new().with_memory(crate::kernel::SymbolicMemory::new());
-    let left = start
-        .clone()
-        .with_memory(crate::kernel::SymbolicMemory::new());
-    let right = start.with_memory(crate::kernel::SymbolicMemory::new());
+    // Two paths that each reach a point of their own with the same memory.
+    let mut left = start.clone();
+    left.complete_staged_memory_at_new_point();
+    let mut right = start;
+    right.complete_staged_memory_at_new_point();
     assert_eq!(left, right);
     let mut states = RecordedStates::default();
     states.insert(ProgramPointSelector::Mark("left".into()), left.clone());

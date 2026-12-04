@@ -1985,7 +1985,9 @@ fn fixed_array_argument_retains_the_selected_point_with_equal_memory() {
             "a",
             ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
         );
-    let later = entry.clone().with_memory(entry.memory().clone());
+    // A later point with the same memory, as a contract call's exit reaches.
+    let mut later = entry.clone();
+    later.complete_staged_memory_at_new_point();
     assert_eq!(entry.memory(), later.memory());
     let entry_id = entry.program_point_id().unwrap();
     let later_id = later.program_point_id().unwrap();

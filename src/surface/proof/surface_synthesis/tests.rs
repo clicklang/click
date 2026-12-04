@@ -964,7 +964,9 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
             ResourceContext::new()
                 .unchecked_with_fact(ResourceFact::own_composite("cell".into(), vec![value])),
         );
-    let current = historical.clone().with_memory(historical.memory().clone());
+    // A later point with the same memory, as a contract call's exit reaches.
+    let mut current = historical.clone();
+    current.complete_staged_memory_at_new_point();
     assert_eq!(historical.memory(), current.memory());
     let unfold = |state: ExecutionState| {
         let point = state.observation_point_id().unwrap();
@@ -1101,7 +1103,9 @@ fn old_read_shortcut_identifies_points_instead_of_equal_snapshots() {
     let entry = ExecutionState::new().with_memory(SymbolicMemory::new());
     let frame = ExecutionState::at_state(&entry);
     assert!(synthesis_states_share_program_point(&entry, &frame));
-    let later = entry.clone().with_memory(entry.memory().clone());
+    // A later point with the same memory, as a contract call's exit reaches.
+    let mut later = entry.clone();
+    later.complete_staged_memory_at_new_point();
     assert_eq!(entry.memory(), later.memory());
     assert!(!synthesis_states_share_program_point(&entry, &later));
     assert!(!synthesis_states_share_program_point(

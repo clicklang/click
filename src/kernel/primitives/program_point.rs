@@ -1097,6 +1097,27 @@ impl PathLink {
         self.at_new_point(memory, steps)
     }
 
+    /// Where a state stands after a transition to `memory` that staged
+    /// `steps`: here, when it staged none and `memory` is this point's own
+    /// memory or its verified view; otherwise the point the steps reach
+    /// ([`Self::after`]). A transition that writes nothing reaches no new
+    /// point, so reads after it keep this point's names. Memories are
+    /// compared by interned identity, never by content.
+    pub(crate) fn continued(&self, memory: SharedMemory, steps: Option<Arc<StepLog>>) -> Self {
+        if steps.is_none() && self.stands_at(&memory) {
+            return self.clone();
+        }
+        self.after(memory, steps)
+    }
+
+    /// Whether `memory` is, by interned identity, the memory this link's
+    /// point recorded or the view it carries.
+    fn stands_at(&self, memory: &SharedMemory) -> bool {
+        self.node()
+            .is_some_and(|node| node.memory.arena_id() == memory.arena_id())
+            || self.matches_indexed_view(memory)
+    }
+
     /// [`Self::after`], at a new point even when the steps only observe: a
     /// contract call's exit, which follows its effect point.
     pub(crate) fn at_new_point(&self, memory: SharedMemory, steps: Option<Arc<StepLog>>) -> Self {
@@ -2190,6 +2211,15 @@ impl ProgramPoint {
     /// Where on its path this point is.
     pub(crate) fn path_link(&self) -> &PathLink {
         &self.path
+    }
+
+    /// [`PathLink::continued`] from this point, which also stands at the
+    /// memory it sees.
+    pub(crate) fn continued(&self, memory: SharedMemory, steps: Option<Arc<StepLog>>) -> PathLink {
+        if steps.is_none() && self.seen_memory_arena_id() == memory.arena_id() {
+            return self.path.clone();
+        }
+        self.path.continued(memory, steps)
     }
 
     /// This point's identity on its path, or none for a point built from a
