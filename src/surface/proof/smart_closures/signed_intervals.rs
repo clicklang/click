@@ -14,11 +14,15 @@ enum Value {
         lower_endpoint: i64,
     },
     Defined(SyntaxProposition),
+    /// A sum used only to read one atom's bound: its consumer cites the
+    /// sum's own inputs, so the sum itself is never stated.
+    Inputs(Vec<SyntaxProposition>),
 }
 impl Value {
     fn facts(&self) -> Vec<SyntaxProposition> {
         match self {
             Self::Claim(p) | Self::Defined(p) => vec![p.clone()],
+            Self::Inputs(facts) => facts.clone(),
             Self::Interval { lower, upper, .. } => vec![lower.clone(), upper.clone()],
         }
     }
@@ -30,6 +34,106 @@ impl Value {
         }
     }
 }
+/// The earlier nodes a signed plan node reads.
+fn node_refs(node: &SignedArithmeticStep) -> Vec<usize> {
+    use SignedArithmeticStep::*;
+    match node {
+        Premise { .. }
+        | DefinedPremise { .. }
+        | Trivial { .. }
+        | Int32Range { .. }
+        | IntervalAtom { .. } => Vec::new(),
+        Scale { source, .. }
+        | EqualityToLessEqual { source, .. }
+        | IntervalFromAffine { source, .. }
+        | IntervalFromAffineDirect { source, .. } => vec![*source],
+        Add { left, right, .. }
+        | IntervalIntersect { left, right, .. }
+        | IntervalAddBounded { left, right, .. }
+        | IntervalCompare { left, right, .. } => vec![*left, *right],
+        EqualityFromBounds { lower, upper, .. } => vec![*lower, *upper],
+        StrictFromDisequal {
+            bound, disequal, ..
+        } => vec![*bound, *disequal],
+        IntervalAdd {
+            left,
+            right,
+            defined,
+            ..
+        }
+        | IntervalSubtract {
+            left,
+            right,
+            defined,
+            ..
+        }
+        | IntervalMultiply {
+            left,
+            right,
+            defined,
+            ..
+        } => vec![*left, *right, *defined],
+        IntervalRemainderAdd {
+            operand, remainder, ..
+        } => vec![*operand, *remainder],
+        IntervalRemainder {
+            operand, defined, ..
+        }
+        | IntervalShiftLeft {
+            operand, defined, ..
+        } => vec![*operand, *defined],
+        IntervalArithmeticShiftRight { operand, .. }
+        | IntervalBitwiseAnd { operand, .. }
+        | IntervalNarrowedCast { operand, .. } => vec![*operand],
+        AffinePremise {
+            source,
+            left_evidence,
+            right_evidence,
+            ..
+        }
+        | AffineConclusionWithEvidence {
+            source,
+            left_evidence,
+            right_evidence,
+            ..
+        } => vec![*source, *left_evidence, *right_evidence],
+        AffineConclusion {
+            source, evidence, ..
+        } => vec![*source, *evidence],
+    }
+}
+
+/// The `Add` nodes read only by interval extraction. Such a sum need not be
+/// stated: the extraction proves its endpoint from the sum's inputs.
+fn extraction_only_sums(certificate: &SignedIntervalPlan) -> Vec<bool> {
+    let nodes = &certificate.nodes;
+    let mut extracted = vec![false; nodes.len()];
+    let mut other = vec![false; nodes.len()];
+    other[certificate.conclusion] = true;
+    for node in nodes {
+        crate::instrumentation::record_deterministic_work(1);
+        let extraction = matches!(
+            node,
+            SignedArithmeticStep::IntervalFromAffine { .. }
+                | SignedArithmeticStep::IntervalFromAffineDirect { .. }
+        );
+        for index in node_refs(node) {
+            if extraction {
+                extracted[index] = true;
+            } else {
+                other[index] = true;
+            }
+        }
+    }
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            matches!(node, SignedArithmeticStep::Add { .. }) && extracted[index] && !other[index]
+        })
+        .collect()
+}
+
 fn number(n: i64) -> SyntaxTerm {
     surface_signed_integer_literal(&BigInt::from(n))
 }
@@ -1153,6 +1257,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Each endpoint fact is established once per certificate; a later
         // interval with the same endpoint cites the earlier `have`.
         let mut established = std::collections::HashSet::<SyntaxProposition>::new();
+        let unstated_sums = extraction_only_sums(certificate);
         let last_interval = certificate.nodes.iter().rposition(|node| {
             crate::instrumentation::record_deterministic_work(1);
             matches!(
@@ -1197,6 +1302,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 Scale { source, result, .. } | EqualityToLessEqual { source, result, .. } => {
                     refs.push(*source);
                     Some(result.clone())
+                }
+                Add { left, right, .. } if unstated_sums[node_index] => {
+                    values.push(Value::Inputs(
+                        [*left, *right]
+                            .into_iter()
+                            .flat_map(|index| values[index].facts())
+                            .collect(),
+                    ));
+                    continue;
                 }
                 Add {
                     left,
@@ -1755,7 +1869,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if last_interval == Some(node_index)
                     && let Some(closed) = Self::try_interval_fact_using(
                         &proof,
-                        &proof.cite_premises(&inputs, "interval premise")?,
+                        &proof.cite_premises(
+                            &inputs
+                                .iter()
+                                .cloned()
+                                .chain(certificate.nodes.iter().filter_map(|node| match node {
+                                    Premise { proposition, .. } => Some(proposition.clone()),
+                                    _ => None,
+                                }))
+                                .collect::<Vec<_>>(),
+                            "interval premise",
+                        )?,
                     )?
                 {
                     return Ok(Some(closed));
