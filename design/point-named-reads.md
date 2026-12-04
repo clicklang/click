@@ -549,6 +549,7 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
 | 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Interned keys outlive their node's session and thread (4e), so key comparison is by point id and view tag; 4f-1 made it so, and made unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
 | 4g | Reads become leaves for term walkers: a read's free variables are its address's; its point contributes none. Freshness ceilings take the read's state's remembered bound (below). | Gate; `read_variable_collection_does_not_walk_the_read_state` |
 | F1 | Steps that only name cells of the state a point already views reach no new point; the state keeps its point and views the extended memory (below). | Census below; `observations_fold_into_the_point_they_observe`; `observing_call_arguments_reach_the_call_from_the_point_before_them` |
+| F2 | A function proof's path starts at its entry point, before setup; setup takes no step of the function, so each of its transitions is a view of that point. Setup ends at the proof entry's binding (below). | Acceptance rows below; `entry_setup_work_per_by_value_argument_is_constant`; `mdtests/a_by_value_argument_is_read_at_the_function_entry.md` |
 
 **Follow-ups.**
 
@@ -718,6 +719,97 @@ Design check
   `observations_fold_into_the_point_they_observe` (16/64/256 observed
   cells: the point stays the store's, and one more observation costs the
   same work).
+- Fact-stable: no lowering change; no facts read.
+- Failure: none new.
+
+#### F2: function entry setup is the entry point's
+
+A standalone function proof builds its entry state before the function's
+first step: globals, the construction result's storage, an input object
+for each by-value argument (`program_function_input_objects_state`), the
+loadable cells and the access-resource cells. Before F2 the by-value input
+objects were built on a path of their own (`ProgramPoint::starting_at` an
+empty memory), and `begin_function_entry_memory` then started the proof's
+path afresh at the function entry, so every read setup made, such as an
+input field read in `requires`, was named at a point on no path any state
+stands on. The raiser could not spell it (Worker Q's census: 71 rows, all
+by-value arguments).
+
+- **Where.** `initial_call_state` starts at the entry point
+  (`ExecutionState::begin_function_entry_setup`), and its link carries
+  `EntrySetup::Open`. While setup is open, every transition from the link
+  (`PathLink::after` and `after_with_index`) installs the memory it
+  produced as a view of the entry point (`with_entry_view`), as
+  `with_function_entry_memory` already did for the loadable cells. Setup
+  names the entry's contents, so it reaches no point.
+- **Where setup ends.** At the proof entry's binding
+  (`program_function_entry_state` with `ProofEntry`): the state it binds
+  from closes setup first, so copying each by-value input into the body's
+  parameter object is the body's first point. The copy is a step: a later
+  read of the parameter object finds its value through that step's store,
+  as it did before F2. Folding the copy into an entry view lost that store
+  and turned three passing mdtests to failures
+  (`a_by_value_struct_parameter_is_one_value_in_its_own_proof`,
+  `marked_entry_range_separation_through_calls`, `struct_conditional_value`).
+  Reusing the input object as the parameter, so there is no copy, broke the
+  two the copy exists for: the parameter object's lifetime ends at return
+  while the contract reads the input after it
+  (`struct_wide_integer_arrays`, `by_value_parameter_entry_range_separation`).
+- **What names what.** `requires p.a` and `old(p.a)` read the input object
+  at the entry point: one read. `p.a` at `statement(0).entry` reads the
+  body's parameter object at the copy's point, equal to the input by the
+  copy's store (`mdtests/a_by_value_argument_is_read_at_the_function_entry.md`).
+  No `old(...)` changes meaning: it still reads the input object at the
+  function entry.
+- **Leaks.** The flag is set only by `begin_function_entry_setup`, and each
+  view it produces asserts its point is a function entry with no
+  predecessor and no steps. `CheckedFunctionEntry::construct` asserts the
+  body's entry state has left setup.
+- **What the entry point records.** Its node is built once more, under the
+  same identity, from the memory after the globals and string literals are
+  initialized (`record_function_entry_memory`), so a read named at the
+  entry point reads their contents. The input objects and loadable cells
+  come after: each holds its own read at the entry point, and a recorded
+  memory holding one resolves that read to itself without end (a cell run
+  of a union input, `struct_union_by_value_copy`). Recording the memory at
+  setup's start instead left every string literal and constant table
+  unread (24 mdtests).
+- **Counting.** The entry point's recorded memory holds no read at itself;
+  setup's self-reads stand in views, which count the entry's own fixed
+  memory's bound. No pinned self-bound entry is needed.
+
+Q's 77 rows (master 13acb454) are all raised; none stays `unraised`. Of the
+50 matched by fact text, 14 round-trip, 32 lower to the other polarity, 2
+differ and 2 do not lower. The new `differs` rows show a raiser gap that
+the unraised rows hid: a read of the input object, at a point inside the
+body, is spelled by the parameter's name, which there names the body's
+parameter object.
+
+Over the repository (release audits against master at 659f96b966, after
+4f-1), raise-lower failures fall from 7089 to 6701 (unraised
+3115 to 2902, differs 3215 to 2992, polarity 272 to 317, unlowered 493 to
+496); fact-stability stays at 4 failing. Two mdtests the audit listed as
+not verifying as expected now do (`mutex_use_mixed`,
+`a_loop_condition_s_call_and_test_are_the_loop_s_own`). The test that
+pinned the old unraised row of `by_value_parameter_entry_range_separation`
+(`an_unspelled_memory_range_bound_is_named_as_the_reason`) is removed: that
+row now raises, and differs by the gap above; no fixture produces its
+reason any more.
+
+The original `cstr_at_fold_refuses_a_wrong_length` (one owned range)
+failed with an earlier dynamic body-dependency refusal after clicklang/click#5286: its
+fold reads a prefix of a range the function received in setup. With setup
+at the entry point it fails with its body fact again
+(`mdtests/cstr_at_fold_refuses_a_wrong_length_inside_one_owned_range.md`).
+
+Design check
+- Part: fast (state transitions during entry setup run in checking).
+- Why this part: setup transitions decide whether they make a node; F2
+  makes none during setup and adds no walk.
+- Fast: `entry_setup_view` reads the link's flag; `with_entry_view` looks
+  up the entry node once. Scaling test:
+  `entry_setup_work_per_by_value_argument_is_constant` (nightly; 1/8/64
+  by-value arguments, whole verification).
 - Fact-stable: no lowering change; no facts read.
 - Failure: none new.
 

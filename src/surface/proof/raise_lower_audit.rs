@@ -1242,28 +1242,6 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// A memory range whose base raises (`dst->data`, read at the version
-    /// the plain read names) but whose end bound, an integer read of the
-    /// marked parameter, has no spelling names the bound as the reason.
-    #[test]
-    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
-        let lines = round_trip_reasons(
-            "by_value_parameter_entry_range_separation.md",
-            include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
-        );
-        let unraised = lines
-            .iter()
-            .filter(|(outcome, _, _)| outcome == "unraised")
-            .collect::<Vec<_>>();
-        assert!(!unraised.is_empty(), "{lines:#?}");
-        assert!(
-            unraised.iter().all(|(_, _, reasons)| reasons
-                .split("; ")
-                .any(|reason| reason == "memory range: end bound unspelled")),
-            "{unraised:#?}"
-        );
-    }
-
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         round_trip_field(name, text, 6)

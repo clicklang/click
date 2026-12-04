@@ -3136,6 +3136,12 @@ impl CheckedFunctionEntry {
         assumptions: PureFactContext,
         cases: Option<Arc<crate::kernel::PreparedContractEntryCases>>,
     ) -> Result<Arc<Self>, RuntimeError> {
+        // The body's first step starts a point of its own: entry setup has
+        // ended at the proof entry's binding.
+        assert!(
+            !entry_state.in_function_entry_setup(),
+            "a function body starts after its entry setup"
+        );
         let function = Arc::new(function.clone());
         let boundary_transfer = {
             Some(
