@@ -41,16 +41,56 @@ fn checker_refusal(error: &ClickError) -> bool {
         && matches!(error.proof_refusal(), None | Some(ProofRefusal::Tactic))
 }
 
+/// A step a search planned, kept for its report. Theorem and fact
+/// applications and `known` are retained whole and written as `click expand`
+/// writes them; any other step is named by its tactic, since a refused step
+/// need not be well formed (a refused `rewrite` may carry no equality).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct PlannedStep {
+    tactic: &'static str,
+    step: Option<std::sync::Arc<ProofStep>>,
+}
+
+impl PlannedStep {
+    /// Retains what a refusal of `step` would report.
+    pub(super) fn of(step: &ProofStep, tactic: &'static str) -> Self {
+        let written = matches!(
+            step,
+            ProofStep::ApplyTheorem(_)
+                | ProofStep::ApplyTheoremUsing { .. }
+                | ProofStep::ApplyPlannedTheorem { .. }
+                | ProofStep::ApplyFact(_)
+                | ProofStep::Known
+        );
+        Self {
+            tactic,
+            step: written.then(|| std::sync::Arc::new(step.clone())),
+        }
+    }
+
+    /// The step as `click expand` writes it, or its tactic name.
+    pub(in crate::surface) fn text(&self) -> String {
+        self.step
+            .as_deref()
+            .and_then(|step| ProofCertificate::from_steps(vec![step.clone()]).ok())
+            .map(|certificate| {
+                crate::surface::printing::format_partial_tactic_sequence(
+                    &certificate.to_proof_tactics(),
+                )
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+            })
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| self.tactic.to_owned())
+    }
+}
+
 /// Records which planned step the checker refused. The innermost refused
 /// step is the one named.
-pub(super) fn record_refused_step(
-    error: ClickError,
-    step: &ProofStep,
-    tactic: &'static str,
-) -> ClickError {
+pub(super) fn record_refused_step(error: ClickError, step: PlannedStep) -> ClickError {
     if checker_refusal(&error) && error.planned_step().is_none() {
-        let text = step_text(step, tactic);
-        error.with_planned_step(text)
+        error.with_planned_step(step)
     } else {
         error
     }
@@ -65,22 +105,6 @@ pub(super) fn classify_escaped(error: ClickError) -> ClickError {
     }
 }
 
-/// The step as `click expand` would write it, or its tactic name.
-fn step_text(step: &ProofStep, tactic: &'static str) -> String {
-    ProofCertificate::from_steps(vec![step.clone()])
-        .ok()
-        .map(|certificate| {
-            crate::surface::printing::format_partial_tactic_sequence(
-                &certificate.to_proof_tactics(),
-            )
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-        })
-        .filter(|text| !text.is_empty())
-        .unwrap_or_else(|| tactic.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,7 +116,10 @@ mod tests {
 
     #[test]
     fn an_escaped_refusal_of_a_planned_step_is_an_internal_error() {
-        let error = classify_escaped(record_refused_step(refused(), &ProofStep::Known, "known"));
+        let error = classify_escaped(record_refused_step(
+            refused(),
+            PlannedStep::of(&ProofStep::Known, "known"),
+        ));
         assert_eq!(error.kind(), ClickErrorKind::Internal);
         assert_eq!(
             error.verification_diagnostic().outcome(),
@@ -108,7 +135,10 @@ mod tests {
     fn a_search_miss_and_an_unplanned_refusal_keep_their_class() {
         let miss =
             ClickError::new("no proof found").with_proof_refusal(ProofRefusal::UnsuccessfulSearch);
-        let miss = classify_escaped(record_refused_step(miss, &ProofStep::Known, "known"));
+        let miss = classify_escaped(record_refused_step(
+            miss,
+            PlannedStep::of(&ProofStep::Known, "known"),
+        ));
         assert_eq!(
             miss.verification_diagnostic().outcome(),
             VerificationOutcome::UnsuccessfulSearch
@@ -118,6 +148,16 @@ mod tests {
             written.verification_diagnostic().outcome(),
             VerificationOutcome::TacticError
         );
+    }
+
+    /// A refused `rewrite` need not carry an equality, which the step
+    /// printer requires: the report names its tactic instead.
+    #[test]
+    fn a_planned_rewrite_is_named_by_its_tactic() {
+        let rewrite = ProofStep::Rewrite(crate::surface::SyntaxProposition::Value(
+            crate::surface::SyntaxTerm::IntegerLiteral("1".into()),
+        ));
+        assert_eq!(PlannedStep::of(&rewrite, "rewrite").text(), "rewrite");
     }
 
     #[test]

@@ -49,6 +49,7 @@ mod checked_drivers;
 mod execution_state;
 mod guarded_consequents;
 mod planned_steps;
+pub(in crate::surface) use planned_steps::PlannedStep;
 pub(in crate::surface) mod program_termination;
 mod pure_theorems;
 pub(in crate::surface) use pure_theorems::kernel_law_index_types;

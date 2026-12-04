@@ -9569,7 +9569,7 @@ struct ReportDetail {
     live_view_write_overlap: Option<bool>,
     /// The step a proof search planned that the checker refused, as
     /// `click expand` writes it.
-    planned_step: Option<String>,
+    planned_step: Option<proof::PlannedStep>,
 }
 
 impl ReportDetail {
@@ -11865,7 +11865,7 @@ impl ClickError {
             context.push(format!("tactic: {tactic}"));
         }
         if let Some(step) = self.planned_step() {
-            context.push(format!("planned step: {step}"));
+            context.push(format!("planned step: {}", step.text()));
         }
         if let Some(required) = self.missing_tactic_requirement() {
             context.push(format!("requires: {required}"));
@@ -12289,11 +12289,11 @@ impl ClickError {
 
     /// The step a proof search planned that the checker refused, if this
     /// failure is that refusal.
-    pub(crate) fn planned_step(&self) -> Option<&str> {
-        self.report_detail.as_ref()?.planned_step.as_deref()
+    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+        self.report_detail.as_ref()?.planned_step.as_ref()
     }
 
-    pub(crate) fn with_planned_step(mut self, step: String) -> Self {
+    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
             Some(step);
         self.rendered = std::sync::OnceLock::new();
