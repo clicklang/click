@@ -174,11 +174,12 @@ fn a_32_bit_equality_is_one_fact_at_either_signedness() {
             // unit. Measure the lookup itself, not construction of its key.
             let own_key = equality(filed, u32::MAX);
             let other_key = equality(queried, u32::MAX);
-            let ((own, own_work), own_index_work) = crate::persistent::measure_persistent_work(|| {
-                crate::instrumentation::measure_deterministic_work(|| {
-                    context.exact_written_condition_value(&own_key)
-                })
-            });
+            let ((own, own_work), own_index_work) =
+                crate::persistent::measure_persistent_work(|| {
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        context.exact_written_condition_value(&own_key)
+                    })
+                });
             let ((other, other_work), other_index_work) =
                 crate::persistent::measure_persistent_work(|| {
                     crate::instrumentation::measure_deterministic_work(|| {
