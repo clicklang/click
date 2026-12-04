@@ -428,19 +428,26 @@ mod tests {
             let sidecar = format!(
                 "verifying \"chunks.rs\"; fn next_len(bytes: &[u8]) -> usize {{ requires bytes.len() == {length}u64; ensures result == {result}u64; }} by {{ step_until(function.exit); close(); }}"
             );
-            let claim = "next_len.contract";
-            let expanded =
-                expand_program_prepared_claim_source_by_label(&sidecar, &prepared, claim).unwrap();
+            let claim = "} ‸by {";
+            let expanded = expand_program_prepared_claim_source_by_label(
+                &sidecar,
+                &prepared,
+                &crate::surface::claim_prepared(&sidecar, &prepared, claim),
+            )
+            .unwrap();
             assert_ne!(expanded, sidecar);
             assert!(
                 !expanded.contains("chunk_option") && !expanded.contains("<iterator option "),
                 "{expanded}"
             );
-            without_implicit_solve_for_claim(claim, || {
-                ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
-                    .map(|_| ())
-                    .map_err(|error| error.to_string())
-            })
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_prepared(&expanded, &prepared, claim),
+                || {
+                    ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                },
+            )
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         }
     }

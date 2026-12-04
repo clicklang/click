@@ -213,21 +213,43 @@ fn loop_clauses_in(tactics: &[ProofTactic], clauses: &mut Vec<StructuralClause>)
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn expanded_loop_phase_proofs_are_certificates() {
-    for (filename, function) in [
+    const PROBE_FILL: &str =
+        "ensures forall (k: int32) { lo <= k and k < hi implies p[k] == v };\n} ‸by";
+    for (filename, function, contract) in [
         // Automatically planned initialization and preservation.
-        ("count_to_n_loop_invariant", "count_to_n_loop_invariant"),
+        (
+            "count_to_n_loop_invariant",
+            "count_to_n_loop_invariant",
+            "} ‸by",
+        ),
         // A ranked loop whose explicit `maintain by` ends at the back edge.
-        ("c_decreases_count_up", "count_to_n"),
+        ("c_decreases_count_up", "count_to_n", "} ‸by"),
         // A `maintain by` that proves a member in a `have` first.
-        ("loop_invariant_body", "count"),
+        (
+            "loop_invariant_body",
+            "count",
+            "int32 count() { ensures result == 3; } ‸by",
+        ),
         // Guarded entry judgments survive more than two declarations.
-        ("loop_three_invariant_initialization", "probe_fill"),
+        (
+            "loop_three_invariant_initialization",
+            "probe_fill",
+            PROBE_FILL,
+        ),
         // Different source clauses can share one semantic fact at exit.
-        ("loop_semantically_duplicate_invariants", "probe_fill"),
+        (
+            "loop_semantically_duplicate_invariants",
+            "probe_fill",
+            PROBE_FILL,
+        ),
         // Readability certificates name a pointer field through void*.
-        ("fork_join_worker_direct_contract", "fill_range"),
+        (
+            "fork_join_worker_direct_contract",
+            "fill_range",
+            "ensures range_filled(argument as (struct range_job *));\n} ‸by",
+        ),
     ] {
-        assert_loop_phase_expansion_replays(filename, function);
+        assert_loop_phase_expansion_replays(filename, function, contract);
     }
 }
 
@@ -239,11 +261,11 @@ fn numeric_descent_exit_expansion_replays() {
         "loop_numeric_descent_on_exit",
         "loop_numeric_descent_on_generated_exit",
     ] {
-        assert_loop_phase_expansion_replays(fixture, "fill");
+        assert_loop_phase_expansion_replays(fixture, "fill", "} ‸by");
     }
 }
 
-fn assert_loop_phase_expansion_replays(filename: &str, function: &str) {
+fn assert_loop_phase_expansion_replays(filename: &str, function: &str, contract: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join(format!("{filename}.md"));
@@ -296,7 +318,7 @@ fn assert_loop_phase_expansion_replays(filename: &str, function: &str) {
     expansion
         .with_checked_closers(|| {
             crate::surface::proof::without_implicit_solve_for_claim(
-                &format!("{function}.contract"),
+                &crate::surface::claim_labels::claim(expanded, &sources, contract),
                 || verify_c_sources(expanded, &sources).map_err(|e| e.report()),
             )
         })
@@ -847,9 +869,10 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
             !expanded.contains("transport("),
             "index {index}: {expanded}"
         );
-        without_implicit_solve_for_claim("swap.contract", || {
-            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-        })
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(&expanded, &sources, "step(); step(); step();"),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
         .unwrap_or_else(|e| panic!("index {index}: {e}"));
     }
 }
@@ -976,9 +999,10 @@ fn explicit_swap_loop_preserves_both_entry_bounds_and_expands() {
         .unwrap_or_else(|e| panic!("{}", e.message()));
     assert!(!expanded.contains("close_invariants"));
     assert!(!expanded.contains("transport("), "{expanded}");
-    without_implicit_solve_for_claim("swap.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -1001,9 +1025,10 @@ fn explicit_swap_loop_rejects_missing_entry_bounds() {
             .find("step();")
             .expect("the entry-bound proof should precede the increment");
     expanded.replace_range(start..end, "");
-    let report = without_implicit_solve_for_claim("swap.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    let report = without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .expect_err("checked replay must reject the swap without the entry-bound proof");
     assert!(
         report.lines().any(|line| {
@@ -2026,7 +2051,11 @@ fn frontier_local_loop_expands_an_explicit_nested_tactic_at_its_own_location() {
             c_tactic_source_position(
                 click_source,
                 &[("count_to_three.c", c_source)],
-                &site.claim_label,
+                &crate::surface::claim_labels::claim(
+                    click_source,
+                    &[("count_to_three.c", c_source)],
+                    &site.claim_label,
+                ),
                 site.source_index,
             )
             .is_ok_and(|position| position.line == line && position.column == column)
@@ -2606,9 +2635,13 @@ fn loop_return_closers_expand_in_their_preservation_arms() {
         let sources = borrowed_sources(&sources);
         let verified = verify_c_sources(&click, &sources).unwrap();
         for site in c_smart_tactic_source_sites(&click, &sources).unwrap() {
-            let position =
-                c_tactic_source_position(&click, &sources, &site.claim_label, site.source_index)
-                    .unwrap();
+            let position = c_tactic_source_position(
+                &click,
+                &sources,
+                &crate::surface::claim_labels::claim(&click, &sources, &site.claim_label),
+                site.source_index,
+            )
+            .unwrap();
             let expanded =
                 expand_c_tactic_source_at(&click, &sources, position.line, position.column)
                     .unwrap_or_else(|error| {
@@ -2672,9 +2705,13 @@ int32 f(int32 n) {
             .contains("could not establish `result == 8`")
     );
     for site in c_smart_tactic_source_sites(click, &sources).unwrap() {
-        let position =
-            c_tactic_source_position(click, &sources, &site.claim_label, site.source_index)
-                .unwrap();
+        let position = c_tactic_source_position(
+            click,
+            &sources,
+            &crate::surface::claim_labels::claim(click, &sources, &site.claim_label),
+            site.source_index,
+        )
+        .unwrap();
         let expanded =
             expand_c_tactic_source_at(click, &sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &sources).unwrap();
@@ -2902,9 +2939,14 @@ fn pointer_cursor_invariant_expands_and_replays() {
     assert!(expanded.contains("apply(click::integer::multiply_order_nonnegative("));
     expansion
         .with_checked_closers(|| {
-            without_implicit_solve_for_claim("f.contract", || {
-                verify_c_sources(expanded, &sources).map_err(|error| error.report())
-            })
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim(
+                    expanded,
+                    &sources,
+                    "step_until(loop(0).entry);",
+                ),
+                || verify_c_sources(expanded, &sources).map_err(|error| error.report()),
+            )
         })
         .unwrap()
         .unwrap();
@@ -2938,9 +2980,10 @@ fn nested_loop_cursor_views_refuse_forged_ranges_and_expand() {
     }
     let expanded = expand_function_proof_source(&click, &sources, "f").unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    without_implicit_solve_for_claim("f.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "step_until(loop(0).entry);"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 

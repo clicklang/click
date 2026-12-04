@@ -551,7 +551,7 @@ impl<'a> Proof<'a> {
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "step",
         )?;
@@ -2128,7 +2128,7 @@ impl<'a> Proof<'a> {
             context.constants.proof_site.as_ref(),
         );
         let _timing = TacticTiming::new(
-            context.claim_label,
+            context.claim_label.as_str(),
             tactic_index,
             source_index,
             &ProofTactic::Loop(loop_clause.clone()),

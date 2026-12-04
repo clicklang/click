@@ -1027,9 +1027,13 @@ void user() { ensures 0 == 1; } by { impossible(0); step_until(function.exit); c
                     || site.claim_label.starts_with("user.")),
             "{sites:?}"
         );
-        let position =
-            expansion::project_tactic_source_position(&project, &inputs, "caller.ensures_0", 1)
-                .unwrap();
+        let position = expansion::project_tactic_source_position(
+            &project,
+            &inputs,
+            &crate::surface::claim_in_project(&project, &inputs, "ensures result == x + 1"),
+            1,
+        )
+        .unwrap();
         let expanded = expansion::expand_project_tactic_source_at(
             &project,
             &inputs,
@@ -1041,9 +1045,13 @@ void user() { ensures 0 == 1; } by { impossible(0); step_until(function.exit); c
             .expect("expanded caller still assumes the imported interfaces");
         let selected = ClickProject::new("library.click", [library]);
         verify_c_project(&selected, &c).expect_err("selecting the library checks its false proofs");
-        let position =
-            expansion::project_tactic_source_position(&selected, &inputs, "impossible.contract", 0)
-                .unwrap();
+        let position = expansion::project_tactic_source_position(
+            &selected,
+            &inputs,
+            &crate::surface::claim_in_project(&selected, &inputs, "ensures x == x + 1; } ‸by {"),
+            0,
+        )
+        .unwrap();
         verify_project_at(&selected, &inputs, position.line, position.column)
             .expect_err("selecting the tactic itself checks its false proof");
     }
@@ -1195,7 +1203,7 @@ int32 identity(int32 x) { ensures result == x; }
         )
         .unwrap();
         assert_eq!(sites.len(), 1);
-        assert_eq!(sites[0].claim_label, "local_ok.ensures_0");
+        assert_eq!(sites[0].claim_label, "entry.click:2:22");
         let position = expansion::project_tactic_source_position(
             &project,
             &ProgramInputs::Bundle(Vec::new()),
@@ -1218,7 +1226,11 @@ int32 identity(int32 x) { ensures result == x; }
         let rewritten_position = expansion::project_tactic_source_position(
             &rewritten,
             &ProgramInputs::Bundle(Vec::new()),
-            "local_ok.ensures_0",
+            &crate::surface::claim_in_project(
+                &rewritten,
+                &ProgramInputs::Bundle(Vec::new()),
+                "close();",
+            ),
             0,
         )
         .unwrap();
@@ -1263,7 +1275,11 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
         let position = expansion::project_tactic_source_position(
             &project,
             &ProgramInputs::Bundle(Vec::new()),
-            "selected_ok.ensures_0",
+            &crate::surface::claim_in_project(
+                &project,
+                &ProgramInputs::Bundle(Vec::new()),
+                "ensures 0 == 0",
+            ),
             0,
         )
         .unwrap();
@@ -1317,7 +1333,11 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
         let position = expansion::project_tactic_source_position(
             &project,
             &ProgramInputs::Prepared(&imports),
-            &sites[0].claim_label,
+            &crate::surface::claim_in_project(
+                &project,
+                &ProgramInputs::Prepared(&imports),
+                &sites[0].claim_label,
+            ),
             sites[0].source_index,
         )
         .unwrap();
@@ -1332,7 +1352,11 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
         let rewritten_position = expansion::project_tactic_source_position(
             &rewritten,
             &ProgramInputs::Prepared(&imports),
-            "identity.ensures_0",
+            &crate::surface::claim_in_project(
+                &rewritten,
+                &ProgramInputs::Prepared(&imports),
+                "ensures",
+            ),
             0,
         )
         .unwrap();

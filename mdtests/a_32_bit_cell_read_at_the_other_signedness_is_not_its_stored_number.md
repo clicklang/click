@@ -21,5 +21,5 @@ int unsigned_stored_read_signed() { ensures result == 4294967295; }
 ```
 
 ```expect
-fail: `ensures result == 4294967295` failed for `unsigned_stored_read_signed.ensures_0`
+fail: `ensures result == 4294967295` failed for `3:37 (in unsigned_stored_read_signed)`
 ```

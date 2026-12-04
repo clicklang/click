@@ -16,5 +16,5 @@ int again() {
 ```
 
 ```expect
-fail: again.contract
+fail: 6:1 (in again)
 ```

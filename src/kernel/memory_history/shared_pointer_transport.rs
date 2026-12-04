@@ -88,7 +88,7 @@ impl<'a> Transport<'a> {
         if self.reconstructed_word
             && let AddressBase::Load(load) = source.atom()
         {
-            let target = Address::loaded_value_at(&self.after, load.cell());
+            let target = Address::loaded_value_at(self.after, load.cell());
             let before = source.block().address(AddressOffset::constant(0));
             // Both observations carry the same displacement. The selected
             // complete-word frame check is on their load identities, so it

@@ -412,7 +412,7 @@ mod tests {
                     let field = if exported {
                         let restored = KernelTermExport::stored_condition(&root).unwrap();
                         for child in root.children() {
-                            KernelTermExport::float(&child).unwrap();
+                            KernelTermExport::float(child).unwrap();
                         }
                         restored
                     } else {
@@ -512,7 +512,7 @@ mod tests {
             OverflowOperation::Add,
             operands.each_ref().map(MachineOperandView::Old),
         );
-        let root = field.root().expect("stored overflow");
+        let _root = field.root().expect("stored overflow");
         let nested = StoredConditionTerm::boolean_if_raw(
             field.clone(),
             StoredConditionTerm::constant(true),

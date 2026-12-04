@@ -13591,11 +13591,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 );
                 return None;
             }
-            if search_input
-                .claim_label()
-                .strip_prefix(&candidate.name)
-                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
-            {
+            if search_input.claim_label().owner() == candidate.name {
                 continue;
             }
             let definition = environment.get(&candidate.name)?;
@@ -15531,7 +15527,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "smart step selection",
         )?;

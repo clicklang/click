@@ -204,7 +204,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_loaded_array_frame");
         use super::super::surface_synthesis::{
-            SynthesisRecordedPointsScope, synthesize_surface_machine_expression,
+            SynthesisRecordedPointsScope, synthesize_surface_machine_operand_expression,
             synthesize_surface_resource_subject,
         };
         use crate::kernel::{AddressOffset, CompareRelation};
@@ -317,7 +317,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
                 let index = written
                     .start_pointer()
-                    .element_index_from_base_with_width(&saved_base, width)?;
+                    .shared_element_index_from_base_with_width(&saved_base, width)?;
                 Some((region, footprint, index))
             });
         let Some((region, footprint, write_index)) = candidate else {
@@ -346,7 +346,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             right,
         };
         let view_range = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
-            current_read.defining_address.into(),
+            current_read.defining_address,
             0u32.into(),
             1u32.into(),
             field_type.byte_width(),
@@ -359,9 +359,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) else {
             return Ok(None);
         };
-        let Some(write_index) =
-            synthesize_surface_machine_expression(&write_index, binding, before)
-        else {
+        let Some(write_index) = synthesize_surface_machine_operand_expression(
+            write_index.operand_view(),
+            binding,
+            before,
+        ) else {
             return Ok(None);
         };
         let entry_base = historical(entry.clone(), field.clone());
@@ -541,9 +543,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .and_then(|value| value.pointer())
             .or_else(|| {
                 let position = binding.index?.position(base_name.source_name())?;
-                let Some(pointer) = binding.arguments.get(position)?.pointer_literal() else {
-                    return None;
-                };
+                let pointer = binding.arguments.get(position)?.pointer_literal()?;
                 Some(pointer)
             });
         let Some(pointer) = pointer else {
@@ -559,13 +559,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let Some(index) = written
             .base()
-            .element_index_from_base_with_width(pointer.address(), width)
+            .shared_element_index_from_base_with_width(pointer.address(), width)
         else {
             return Ok(None);
         };
         let Some(write_index) =
-            super::super::surface_synthesis::synthesize_surface_machine_expression(
-                &index, binding, state,
+            super::super::surface_synthesis::synthesize_surface_machine_operand_expression(
+                index.operand_view(),
+                binding,
+                state,
             )
         else {
             return Ok(None);

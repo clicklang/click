@@ -88,10 +88,12 @@ fn extracting_two_call_equalities_ignores_earlier_call_history() {
             verify_c_sources(&source, &[("extract.c", c.as_str())])
         });
         result.unwrap_or_else(|error| panic!("{preceding}: {}", error.report()));
+        let claim_caller_contract =
+            crate::surface::claim_labels::claim(&source, &[("extract.c", c.as_str())], "} ‸by");
         let work = samples
             .iter()
             .filter(|sample| {
-                sample.tactic.claim == "caller.contract" && sample.tactic.tactic_name == "have"
+                sample.tactic.claim == claim_caller_contract && sample.tactic.tactic_name == "have"
             })
             .map(|sample| sample.work)
             .max()

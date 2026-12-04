@@ -50,6 +50,9 @@ fn charon_chunk_proof_tools_agree() {
 #[ignore = "nightly: 46 s, over the gate's per-test budget (2026-10-06)"]
 fn charon_chunk_proof_expansion_rechecks() {
     let p = project();
-    assert_cli(&p, &["expand", "--claim", "cover.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &["expand", "--claim", &p.claim("};\n} ‸by {"), "--in-place"],
+    );
     assert_cli(&p, &["verify"]);
 }

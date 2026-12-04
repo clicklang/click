@@ -2435,21 +2435,6 @@ impl TermClasses {
         self.bool_operand_node(value.producer_view())
     }
 
-    /// The class of a `Bool` value (`design/machine-integers.md`, Stage 5).
-    ///
-    /// A literal is one class per value, annotated with its truth; a binder
-    /// is its variable's class; an application is a call of its function's
-    /// head on its argument classes, so applications to equal arguments are
-    /// congruent; a conditional is a call of one head on its three classes;
-    /// an equality is the condition node `BoolEq` on its operands' classes,
-    /// true when they meet (rule L-Eq); a read is its state's read head
-    /// applied to its address class. A comparison is its own condition node.
-    /// Each node is interned once, so the work is the value's size. `None`
-    /// for a condition the graph does not intern.
-    pub(in crate::kernel::equality_graph) fn bool_node(&mut self, condition: &C) -> Option<u64> {
-        self.bool_operand_node(condition.operand_view())
-    }
-
     fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
         use crate::kernel::BooleanOperandView;
         if let BooleanOperandView::Shared(root) = operand

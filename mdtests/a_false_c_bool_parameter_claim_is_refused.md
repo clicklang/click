@@ -20,5 +20,5 @@ int32 pick(bool early) {
 ```
 
 ```expect
-fail: `ensures not early == true implies result == 7` failed for `pick.ensures_0` path 1: unclosed goal
+fail: `ensures not early == true implies result == 7` failed for `4:5 (in pick)` path 1: unclosed goal
 ```

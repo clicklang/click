@@ -70,11 +70,11 @@ fn resolved_four_byte_load_graph_queries_scale_without_fact_index() {
                 .store(pointer.clone(), ProgramValue::Int32(sum(var(0)))),
         );
         let load = OldMachineTerm::var(load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         ));
         let mut context = PureFactContext::new();
         for index in 0..size {
@@ -111,11 +111,11 @@ fn two_resolved_four_byte_load_queries_scale_without_fact_index() {
         );
         let load = |offset| {
             OldMachineTerm::var(load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer(offset),
                 crate::kernel::LoadKind::Int32,
                 4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             ))
         };
         let (left, right) = (load(0), load(4));

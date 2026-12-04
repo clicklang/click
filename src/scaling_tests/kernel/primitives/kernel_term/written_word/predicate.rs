@@ -139,7 +139,7 @@ fn stored_count_predicate_borrows_application_identity() {
                 assert_eq!(a.cmp(b), first.cmp(&second));
                 assert_eq!(query(a), Ordering::Equal);
                 assert_ne!(query(b), Ordering::Equal);
-                assert_eq!(hashes.hash_one(a), hashes.hash_one(&written));
+                assert_eq!(hashes.hash_one(a), hashes.hash_one(written));
             }
             assert_eq!(
                 hashes.hash_one(PredicateWord::Count(&first)),

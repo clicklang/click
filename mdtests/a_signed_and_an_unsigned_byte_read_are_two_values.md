@@ -43,5 +43,5 @@ int read_both(signed char* s, int i) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed for `read_both.ensures_0`
+fail: `ensures result == 1` failed for `7:5 (in read_both)`
 ```

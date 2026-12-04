@@ -69,11 +69,11 @@ fn charon_split_at_copy_tools_and_expansion_agree() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "copy_right.ensures_0",
-        "reassign_left.ensures_0",
-        "collision.ensures_0",
+        "fn copy_right(bytes: &[u8], mid: usize) -> usize {\n    requires mid <= bytes.len();\n    requires mid <= 2147483647u64;\n    ‸ensures result == bytes.len() - mid;",
+        "ensures result == 0u64;",
+        "fn collision(bytes: &[u8], mid: usize) -> usize {\n    requires mid <= bytes.len();\n    requires mid <= 2147483647u64;\n    ‸ensures result == bytes.len() - mid;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -81,32 +81,32 @@ fn charon_split_at_copy_tools_and_expansion_agree() {
 #[cfg(not(feature = "fast-gate"))]
 fn expand_original(claim: &str) {
     let p = project("split");
-    assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     assert_cli(&p, &["verify"]);
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 3s in the parallel gate; charon_split_at_original_tools_agree reaches the same code"]
 fn charon_split_at_expand_left_length() {
-    expand_original("left_length.ensures_0");
+    expand_original("ensures result == mid;");
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 4s in the parallel gate; charon_split_at_original_tools_agree reaches the same code"]
 fn charon_split_at_expand_right_length() {
-    expand_original("right_length.ensures_0");
+    expand_original("ensures result == bytes.len() - mid;");
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 3s in the parallel gate; charon_split_at_original_tools_agree reaches the same code"]
 fn charon_split_at_expand_left_first() {
-    expand_original("left_first.ensures_0");
+    expand_original("ensures result == bytes[0];");
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 4s in the parallel gate; charon_split_at_original_tools_agree reaches the same code"]
 fn charon_split_at_expand_right_first() {
-    expand_original("right_first.ensures_0");
+    expand_original("ensures result == bytes[mid];");
 }
 
 #[test]

@@ -9,7 +9,12 @@ use super::*;
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn selected_pure_expansion_does_not_check_unrelated_proof_bodies() {
     let selected = "theorem selected(x: int32) { ensures x == x by { close(); } }\n";
-    expand_c_claim_source_by_label(selected, &[], "selected.ensures_0").unwrap();
+    expand_c_claim_source_by_label(
+        selected,
+        &[],
+        &crate::surface::claim_labels::claim(selected, &[], "ensures"),
+    )
+    .unwrap();
     let mut samples = Vec::new();
     for size in [4, 16, 64, 256] {
         let source = format!(
@@ -17,7 +22,11 @@ fn selected_pure_expansion_does_not_check_unrelated_proof_bodies() {
             "have true by { close(); } ".repeat(size)
         );
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            expand_c_claim_source_by_label(&source, &[], "selected.ensures_0")
+            expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
         });
         expanded.unwrap_or_else(|error| panic!("{size} unrelated steps: {error}"));
         samples.push((size, work));

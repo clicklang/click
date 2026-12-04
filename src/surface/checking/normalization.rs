@@ -1814,11 +1814,11 @@ mod tests {
                     ),
             );
             let load = crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&identity).memory()),
+                &crate::kernel::ProgramPoint::starting_at(identity.memory()),
                 &source,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &crate::kernel::ProgramPoint::starting_at((&observed).memory()),
+                &crate::kernel::ProgramPoint::starting_at(observed.memory()),
             );
             let goal = Proposition::condition_is(
                 raw_machine_comparison(

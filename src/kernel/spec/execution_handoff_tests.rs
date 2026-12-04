@@ -945,7 +945,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             else {
                 panic!("expected a native Boolean result word");
             };
-            let root = value.root().expect("retained call in the native result");
+            let _root = value.root().expect("retained call in the native result");
             assert_eq!(value.producer_view().call_name(), Some("mixed_roots"));
         }
         assert_eq!(actual.facts, old.facts);

@@ -43,12 +43,12 @@ fn charon_slice_into_iter_tools_agree_on_typed_reads_empty_inputs_and_expansion(
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "first_byte.ensures_0",
-        "first_signed.ensures_0",
-        "first_unsigned.ensures_0",
-        "forward_signed.ensures_0",
+        "ensures result == old(bytes[0]);",
+        "fn first_signed(values: &[i32]) -> i32 {\n    requires values.len() == 1u64;\n    views values[0..1];\n    ‸ensures result == old(values[0]);",
+        "fn first_unsigned(values: &[u32]) -> u32 {\n    requires values.len() == 1u64;\n    views values[0..1];\n    ‸ensures result == old(values[0]);",
+        "fn forward_signed(values: &[i32]) -> i32 {\n    requires values.len() == 1u64;\n    views values[0..1];\n    ‸ensures result == old(values[0]);",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

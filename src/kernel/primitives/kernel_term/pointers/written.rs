@@ -604,6 +604,7 @@ impl Pointer {
             .map(PointerMetadata::ElementCount)
     }
 
+    #[cfg(test)]
     /// A wide pointer's element count (`s.len()`). `None` for a thin pointer.
     pub(crate) fn len(&self) -> Option<&KernelTerm> {
         self.shared().len()

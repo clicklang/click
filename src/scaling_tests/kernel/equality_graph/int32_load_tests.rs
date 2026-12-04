@@ -152,7 +152,7 @@ fn registering_a_signed_16_or_128_bit_read_costs_what_its_unsigned_read_costs() 
             let memory = memory();
             let read = |kind| {
                 OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                    &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                     &address(1),
                     kind,
                     bytes,

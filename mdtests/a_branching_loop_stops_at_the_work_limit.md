@@ -51,5 +51,5 @@ int32 f(int32 n, int32 a0, int32 a1, int32 a2, int32 a3, int32 a4, int32 a5, int
 ```
 
 ```expect
-fail: verification budget exhausted inside tactic `loop` in `f.contract` exhausted its deterministic smart work budget
+fail: verification budget exhausted inside tactic `loop` in `6:3` exhausted its deterministic smart work budget
 ```

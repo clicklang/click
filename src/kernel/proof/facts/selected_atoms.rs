@@ -456,7 +456,7 @@ mod tests {
         );
         let memory = intern_memory(SymbolicMemory::new());
         let load = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             LoadKind::Int32,
         );

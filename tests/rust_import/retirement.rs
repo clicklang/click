@@ -49,7 +49,8 @@ fn rust_import_pure_theorem_claim_labels_expand_and_reverify() {
             [ClickModuleSource::new("borrow.click", source, [])],
         )
     };
-    for label in ["mixed.ensures_0", "mixed.ordered"] {
+    for needle in ["ensures n == n by", "ensures ordered: n <= n"] {
+        let label = &claims::claim_prepared(&source, &prepared, needle);
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
             &source, &prepared, label,
         )
@@ -59,7 +60,11 @@ fn rust_import_pure_theorem_claim_labels_expand_and_reverify() {
         let expanded = click::surface::expand_project_claim_source_by_label(
             &project_for(&source),
             &click::surface::ProgramInputs::program(&prepared),
-            label,
+            &claims::claim_in_project(
+                &project_for(&source),
+                &click::surface::ProgramInputs::program(&prepared),
+                needle,
+            ),
         )
         .unwrap();
         ProgramVerificationSession::new_program_prepared_project(
@@ -73,7 +78,7 @@ fn rust_import_pure_theorem_claim_labels_expand_and_reverify() {
         click::surface::expand_program_prepared_claim_source_by_label(
             &invalid,
             &prepared,
-            "mixed.ensures_0",
+            &claims::claim_prepared(&invalid, &prepared, "ensures n == n + 1"),
         )
         .is_err()
     );
@@ -81,7 +86,11 @@ fn rust_import_pure_theorem_claim_labels_expand_and_reverify() {
         click::surface::expand_project_claim_source_by_label(
             &project_for(&invalid),
             &click::surface::ProgramInputs::program(&prepared),
-            "mixed.ensures_0"
+            &claims::claim_in_project(
+                &project_for(&invalid),
+                &click::surface::ProgramInputs::program(&prepared),
+                "ensures n == n + 1",
+            ),
         )
         .is_err()
     );

@@ -87,13 +87,6 @@ impl DeclaredScope<'_> {
         self.declarations.c_variable_type(self.c_name(name)?)
     }
 
-    /// The struct a resolved C declaration of struct or struct-pointer type
-    /// names, or that a parameter or the result points to as declared.
-    fn declared_struct(&self, name: &dyn crate::surface::binders::BinderKey) -> Option<String> {
-        let resolved = self.c_name(name)?;
-        self.declared_struct_of(name, resolved)
-    }
-
     fn declared_struct_of(
         &self,
         name: &dyn crate::surface::binders::BinderKey,
@@ -215,13 +208,19 @@ impl TypeScope for DeclaredScope<'_> {
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
         let name = self.declarations.source_binding(name.clone());
-        // A name with no C declaration of its own is a parameter or
-        // `result` a function's contract spells, whose value the function
-        // declares: its struct, or its declared type's pointee.
+        // A name with no C declaration of its own steps as its value does:
+        // a theorem's parameter by the pointer it is bound to, and a
+        // parameter or `result` a function's contract spells by what the
+        // function declares, its struct or its declared type's pointee.
         PointerElement::of_name(
             &name,
             || self.declarations.c_variable_type(name.clone()),
             || {
+                if let Some(crate::kernel::ProgramValue::Pointer(pointer)) =
+                    name.metadata_in(self.declarations.entry_values.as_ref())
+                {
+                    return Some(PointerElement::of(pointer));
+                }
                 let ty = self
                     .declarations
                     .c_variable_type(name.clone())

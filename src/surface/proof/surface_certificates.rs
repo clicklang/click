@@ -3007,9 +3007,7 @@ fn goal_exact_signed_order_parts(
 }
 
 fn increment_base(term: WrittenOperand<'_>) -> Option<WrittenOperand<'_>> {
-    let Some([left, right]) = term.binary(MachineIntegerType::Int32, MachineBinaryOp::Add) else {
-        return None;
-    };
+    let [left, right] = term.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)?;
     if right == &OldMachineTerm::constant(1) {
         Some(left)
     } else if left == &OldMachineTerm::constant(1) {
@@ -3122,9 +3120,7 @@ pub(super) fn uint64_increment_upper_bound_guard(goal: &Proposition) -> Option<P
     else {
         return None;
     };
-    let Some([base, amount]) = left.binary(MachineIntegerType::UInt64, MachineBinaryOp::Add) else {
-        return None;
-    };
+    let [base, amount] = left.binary(MachineIntegerType::UInt64, MachineBinaryOp::Add)?;
     if !matches!(amount.0.written_input_view().literal(), Some(literal_word) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::UInt64, 1))))
     {
         return None;
@@ -3200,9 +3196,7 @@ pub(super) fn plan_explicit_le_transitive_constant_lower(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (goal_lower, goal_value) = goal_exact_less_equal_parts(goal)?;
-    let Some(goal_lower_bits) = goal_lower.bits32() else {
-        return None;
-    };
+    let goal_lower_bits = goal_lower.bits32()?;
     for (kernel, surface) in premise_pairs {
         let Some((premise_lower, premise_value)) = signed_nonstrict_parts(kernel) else {
             continue;
@@ -3409,9 +3403,7 @@ pub(super) fn plan_explicit_negated_strict_successor_bound(
 ) -> Option<Vec<ProofTactic>> {
     let (goal_value, goal_lower) =
         goal_exact_signed_order_parts(goal, CompareRelation::GreaterEqual)?;
-    let Some(lower) = goal_lower.bits32() else {
-        return None;
-    };
+    let lower = goal_lower.bits32()?;
     let upper = (lower as i32).checked_add(1)? as u32;
     for (kernel, surface) in premise_pairs {
         let Some((
@@ -3607,9 +3599,7 @@ fn plan_explicit_constant_strict_upper_bound_weakening(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (goal_value, goal_upper) = goal_exact_less_than_parts(goal)?;
-    let Some(goal_constant) = goal_upper.bits32() else {
-        return None;
-    };
+    let goal_constant = goal_upper.bits32()?;
     for (premise_kernel, premise_surface) in premise_pairs {
         let strict = signed_strict_parts(premise_kernel).is_some();
         let Some((premise_value, premise_upper)) =
@@ -3647,9 +3637,7 @@ pub(super) fn plan_explicit_increment_constant_upper_bound(
 ) -> Option<Vec<ProofTactic>> {
     let (incremented, goal_upper) = goal_exact_less_equal_parts(goal)?;
     let base = increment_base(incremented)?;
-    let Some(goal_constant) = goal_upper.bits32() else {
-        return None;
-    };
+    let goal_constant = goal_upper.bits32()?;
     for (premise_kernel, premise_surface) in premise_pairs {
         let Some((premise_value, premise_upper)) = signed_nonstrict_parts(premise_kernel) else {
             continue;
@@ -3679,9 +3667,7 @@ fn plan_explicit_constant_lower_bound_weakening(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (goal_lower, goal_value) = signed_nonstrict_parts(goal)?;
-    let Some(goal_constant) = goal_lower.bits32() else {
-        return None;
-    };
+    let goal_constant = goal_lower.bits32()?;
     if goal.machine_comparison_kind()
         != Some((MachineIntegerType::Int32, CompareRelation::LessEqual, true))
     {
@@ -3842,10 +3828,7 @@ pub(super) fn plan_explicit_one_plus_strictly_increases(
     else {
         return None;
     };
-    let Some([one, added_value]) = sum.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)
-    else {
-        return None;
-    };
+    let [one, added_value] = sum.binary(MachineIntegerType::Int32, MachineBinaryOp::Add)?;
     if one != &OldMachineTerm::constant(1) || added_value != value {
         return None;
     }
@@ -4005,11 +3988,8 @@ pub(super) fn plan_explicit_positive_predecessor_is_nonnegative(
     if goal_lower != &OldMachineTerm::constant(0) {
         return None;
     }
-    let Some([value, amount]) =
-        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-    else {
-        return None;
-    };
+    let [value, amount] =
+        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
     if amount != &OldMachineTerm::constant(1) {
         return None;
     }
@@ -4038,11 +4018,8 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
     }
         .map(|(condition, truth)| Proposition::condition_is(condition, truth));
     let (predecessor, goal_upper) = goal_exact_less_equal_parts(observed.as_ref().unwrap_or(goal))?;
-    let Some([value, amount]) =
-        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-    else {
-        return None;
-    };
+    let [value, amount] =
+        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
     if amount != &OldMachineTerm::constant(1) {
         return None;
     }
@@ -4076,22 +4053,16 @@ pub(super) fn plan_explicit_one_le_predecessor(
         if goal_lower != &OldMachineTerm::constant(0) {
             return None;
         }
-        let Some([value, amount]) =
-            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-        else {
-            return None;
-        };
+        let [value, amount] =
+            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
         if amount != &OldMachineTerm::constant(1) {
             return None;
         }
         value
     } else {
         let (predecessor, value) = goal_exact_less_than_parts(goal)?;
-        let Some([predecessor_value, amount]) =
-            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-        else {
-            return None;
-        };
+        let [predecessor_value, amount] =
+            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
         if predecessor_value != value || amount != &OldMachineTerm::constant(1) {
             return None;
         }
@@ -4115,19 +4086,13 @@ fn one_le_predecessor_value(goal: &Proposition) -> Option<WrittenOperand<'_>> {
         if goal_lower != &OldMachineTerm::constant(0) {
             return None;
         }
-        let Some([value, amount]) =
-            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-        else {
-            return None;
-        };
+        let [value, amount] =
+            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
         (amount == &OldMachineTerm::constant(1)).then_some(value)
     } else {
         let (predecessor, value) = goal_exact_less_than_parts(goal)?;
-        let Some([predecessor_value, amount]) =
-            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-        else {
-            return None;
-        };
+        let [predecessor_value, amount] =
+            predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
         (predecessor_value == value && amount == &OldMachineTerm::constant(1)).then_some(value)
     }
 }
@@ -4159,11 +4124,8 @@ pub(super) fn plan_explicit_positive_predecessor_strictly_decreases(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
     let (predecessor, value) = goal_exact_less_than_parts(goal)?;
-    let Some([predecessor_value, amount]) =
-        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)
-    else {
-        return None;
-    };
+    let [predecessor_value, amount] =
+        predecessor.binary(MachineIntegerType::Int32, MachineBinaryOp::Subtract)?;
     if predecessor_value != value || amount != &OldMachineTerm::constant(1) {
         return None;
     }

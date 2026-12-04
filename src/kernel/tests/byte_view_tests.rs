@@ -721,7 +721,7 @@ fn declared_word_read_representation_is_typed_live_and_state_specific() {
         first.machine_comparison_kind(),
         Some((MachineIntegerType::UInt32, CompareRelation::Equal, true))
     );
-    let Proposition::ConditionIs(condition, true) = &first else {
+    let Proposition::ConditionIs(_condition, true) = &first else {
         panic!("expected a word read equation");
     };
 

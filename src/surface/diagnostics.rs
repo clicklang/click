@@ -293,9 +293,7 @@ impl ParameterPlaceScope {
 }
 
 fn input_struct_pointer_place(base: &SyntaxTerm) -> Option<String> {
-    let Some(pointer) = base.pointer_literal() else {
-        return None;
-    };
+    let pointer = base.pointer_literal()?;
     REFERENCE_CARRIERS.with(|scopes| {
         let scopes = scopes.borrow();
         let scope = scopes.last()?;
@@ -2575,9 +2573,7 @@ fn struct_byte_bounds(
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             if parameter.is_struct_value()
                 || parameter
                     .interface_type()
@@ -7273,9 +7269,7 @@ fn describe_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) 
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             (parameter.is_reference() && base.address() == pointer)
                 .then_some((parameter, parameter.name()))
         });
@@ -9473,6 +9467,7 @@ pub(super) fn describe_stated_fact(
     describe_pure_fact(fact, parameter_binding)
 }
 
+#[cfg(test)]
 pub(super) fn describe_binary_condition(
     left: &OldMachineTerm,
     operator: &str,

@@ -975,6 +975,20 @@ In a controlled fixture-only edit (one trailing newline, then restored),
 the executable's modification time unchanged. The fixture's API test still
 passed. This measures the fixture-edit build step, not a complete gate run.
 
+### Naming claims in tests
+
+A claim's only name is its source position
+([claim names](../reference/cli/expand.md#claim-names)). A test selects one by
+text, with `claim(source, c_sources, "unique text")` in
+`src/surface/claim_labels.rs` (or `claim_in_project`, `claim_prepared`,
+`claim_with_inputs`), which resolves the first character of that text as
+`click expand --claim FILE:LINE:COLUMN` does. The text must occur exactly once;
+when the unique text starts before the claim, a `‸` marks the claim's point,
+as in `"} ‸by {"` or `"caller(int32 x) {\n    ‸ensures"`. After an expansion
+rewrites the source, resolve the claim again in the rewritten text. Do not add
+helpers that name a claim by function and clause index: that is a second
+naming scheme.
+
 ### Distinguish runner waits from test execution
 
 Read job `created_at` and `started_at` separately from the test step's start
@@ -1217,6 +1231,7 @@ also gave each tactic a real-time limit (500 ms simple, 2 s smart, 6 s
 control, later 5 s simple) and each `click verify` sidecar a 30-second
 deadline, so a proof could pass on an idle machine and fail under load:
 `click audit examples/arena` failed at `arena_pipeline.contract` tactic 113
+(the claim name of that time)
 after 2.002 s against the smart limit.
 
 Measure budgets with this command; `REPORT_DIR` is optional:
@@ -1841,10 +1856,11 @@ click verify path/to/file.click
 ```
 
 When profiling attributes aggregate cost to a claim containing many individually
-small smart tactics, expand the complete claim in one checked operation:
+small smart tactics, expand the complete claim in one checked operation,
+naming it by the location profiling prints for it:
 
 ```console
-click expand --claim function.contract --in-place path/to/file.click
+click expand --claim path/to/file.click:LINE:COLUMN --in-place path/to/file.click
 ```
 
 The first verification is a prerequisite, not merely a useful check:
@@ -2110,13 +2126,13 @@ Each selected claim is audited as a batch:
 A passing audit prints one bounded row per claim by default:
 
 ```text
-CLAIM [2/25] examples/owned-vector/vector.click  vector_copy.contract (1 sites) ... ok (1 sites)
+CLAIM [1/1] examples/owned-vector/vector.click  vector.click:117:3 (in vector_copy) (25 sites) ... ok (25 sites)
 ```
 
-Repeat `--claim LABEL` to select exact named proof units. Unknown labels are an
-error; labels present in multiple sidecars are rejected as ambiguous unless the
-audit target is narrowed to one sidecar or the claim is selected by location,
-`--claim FILE:LINE[:COLUMN]`. `--verbose` adds the batch's phase costs, proof
+Repeat `--claim FILE:LINE[:COLUMN]` to select claims by location; the printed
+name, `vector.click:117:3 (in vector_copy)`, is accepted too. A location no
+claim covers is an error, and a bare file name shared by several audited
+sidecars is rejected as ambiguous unless it is given with its directory. `--verbose` adds the batch's phase costs, proof
 size, and throughput to its progress row.
 
 ### Small-stack canary

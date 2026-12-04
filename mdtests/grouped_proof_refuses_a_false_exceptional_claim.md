@@ -24,5 +24,5 @@ int32 caller(int32 x) throws int32 {
 ```
 
 ```expect
-fail: did not retain a complete proof for `caller.exceptional_ensures_0`
+fail: did not retain a complete proof for `10:5 (in caller)`
 ```

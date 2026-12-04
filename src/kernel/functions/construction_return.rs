@@ -253,7 +253,7 @@ pub(super) fn complete(
     {
         return Err(AggregateReturnRefusal::InvalidValue);
     }
-    if aggregate_copy_reads_uninitialized(&state.memory(), &selected.pointer, &selected.layout) {
+    if aggregate_copy_reads_uninitialized(state.memory(), &selected.pointer, &selected.layout) {
         return Err(AggregateReturnRefusal::UninitializedRead);
     }
     Ok(value)
@@ -270,7 +270,7 @@ pub(super) fn complete_parameter(
             "constructor destination is no longer live".into(),
         ));
     };
-    aggregate_copy_reads_uninitialized(&state.memory(), &selected.pointer, &selected.layout).then(
+    aggregate_copy_reads_uninitialized(state.memory(), &selected.pointer, &selected.layout).then(
         || RuntimeError::FunctionContract("constructor must initialize every value field".into()),
     )
 }

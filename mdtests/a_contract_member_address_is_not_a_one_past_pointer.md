@@ -26,5 +26,5 @@ int32* second(struct Pair* p) {
 ```
 
 ```expect
-fail: failed for `one_past.ensures_0`
+fail: failed for `4:5 (in one_past)`
 ```

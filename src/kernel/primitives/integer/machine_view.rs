@@ -646,6 +646,7 @@ impl<'a> MachineCallWords<'a> {
         })
     }
 
+    #[cfg(test)]
     /// Borrow the selected call's own format, name and argument slots. A retained
     /// call with no result carrier can lend its children before it has any native output.
     pub(in crate::kernel) fn nested_call(

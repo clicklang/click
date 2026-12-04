@@ -698,6 +698,7 @@ impl OldMachineTerm {
         }
     }
 
+    #[cfg(test)]
     /// The range an `int64` term has from its own root constructor alone: a
     /// constant is itself, and a value widened from a 32-bit source lies in
     /// that source type's range. This inspects only the root, never

@@ -2480,7 +2480,7 @@ mod tests {
                     &OldMachineTerm::constant(0),
                 ],
             );
-            let root = condition.root().unwrap().clone();
+            let _root = condition.root().unwrap().clone();
             assert_eq!(
                 literal_value_if_guard(condition.producer_view()),
                 Some(expected)

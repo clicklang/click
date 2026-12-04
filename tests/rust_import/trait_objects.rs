@@ -61,7 +61,7 @@ fn rust_trait_implementations_use_an_imported_object_model() {
     let invalid = sidecar.replace("self.radius + self.radius", "self.radius");
     let error = verify(&invalid).expect_err("the implementation must prove the imported guarantee");
     let report = click::languages::rust::names::display_rust_names(&error.report()).into_owned();
-    assert!(report.contains("::area.contract"), "{report}");
+    assert!(report.contains("::area)`"), "{report}");
 }
 
 // A trait's `function`s are its object's state. An interface reads them of
@@ -86,58 +86,58 @@ fn charon_trait_object_functions_are_defined_per_implementation() {
         (
             "function size(self) -> i32 { self.radius + self.radius }",
             "function size(self) -> i32 { self.radius }",
-            "`<trait_objects::Circle as trait_objects::Shape>::area.contract`",
+            "message: (in <trait_objects::Circle as trait_objects::Shape>::area)`",
         ),
         // An implementation that refuses a call the interface allows.
         (
             "    function size(self) -> i32 { self.side }\n    fn area(&self, scale: i32) -> i32 {\n    }",
             "    function size(self) -> i32 { self.side }\n    fn area(&self, scale: i32) -> i32 {\n        requires 0 <= scale and scale <= 50;\n        requires 0 <= self.side and self.side <= 100;\n    }",
-            "`<trait_objects::Square as trait_objects::Shape>::area` does not refine",
+            "message: `<trait_objects::Square as trait_objects::Shape>::area` does not refine",
         ),
         // A caller knows the definition of the struct it passes.
         (
             "    ensures result == 4 + scale;",
             "    ensures result == 3 + scale;",
-            "trait_objects::through_dyn.ensures_0",
+            "fn trait_objects::through_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 100;\n    ‸ensures result == 3 + scale;",
         ),
         (
             "statement(1).call(0).receiver.binding",
             "statement(1).call(0).argument(0).binding",
-            "does not perform a checked reference binding",
+            "message: does not perform a checked reference binding",
         ),
         // A mutable call may change the object: a caller lending the struct
         // gets fields the new size determines, not the fields it lent.
         (
             "fn trait_objects::reset_square(half: i32) -> i32 {\n    requires 0 <= half and half <= 50;\n    ensures result == half + half;",
             "fn trait_objects::reset_square(half: i32) -> i32 {\n    requires 0 <= half and half <= 50;\n    ensures result == 1;",
-            "trait_objects::reset_square.ensures_0",
+            "ensures result == 1;",
         ),
         // A `&mut self` implementation must establish the interface's new
         // state from its own.
         (
             "        ensures size(self) == half + half;",
             "        ensures size(self) == half;",
-            "::set.contract",
+            "message: ::set)`",
         ),
         // A caller of the default method can use only its declared guarantee.
         // Weakening that guarantee leaves the caller's result unproved.
         (
             "        ensures result == size(self) + scale + scale;",
             "        ensures result == size(self) + scale;",
-            "trait_objects::default_square.ensures_0",
+            "ensures result == 3 + scale + scale;",
         ),
         // A shared call lends the struct: the caller keeps the fields the
         // trait's functions do not read, and only their values.
         (
             "fn trait_objects::tag_after_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 100;\n    ensures result == 7;",
             "fn trait_objects::tag_after_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 100;\n    ensures result == 8;",
-            "trait_objects::tag_after_dyn.ensures_0",
+            "ensures result == 8;",
         ),
         // Every implementation defines each of the trait's functions.
         (
             "    function size(self) -> i32 { self.side }\n",
             "",
-            "defines it for its type",
+            "message: defines it for its type",
         ),
     ] {
         assert!(SIDECAR.contains(before), "{before}");
@@ -147,7 +147,11 @@ fn charon_trait_object_functions_are_defined_per_implementation() {
             .expect("a definition or call the interface does not justify must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -189,22 +193,22 @@ fn charon_trait_objects_tools_recheck_expanded_certificates() {
         &[
             "expand",
             "--claim",
-            "trait_objects::dynamic.contract",
+            &p.claim("fn trait_objects::dynamic(shape: &dyn trait_objects::Shape, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 100;\n    requires 0 <= size(shape) and size(shape) <= 100;\n    ‸ensures result == size(shape) + scale;"),
             "--in-place",
         ],
     );
     let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     assert!(expanded.contains("object_resource(shape).size"));
     for claim in [
-        "__rust_q_I13_trait_objects_I5_total.contract",
-        "trait_objects::through_dyn.contract",
-        "<trait_objects::Circle as trait_objects::Shape>::area.contract",
-        "<trait_objects::Square as trait_objects::Shape>::set.contract",
-        "__rust_q_I13_trait_objects_I12_reset_square.ensures_0",
+        "fn trait_objects::total<T: trait_objects::Shape>(shape: &T, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 100;\n    requires 0 <= size(shape) and size(shape) <= 100;\n    ‸ensures result == size(shape) + scale;",
+        "ensures result == 4 + scale;\n} ‸by {",
+        "for trait_objects::Circle {\n    function size(self) -> i32 { self.radius + self.radius }\n    fn area(&self, scale: i32) -> i32 {\n    ‸}",
+        "for trait_objects::Square {\n    function size(self) -> i32 { self.side }\n    fn area(&self, scale: i32) -> i32 {\n    }\n    fn set(&mut self, half: i32) {\n    ‸}",
+        "fn trait_objects::reset_square(half: i32) -> i32 {\n    requires 0 <= half and half <= 50;\n    ‸ensures result == half + half;",
         // The default method interface has no standalone proof site; expand its caller.
-        "trait_objects::default_square.contract",
+        "ensures result == 3 + scale + scale;\n} ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     let verification = p.cli(&["verify"]);
     assert!(verification.status.success(), "{verification:?}");
@@ -279,21 +283,21 @@ fn charon_trait_functions_are_defined_from_a_held_resource() {
             "fn put(&mut self, x: u32) {",
             "function item(self) -> Option<u32> { state.value }",
             "function item(self) -> Option<u32> { Option<u32>::None }",
-            "`<resource_state::Slot as resource_state::Store<u32>>::put.contract`",
+            "message: (in <resource_state::Slot as resource_state::Store<u32>>::put)`",
         ),
         // A caller knows what the interface says of the value it lent.
         (
             "fn resource_state::through(",
             "fn resource_state::through(slot: &mut resource_state::Slot, x: u32) -> u32 {\n    owns *slot;\n    owns state: boxed(slot.item);\n    ensures result == x;",
             "fn resource_state::through(slot: &mut resource_state::Slot, x: u32) -> u32 {\n    owns *slot;\n    owns state: boxed(slot.item);\n    ensures result == x + 1;",
-            "resource_state::through.ensures_0",
+            "ensures result == x + 1;",
         ),
         // The resource it gets back holds the object's final state.
         (
             "fn resource_state::through_dyn(",
             "fn resource_state::through_dyn(slot: &mut resource_state::Slot, x: u32) -> u32 {\n    owns *slot;\n    owns state: boxed(slot.item);\n    ensures result == x;\n    ensures state.value == Option<u32>::None;",
             "fn resource_state::through_dyn(slot: &mut resource_state::Slot, x: u32) -> u32 {\n    owns *slot;\n    owns state: boxed(slot.item);\n    ensures result == x;\n    ensures state.value == Option<u32>::Some(x);",
-            "resource_state::through_dyn.ensures_1",
+            "ensures state.value == Option<u32>::Some(x);",
         ),
     ] {
         assert!(RESOURCE_SIDECAR.contains(before), "{before}");
@@ -302,6 +306,10 @@ fn charon_trait_functions_are_defined_from_a_held_resource() {
             .expect_err("a claim the held resource does not justify must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }

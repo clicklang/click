@@ -1560,8 +1560,17 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by execution_batch_10")]
 fn bounded_solve_loop_expands_without_a_detached_summary() {
     let sources = [("fill3.c", FILL3_C)];
-    let position = c_tactic_source_position(FILL3_CLICK, &sources, "fill3.returns_second", 0)
-        .expect("the default solve proof should have a source position");
+    let position = c_tactic_source_position(
+        FILL3_CLICK,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            FILL3_CLICK,
+            &sources,
+            "ensures returns_second: result == 2;",
+        ),
+        0,
+    )
+    .expect("the default solve proof should have a source position");
     let expanded = expand_c_tactic_source_at(FILL3_CLICK, &sources, position.line, position.column)
         .expect("bounded loop execution should have a surface certificate");
 
@@ -2070,11 +2079,13 @@ fn branch_continuation_tactics_are_timed_as_source_operations() {
     let (verified, events) =
         crate::instrumentation::collect(|| verify_c_sources(click_source, &[("pick.c", c_source)]));
     verified.expect("the branch-continuation proof should verify");
+    let claim_pick_contract =
+        crate::surface::claim_labels::claim(click_source, &[("pick.c", c_source)], "branch {");
     let timed = events
         .iter()
         .filter_map(|event| match event {
             crate::instrumentation::VerificationEvent::TacticFinished { tactic, .. }
-                if tactic.claim == "pick.contract" =>
+                if tactic.claim == claim_pick_contract =>
             {
                 Some((tactic.tactic_name.as_str(), tactic.source_index))
             }

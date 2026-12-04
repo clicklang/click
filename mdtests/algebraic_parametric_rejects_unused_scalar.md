@@ -7,5 +7,5 @@ theorem invalid<T>() {
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```

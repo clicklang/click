@@ -1544,12 +1544,68 @@ fn kernel_upper_bound_split(
 }
 
 /// An Integer observation, `to_integer(x)`, possibly under the `let`s of a
-/// theorem statement, `let n: int32 = v + 1; to_integer(n)`.
+/// theorem statement, `let n: int32 = v + 1; to_integer(n)`, or read at a
+/// state, `at(s, to_integer(x))`.
 fn observed_integer(operand: &SyntaxTerm) -> bool {
     match operand {
         SyntaxTerm::Call { name, arguments } => name == "to_integer" && arguments.len() == 1,
         SyntaxTerm::Let { body, .. } => observed_integer(body),
+        SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) => {
+            observed_integer(expression)
+        }
         _ => false,
+    }
+}
+
+/// An exact observation's native operand is the value it
+/// observes: `x as int32`, not `to_integer(x) as int32`. A
+/// theorem `let` around an observation keeps its binding:
+/// `let n: int32 = v + 1; to_integer(n)` is natively
+/// `let n: int32 = v + 1; n as int32`.
+fn native_observation(operand: SyntaxTerm) -> SyntaxTerm {
+    match operand {
+        SyntaxTerm::Let {
+            name,
+            click_type,
+            value,
+            body,
+        } if observed_integer(&body) => SyntaxTerm::Let {
+            name,
+            click_type,
+            value,
+            body: Box::new(native_observation(*body)),
+        },
+        // An observation read at a state is native at that
+        // state: `at(s, to_integer(x))` is `at(s, x as int32)`.
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } if observed_integer(&expression) => SyntaxTerm::At {
+            selector,
+            expression: Box::new(native_observation(*expression)),
+        },
+        SyntaxTerm::Old(expression) if observed_integer(&expression) => {
+            SyntaxTerm::Old(Box::new(native_observation(*expression)))
+        }
+        operand => SyntaxTerm::CUnary {
+            operand: Box::new(match operand {
+                SyntaxTerm::Call {
+                    name,
+                    mut arguments,
+                } if name == "to_integer" && arguments.len() == 1 => arguments.remove(0),
+                operand => operand,
+            }),
+            lowered: ProgramExpression::Cast {
+                expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
+                target_type: crate::kernel::ProgramType::Int32,
+                integer_mode: crate::kernel::IntegerCastMode::CConversion,
+                pointee_struct: None,
+                pointee_struct_size: None,
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            },
+        },
     }
 }
 
@@ -1934,56 +1990,11 @@ impl<'a> Proof<'a> {
                 left,
                 operator,
                 right,
-            } if !claim.terms.is_empty() => {
-                // An exact observation's native operand is the value it
-                // observes: `x as int32`, not `to_integer(x) as int32`. A
-                // theorem `let` around an observation keeps its binding:
-                // `let n: int32 = v + 1; to_integer(n)` is natively
-                // `let n: int32 = v + 1; n as int32`.
-                fn native(operand: SyntaxTerm) -> SyntaxTerm {
-                    match operand {
-                        SyntaxTerm::Let {
-                            name,
-                            click_type,
-                            value,
-                            body,
-                        } if observed_integer(&body) => SyntaxTerm::Let {
-                            name,
-                            click_type,
-                            value,
-                            body: Box::new(native(*body)),
-                        },
-                        operand => SyntaxTerm::CUnary {
-                            operand: Box::new(match operand {
-                                SyntaxTerm::Call {
-                                    name,
-                                    mut arguments,
-                                } if name == "to_integer" && arguments.len() == 1 => {
-                                    arguments.remove(0)
-                                }
-                                operand => operand,
-                            }),
-                            lowered: ProgramExpression::Cast {
-                                expression: Box::new(ProgramExpression::value(
-                                    crate::kernel::int32(0),
-                                )),
-                                target_type: crate::kernel::ProgramType::Int32,
-                                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                                pointee_struct: None,
-                                pointee_struct_size: None,
-                                pointee_volatile: false,
-                                pointee_constant: false,
-                                explicit_qualification: false,
-                            },
-                        },
-                    }
-                }
-                SyntaxProposition::Comparison {
-                    left: native(left),
-                    operator,
-                    right: native(right),
-                }
-            }
+            } if !claim.terms.is_empty() => SyntaxProposition::Comparison {
+                left: native_observation(left),
+                operator,
+                right: native_observation(right),
+            },
             value => value,
         };
         let native_conclusion = |value, proposition| {
@@ -4561,7 +4572,7 @@ fn source_backed_call_requirement_surface(
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "smart retained-have call source",
         )
@@ -5475,6 +5486,49 @@ fn selected_premise_contains_goal(premise: &Proposition, goal: &Proposition) -> 
                 || selected_premise_contains_goal(right, goal)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod native_observation_tests {
+    use super::*;
+
+    fn observed() -> SyntaxTerm {
+        SyntaxTerm::Call {
+            name: "to_integer".into(),
+            arguments: vec![SyntaxTerm::Call {
+                name: "v".into(),
+                arguments: Vec::new(),
+            }],
+        }
+    }
+
+    fn is_native_of_v(term: &SyntaxTerm) -> bool {
+        matches!(
+            term,
+            SyntaxTerm::CUnary { operand, .. }
+                if matches!(operand.as_ref(), SyntaxTerm::Call { name, .. } if name == "v")
+        )
+    }
+
+    #[test]
+    fn an_observation_read_at_a_state_is_native_at_that_state() {
+        let at = SyntaxTerm::At {
+            selector: ProgramPointSelector::Mark("entry".into()),
+            expression: Box::new(observed()),
+        };
+        assert!(observed_integer(&at));
+        let SyntaxTerm::At { expression, .. } = native_observation(at) else {
+            panic!("at(s, to_integer(v)) keeps its state");
+        };
+        assert!(is_native_of_v(&expression), "{expression:?}");
+
+        let old = SyntaxTerm::Old(Box::new(observed()));
+        assert!(observed_integer(&old));
+        let SyntaxTerm::Old(expression) = native_observation(old) else {
+            panic!("old(to_integer(v)) keeps its state");
+        };
+        assert!(is_native_of_v(&expression), "{expression:?}");
     }
 }
 

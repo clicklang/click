@@ -12,5 +12,5 @@ theorem wrong(x: uint32) {
 ```
 
 ```expect
-fail: `solve` failed for `wrong.ensures_0`
+fail: `solve` failed for `7:5 (in wrong)`
 ```

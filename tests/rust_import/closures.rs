@@ -35,7 +35,7 @@ fn charon_closures_passed_for_a_function_pointer_meet_its_named_contract() {
             Some("fn closures::choose.statement(0).statement(1).call(0).argument(0)("),
             "    ensures result == z + z;",
             "    ensures result == z + z + 1;".to_string(),
-            "failed for `closures::choose.statement(0).statement(1).call(0).argument(0).ensures_0`",
+            "(in closures::choose.statement(0).statement(1).call(0).argument(0))`",
         ),
         (
             Some("fn closures::caller("),
@@ -75,11 +75,11 @@ fn charon_closure_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "closures::caller.statement(0).call(0).argument(0).ensures_0",
-        "closures::choose.statement(0).statement(1).call(0).argument(0).ensures_0",
-        "__rust_q_I8_closures_I6_choose.ensures_0",
+        "    requires 0 <= y and y <= 1000;\n    ‸ensures result == y + y;\n}\n\nfn closures::caller(",
+        "ensures result == z + z;",
+        "fn closures::choose(by_sum: bool, x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

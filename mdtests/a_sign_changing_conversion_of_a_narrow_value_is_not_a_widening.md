@@ -18,5 +18,5 @@ unsigned int sign_change(signed char x) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `sign_change.ensures_0`
+fail: did not retain a complete proof for `4:5 (in sign_change)`
 ```

@@ -214,5 +214,5 @@ int32 increment_twice(struct mutex_counter* counter) {
 ```
 
 ```expect
-fail: `increment_counter.produces_0` unproved
+fail: `32:5 (in increment_counter)` unproved
 ```

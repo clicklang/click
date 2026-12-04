@@ -443,7 +443,7 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
             let result = pointer_offset_by_elements_paths(
                 &ExecutionState::new(),
                 Pointer::new(Address::null(), ProgramType::Int32Pointer),
-                offset.clone(),
+                (&offset).into(),
                 4,
                 unsigned,
                 wide,
@@ -475,7 +475,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let address = Address::symbolic(Variable(933_100));
     let load = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+        &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         &address,
         LoadKind::Int32,
         4,
@@ -487,11 +487,12 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let result = pointer_offset_by_elements_paths(
         &ExecutionState::new(),
         Pointer::new(Address::null(), ProgramType::Int32Pointer),
-        OldMachineTerm::read_named(
+        (&OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             Box::new(address),
             LoadKind::Int32,
-        ),
+        ))
+            .into(),
         4,
         false,
         false,

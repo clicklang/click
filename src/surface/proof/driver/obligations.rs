@@ -140,7 +140,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         #[cfg(test)]
         if crate::instrumentation::hidden_prerequisites_on_thread() > hidden_before {
             crate::surface::proof::cursor_execution::record_planning_statement_transition(
-                driver_proof.context.claim_label(),
+                driver_proof.context.claim_label().as_str(),
                 driver_proof.node.depth,
                 "step",
             );

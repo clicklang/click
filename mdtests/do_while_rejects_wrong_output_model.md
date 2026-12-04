@@ -99,6 +99,5 @@ void walk(struct Node* p, int32* marker) {
 }
 ```
 ```expect
-fail: unclosed goal
-  whole.model == Path::Top()
+fail: unclosed goal: whole.model == Path::Top()
 ```

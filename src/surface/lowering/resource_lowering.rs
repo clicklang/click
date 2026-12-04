@@ -2677,7 +2677,7 @@ fn evaluate_resource_argument_with_state(
                     result,
                     recorded_states: &RecordedStates::new(),
                 },
-                SpecDefinitions::new(
+                SpecDefinitions::without_structs(
                     &PredicateEnvironment::new(&[]),
                     &ClickFunctionEnvironment::new(&[]),
                 ),
@@ -3726,13 +3726,6 @@ pub(in crate::surface) fn contract_segment_element_width_for_result_type(
             .iter()
             .find(|parameter| parameter.matches_binding(name))
     })
-}
-
-pub(in crate::surface) fn contract_segment_element_width_with_binding(
-    binding: ParameterBinding<'_>,
-    segment: &ContractSegment,
-) -> u32 {
-    contract_segment_element_width_with_binding_and_result(binding, segment, None)
 }
 
 pub(in crate::surface) fn contract_segment_element_width_with_binding_and_result(

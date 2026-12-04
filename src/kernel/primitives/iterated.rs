@@ -88,6 +88,7 @@ pub struct IteratedMemory {
 }
 
 impl IteratedMemory {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         owner: &str,
@@ -327,6 +328,7 @@ impl IteratedMemory {
 }
 
 impl IteratedGuard {
+    #[cfg(test)]
     pub(crate) fn new(
         base: Address,
         cell_type: ProgramType,
