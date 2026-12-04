@@ -2200,13 +2200,18 @@ Arithmetic automation expands to ordinary proofs. Arithmetic operations correspo
 | Turn strict order into a successor bound | `integer::lt_step_le(a, b)` |
 | Restore strict order from a successor bound | `integer::step_le_lt(a, b)` |
 | Combine non-strict order with disequality | `integer::le_ne_lt(a, b)` |
+| Read an equality as an order, either direction | `integer::equal_le(a, b)`, `integer::equal_ge(a, b)` |
+| Restate an order with the same difference | `integer::le_rearrange(a, b, c, d)` |
 | Move an order to or from a difference | `integer::le_difference(a, b, value)`, `integer::difference_le(a, b, value)` |
 | Round an Integer upper bound | `integer::round_down_le(value, bound, divisor, remainder)` |
 
 Integer composition plans expand their premise, addition, scaling, and
 equality-direction nodes into ordinary `have`, `apply(...)`, `rewrite`,
 and `close()` steps. Each intermediate fact is established once and later
-nodes reuse it. Context-free identities relate the plan's flat affine forms
+nodes reuse it. A plan whose nodes are all orders with nonnegative scales
+keeps every premise in its written order and sums it with `add_le`; its
+conclusion reaches the goal through one `le_rearrange`. Other plans, such
+as refutations and equality results, move each fact to difference form. Context-free identities relate the plan's flat affine forms
 to the written operands. Expansion requires the bounded algebra emitter to
 produce a checked proof of each identity. Integer antisymmetry uses
 `integer::le_antisymmetric`.
