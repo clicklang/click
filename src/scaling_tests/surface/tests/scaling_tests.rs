@@ -10641,6 +10641,7 @@ fn recorded_algebraic_field_names_use_changed_instances_and_direct_lookups() {
                     minted_by: ModelMint::CallReturn {
                         callee: "update".into(),
                     },
+                    minted_at: None,
                 },
             );
             let instance = crate::kernel::ResourceInstance::new(

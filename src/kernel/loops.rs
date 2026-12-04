@@ -3345,6 +3345,13 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        // The join mints the exit's model: the instance is held from the
+        // loop's exit point on.
+        let joined_at = successor.program_point().id();
+        let joined = joined.introduced(crate::kernel::InstanceIntroduction::at(
+            joined_at,
+            &crate::kernel::model_fields::ModelMint::Join,
+        ));
         // Joined fields are fresh values just as call-return fields are.
         // Retain their declared names at the mint so explicit branch proofs
         // can cite the exported disjunction through this binder.
@@ -3366,6 +3373,7 @@ fn abstract_loop_exit_binders(
                         field: std::sync::Arc::from(name.as_str()),
                         field_index,
                         minted_by: crate::kernel::model_fields::ModelMint::Join,
+                        minted_at: joined_at,
                     },
                 );
             }
@@ -7755,12 +7763,17 @@ fn havoc_loop_binder_instance_fields(
             Some((_, arguments)) => arguments,
             None => instance.arguments.clone(),
         };
+        // The loop head mints the model the body starts from, held at the
+        // head's point.
+        let site = crate::kernel::functions::ModelFieldMintSite {
+            identity,
+            minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
+            minted_at: state.program_point().id(),
+        };
+        let introduction = site.introduction();
         let fields = crate::kernel::functions::fresh_resource_instance_fields(
             &instance.schema,
-            crate::kernel::functions::ModelFieldMintSite {
-                identity,
-                minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
-            },
+            site,
             variables,
             budget,
         )?;
@@ -7782,9 +7795,9 @@ fn havoc_loop_binder_instance_fields(
         else {
             continue;
         };
-        state = state.with_resource_context(
-            resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(havoced))),
-        );
+        state = state.with_resource_context(resources.unchecked_with_fact(ResourceFact::own(
+            Resource::Instance(havoced.introduced(introduction)),
+        )));
     }
     Ok(state)
 }

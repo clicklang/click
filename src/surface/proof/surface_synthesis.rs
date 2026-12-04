@@ -6474,8 +6474,8 @@ pub(super) fn synthesize_surface_resource_subject(
     // A bare binder names the instance the state holds under that identity,
     // so it spells this instance only while the state holds this one: a
     // consumed, produced or remade instance is another value of the binder.
-    // Such an instance stays unraised for now; its spelling is `at(P, b)`,
-    // with `P` the point recorded where the instance was introduced.
+    // Such an instance is spelled `at(P, b)`, with `P` the point its mint
+    // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
         let name = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
@@ -6491,19 +6491,34 @@ pub(super) fn synthesize_surface_resource_subject(
             });
             return None;
         };
-        if !state
-            .resource_instance_at_path(identity, &[])
-            .is_some_and(|held| held.is_same_value(instance))
-        {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                "resource instance: its binder names another instance here".to_string()
-            });
-            return None;
-        }
-        return Some(ResourceSubject::Instance {
+        let current = ResourceSubject::Instance {
             name,
             identity,
             at: None,
+        };
+        if state
+            .resource_instance_at_path(identity, &[])
+            .is_some_and(|held| held.is_same_value(instance))
+        {
+            return Some(current);
+        }
+        if instance.introduction().is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
+            });
+            return None;
+        }
+        let selector = SYNTHESIS_RECORDED_POINTS
+            .with(|slot| slot.borrow().as_ref()?.introduced_instance_point(instance));
+        let Some(selector) = selector else {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: its mint point names no recorded state holding it".to_string()
+            });
+            return None;
+        };
+        return Some(ResourceSubject::At {
+            selector,
+            resource: Box::new(current),
         });
     }
     let Resource::Memory(range) = resource else {
