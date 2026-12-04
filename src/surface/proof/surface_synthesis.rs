@@ -4839,10 +4839,9 @@ fn raise_constructor_field(
         return raise_kernel_term(term, parameter_binding, state, bound_variables)
             .map(integer_typed_expression);
     }
-    if term.ty() == &KernelType::Program(ProgramType::Int32) {
-        return raise_kernel_term(term, parameter_binding, state, bound_variables);
-    }
-    if let (KernelType::Program(ty), Node::Variable(_)) = (term.ty(), term.node())
+    // A machine integer field of any format raises as its own term: a byte
+    // read, a widening cast or a variable alike.
+    if let KernelType::Program(ty) = term.ty()
         && MachineIntegerType::from_program_type(*ty).is_some()
     {
         return raise_kernel_term(term, parameter_binding, state, bound_variables);
@@ -5489,9 +5488,8 @@ fn raise_kernel_term_dispatch(
             observation,
             ..
         } => {
-            if format.format().bits() < 32 {
-                return None;
-            }
+            // A captured library call raises as that call at any width: its
+            // result type is the observation's format.
             if let Some(application) = observation.captured_machine_application() {
                 synthesize_surface_call_with_inputs(
                     application.name(),
@@ -5506,6 +5504,8 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
+            } else if format.format().bits() < 32 {
+                return None;
             } else if observation.written_call_parts().is_some() {
                 raise_machine_word_call(
                     MachineOperandView::Shared(term),
