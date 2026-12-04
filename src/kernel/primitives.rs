@@ -9005,6 +9005,13 @@ pub struct LocalEnvironment {
         AddressBase,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// The same objects by their held pointer's block and provenance, then
+    /// name: a pointer is named only by an object holding one of its own
+    /// allocation, never by another value at the same address.
+    pub(super) pointer_objects_by_provenance: crate::persistent::PersistentMap<
+        (AddressBase, Address),
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 

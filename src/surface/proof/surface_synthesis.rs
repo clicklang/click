@@ -1026,6 +1026,53 @@ impl Drop for SurfacePointerFrame {
     }
 }
 
+thread_local! {
+    /// The pointer value being spelled: its address handle and its
+    /// provenance. Routes that name a pointer by a holder read it for that
+    /// very address, so a holder of another allocation at the same address
+    /// does not name it.
+    static SYNTHESIS_POINTER_PROVENANCE: std::cell::RefCell<Option<(Address, Address)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Spells `pointer`'s address knowing its provenance; restores the previous
+/// pointer value's on drop.
+struct SurfacePointerProvenanceScope(Option<(Address, Address)>);
+
+impl SurfacePointerProvenanceScope {
+    fn enter(pointer: &crate::kernel::Pointer) -> Self {
+        let entered = (pointer.address().clone(), pointer.provenance().clone());
+        Self(SYNTHESIS_POINTER_PROVENANCE.with(|slot| slot.replace(Some(entered))))
+    }
+}
+
+impl Drop for SurfacePointerProvenanceScope {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        SYNTHESIS_POINTER_PROVENANCE.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
+/// The provenance of the pointer value being spelled, when `pointer` is
+/// that value's own address handle; `None` spells by address alone.
+fn spelled_pointer_provenance(pointer: &Address) -> Option<Address> {
+    SYNTHESIS_POINTER_PROVENANCE.with(|slot| {
+        let slot = slot.borrow();
+        let (address, provenance) = slot.as_ref()?;
+        address
+            .shared()
+            .same_handle(pointer.shared())
+            .then(|| provenance.clone())
+    })
+}
+
+/// Whether a proof binder whose variable is `pointer`'s symbolic base may
+/// name a pointer of `provenance`: a binder's pointer is its own allocation,
+/// so a value derived from another allocation at the same address is not it.
+fn binder_names_provenance(pointer: &Address, provenance: Option<&Address>) -> bool {
+    provenance.is_none_or(|provenance| provenance == pointer)
+}
+
 struct SurfaceBitvectorFrame {
     outermost: bool,
 }
@@ -1607,12 +1654,15 @@ pub(in crate::surface) fn synthesize_surface_value(
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
         }
-        ProgramValue::Pointer(pointer) => synthesize_surface_pointer_expression(
-            pointer.address(),
-            parameter_binding,
-            state,
-            &BTreeMap::new(),
-        ),
+        ProgramValue::Pointer(pointer) => {
+            let _provenance = SurfacePointerProvenanceScope::enter(pointer);
+            synthesize_surface_pointer_expression(
+                pointer.address(),
+                parameter_binding,
+                state,
+                &BTreeMap::new(),
+            )
+        }
         crate::kernel::arithmetic_c_value!(word)
             if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
         {
@@ -4804,6 +4854,7 @@ fn raise_constructor_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    let _provenance = SurfacePointerProvenanceScope::enter(pointer);
     synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
         .or_else(|| synthesize_loaded_pointer_value(pointer, parameter_binding, state))
         .map(|expression| {
@@ -8844,9 +8895,13 @@ fn synthesize_surface_pointer(
     {
         return Some(ProgramExpression::FunctionAddress(function.clone()));
     }
-    // A pointer a proof binder names, such as a match arm's payload.
+    // A pointer a proof binder names, such as a match arm's payload. Knowing
+    // the value's provenance, the binder names it only when it is the
+    // binder's own pointer.
+    let provenance = spelled_pointer_provenance(pointer);
     if let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
         (&pointer.base, pointer.offset.view())
+        && binder_names_provenance(pointer, provenance.as_ref())
         && let Some(name) =
             folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
     {
@@ -8932,9 +8987,16 @@ fn synthesize_surface_pointer(
         return Some(expression);
     }
     let mut unspellable_index: Option<(Address, u32)> = None;
-    if let Some(expression) = state
-        .locals()
-        .pointer_objects_in_block(&pointer.base)
+    // A known provenance selects only the holders of that allocation.
+    let mut holders: Box<dyn Iterator<Item = _>> = match &provenance {
+        Some(provenance) => Box::new(
+            state
+                .locals()
+                .pointer_objects_with_provenance(&pointer.base, provenance),
+        ),
+        None => Box::new(state.locals().pointer_objects_in_block(&pointer.base)),
+    };
+    if let Some(expression) = holders
         .find_map(|(name, base)| {
             crate::instrumentation::record_deterministic_work(1);
             if !has_surface_iterator_binding(name) {
@@ -9065,6 +9127,7 @@ fn synthesize_surface_pointer(
     }
     if let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
         (&pointer.base, pointer.offset.view())
+        && binder_names_provenance(pointer, provenance.as_ref())
         && let Some(name) = proof_binder_name(*variable)
     {
         return Some(ProgramExpression::Variable((name).into()));
@@ -9182,6 +9245,7 @@ fn synthesize_pointer_equality_operand(
     if value.is_wide() {
         return slices::raise_slice(value, parameter_binding, state, bound_variables);
     }
+    let _provenance = SurfacePointerProvenanceScope::enter(value);
     if let Some(name) = pointer_names::native_name(&ProgramValue::Pointer(value.clone())) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),

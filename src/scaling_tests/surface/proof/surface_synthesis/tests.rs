@@ -197,6 +197,62 @@ fn pointer_local_synthesis_skips_unrelated_address_bases() {
 }
 
 #[test]
+fn pointer_spelling_by_provenance_skips_other_allocations_at_its_address() {
+    // A pointer value knows its allocation. Holders in unrelated blocks and
+    // holders of other allocations at the very same address grow; naming the
+    // value visits neither, and none of the latter names it.
+    let pointer_at = |address: Address| match ProgramValue::pointer(address) {
+        ProgramValue::Pointer(pointer) => pointer,
+        _ => unreachable!("a pointer value"),
+    };
+    let target = Address::symbolic(Variable(988_000));
+    let own = pointer_at(target.clone());
+    let stranger = pointer_at(Address::symbolic(Variable(992_000))).with_address(target.clone());
+    let mut found_samples = Vec::new();
+    let mut missed_samples = Vec::new();
+    for size in [1usize, 4, 16, 64] {
+        let mut state = ExecutionState::new();
+        for i in 0..size {
+            state = state.with_local(
+                format!("a_{i:04}"),
+                ProgramValue::pointer(Address::symbolic(Variable(986_000 + i as u64))),
+            );
+            let other = pointer_at(Address::symbolic(Variable(990_000 + i as u64)))
+                .with_address(target.clone());
+            state = state.with_local(format!("b_{i:04}"), ProgramValue::Pointer(other));
+        }
+        let spell = |state: &ExecutionState, pointer: &crate::kernel::Pointer| {
+            let _provenance = SurfacePointerProvenanceScope::enter(pointer);
+            crate::instrumentation::measure_deterministic_work(|| {
+                synthesize_surface_pointer(
+                    pointer.address(),
+                    ParameterBinding::default(),
+                    state,
+                    &BTreeMap::new(),
+                )
+            })
+        };
+        // No holder of either value's allocation: no other allocation's
+        // holder names it.
+        let (missed, work) = spell(&state, &stranger);
+        assert_eq!(missed, None, "{size}");
+        missed_samples.push(work);
+        let state = state.with_local("z_own", ProgramValue::Pointer(own.clone()));
+        let (found, work) = spell(&state, &own);
+        assert_eq!(found, Some(ProgramExpression::Variable("z_own".into())), "{size}");
+        let (missed, _) = spell(&state, &stranger);
+        assert_eq!(missed, None, "{size}");
+        found_samples.push(work);
+    }
+    for samples in [&found_samples, &missed_samples] {
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 32),
+            "{samples:?}"
+        );
+    }
+}
+
+#[test]
 fn integer_division_synthesis_work_tracks_the_selected_expression() {
     use crate::kernel::{IntegerTerm, SharedIntegerTerm};
     let variable = Variable(8_410_000);
