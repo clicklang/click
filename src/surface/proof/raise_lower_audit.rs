@@ -862,6 +862,61 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A proof names `p[i]` for the `i` saved at a mark, after `i` has moved
+    /// on. That index is a call's result, so the element's memory is
+    /// `p[region(1).result]`, as a proof writes it, and lowers back.
+    #[test]
+    fn a_parameter_element_at_a_saved_index_raises_by_its_index_name() {
+        let text = "```c filename=pick.c\n\
+             int32 pick(void);\n\
+             void bump(int32 *p) { int32 i; i = pick(); p[i] = 5; i = i + 1; }\n\
+             ```\n\
+             ```click\n\
+             verifying \"pick.c\";\n\
+             extern int32 pick() { ensures result == 0; }\n\
+             void bump(int32 *p) {\n\
+             consumes p[0..2];\n\
+             } by {\n\
+             step(); step(); step(); step();\n\
+             mark stored;\n\
+             step();\n\
+             have at(stored, i) != i by close();\n\
+             have separate(memory(p[at(stored, i)]), memory(p[i])) by {\n\
+             apply(click::separation::separate_elements(p, at(stored, i), i));\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n";
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new("pick.md"), text).unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        // Each line's outcome and the text its fact raised to.
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (fields[0].to_string(), fields[7].to_string())
+        })
+        .collect::<Vec<_>>();
+        assert!(
+            lines.iter().any(|(outcome, raised)| outcome == "same"
+                && raised.contains("memory(p[region(1).result])")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(

@@ -5882,6 +5882,35 @@ pub(super) fn synthesize_surface_resource_subject(
             bound_variables,
         )?
     };
+    // One element whose index only a recorded point names is written
+    // `p[at(L, i)]`, which the parser reads as a saved-memory subject over
+    // the parameter at its own element width.
+    if let SyntaxTerm::Add(element_base, index) = &surface_base
+        && contract_expression_to_program_expression(index).is_none()
+        && range.wide_bounds().is_none()
+        && let (start, end) = range.bound_terms()
+        && start.as_const() == Some(0)
+        && end.as_const() == Some(1)
+        && parameter_binding
+            .parameters
+            .iter()
+            .zip(parameter_binding.arguments)
+            .any(|(parameter, argument)| {
+                matches!(element_base.as_ref(), SyntaxTerm::ProgramExpression(name)
+                    if *name == parameter_pointer_name(parameter, argument))
+                    && parameter
+                        .interface_type()
+                        .pointee_type()
+                        .map(|pointee| pointee.to_kernel_type().byte_width())
+                        == Some(range.element_width())
+            })
+    {
+        return Some(ResourceSubject::SavedMemory {
+            base: (**element_base).clone(),
+            start: (**index).clone(),
+            end: None,
+        });
+    }
     let surface_base =
         if let Some(saved_result) = synthesize_saved_result_range_base(&surface_base, range) {
             saved_result
@@ -8699,6 +8728,86 @@ fn parameter_pointer_name(
     }
 }
 
+/// A pointer into a parameter's object, `p + k`, at the parameter's element
+/// stride. The index keeps its own spelling: one only a recorded point names
+/// is `p + at(L, i)`, a Surface sum, not a program expression.
+fn parameter_element_pointer(
+    pointer: &Address,
+    parameter: &crate::languages::interface::ImportedParameter,
+    argument: &ProgramExpression,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let Some(base) = argument.pointer_literal() else {
+        return None;
+    };
+    if !parameter_names_its_argument(
+        &crate::surface::surface_parameter_binding(parameter.binding_name()),
+        argument,
+        state,
+    ) {
+        return None;
+    }
+    // A slice parameter is no thin pointer; its data pointer,
+    // `s.as_ptr()`, steps by the slice's element, as a slice
+    // local's does in `synthesize_surface_pointer`.
+    let element_width = match parameter.interface_type() {
+        crate::languages::interface::InterfaceType::Slice(element) if base.is_wide() => {
+            element.thin_pointer_type().pointee_type()?.byte_width()
+        }
+        interface_type => interface_type.pointee_type()?.to_kernel_type().byte_width(),
+    };
+    let name = parameter_pointer_name(parameter, argument);
+    let element_width = match parameter
+        .pointee_struct_layout()
+        .or_else(|| parameter.struct_layout())
+        .map(crate::languages::interface::RecordLayout::size)
+    {
+        None => element_width,
+        Some(crate::kernel::LayoutSize::Bytes(size)) => size,
+        // A symbolic struct has no element stride; its pointer is
+        // spelled only at its own address.
+        Some(crate::kernel::LayoutSize::Of(_)) => {
+            return (pointer
+                .element_index_from_base_with_width(base, 1)?
+                .as_const()
+                == Some(0))
+            .then_some(SyntaxTerm::ProgramExpression(name));
+        }
+    };
+    let Some(index) = synthesis_element_index(pointer, base, element_width) else {
+        let bytes = pointer
+            .element_index_from_base_with_width(base, 1)?
+            .as_const()?;
+        return (bytes <= i32::MAX as u32).then(|| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+                pointer: Box::new(name),
+                bytes: bytes.into(),
+            })
+        });
+    };
+    let base = name;
+    if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
+        return Some(SyntaxTerm::ProgramExpression(base));
+    }
+    let index = pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    Some(match contract_expression_to_program_expression(&index) {
+        Some(index) => {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Add(Box::new(base), Box::new(index)))
+        }
+        None => SyntaxTerm::Add(
+            Box::new(SyntaxTerm::ProgramExpression(base)),
+            Box::new(index),
+        ),
+    })
+}
+
 fn synthesize_surface_pointer(
     pointer: &Address,
     parameter_binding: ParameterBinding<'_>,
@@ -8761,63 +8870,17 @@ fn synthesize_surface_pointer(
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
-            if !parameter_names_its_argument(
-                &crate::surface::surface_parameter_binding(parameter.binding_name()),
+            match parameter_element_pointer(
+                pointer,
+                parameter,
                 argument,
-                state,
-            ) {
-                return None;
-            }
-            // A slice parameter is no thin pointer; its data pointer,
-            // `s.as_ptr()`, steps by the slice's element, as a slice
-            // local's does below.
-            let element_width = match parameter.interface_type() {
-                crate::languages::interface::InterfaceType::Slice(element) if base.is_wide() => {
-                    element.thin_pointer_type().pointee_type()?.byte_width()
-                }
-                interface_type => interface_type.pointee_type()?.to_kernel_type().byte_width(),
-            };
-            let name = parameter_pointer_name(parameter, argument);
-            let element_width = match parameter
-                .pointee_struct_layout()
-                .or_else(|| parameter.struct_layout())
-                .map(crate::languages::interface::RecordLayout::size)
-            {
-                None => element_width,
-                Some(crate::kernel::LayoutSize::Bytes(size)) => size,
-                // A symbolic struct has no element stride; its pointer is
-                // spelled only at its own address.
-                Some(crate::kernel::LayoutSize::Of(_)) => {
-                    return (pointer
-                        .element_index_from_base_with_width(base, 1)?
-                        .as_const()
-                        == Some(0))
-                    .then_some(name);
-                }
-            };
-            let Some(index) = synthesis_element_index(pointer, base, element_width) else {
-                let bytes = pointer
-                    .element_index_from_base_with_width(base, 1)?
-                    .as_const()?;
-                return (bytes <= i32::MAX as u32).then(|| ProgramExpression::PointerOffsetBytes {
-                    pointer: Box::new(name),
-                    bytes: bytes.into(),
-                });
-            };
-            let base = name;
-            if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-                return Some(base);
-            }
-            let index = contract_expression_to_program_expression(&pointer_indices::raise(
-                index.operand_view(),
                 parameter_binding,
                 state,
                 bound_variables,
-            )?)?;
-            Some(ProgramExpression::Add(Box::new(base), Box::new(index)))
+            )? {
+                SyntaxTerm::ProgramExpression(expression) => Some(expression),
+                _ => None,
+            }
         })
     {
         return Some(expression);
@@ -9648,6 +9711,25 @@ fn synthesize_surface_pointer_expression_routes(
             return Some(result);
         }
         return Some(SyntaxTerm::ProgramExpression(pointer));
+    }
+    // An element whose index only a recorded point names, `p + at(L, i)`,
+    // has no program-expression spelling; it is the Surface sum.
+    if let Some(sum) = parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .find_map(|(parameter, argument)| {
+            parameter_element_pointer(
+                pointer,
+                parameter,
+                argument,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+    {
+        return Some(sum);
     }
     if let Some(expression) =
         call_result_pointer_expression(pointer, parameter_binding, state, bound_variables)
