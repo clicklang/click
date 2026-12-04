@@ -15563,6 +15563,36 @@ fn proof_binding_names_keep_typed_scopes_when_a_generic_alias_leaves() {
     );
 }
 
+/// A binding that holds a read at a variable's address, such as a call
+/// resource's argument `link.old` after the binder's address was recovered
+/// into it, keeps the read's provenance. Its name lowers to the read, so it
+/// does not name the variable; the binding of the variable's own pointer
+/// does.
+#[test]
+fn a_binding_holding_a_read_at_a_variable_address_does_not_name_it() {
+    let variable = Variable(981_030);
+    let own = crate::kernel::Pointer::new(Address::symbolic(variable), ProgramType::Int32Pointer);
+    let read = own
+        .clone()
+        .with_test_provenance(Address::symbolic(Variable(981_031)));
+    let value = |pointer: &crate::kernel::Pointer| {
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Pointer(
+            pointer.clone(),
+        )))
+    };
+    let mut locals = ProofLocals::default();
+    locals.set_values(locals.values.with_inserted("link.old", value(&read)));
+    assert_eq!(locals.value_names.name(variable), None);
+    locals.set_values(locals.values.with_inserted("g", value(&own)));
+    assert_eq!(
+        locals
+            .value_names
+            .name(variable)
+            .and_then(SurfaceBinder::written),
+        Some("g")
+    );
+}
+
 #[test]
 fn generated_pointer_requirement_retains_lexical_binder_without_capturing_a_shadow() {
     let variable = Variable(981_020);

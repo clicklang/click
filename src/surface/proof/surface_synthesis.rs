@@ -5068,6 +5068,11 @@ enum BinderAddressed {
     /// binder's own pointer, so it is spelled from its retained form or not
     /// at all.
     Foreign,
+    /// An algebraic binder's own value with no live name, such as a binder
+    /// whose only binding now holds a read at its address. No other name's
+    /// address route spells it, since that name can carry another
+    /// provenance.
+    UnnamedOwn,
 }
 
 fn binder_addressed_pointer(
@@ -5081,11 +5086,13 @@ fn binder_addressed_pointer(
     };
     let name = folds::binder_name(false, *variable)
         .or_else(|| bound_variables.get(variable).cloned())
-        .or_else(|| proof_binder_name(*variable))?;
-    Some(if pointer.provenance() == &**pointer {
-        BinderAddressed::Own(ProgramExpression::Variable(name.into()))
-    } else {
-        BinderAddressed::Foreign
+        .or_else(|| proof_binder_name(*variable));
+    let own = pointer.provenance() == &**pointer;
+    Some(match name {
+        Some(name) if own => BinderAddressed::Own(ProgramExpression::Variable(name.into())),
+        Some(_) => BinderAddressed::Foreign,
+        None if own && variable.algebraic_binder_index().is_some() => BinderAddressed::UnnamedOwn,
+        None => return None,
     })
 }
 
@@ -5100,7 +5107,7 @@ fn raise_whole_pointer(
 ) -> Option<SyntaxTerm> {
     match binder_addressed_pointer(pointer, bound_variables) {
         Some(BinderAddressed::Own(binder)) => Some(SyntaxTerm::ProgramExpression(binder)),
-        Some(BinderAddressed::Foreign) => {
+        Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
             synthesize_pointer_equality_operand(pointer, parameter_binding, state, bound_variables)
         }
         None => synthesize_surface_pointer_expression(
@@ -10525,7 +10532,7 @@ fn synthesize_pointer_equality_operand(
         Some(BinderAddressed::Own(binder)) => return Some(SyntaxTerm::ProgramExpression(binder)),
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
-        Some(BinderAddressed::Foreign) => {
+        Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
             if let Some(local) = state
                 .locals()
                 .pointer_objects_in_block(&value.base)
@@ -10659,12 +10666,21 @@ fn synthesize_pointer_equality_operand(
     }
     // The address routes would name the binder, whose name lowers to the
     // binder's own pointer.
-    if let Some(BinderAddressed::Foreign) = binder_addressed {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "pointer at a proof binder's address with another provenance: no retained form spells it"
-                .into()
-        });
-        return None;
+    match binder_addressed {
+        Some(BinderAddressed::Foreign) => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "pointer at a proof binder's address with another provenance: no retained form spells it"
+                    .into()
+            });
+            return None;
+        }
+        Some(BinderAddressed::UnnamedOwn) => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "proof binder's own pointer: no live name holds it".into()
+            });
+            return None;
+        }
+        _ => {}
     }
     let mut expression = synthesize_pointer_equality_address(
         value.address(),
