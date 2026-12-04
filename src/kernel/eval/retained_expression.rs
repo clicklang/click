@@ -1297,7 +1297,8 @@ mod tests {
         use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
 
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [
+        use MachineIntegerType::*;
+        let matching_formats = [
             MachineIntegerType::Int128,
             MachineIntegerType::UInt128,
             MachineIntegerType::Int8,
@@ -1306,9 +1307,22 @@ mod tests {
             MachineIntegerType::UInt16,
             MachineIntegerType::Int32,
             MachineIntegerType::UInt64,
-        ] {
-            let value_type = format.program_type();
-            let ty = KernelType::Program(value_type);
+        ];
+        let opposite_signedness = [
+            (Int8, UInt8),
+            (UInt8, Int8),
+            (Int16, UInt16),
+            (UInt16, Int16),
+            (Int32, UInt32),
+            (UInt32, Int32),
+        ];
+        for (format, destination) in matching_formats
+            .into_iter()
+            .map(|format| (format, format))
+            .chain(opposite_signedness)
+        {
+            let value_type = destination.program_type();
+            let ty = KernelType::Program(format.program_type());
             let scrutinee =
                 KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
             let root = KernelMatch::new(
@@ -1375,11 +1389,33 @@ mod tests {
                 let ExpressionOutcome::Value(value) = &path.outcome else {
                     panic!("expected a value from the owned cell");
                 };
-                assert_eq!(value.shared(), Some(&root));
+                if format == destination {
+                    assert_eq!(value.shared(), Some(&root));
+                } else {
+                    assert!(matches!(
+                        value.shared().map(KernelTerm::node),
+                        Some(KernelTermNode::MachineCast {
+                            encoding: crate::kernel::MachineCastSpelling::Generic,
+                            source,
+                            destination: result_type,
+                            operand,
+                        }) if *source == format && *result_type == destination && operand == &root
+                    ));
+                }
             }
             assert!(!root.has_cached_native_argument());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arms);
+            if format != destination {
+                let source = ExecutionValue::Shared(root.clone()).into_native();
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    unreachable!("checked converted cell");
+                };
+                assert_eq!(
+                    value.clone().into_native(),
+                    value_type.read_cell(&source).unwrap()
+                );
+            }
             if format == MachineIntegerType::UInt64 {
                 let _representation = super::super::WordRepresentationScope::enter(true);
                 let paths = read();

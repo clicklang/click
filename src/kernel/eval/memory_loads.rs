@@ -1470,6 +1470,23 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         }
+        if let Some(root) = value.shared()
+            && matches!(root.node(), KernelTermNode::Match(_))
+            && let (Some(source), Some(destination)) = (
+                MachineIntegerType::from_program_type(value.program_type()),
+                MachineIntegerType::from_program_type(value_type),
+            )
+            && source != destination
+            && source.format().bits() == destination.format().bits()
+            && source.format().bits() <= 32
+        {
+            let root = root.checking_machine_cast_preserving_sign_pairs(source, destination);
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(root.into()),
+                facts,
+                obligations,
+            }];
+        }
         if let Some(format @ (MachineIntegerType::Int128 | MachineIntegerType::UInt128)) =
             MachineIntegerType::from_program_type(value_type)
             && value.program_type() == value_type
