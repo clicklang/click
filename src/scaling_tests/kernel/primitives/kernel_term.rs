@@ -31,7 +31,38 @@ fn interner_cleanup_drains_replaced_terms() {
             assert_eq!(intern(0), sentinel);
         }
         assert_eq!(interner.terms.len(), 1, "rounds={rounds}");
+        assert_eq!(interner.terms.values().flatten().count(), 1, "rounds={rounds}");
         assert_eq!(interner.cleanup.len(), 1, "rounds={rounds}");
+    }
+}
+
+#[test]
+fn a_dead_term_releases_its_children_before_any_cleanup() {
+    // A later verification run must not meet a term, or the readings cached
+    // on it, that only a dead entry of an earlier run retains.
+    for width in [8, 64, 512] {
+        let mut interner = Interner::default();
+        let mut intern = |node| interner.intern(NodeKey::new(KernelType::Integer, node));
+        let children: Vec<_> = (0..width)
+            .map(|value: usize| intern(KernelTermNode::IntegerLiteral((value + 1_000_000).into())))
+            .collect();
+        let weak: Vec<_> = children.iter().map(KernelTerm::downgrade).collect();
+        let parents: Vec<_> = children
+            .iter()
+            .map(|child| {
+                intern(KernelTermNode::IntegerOperation {
+                    operator: KernelIntegerOperator::Negate,
+                    arguments: vec![child.clone()],
+                })
+            })
+            .collect();
+        drop(children);
+        assert!(weak.iter().all(|child| child.upgrade().is_some()));
+        drop(parents);
+        assert!(
+            weak.iter().all(|child| child.upgrade().is_none()),
+            "width={width}"
+        );
     }
 }
 
