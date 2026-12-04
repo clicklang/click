@@ -1868,8 +1868,19 @@ fn implicit_solve_sites_in_source(
         &source.click_source,
         &source.inputs.program_inputs(),
     )
-    .unwrap_or_default();
+    .map_err(|error| {
+        format!(
+            "could not inventory source claims in `{}`: {}",
+            canonical_path.display(),
+            error.report()
+        )
+    })?;
     for claim in claims {
+        // Verification may run an unwritten contract or imported dependency.
+        // Only a claim selectable in this source has a proof to expand here.
+        if !names.contains_key(&claim) {
+            continue;
+        }
         if smart_claims.contains(&(canonical_path.clone(), claim.clone())) {
             continue;
         }

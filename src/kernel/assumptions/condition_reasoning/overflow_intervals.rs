@@ -69,6 +69,25 @@ impl PureFactContext {
         self.checked_order_bounds.signed_wide_interval_view(term)
     }
 
+    /// The range of an unsigned 64-bit element index from its indexed
+    /// bounds: a zero-extended unsigned word of at most 32 bits is in its
+    /// word's unsigned range, any other index in `[0, upper]` by its own
+    /// recorded upper bound. One keyed lookup per operand; `None` when no
+    /// bound is recorded.
+    pub(in crate::kernel) fn unsigned_wide_index_interval_view(
+        &self,
+        index: MachineOperandView<'_>,
+    ) -> Option<(i64, i64)> {
+        if let Some((_, source, MachineIntegerType::UInt64, word)) = index.cast()
+            && !source.format().is_signed()
+            && source.format().bits() <= 32
+        {
+            return Some(self.widened_unsigned_interval(word, |_, _| {}));
+        }
+        let upper = self.indexed_unsigned_wide_upper_bound_view(index)?;
+        Some((0, i64::try_from(upper).ok()?))
+    }
+
     pub(in crate::kernel) fn indexed_unsigned_wide_upper_bound_view(
         &self,
         term: MachineOperandView<'_>,

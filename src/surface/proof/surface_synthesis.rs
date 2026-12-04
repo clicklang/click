@@ -1468,24 +1468,23 @@ fn synthesize_local_array_element_address(
 /// pointer disequality's two element addresses differ by), spelled as a
 /// comparison of the index words: `((m - 1) as int32) != 0` for `int32`
 /// indices, `((n - 1u64) as uint64) != 0u64` or `j != 0u64` for `uint64`
-/// ones. Each word is spelled as [`synthesize_surface_bitvector`] spells it;
+/// ones. Each word keeps its written producer;
 /// a word that spells as arithmetic is converted to its format with `as`,
 /// since Click arithmetic on C operands is Integer arithmetic and the store
 /// compares the wrapped word. The caller states it for the kernel comparison
 /// it built from the same two words; the requirement's round trip checks the
 /// lowering.
 pub(in crate::surface) fn synthesize_store_index_disequality(
-    store_index: &OldMachineTerm,
-    cell_index: &OldMachineTerm,
+    store_index: MachineOperandView<'_>,
+    cell_index: MachineOperandView<'_>,
     format: MachineIntegerType,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let _scope = SurfaceSynthesisScope::enter();
-    let word = |term: &OldMachineTerm| {
-        let expression =
-            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?;
+    let word = |operand| {
+        let expression = raise_written_word(operand, parameter_binding, state, bound_variables)?;
         let ctype = match format {
             MachineIntegerType::Int32 => ProgramType::Int32,
             MachineIntegerType::Int64 => ProgramType::Int64,
@@ -4752,14 +4751,34 @@ fn synthesize_pointer_equality_proposition(
                 bound_variables,
             )
         }),
-        PointerEquality::Offset(pair) => operands(pair, |offset| {
-            synthesize_surface_pointer_offset(
-                AddressOffset::try_from_ref(offset).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }),
+        PointerEquality::Offset(pair) => {
+            // Each scaled offset raises as its index, so the comparison of the
+            // indices is the offsets' equality only at one common stride.
+            let stride = |offset| match AddressOffset::try_from_ref(offset).ok()?.view() {
+                OffsetView::Int32Scaled { byte_width, .. }
+                | OffsetView::Int64Scaled { byte_width, .. } => Some(byte_width),
+                _ => None,
+            };
+            if let [Some(left), Some(right)] = pair.each_ref().map(|offset| stride(offset))
+                && left != right
+            {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    format!(
+                        "offset equality: its indices have strides {left} and {right}, so \
+                         their comparison is not the offsets' equality"
+                    )
+                });
+                return None;
+            }
+            operands(pair, |offset| {
+                synthesize_surface_pointer_offset(
+                    AddressOffset::try_from_ref(offset).ok()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            })
+        }
         PointerEquality::Pointer(pair) => operands(pair, |pointer| {
             synthesize_pointer_equality_operand(
                 &pointer.export().ok()?,
@@ -7342,9 +7361,17 @@ pub(super) fn synthesize_surface_pointer_offset(
                 .or_else(|| dynamically_indexed_pointer(left, right))
                 .or_else(|| dynamically_indexed_pointer(right, left))
         }
+        // An element index names its scaled offset, as for `int32` above:
+        // `values[x]` for an unsigned `x` scales `(uint64)x`, and two such
+        // offsets are equal exactly when their indices are.
         OffsetView::Int32Scaled {
             index,
             byte_width: 1 | 4,
+        }
+        | OffsetView::Int64Scaled {
+            index,
+            byte_width: 1 | 4,
+            unsigned: true,
         } => raise_written_word(
             index.operand_view(),
             parameter_binding,
@@ -9681,11 +9708,26 @@ fn synthesize_parameter_field_load_matching(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    for (parameter, argument) in parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-    {
+    // A field load is a constant number of elements from its parameter's
+    // argument, so the naming index selects, in order, the arguments with the
+    // load's block and symbolic offset; without it, every parameter is tried.
+    let candidates: Box<
+        dyn Iterator<
+            Item = (
+                &crate::languages::interface::ImportedParameter,
+                &ProgramExpression,
+            ),
+        >,
+    > = match parameter_binding.naming {
+        Some(naming) => Box::new(naming.pointer_roots(pointer)),
+        None => Box::new(
+            parameter_binding
+                .parameters
+                .iter()
+                .zip(parameter_binding.arguments),
+        ),
+    };
+    for (parameter, argument) in candidates {
         // Once the function reassigns the parameter, its bare name points
         // elsewhere: `p->field` would read through the new pointer.
         if !parameter_names_its_argument(
@@ -10786,19 +10828,6 @@ fn synthesize_pointer_equality_operand(
         .address()
         .as_loaded_value()
         .filter(|read| matches!(read.displacement.view(), OffsetView::Constant(0)));
-    // An address can survive a later store while the complete pointer's
-    // provenance still names the earlier read. Spell that value at the
-    // version point of the read that introduced its domain.
-    if let Some(origin) = value.complete_read_source() {
-        return synthesize_point_read(
-            &origin.point,
-            &origin.defining_address,
-            value.program_type(),
-            parameter_binding,
-            state,
-            bound_variables,
-        );
-    }
     // A load is one load at every pointer type; the value being raised is
     // this decoding of it, at the type it was decoded at.
     if let Some(read) = address_read {
