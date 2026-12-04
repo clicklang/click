@@ -2200,4 +2200,57 @@ void split(struct pr* p) {
             "{loadable:#?}"
         );
     }
+
+    /// A range over a struct's array member is formed through the member,
+    /// whose subobject carries it; it raises as `p->data[a..b]` or the one
+    /// element `p->data[j]`, which lower back to that member subobject,
+    /// rather than as a byte view of the owner's own pointer.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.8s in the parallel gate"]
+    fn a_member_array_range_raises_through_its_member() {
+        let c = "struct bytes { int32 tag; uint8 data[4]; };\n\
+                 uint8 set_pointer(struct bytes* p, uint8 value) {\n\
+                 \x20   p->data[2] = value;\n\
+                 \x20   return p->data[1];\n\
+                 }\n";
+        let source = r#"verifying "bytes.c";
+uint8 set_pointer(struct bytes* p, uint8 value) {
+    views p->data[1..2];
+    owns p->data[2..3];
+    ensures p->data[2] == value;
+    ensures result == old(p->data[1]);
+} by {
+    have contains(memory(p->data[2..3]), memory(p->data[2])) by { close(); }
+    have separate(memory(p->data[2]), memory(p->data[1..2])) by {
+        apply(click::separation::separate_restrict(memory(p->data[2..3]), memory(p->data[1..2]), memory(p->data[2]), memory(p->data[1..2])));
+    }
+    step() by { close(); }
+    step_until(function.exit);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("bytes.c", c)]).unwrap();
+        });
+        let resources = lines
+            .iter()
+            .filter(|line| {
+                line.split('\t')
+                    .nth(2)
+                    .is_some_and(|kind| kind == "ResourceContains" || kind == "ResourceSeparate")
+            })
+            .collect::<Vec<_>>();
+        assert!(resources.len() >= 2, "{lines:#?}");
+        assert!(
+            resources.iter().all(|line| line.starts_with("same\t")),
+            "{resources:#?}"
+        );
+        assert!(
+            resources.iter().any(|line| line
+                .split('\t')
+                .nth(7)
+                .is_some_and(|raised| raised.contains("p->data[1..2]"))),
+            "{resources:#?}"
+        );
+    }
 }

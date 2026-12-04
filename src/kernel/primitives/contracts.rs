@@ -2933,6 +2933,15 @@ impl MemoryRange {
         self.carrier.is_allocation()
     }
 
+    /// The object a member-array carrier was selected within: the range was
+    /// formed through a member of that object, `p->data`, not from the
+    /// object's own pointer.
+    pub(crate) fn member_carrier_within(&self) -> Option<&Address> {
+        (self.carrier.is_known() && !self.carrier.is_allocation())
+            .then(|| self.carrier.owner())
+            .flatten()
+    }
+
     /// Whether a pointer at this range's base address carries its whole
     /// allocation by itself, as a local, static or heap object's address does.
     /// A parameter's pointee has an extent the pointer alone does not know, so

@@ -6533,6 +6533,14 @@ pub(super) fn synthesize_surface_resource_subject(
     // result, a local's slot) lowers to the object's address, which carries
     // its allocation; a pointer the router names carries what a pointer at
     // that address carries.
+    // A range whose carrier is a member array was formed through that
+    // member: it is spelled as the parser spells the member, which lowers
+    // back to the same subobject, rather than from the owner's address.
+    if let Some(subject) =
+        synthesize_member_array_range(range, parameter_binding, state, bound_variables)
+    {
+        return Some(subject);
+    }
     let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
@@ -6701,6 +6709,128 @@ pub(super) fn synthesize_surface_resource_subject(
             end: surface_end,
         },
     }))
+}
+
+/// A range over a scalar array member of a struct the call names, `p->data[a..b]`
+/// or the one element `p->data[j]`, spelled from the range's member carrier:
+/// the object it was selected within is a struct owner's pointee, and the
+/// base's offset in it falls inside that owner's array field. The segment is
+/// the one the parser builds for that spelling: the member's address narrowed
+/// to its subobject, at the range's own bounds, or that address advanced to
+/// element `j` for one element.
+fn synthesize_member_array_range(
+    range: &crate::kernel::MemoryRange,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<ResourceSubject> {
+    let within = range.member_carrier_within()?;
+    if range.wide_bounds().is_some() {
+        return None;
+    }
+    let width = range.element_width();
+    for owner in range_struct_owners(parameter_binding, state) {
+        if owner.pointer.provenance() != within {
+            continue;
+        }
+        let Some(offset) = range
+            .base()
+            .shared_element_index_from_base_with_width(&owner.pointer, 1)
+            .and_then(|index| index.operand_view().word32_constant())
+        else {
+            continue;
+        };
+        let Some((name, field, index)) = owner.layout.fields().iter().find_map(|(name, field)| {
+            if field.array_shape().is_some_and(|shape| shape.len() > 1)
+                || field.struct_name().is_some()
+                || field.union_name().is_some()
+            {
+                return None;
+            }
+            // A scalar element, as the parser's indexed scalar field
+            // takes it: no pointer or floating-point arrays.
+            let element_type = field
+                .interface_type()
+                .to_kernel_type()
+                .array_element_type()
+                .filter(|element| {
+                    !element.is_pointer()
+                        && !matches!(element, ProgramType::Float32 | ProgramType::Float64)
+                })?;
+            let from = offset.checked_sub(field.offset_bytes())?;
+            (element_type.byte_width() == width && from < field.byte_width() && from % width == 0)
+                .then(|| (name, field, from / width))
+        }) else {
+            continue;
+        };
+        let member = ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::Subobject {
+                pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
+                    owner.base.clone(),
+                    field.offset(),
+                )),
+                width: field.byte_width(),
+            }),
+            value_type: field.interface_type().to_kernel_type(),
+            volatile: false,
+            pointee_constant: field.pointee_is_constant(),
+            access_class: None,
+            source: Default::default(),
+        };
+        let member_surface = SyntaxTerm::Field {
+            pointee_struct: None,
+            base: Box::new(program_operand(owner.base.clone())),
+            field: name.clone(),
+            field_type: Some(field.interface_type()),
+            lowered: member.clone(),
+            offset_bytes: field.offset(),
+        };
+        let (start, end) = range.bound_terms();
+        if index == 0 {
+            let start_surface =
+                synthesize_surface_bitvector(start, parameter_binding, state, bound_variables)?;
+            let end_surface =
+                synthesize_surface_bitvector(end, parameter_binding, state, bound_variables)?;
+            return Some(ResourceSubject::Memory(ContractSegment {
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: member,
+                start: contract_expression_to_program_expression(&start_surface)?,
+                end: contract_expression_to_program_expression(&end_surface)?,
+                surface: ContractSegmentSurface::Range {
+                    base: member_surface,
+                    start: start_surface,
+                    end: end_surface,
+                },
+            }));
+        }
+        if start.as_const() != Some(0) || end.as_const() != Some(1) {
+            return None;
+        }
+        // One element is its address, `&p->data[j]`, which the parser keeps
+        // as the program expression it lowers to.
+        let address = ProgramExpression::AddressOf(Box::new(ProgramExpression::Index(
+            Box::new(member),
+            Box::new(crate::kernel::program_expression::int32_literal(
+                index.into(),
+            )),
+        )));
+        let zero = crate::kernel::program_expression::int32_literal(0);
+        let one = crate::kernel::program_expression::int32_literal(1);
+        return Some(ResourceSubject::Memory(ContractSegment {
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: address.clone(),
+            start: zero.clone(),
+            end: one.clone(),
+            surface: ContractSegmentSurface::Range {
+                base: SyntaxTerm::ProgramExpression(address),
+                start: SyntaxTerm::ProgramExpression(zero),
+                end: SyntaxTerm::ProgramExpression(one),
+            },
+        }));
+    }
+    None
 }
 
 /// Whether a parameter's bare name still means the value it was passed: false
