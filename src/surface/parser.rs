@@ -13730,7 +13730,17 @@ impl Parser {
             self.position += 1;
             return self.parse_current_contract_segments_inner(allow_aggregates);
         }
+        // `*(&p)` with `p` a bare variable keeps naming the variable's own
+        // cell: `p` alone, for a pointer variable, would name the object.
+        let bare_variable = matches!(
+            (
+                self.tokens.get(self.position + 2),
+                self.tokens.get(self.position + 3),
+            ),
+            (Some(Token::Ident(_)), Some(Token::RParen))
+        );
         if dereference
+            && !bare_variable
             && self.peek() == Some(&Token::LParen)
             && self.peek_next() == Some(&Token::Amp)
         {

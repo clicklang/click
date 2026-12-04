@@ -4632,7 +4632,10 @@ held as pointer-width words that read back as pointers; the field's source
 text is unaffected. Explicit ranges such as
 `p[0..count]` remain the usual syntax for array storage. `*(&e)` and
 `*&e` name the place `e` itself: `owns *(&node->rb)` is `owns node->rb`
-(`mdtests/owning_an_addressed_place_is_owning_the_place.md`).
+(`mdtests/owning_an_addressed_place_is_owning_the_place.md`). For a bare
+pointer variable `p`, whose place `p` alone a resource refuses, `*(&p)` names
+the variable's own storage
+(`mdtests/a_pointer_variables_addressed_cell_is_its_own_storage.md`).
 
 `owns *p` and `views *p` cover every field of the object, including the
 padding after each field, an embedded struct's fields and an inline array
