@@ -2771,19 +2771,24 @@ pub(super) fn describe_memory_range(
     // A wide range is spelled from its base and its own 64-bit bounds.
     let (start, end) = range.retained_bounds();
     if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
+        let describe_bound = |bound: &StoredMachineTerm| {
+            let operand = bound.operand_view();
+            // A written range bound names its field in this diagnostic.
+            // Retaining the read descriptor also makes its point available
+            // to the proof printer, which has a separate spelling policy.
+            if bound.root().is_none()
+                && matches!(operand, MachineOperandView::Shared(_))
+                && operand.read_kind().is_some()
+            {
+                return describe_machine_operand(operand, parameter_binding);
+            }
+            describe_machine_word(operand, MachineIntegerType::UInt64, parameter_binding)
+        };
         return format!(
             "{}[{}..{}]",
             describe_pointer(range.base(), parameter_binding),
-            describe_machine_word(
-                start.operand_view(),
-                MachineIntegerType::UInt64,
-                parameter_binding
-            ),
-            describe_machine_word(
-                end.operand_view(),
-                MachineIntegerType::UInt64,
-                parameter_binding
-            )
+            describe_bound(start),
+            describe_bound(end)
         );
     }
     if let Some(place) = describe_struct_place_range(range, parameter_binding) {
