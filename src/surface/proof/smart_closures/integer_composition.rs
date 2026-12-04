@@ -2712,14 +2712,16 @@ mod tests {
     }
 
     #[test]
-    fn integer_scaling_requires_an_explicit_certificate_for_checked_replay() {
+    fn integer_scaling_is_decided_by_the_computed_leaf_without_search() {
+        // Literal coefficients distribute in close()'s computed leaf, so the
+        // written proof is already explicit: it checks with search disabled.
         let source = "theorem identity(x: Integer, y: Integer) { ensures 3 * (x - y) == x + x + x - 3 * y by { close(); } }";
         verify_c_sources(source, &[]).unwrap();
         crate::surface::without_proof_search_for_claim(
             &crate::surface::claim_labels::claim(source, &[], "ensures"),
             || verify_c_sources(source, &[]).map_err(|error| error.report()),
         )
-        .expect_err("the unexpanded proof needs search");
+        .expect("the computed leaf decides the identity without search");
         for source in [
             "theorem wrong(x: Integer) { ensures 2 * x == x + x + 1 by { close(); } }",
             "theorem ignores_facts(x: Integer) { requires x == 0; ensures 2 * x == 3 * x by { deduce(); } }",
