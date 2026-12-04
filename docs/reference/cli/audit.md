@@ -83,10 +83,9 @@ eleventh field, empty when it noted none):
 | Reason | Meaning |
 |---|---|
 | `point read: its version point has no name` | the read's version point is no recorded point, so no selector names it |
+| `point read: its named point has no recorded state` | a selector names the version point, but no state is recorded under it |
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
-| `snapshot read: its memory matches no recorded point (read site: yes\|no)` | a memory-named integer read whose memory no recorded point reads |
-| `snapshot read: the recorded point with its memory names the cell differently` | the point is found, but its own read of the cell is another term |
 | `snapshot pointer load: ...` | the same, for a memory-named pointer load in a pointer comparison |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
 
