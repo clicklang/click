@@ -3311,11 +3311,6 @@ fn synthesize_surface_atomic_proposition(
             None => validity,
         });
     }
-    if std::env::var_os("CLICK_DEBUG_FP").is_some()
-        && let Proposition::MemoryLoadable { base, bytes, wide, .. } = proposition
-    {
-        eprintln!("LDDBG wide={wide} base={:?} bytes={:?} ptr={:?}", base.base, bytes, synthesize_surface_pointer(base, parameter_binding, state, bound_variables));
-    }
     if let Proposition::MemoryLoadable {
         memory,
         base,

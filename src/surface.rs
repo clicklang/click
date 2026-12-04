@@ -5273,9 +5273,6 @@ impl RecordedStates {
         &self,
         footprint: &crate::kernel::RegionFootprint,
     ) -> Option<CodeRegionRef> {
-        if std::env::var_os("CLICK_DEBUG_FP").is_some() {
-            eprintln!("FPDBG source={} before={:?} name={:?} after={:?}", footprint.source, footprint.before_point.id(), footprint.before_point.id().and_then(|id| self.point_names.get(&id)), footprint.after_point.id());
-        }
         let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, .. }) =
             self.point_names.get(&footprint.before_point.id()?)?
         else {
