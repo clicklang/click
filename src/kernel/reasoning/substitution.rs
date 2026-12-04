@@ -4147,9 +4147,7 @@ fn collect_written_call_bound_variables(
                 for slot in call.parts().1 {
                     match slot {
                         ApplicationSlot::Scalar { producer, .. } => {
-                            if let Some(root) = producer.root()
-                                && matches!(root.node(), KernelTermNode::Match(_))
-                            {
+                            if let Some(root) = slot.retained_compound_machine_argument() {
                                 collect_shared_bound_variables(root, variables);
                             } else {
                                 collect_program_value_bound_variables(
@@ -9632,19 +9630,26 @@ mod integer_match_substitution_scope_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 
-        let mixed = OldMachineTerm::ClickFunctionApplication {
+        let mixed = |word| OldMachineTerm::ClickFunctionApplication {
             name: "inner".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(matched)),
+                PureFunctionArgument::Value(ProgramValue::Int32(word)),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
             ],
         };
+        let wrap = |word| OldMachineTerm::PureFunctionApplication {
+            name: "outer".into(),
+            arguments: vec![word],
+        };
+        let boxed = OldMachineTerm::PureFunctionApplication {
+            name: "boxed_word".into(),
+            arguments: vec![matched.clone()],
+        };
         for written in [
-            mixed.clone(),
-            OldMachineTerm::PureFunctionApplication {
-                name: "outer".into(),
-                arguments: vec![mixed.clone()],
-            },
+            mixed(matched.clone()),
+            wrap(mixed(matched)),
+            mixed(boxed.clone()),
+            wrap(mixed(boxed)),
         ] {
             let mut written_binders = BTreeSet::new();
             collect_bitvector_bound_variables(&written, &mut written_binders);
@@ -9660,6 +9665,7 @@ mod integer_match_substitution_scope_tests {
             assert!(!root.node().written_call_has_native_output());
             if let Some(application) = application {
                 assert!(!application.has_native_call_output());
+                assert!(!application.has_written_scalar_argument_output(0));
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
