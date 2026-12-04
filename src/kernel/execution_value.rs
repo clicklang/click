@@ -661,6 +661,41 @@ impl StoredMemoryValue {
         KernelMachineLiteral::from_term_bits(format, bits).constant_at(expected)
     }
 
+    /// Read the width implied by a producer that fixes its complete carrier.
+    /// Compound terms and mismatches still go through the full width checker.
+    pub(in crate::kernel) fn store_width_mismatch(&self) -> Option<String> {
+        let width = match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Read(read),
+                ..
+            } => Some(CarrierWidth::of_load(read.written_read_parts().2)),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                match root.retained_observation_producer().node() {
+                    KernelTermNode::Match(_) => return None,
+                    KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
+                    KernelTermNode::ApplicationCount(_) | KernelTermNode::ThreadHandle(_) => {
+                        Some(CarrierWidth::Bits64)
+                    }
+                    KernelTermNode::MachineLiteral(literal) => {
+                        Some(CarrierWidth::of_machine_type(literal.written_bits().0))
+                    }
+                    KernelTermNode::IntegerToMachine { destination, .. } => {
+                        Some(CarrierWidth::of_machine_type(*destination))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(width) = width
+            && MachineIntegerType::from_program_type(self.program_type())
+                .is_some_and(|format| CarrierWidth::of_machine_type(format) == width)
+        {
+            return None;
+        }
+        crate::kernel::value_mismatch(self.native())
+    }
+
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
         matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
     }

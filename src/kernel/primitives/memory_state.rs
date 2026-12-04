@@ -7355,24 +7355,8 @@ impl SymbolicMemory {
     ) -> Self {
         crate::kernel::debug_assert_widths(
             "a stored value",
-            || match value.value().shared().map(KernelTerm::node) {
-                // The written width check treats a machine match as a word
-                // with no implied width. Its typed arms were checked at construction.
-                Some(KernelTermNode::Match(_)) => None,
-                // A machine read fixes its entire width at the selected kind.
-                // Leave a mismatch to the existing diagnostic.
-                Some(KernelTermNode::MemoryLoad { kind, .. })
-                    if MachineIntegerType::from_program_type(value.program_type()).is_some_and(
-                        |format| {
-                            CarrierWidth::of_machine_type(format) == CarrierWidth::of_load(*kind)
-                        },
-                    ) =>
-                {
-                    None
-                }
-                _ => crate::kernel::value_mismatch(value.native()),
-            },
-            value.value(),
+            || value.store_width_mismatch(),
+            &value,
         );
         let base = intern_derivation_base(&mut self);
         // Cache invalidation is internal to this store, not a memory event.
