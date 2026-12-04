@@ -4607,7 +4607,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         tactic: PostExecutionTactic::ImplicitSolve,
                     };
                     // Only an ordered drain that has no closing `solve` and no
-                    // further resource operation of its own needs the
+                    // further state-sensitive operation of its own needs the
                     // transition up front. A control node defers the transition
                     // to the reached closer, since earlier tactics can decide
                     // which arm will run. An expanded proof closes its
@@ -4622,7 +4622,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::ImplicitSolve
                                 | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
-                                    ProofTactic::FoldResource(_)
+                                    ProofTactic::Mark(_)
+                                        | ProofTactic::FoldResource(_)
                                         | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)

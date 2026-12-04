@@ -4988,7 +4988,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
         SpecDefinitions::new(&predicate_environment, &click_function_environment),
         &theorem_environment,
     );
-    let Some((until, _)) = crate::kernel::search::ProofSearch::try_execute_until_descendant(
+    let Some((until, _)) = crate::surface::proof::smart_execution::execute_until(
         &(root),
         &ExecutionPoint::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(1),
@@ -5249,7 +5249,7 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
         SpecDefinitions::new(&predicate_environment, &click_function_environment),
         &theorem_environment,
     );
-    let Some((at_call, _)) = crate::kernel::search::ProofSearch::try_execute_until_descendant(
+    let Some((at_call, _)) = crate::surface::proof::smart_execution::execute_until(
         &(root),
         &ExecutionPoint::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(1),

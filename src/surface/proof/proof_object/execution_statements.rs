@@ -1394,6 +1394,24 @@ impl<'a> Proof<'a> {
     }
 
     pub(super) fn apply_execution_mark(&self, name: &str) -> Result<KernelProofHandle, ClickError> {
+        let record = |recorded_states: &mut RecordedStates, state: &ExecutionState| {
+            let selector = ProgramPointSelector::Mark(name.to_string());
+            if recorded_states.contains_key(&selector) {
+                return Err(self.step_error(format!("duplicate proof mark `{name}`")));
+            }
+            recorded_states.insert(selector, state.clone());
+            Ok(())
+        };
+        if let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() {
+            let mut goal = goal.clone();
+            let mut data = goal.data.as_ref().clone();
+            record(&mut data.presentation.recorded_states, &data.core.state)?;
+            goal.data = Arc::new(data);
+            return self
+                .state
+                .replace_focused_obligation(Obligation::FunctionOutcome(goal))
+                .map_err(|_| self.step_error("outcome goal is no longer open"));
+        }
         if !matches!(self.context.as_ref(), ProofContext::Execution(_)) {
             return Err(self.step_error("`mark` requires an execution-frontier proof"));
         }
@@ -1402,13 +1420,7 @@ impl<'a> Proof<'a> {
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         let mut presentation = execution.presentation.clone();
-        let selector = ProgramPointSelector::Mark(name.to_string());
-        if presentation.recorded_states.contains_key(&selector) {
-            return Err(self.step_error(format!("duplicate proof mark `{name}`")));
-        }
-        presentation
-            .recorded_states
-            .insert(selector, (*execution.core.state).clone());
+        record(&mut presentation.recorded_states, &execution.core.state)?;
         self.state
             .replace_frontier_presentation(presentation)
             .map_err(|error| self.execution_update_error("`mark`", error))

@@ -32,6 +32,9 @@ impl SourceContext {
         ) {
             return true;
         }
+        if matches!(tactic, ProofTactic::Mark(_)) {
+            return self != Self::PureGoal;
+        }
         match self {
             Self::PureGoal => matches!(
                 tactic,
@@ -59,8 +62,7 @@ impl SourceContext {
             ),
             Self::ExecutionFrontier => matches!(
                 tactic,
-                ProofTactic::Mark(_)
-                    | ProofTactic::Step
+                ProofTactic::Step
                     | ProofTactic::StepContract(_)
                     | ProofTactic::StepBind(_)
                     | ProofTactic::StepCall(_)

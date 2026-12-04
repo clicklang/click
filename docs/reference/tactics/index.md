@@ -374,13 +374,13 @@ and materializes omitted phase proofs at the loop keyword.
 **Form:** `mark name;`
 
 **Specialized.** Write it to name the current state so a later fact can refer to
-it with `at(name, ...)`. At any live execution frontier, give the point the
-path is at now a proof-local name without advancing C.
+it with `at(name, ...)`. Give the current point a proof-local name without
+advancing C.
 
-**Accepts** a name not yet marked on the current path, at a live frontier of a
-C function's execution script: the claim's top-level script, a `branch` arm, a
-proof `if` or `cases` arm, or a loop's `maintain` proof. It records the current
-state under that name and changes nothing else:
+**Accepts** a name not yet marked on the current path in a C function's
+execution script, including branch arms, loop `maintain` proofs, and the
+continuation after function exit. At function exit it records the current
+state of that path's checked outcome.
 
 - From then on `at(name, e)` reads `e` in the recorded state. It can appear in
   a `have`, a `branch ensuring` interface, or the `ensures` clause the script
@@ -398,8 +398,6 @@ state under that name and changes nothing else:
   reaches that state.
 - A mark made inside a `maintain` proof, read outside that proof, also fails
   with `unknown proof mark`. Loop invariants use `at(loop(n).entry, e)`.
-- At function exit (after the last `step()` or `step_until(function.exit)`), `mark` is refused.
-  Mark before the last step, or name the final values directly.
 - Inside a `have ... by { ... }` body or a pure theorem, `mark` is refused.
   Write the mark in the execution script.
 - A mark names a point the path has already reached, not a point in the C
@@ -411,7 +409,7 @@ state under that name and changes nothing else:
 Click records the exact state at the marked point. Expansion leaves the simple tactic
 unchanged, and profiling attributes only its bounded checking work.
 
-**Checked examples:** [`proof_mark_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_current_frontier.md), [`proof_mark_duplicate.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_duplicate.md), [`proof_mark_unknown.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_unknown.md), [`proof_mark_survives_branch_join.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_survives_branch_join.md), [`nested_loop_enclosing_mark.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_enclosing_mark.md), [`nested_loop_inner_mark_stays_local.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_inner_mark_stays_local.md)
+**Checked examples:** [`proof_mark_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_current_frontier.md), [`proof_mark_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_function_exit.md), [`proof_mark_duplicate.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_duplicate.md), [`proof_mark_unknown.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_unknown.md), [`proof_mark_survives_branch_join.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_survives_branch_join.md), [`nested_loop_enclosing_mark.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_enclosing_mark.md), [`nested_loop_inner_mark_stays_local.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_inner_mark_stays_local.md)
 
 ### Single statements
 
@@ -672,7 +670,9 @@ leaves an open claim to the report that names it
 decide, and never splits: an undecided branch before the target refuses it, as
 it refuses `step()`. Its only proof search is the ordinary closer for each
 step's obligations. State any index disequality a store needs before it runs.
-If the proof is already at the target, `step_until` succeeds with zero steps.
+If the proof is already at the target, `step_until` succeeds with zero steps,
+including in checked-only verification. If reaching the target takes a step,
+checked-only verification requires explicit execution steps instead.
 This also applies at function exit and at the current loop’s back edge.
 The parser refuses the removed form `execute_until`
 and names `step_until`.
@@ -727,7 +727,7 @@ The indexed source layout resolves loop entries. Click checks every crossed
 transition; expansion prints those steps, and profiling reports the selected
 site.
 
-**Checked examples:** [`execute_until_runs_to_a_statement_region.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_runs_to_a_statement_region.md), [`execute_until_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_current_frontier.md), [`execute_until_selects_loop_entry.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_selects_loop_entry.md), [`execute_until_assignment.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_assignment.md), [`execute_until_read.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_read.md), [`execute_until_back_edge.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge.md), [`execute_until_back_edge_of_a_named_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge_of_a_named_loop.md), [`a_chained_region_ends_in_an_assignment_or_read.md`](https://github.com/clicklang/click/blob/master/mdtests/a_chained_region_ends_in_an_assignment_or_read.md), [`step_until_steps_to_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_steps_to_function_exit.md)
+**Checked examples:** [`execute_until_runs_to_a_statement_region.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_runs_to_a_statement_region.md), [`execute_until_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_current_frontier.md), [`execute_until_selects_loop_entry.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_selects_loop_entry.md), [`execute_until_assignment.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_assignment.md), [`execute_until_read.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_read.md), [`execute_until_back_edge.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge.md), [`execute_until_back_edge_of_a_named_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge_of_a_named_loop.md), [`a_chained_region_ends_in_an_assignment_or_read.md`](https://github.com/clicklang/click/blob/master/mdtests/a_chained_region_ends_in_an_assignment_or_read.md), [`step_until_steps_to_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_steps_to_function_exit.md), [`step_until_checked_only_at_target.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_checked_only_at_target.md)
 
 ### What facts survive a join?
 

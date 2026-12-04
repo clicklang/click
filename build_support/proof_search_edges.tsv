@@ -75,7 +75,6 @@ src/surface/proof/driver/execution.rs	driver	::advance_linear_open_scope	try_exe
 src/surface/proof/driver/execution.rs	driver	::advance_preservation_region	driver	5
 src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	driver	7
 src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	try_execute_to_exit	1
-src/surface/proof/driver/execution.rs	driver	::apply_frontier_source_tactic	try_execute_until	1
 src/surface/proof/driver/execution.rs	driver	::apply_source_step_proofs	driver	3
 src/surface/proof/driver/execution.rs	driver	::apply_written_theorem	driver	1
 src/surface/proof/driver/execution.rs	driver	::close_refuted_arm	driver	1
@@ -128,7 +127,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_direct_logical_closur
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_direct_model_equality_rewrite_closure	try_direct_model_equality_rewrite_closure	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_direct_structural_closure_with_quantified	try_direct_structural_closure_with_quantified	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_execute_to_exit	try_execute_to_exit_descendant	1
-src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_execute_until	try_execute_until_descendant	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_closure	try_disequality_by_refuted_equality	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_closure	try_disequality_by_selected_refutation	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_index_disequality_closure	try_execution_signed_arithmetic	1
@@ -611,11 +609,11 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_upper_bound_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_zero_witness_closure	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_zero_witness_closure	try_solve_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::with_goal_operation_identities	prove_operation_identities	1
+src/surface/proof/smart_execution/search.rs	mixed	::execute_until	try_execute_until_descendant	1
+src/surface/proof/smart_execution/search.rs	mixed	::execute_until_back_edge	try_execute_to_back_edge_descendant	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execute_to_back_edge_descendant	driver	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execute_to_exit	try_execute_to_exit_descendant	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execute_to_exit_descendant	try_focused_execute_to_exit_within	1
-src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execute_until	try_execute_until_descendant	1
-src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execute_until_descendant	try_execute_to_back_edge_descendant	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_execute_until_descendant	try_focused_execute_to_exit_within	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_fact_transport_from_candidates	fact_transport_candidate_search	1
 src/surface/proof/smart_execution/search.rs	search	ProofSearch::try_fixed_state_fact_transport	try_fact_transport_from_candidates	1
