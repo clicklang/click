@@ -3966,7 +3966,7 @@ fn synthesize_surface_atomic_proposition(
     let (mut surface_left, mut surface_right) = (surface_left?, surface_right?);
     if observed.get() {
         for expression in [&mut surface_left, &mut surface_right] {
-            if !matches!(expression, SyntaxTerm::Call { name, .. } if name == "to_integer") {
+            if !is_integer_observation(expression) {
                 *expression = SyntaxTerm::Call {
                     name: "to_integer".into(),
                     arguments: vec![expression.clone()],
@@ -4161,16 +4161,26 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
                     )
                 })
             {
+                // A side the comparison raiser already spelled as an
+                // Integer observation keeps it: observing it again lowers
+                // to the same fact but reads as a second conversion.
                 for expression in [left, right] {
-                    *expression = SyntaxTerm::Call {
-                        name: "to_integer".into(),
-                        arguments: vec![expression.clone()],
-                    };
+                    if !is_integer_observation(expression) {
+                        *expression = SyntaxTerm::Call {
+                            name: "to_integer".into(),
+                            arguments: vec![expression.clone()],
+                        };
+                    }
                 }
             }
         }
         _ => {}
     }
+}
+
+/// An operand already spelled as the Integer observation `to_integer(e)`.
+fn is_integer_observation(expression: &SyntaxTerm) -> bool {
+    matches!(expression, SyntaxTerm::Call { name, arguments } if name == "to_integer" && arguments.len() == 1)
 }
 
 /// A packed unsigned word compared with the numeric address of a pointer.

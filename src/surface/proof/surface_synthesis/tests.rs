@@ -12889,3 +12889,38 @@ fn declared_resource_raises_retained_machine_arguments() {
     assert!(!narrow.has_cached_native_argument());
     assert_eq!(exports, KernelTermExport::machine_export_count());
 }
+
+/// A signed comparison over C arithmetic already raises through its Integer
+/// observations. Spelling a presentation's conjunct observations keeps that
+/// single observation instead of observing it again.
+#[test]
+fn conjunct_observations_keep_a_raised_signed_arithmetic_observation() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new()
+        .with_local(
+            "x",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_921))),
+        )
+        .with_local(
+            "y",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_922))),
+        );
+    let lower = |text: &str| {
+        let parsed = parser::parse(&format!(
+            "void probe(int32 x, int32 y) {{ requires {text}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(requirement) = &parsed.function_blocks()[0].requires()[0]
+        else {
+            panic!("comparison requirement");
+        };
+        relower_written_proposition(requirement, &state).unwrap()
+    };
+    let original = lower("to_integer(x) == to_integer(y + 3)");
+    let mut raised =
+        synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
+    spell_conjunct_observations(&original, &mut raised);
+    let spelling = crate::surface::printing::source_click_proposition(&raised);
+    assert_eq!(spelling, "to_integer(x) == to_integer((y + 3))");
+    assert_eq!(lower(&spelling), original, "{spelling}");
+}
