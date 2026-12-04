@@ -6594,7 +6594,10 @@ pub(super) fn prepare_loop_top_state(
                     variables,
                     budget,
                 )?;
-                let top_state = top_state.with_resource_context(head_state.resources().clone());
+                let mut top_state =
+                    top_state.with_resource_context(head_state.resources().clone());
+                // The frame goes on from the head, with the mints it made.
+                top_state.mint_log = head_state.mint_log().clone();
                 (rebound, head_state, top_state, Vec::new())
             }
             Err(failure) => (
