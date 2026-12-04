@@ -926,6 +926,21 @@ evaluate to `true`.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
+### `integer::equal_ge`
+
+```click
+theorem equal_ge(a: Integer, b: Integer) {
+    requires a == b;
+    ensures b <= a by { rewrite(a, b); close(); }
+}
+```
+
+**Kind:** proved theorem. The reverse direction of `equal_le`. A signed
+arithmetic certificate uses it to read an equality premise as the bound
+`b <= a` without first moving it to difference form.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
+
 ### `integer::round_down_le`
 
 ```click

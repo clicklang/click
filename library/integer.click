@@ -356,6 +356,11 @@ theorem equal_le(a: Integer, b: Integer) {
     ensures a <= b by { rewrite(a, b); close(); }
 }
 
+theorem equal_ge(a: Integer, b: Integer) {
+    requires a == b;
+    ensures b <= a by { rewrite(a, b); close(); }
+}
+
 // No nonnegativity assumption on the remainder is needed for this upper
 // bound. The strict upper bound and positive divisor are both essential.
 axiom round_down_le(value: Integer, bound: Integer, divisor: Integer, remainder: Integer) {

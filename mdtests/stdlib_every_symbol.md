@@ -2151,6 +2151,9 @@ theorem check_integer_congruence(a: Integer, b: Integer, c: Integer, d: Integer,
     ensures a <= b by {
         apply(integer::equal_le(a, b));
     }
+    ensures b <= a by {
+        apply(integer::equal_ge(a, b));
+    }
 }
 
 theorem check_integer_strict_step(a: Integer, b: Integer) {

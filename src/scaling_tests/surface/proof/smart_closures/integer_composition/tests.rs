@@ -32,3 +32,70 @@ fn integer_composition_checking_ignores_growing_related_and_unrelated_contexts()
         );
     }
 }
+
+/// Deterministic smart work of the `deduce` proving `source`'s only claim.
+fn deduce_work(source: &str) -> usize {
+    let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+        crate::surface::verify_c_sources(source, &[])
+    });
+    verified.unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+    samples
+        .iter()
+        .filter(|sample| sample.tactic.class == "smart")
+        .map(|sample| sample.work)
+        .sum()
+}
+
+/// `0 <= a0 < a1 < ... < ak <= 1000` gives `0 <= to_integer(a0 + 1)`.
+fn signed_bound_chain(links: usize) -> String {
+    let parameters = (0..=links)
+        .map(|index| format!("a{index}: int32"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut premises = vec!["0 <= a0".to_string()];
+    premises.extend((0..links).map(|index| format!("a{index} < a{}", index + 1)));
+    premises.push(format!("a{links} <= 1000"));
+    let requires = premises
+        .iter()
+        .map(|premise| format!("    requires {premise};\n"))
+        .collect::<String>();
+    format!(
+        "theorem chain({parameters}) {{\n{requires}    ensures 0 <= to_integer(a0 + 1) by {{ deduce({}); }}\n}}\n",
+        premises.join(", ")
+    )
+}
+
+/// A signed bound's certificate keeps each premise in its written order and
+/// sums it with one `add_le`, so a chain of bounds costs a constant per link.
+/// The difference-form emitter rewrote every premise and every sum through
+/// `x - y <= 0`: measured 2026-12-04, `deduce` cost 182,487 units at one link
+/// and 602,521 at eight, and the two-bound `lower`/`upper` repros of a loop
+/// back edge's `i = i + 1` cost 170,617 and 273,807.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: signed bound chains up to sixteen links"]
+fn a_signed_bound_chain_certificate_costs_a_constant_per_link() {
+    let two_bounds = |goal: &str| {
+        format!(
+            "theorem bound(a: int32, n: int32) {{\n    requires 0 <= a;\n    requires a < n;\n    requires n <= 1;\n    ensures {goal} by {{ deduce(0 <= a, a < n, n <= 1); }}\n}}\n"
+        )
+    };
+    for goal in [
+        "0 <= to_integer(a + 1)",
+        "to_integer(a + 1) <= to_integer(n)",
+    ] {
+        let work = deduce_work(&two_bounds(goal));
+        assert!(work <= SIGNED_BOUND_CONSTANT, "`{goal}` cost {work} units");
+    }
+    let samples =
+        [1usize, 2, 4, 8, 16].map(|links| (links, deduce_work(&signed_bound_chain(links))));
+    for &(links, work) in &samples {
+        assert!(
+            work <= SIGNED_BOUND_CONSTANT + SIGNED_BOUND_PER_LINK * links,
+            "a {links}-link chain cost {work} units: {samples:?}"
+        );
+    }
+}
+
+const SIGNED_BOUND_CONSTANT: usize = 40_000;
+const SIGNED_BOUND_PER_LINK: usize = 10_000;
