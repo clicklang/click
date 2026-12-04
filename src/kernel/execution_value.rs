@@ -561,7 +561,7 @@ impl StoredMemoryValue {
             StoredProgramPayload::Machine { written, .. } => {
                 matches!(
                     written,
-                    WrittenMachineProducer::Read(_)
+                    WrittenMachineProducer::Read { .. }
                         | WrittenMachineProducer::Address(..)
                         | WrittenMachineProducer::MixedCall(_)
                         | WrittenMachineProducer::IntegerConversion(..)
@@ -666,7 +666,7 @@ impl StoredMemoryValue {
     pub(in crate::kernel) fn store_width_mismatch(&self) -> Option<String> {
         let width = match &self.0.value {
             StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Read(read),
+                written: WrittenMachineProducer::Read { read, .. },
                 ..
             } => Some(CarrierWidth::of_load(read.written_read_parts().2)),
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
@@ -789,7 +789,7 @@ impl std::hash::Hash for StoredMemoryValue {
         }
         if let StoredProgramPayload::Machine {
             carrier,
-            written: WrittenMachineProducer::Read(read),
+            written: WrittenMachineProducer::Read { read, .. },
             ..
         } = &self.0.value
         {
@@ -1618,7 +1618,10 @@ impl WrittenPointerInteger {
 #[derive(Debug)]
 enum WrittenMachineProducer {
     Leaf(WrittenOperandLeaf),
-    Read(WrittenMachineRead),
+    Read {
+        read: WrittenMachineRead,
+        root: std::sync::OnceLock<Option<KernelTerm>>,
+    },
     Address(Box<Address>, AddressObjectClass),
     MixedCall(SharedPureApplication),
     Binary(WrittenLeafBinary),
@@ -1763,7 +1766,7 @@ impl WrittenMachineProducer {
                 value: value.clone(),
                 destination: *destination,
             },
-            Self::Read(read) => read.clone().into_word(),
+            Self::Read { read, .. } => read.clone().into_word(),
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
             }
@@ -1775,7 +1778,7 @@ impl WrittenMachineProducer {
         use storage_keys::{ScalarAtom, ScalarStorageKey};
         match self {
             Self::Leaf(leaf) => ScalarStorageKey::from_atom(ScalarAtom::written(leaf.leaf())),
-            Self::Read(read) => {
+            Self::Read { read, .. } => {
                 let (load, kind) = read.identity();
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
@@ -1936,9 +1939,10 @@ impl StoredProgramPayload {
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 WrittenMachineProducer::MixedCall(SharedPureApplication::intern(name, arguments))
             }
-            read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
-                WrittenMachineRead::from_word(read).expect("matched read"),
-            ),
+            read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read {
+                read: WrittenMachineRead::from_word(read).expect("matched read"),
+                root: Default::default(),
+            },
             OldMachineTerm::IntegerToMachine { value, destination } => {
                 WrittenMachineProducer::IntegerConversion(value, destination)
             }
@@ -2162,12 +2166,20 @@ impl RetainedProgramValue {
 
     pub(in crate::kernel) fn written_operand_root(&self) -> Option<&KernelTerm> {
         if let StoredProgramPayload::Machine {
-            written: WrittenMachineProducer::Word(slot),
-            ..
+            carrier, written, ..
         } = &self.0.value
-            && let WrittenWordSlot::Produced(operand) = slot.as_ref()
         {
-            return operand.root();
+            match written {
+                WrittenMachineProducer::Read { read, root } => {
+                    return root.get_or_init(|| read.producer(*carrier)).as_ref();
+                }
+                WrittenMachineProducer::Word(slot)
+                    if let WrittenWordSlot::Produced(operand) = slot.as_ref() =>
+                {
+                    return operand.root();
+                }
+                _ => {}
+            }
         }
         self.root()
     }
@@ -2181,7 +2193,7 @@ impl RetainedProgramValue {
             StoredProgramPayload::Machine {
                 carrier, written, ..
             } => match written {
-                WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                WrittenMachineProducer::Read { .. } => self.written_operand_root().cloned(),
                 WrittenMachineProducer::Word(_) => self
                     .written_operand_root()
                     .map(|root| root.with_machine_observation_type(*carrier)),
@@ -2206,7 +2218,7 @@ impl RetainedProgramValue {
         use storage_keys::ScalarAtom;
         match &self.0.value {
             StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Read(read),
+                written: WrittenMachineProducer::Read { read, .. },
                 ..
             } => {
                 let (load, kind) = read.identity();
