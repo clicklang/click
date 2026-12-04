@@ -5294,7 +5294,11 @@ impl<'a> TermRewrite<'a> {
                 }
                 let mapped = if let Some(MachineOperandView::Shared(root)) =
                     v.shared().element_count_operand()
-                    && matches!(root.node(), KernelTermNode::ApplicationCount(_))
+                    && (matches!(root.node(), KernelTermNode::ApplicationCount(_))
+                        || matches!(
+                            root.node().written_word_slot(),
+                            Some(WrittenWordSlot::Count(..))
+                        ))
                     && let Some(count) = self.shared_machine_operand(root)
                 {
                     v.map_address_fields(|address| self.pointer(address))

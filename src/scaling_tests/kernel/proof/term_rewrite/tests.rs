@@ -2548,3 +2548,50 @@ fn pointer_comparison_offset_canonicalization_keeps_count_output_cold() {
     });
     assert!(work.windows(2).all(|pair| pair[1] <= 5 * pair[0]));
 }
+
+#[test]
+fn pointer_count_rewrite_reads_written_application_slots_directly() {
+    let work = [4, 16, 64].map(|arity| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let from = OldMachineTerm::var(Variable(1_006_501));
+        let to = OldMachineTerm::constant(8);
+        let mut args = vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            from.clone(),
+        ))];
+        args.extend(std::iter::repeat_n(
+            PureFunctionArgument::Value(ProgramValue::Void),
+            arity - 1,
+        ));
+        let application = SharedPureApplication::intern("rewrite_written_count".into(), args);
+        let count = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            OldMachineTerm::PureApplicationCount(application.clone()),
+        );
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1_006_502)),
+            ProgramType::UInt8Pointer,
+        )
+        .with_application_count(&application)
+        .with_replaced_typed_count(count.clone());
+        let mut rewrite = TermRewrite::for_bits(&from, &to);
+        let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.value(&ProgramValue::Pointer(pointer))
+        });
+        let ProgramValue::Pointer(pointer) = value else {
+            panic!("rewritten wide pointer");
+        };
+        let application = pointer.counted_application().expect("retained count");
+        assert_eq!(
+            application.argument(0),
+            &PureFunctionArgument::Value(ProgramValue::Int32(to.clone()))
+        );
+        assert_eq!(application.arity(), arity);
+        assert!(rewrite.refusal().is_none());
+        let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
+            panic!("original count slot");
+        };
+        assert!(written.get().is_none());
+        work
+    });
+    assert!(work.windows(2).all(|pair| pair[1] <= 5 * pair[0]));
+}
