@@ -3702,7 +3702,7 @@ impl ProgramValue {
         Self::PointerInteger(PointerIntegerValue {
             numeric: Box::new(self),
             pointer: Box::new(Pointer::new(identity, ProgramType::VoidPointer)),
-            kind: PointerIntegerKind::Word { changed_bits: 0 },
+            kind: PointerIntegerKind::unchanged_word(),
         })
     }
 

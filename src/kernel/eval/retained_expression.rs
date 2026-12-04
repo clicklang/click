@@ -1425,7 +1425,7 @@ mod tests {
                         outcome: ExpressionOutcome::Value(ExecutionValue::Native(
                             ProgramValue::PointerInteger(record)
                         )), ..
-                    }] if matches!(record.kind, PointerIntegerKind::Word { changed_bits: 0 })
+                    }] if record.kind.is_unchanged_word()
                         && matches!(record.numeric.as_ref(), ProgramValue::UInt64(OldMachineTerm::AlgebraicMatch { .. }))
                 ));
             }

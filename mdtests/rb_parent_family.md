@@ -234,6 +234,10 @@ void set_black_parent(struct rb_node* node, struct rb_node* parent) {
     requires aligned(parent, 8);
     owns node->__rb_parent_color;
     ensures node->__rb_parent_color == address(parent) + 1;
+} by {
+    have (address(parent) & 1u64) == 0u64 by { deduce(aligned(parent, 8)); }
+    apply(click::integer::uint64_or_disjoint(address(parent), 1u64));
+    step_until(function.exit);
 }
 
 struct rb_node* detach_black(struct rb_node* node) {
