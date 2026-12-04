@@ -2213,7 +2213,7 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
         );
         work
     };
-    let samples = [8, 32, 128].map(|cells| work(cells, 0));
+    let samples = [2, 8, 32, 128].map(|cells| work(cells, 0));
     eprintln!("refused cases: {samples:?}");
     for pair in samples.windows(2) {
         assert!(pair[1] <= 6 * pair[0], "{samples:?}");
