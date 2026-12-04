@@ -961,7 +961,12 @@ int32 short_sum(int32 seed) {
             );
         })
         .iter()
-        .map(|line| line.trim_end_matches('\n').split('\t').map(str::to_string).collect())
+        .map(|line| {
+            line.trim_end_matches('\n')
+                .split('\t')
+                .map(str::to_string)
+                .collect()
+        })
         .collect()
     }
 
@@ -1349,13 +1354,17 @@ int32 drain(uint32 x) {
             .collect::<Vec<_>>();
         assert!(!computed.is_empty(), "{uint32:#?}");
         assert!(
-            computed.iter().all(|(outcome, reasons, _)| *outcome == "unraised"
-                && reasons.contains("uint32 comparison unspelled")),
+            computed
+                .iter()
+                .all(|(outcome, reasons, _)| *outcome == "unraised"
+                    && reasons.contains("uint32 comparison unspelled")),
             "{computed:#?}"
         );
         assert!(
-            uint32.iter().any(|(outcome, _, original)| *outcome == "same"
-                && original.starts_with("0u32 < at(")),
+            uint32
+                .iter()
+                .any(|(outcome, _, original)| *outcome == "same"
+                    && original.starts_with("0u32 < at(")),
             "{uint32:#?}"
         );
     }
