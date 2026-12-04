@@ -501,6 +501,7 @@ fn form_of_uncached(
     // as a resource fact `word == address(next) + tag` does.
     for (equal, source) in assumptions.recorded_uint64_equals(term) {
         if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+            if std::env::var_os("CLICK_DBG_ROUTES").is_some() { eprintln!("DBG ROUTE1 source={:?}", source); }
             used.cite(source.clone());
             return Ok(Some(form));
         }
@@ -519,6 +520,7 @@ fn form_of_uncached(
         )
     {
         if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+            if std::env::var_os("CLICK_DBG_ROUTES").is_some() { eprintln!("DBG ROUTE2 source={:?}", source); }
             used.cite(source.clone());
             return Ok(Some(form));
         }
@@ -538,6 +540,7 @@ fn form_of_uncached(
         }
         for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
             if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+                if std::env::var_os("CLICK_DBG_ROUTES").is_some() { eprintln!("DBG ROUTE3 fact={:?}", fact); }
                 used.cite(fact.clone());
                 used.complete = false;
                 return Ok(Some(form));

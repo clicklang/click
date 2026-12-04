@@ -14757,8 +14757,11 @@ fn bind_composite_witness_values(
                     return Some(Address::null());
                 }
                 let mut used = super::eval::pointer_tags::UsedFacts::new();
-                super::eval::pointer_tags::tagged_address_form(term, assumptions, &mut used)
-                    .map(|form| form.pointer)
+                if std::env::var_os("CLICK_DBG_ROUTES").is_some() { eprintln!("DBG WITNESS {} begin", witness.name()); }
+                let r = super::eval::pointer_tags::tagged_address_form(term, assumptions, &mut used)
+                    .map(|form| form.pointer);
+                if std::env::var_os("CLICK_DBG_ROUTES").is_some() { eprintln!("DBG WITNESS {} end found={}", witness.name(), r.is_some()); }
+                r
             })
             // Explicit folds retain the legacy held-child inference when a
             // word supplies no origin. Return construction passes None and
