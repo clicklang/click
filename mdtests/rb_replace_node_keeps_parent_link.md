@@ -189,9 +189,39 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have separate(memory(root->rb_node), memory(new->rb_right)) by close();
     mark copied;
     step_until(function.exit);
-    have new->rb_left == at(copied, new->rb_left) by close();
-    have new->rb_right == at(copied, new->rb_right) by close();
-    have new->__rb_parent_color == at(copied, new->__rb_parent_color) by close();
+    // The splice stores only `root->rb_node`: carry each copied field over it.
+    have separate(statement(4).footprint, memory(new->rb_left)) by {
+        deduce(separate(memory(root->rb_node), memory(new->rb_left)));
+    }
+    have separate(statement(4).footprint, memory(new->rb_right)) by {
+        deduce(separate(memory(root->rb_node), memory(new->rb_right)));
+    }
+    have separate(statement(4).footprint, memory(new->__rb_parent_color)) by {
+        deduce(separate(memory(root->rb_node), memory(new->__rb_parent_color)));
+    }
+    have at(statement(4).exit, new->rb_left) == at(statement(4).entry, new->rb_left) by {
+        preserve(memory(new->rb_left), statement(4));
+    }
+    have at(statement(4).exit, new->rb_right) == at(statement(4).entry, new->rb_right) by {
+        preserve(memory(new->rb_right), statement(4));
+    }
+    have at(statement(4).exit, new->__rb_parent_color)
+        == at(statement(4).entry, new->__rb_parent_color) by {
+        preserve(memory(new->__rb_parent_color), statement(4));
+    }
+    have new->rb_left == at(copied, new->rb_left) by {
+        rewrite(at(statement(4).exit, new->rb_left), at(statement(4).entry, new->rb_left));
+        close();
+    }
+    have new->rb_right == at(copied, new->rb_right) by {
+        rewrite(at(statement(4).exit, new->rb_right), at(statement(4).entry, new->rb_right));
+        close();
+    }
+    have new->__rb_parent_color == at(copied, new->__rb_parent_color) by {
+        rewrite(at(statement(4).exit, new->__rb_parent_color),
+            at(statement(4).entry, new->__rb_parent_color));
+        close();
+    }
     close();
 }
 
