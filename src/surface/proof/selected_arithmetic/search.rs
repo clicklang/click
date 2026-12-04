@@ -850,6 +850,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut budget = RewriteBudget {
             attempts: REWRITE_ATTEMPTS,
             solve_closures: REWRITE_SOLVE_CLOSURES,
+            stops_at_refutation: true,
         };
         crate::kernel::search::ProofSearch::rewrite_search(
             search_input,
@@ -889,6 +890,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut budget = RewriteBudget {
             attempts: REWRITE_ATTEMPTS,
             solve_closures: REWRITE_SOLVE_CLOSURES,
+            stops_at_refutation: false,
         };
         let mut seen =
             std::collections::BTreeMap::from([(RewriteGoalKey::new(goal), candidates.len())]);
@@ -1652,6 +1654,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// checked step. A goal already reached with at least as many rewrites
     /// left is not explored again, and the whole search tries at most
     /// `REWRITE_ATTEMPTS` rewrites.
+    ///
+    /// When `budget.stops_at_refutation` is set, every rewrite this level can
+    /// take is computed first, without a checked step. If one of them leaves
+    /// a goal that computes false, the goal holds only in a contradictory
+    /// context: the closers try that rewritten goal once, and the whole
+    /// search ends.
     pub(super) fn rewrite_search(
         search_input: &Proof<'a>,
         candidates: &[Vec<(Proposition, SyntaxProposition)>],
@@ -1666,15 +1674,49 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(current) = search_input.goal() else {
             return Ok(None);
         };
+        // Which rewrites apply here, computed without a checked step. A goal
+        // that one leaves computing false holds only in a contradictory
+        // context, as in a case arm that cannot occur. If there is one, only
+        // such rewrites are tried, each once with no rewrite after it, and
+        // the search ends.
+        let mut applies = Vec::with_capacity(candidates.len());
+        let mut refutes = Vec::with_capacity(candidates.len());
+        for (index, forms) in candidates.iter().enumerate() {
+            let mut form_applies = Vec::with_capacity(forms.len());
+            let mut form_refutes = Vec::with_capacity(forms.len());
+            for (kernel, _) in forms {
+                check_verification_deadline()?;
+                let rewritten = (!used[index])
+                    .then(|| {
+                        crate::kernel::proof::equality_rewrite::equality_rewrite_result(
+                            current, kernel,
+                        )
+                    })
+                    .flatten();
+                form_refutes.push(
+                    budget.stops_at_refutation
+                        && rewritten.as_ref().is_some_and(|rewritten| {
+                            crate::kernel::proof::fact_reasoning::computes_leaf(&Proposition::Not(
+                                Box::new(rewritten.clone()),
+                            ))
+                        }),
+                );
+                form_applies.push(rewritten.is_some());
+            }
+            applies.push(form_applies);
+            refutes.push(form_refutes);
+        }
+        let refuted = refutes.iter().flatten().any(|refutes| *refutes);
+        if refuted {
+            applies = refutes;
+        }
         for (index, forms) in candidates.iter().enumerate() {
             if used[index] {
                 continue;
             }
-            for (kernel, surface) in forms {
+            for ((_, surface), applies) in forms.iter().zip(&applies[index]) {
                 check_verification_deadline()?;
-                if !crate::kernel::proof::equality_rewrite::equality_rewrite_applies(
-                    current, kernel,
-                ) {
+                if !applies {
                     continue;
                 }
                 if budget.attempts == 0 {
@@ -1708,7 +1750,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
                 seen.insert(goal, left);
-                if depth > 1 {
+                if depth > 1 && !refuted {
                     used[index] = true;
                     let found = crate::kernel::search::ProofSearch::rewrite_search(
                         &(rewritten),
@@ -1725,6 +1767,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
             }
+        }
+        if refuted {
+            // Spending the remaining attempts stops every enclosing level.
+            budget.attempts = 0;
         }
         Ok(None)
     }
