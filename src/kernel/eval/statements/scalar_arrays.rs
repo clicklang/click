@@ -33,21 +33,22 @@ pub(super) fn execute(
         )]);
     };
     let copy_source = std::cell::OnceCell::new();
-    for target in evaluate_program_expression_paths(state, target, assumptions, budget)? {
-        let target_pointer = match target.outcome {
-            ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => pointer,
-            outcome => {
-                paths.push(path(
-                    expression_error(outcome),
-                    target.facts,
-                    target.obligations,
-                ));
-                continue;
-            }
+    for target in evaluate_expression_value_paths(state, target, assumptions, budget)? {
+        let target_pointer = match &target.outcome {
+            ExpressionOutcome::Value(value) => value.pointer(),
+            _ => None,
+        };
+        let Some(target_pointer) = target_pointer else {
+            paths.push(path(
+                expression_error(target.outcome),
+                target.facts,
+                target.obligations,
+            ));
+            continue;
         };
         let selected =
             assumptions_with_path_context(assumptions, &target.facts, &target.obligations);
-        for source in evaluate_program_expression_paths(state, source, &selected, budget)? {
+        for source in evaluate_expression_value_paths(state, source, &selected, budget)? {
             let Some((facts, mut obligations)) = merge_execution_pure_facts_and_obligations(
                 &target.facts,
                 &target.obligations,
@@ -69,11 +70,12 @@ pub(super) fn execute(
                 Some(value)
             } else {
                 crate::kernel::eval::coerce_program_value_to_type(
-                    value,
+                    value.into_native(),
                     element_type,
                     &mut obligations,
                     &selected,
                 )
+                .map(ExecutionValue::Native)
             };
             let Some(value) = value else {
                 paths.push(path(
@@ -87,7 +89,7 @@ pub(super) fn execute(
             if bytes != 0
                 && let Some(refusal) = subobject_access_refusal(
                     target,
-                    &target_pointer,
+                    target_pointer,
                     bytes,
                     &facts,
                     &obligations,
@@ -142,7 +144,7 @@ pub(super) fn execute(
                 })
             } else {
                 let destination = MemoryRange::from_pointer_value(
-                    &target_pointer,
+                    target_pointer,
                     0u32.into(),
                     count.into(),
                     element_type.byte_width(),
@@ -161,7 +163,7 @@ pub(super) fn execute(
                 continue;
             }
             if copy && bytes != 0 {
-                let ProgramValue::Pointer(source) = &value else {
+                let Some(source) = value.pointer() else {
                     paths.push(path(
                         StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         facts,
@@ -211,6 +213,11 @@ pub(super) fn execute(
             let source_point =
                 (copy && bytes != 0).then(|| copy_source.get_or_init(|| state.program_point()));
             let fresh_assumptions = fresh.then(PureFactContext::new);
+            let value = if copy && let Some(source) = value.pointer() {
+                ProgramValue::Pointer(source.clone())
+            } else {
+                value.into_native()
+            };
             let memory = state.memory().clone().write_scalar_array_region_at(
                 target,
                 element_type,
@@ -251,12 +258,113 @@ fn path(
 ) -> StatementExecutionPath {
     StatementExecutionPath::new(outcome, facts, obligations)
 }
-fn expression_error(outcome: ExpressionOutcome) -> StatementOutcome {
+fn expression_error<T>(outcome: ExpressionOutcome<T>) -> StatementOutcome {
     match outcome {
         ExpressionOutcome::UndefinedBehavior(error) => StatementOutcome::UndefinedBehavior(error),
         ExpressionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
         ExpressionOutcome::Value(_) => StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn scalar_array_checks_pointer_operands_without_exporting_match_arms() {
+    use crate::kernel::{
+        KernelMatch, KernelMatchArm, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: crate::kernel::BindingNames::default(),
+            },
+            KernelTerm::variable(ty, crate::kernel::Variable(996_031)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let matched = ProgramExpression::value(ExecutionValue::Shared(matched));
+    let before = (
+        KernelTermExport::machine_export_count(),
+        KernelMatch::scalar_output_count(),
+    );
+    let paths = execute(
+        &ExecutionState::new(),
+        &matched,
+        &crate::kernel::program_expression::int32_literal(0),
+        ProgramType::Int32,
+        2,
+        false,
+        true,
+        &PureFactContext::new(),
+        &mut ExecutionBudget::for_new_execution(),
+    )
+    .unwrap();
+    assert!(matches!(
+        paths.as_slice(),
+        [StatementExecutionPath {
+            outcome: StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+            ..
+        }]
+    ));
+
+    let base = Address::new(
+        "local:retained_array_target".into(),
+        AddressOffset::constant(0),
+    );
+    let target = ProgramExpression::value(ProgramValue::typed_pointer(
+        base.clone(),
+        ProgramType::Int32Pointer,
+    ));
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 8u32));
+    let with_authority =
+        state
+            .clone()
+            .with_resource_context(ResourceContext::new().unchecked_with_fact(
+                ResourceFact::own_memory(MemoryRange::new(base, 0u32.into(), 2u32.into())),
+            ));
+    for (state, has_authority) in [(state, false), (with_authority, true)] {
+        let paths = execute(
+            &state,
+            &target,
+            &matched,
+            ProgramType::Int32,
+            2,
+            true,
+            true,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("one refused copy path");
+        };
+        assert!(matches!(
+            (&path.outcome, has_authority),
+            (
+                StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. }),
+                false
+            ) | (
+                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                true
+            )
+        ));
+    }
+    assert_eq!(
+        (
+            KernelTermExport::machine_export_count(),
+            KernelMatch::scalar_output_count()
+        ),
+        before
+    );
 }
 
 /// Evaluate explicit initializers, then install and seal the complete array in
