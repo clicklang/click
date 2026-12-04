@@ -1062,6 +1062,36 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn integer_and_algebraic_quantifiers_round_trip() {
+        // A quantifier over Integer or an algebraic type raised to nothing,
+        // with no reason noted: only machine-integer and slice binders were
+        // raised.
+        for (name, text, quantifier) in [
+            (
+                "integer_exists_choose.md",
+                include_str!("../../../mdtests/integer_exists_choose.md"),
+                "exists (",
+            ),
+            (
+                "have_algebraic_existential_implication_alpha.md",
+                include_str!("../../../mdtests/have_algebraic_existential_implication_alpha.md"),
+                "exists (caller_path: Nat)",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let quantified = lines
+                .iter()
+                .filter(|(_, original)| original.contains(quantifier))
+                .collect::<Vec<_>>();
+            assert!(!quantified.is_empty(), "{lines:#?}");
+            assert!(
+                quantified.iter().all(|(outcome, _)| outcome == "same"),
+                "{quantified:#?}"
+            );
+        }
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn copied_parameter_pointer_definedness_round_trips() {
