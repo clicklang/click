@@ -1843,6 +1843,31 @@ int caller(int *p, int *q) {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two verifications of an 8s fixture"]
+fn symbolic_ownership_boundary_refusal_goal_pastes_back_as_a_have() {
+    let (source, sources) =
+        mdtest_sources("mdtests/an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md");
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let error = verify_c_sources(&source, &sources)
+        .map_err(|error| error.report())
+        .expect_err("the unstated ownership boundary is refused");
+    let goal = error
+        .split_once("pending goal: ")
+        .and_then(|(_, rest)| rest.lines().next())
+        .unwrap_or_else(|| panic!("the refusal names its pending goal:\n{error}"));
+    let unstated = "    // The ownership boundary of the callback's view is not stated here.\n";
+    assert!(source.contains(unstated), "{source}");
+    let pasted = source.replace(unstated, &format!("    have {goal} by close();\n"));
+    verify_c_sources(&pasted, &sources)
+        .map_err(|error| error.report())
+        .unwrap_or_else(|error| panic!("{error}\n{pasted}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn symbolic_return_boundary_expands_and_replays_its_explicit_frame_proof() {
     let (source, sources) =

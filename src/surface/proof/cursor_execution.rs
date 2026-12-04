@@ -1988,6 +1988,7 @@ pub(super) fn execute_step_successor_from_frontier_position(
 /// explicit placeholders as well as legacy source-place elisions.
 fn describe_runtime_error_before_statement(
     error: &crate::kernel::RuntimeError,
+    execution: &ExecutionProofState,
     state: &ExecutionState,
     function: &crate::languages::interface::ImportedFunction,
     parameter_binding: ParameterBinding<'_>,
@@ -1997,6 +1998,35 @@ fn describe_runtime_error_before_statement(
             + text.matches("<pointer ").count()
             + text.matches("<unnamed ").count()
     };
+    if let crate::kernel::RuntimeError::PendingCallObligations(pending) = error {
+        // Spell each goal in its authored form, naming loads by the program
+        // points the execution recorded, so the text pastes back as a `have`.
+        let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+            &execution.presentation.recorded_states,
+        );
+        let entry = execution.core.frontier.execution_start_state(state);
+        return crate::surface::diagnostics::describe_pending_call_obligations(
+            pending,
+            parameter_binding,
+            |obligation, _labels| {
+                let (synthesized, reasons) = super::raise_lower_audit::collecting_reasons(|| {
+                    super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
+                        obligation.proposition(),
+                        parameter_binding,
+                        entry,
+                        state,
+                    )
+                });
+                match synthesized {
+                    Some(goal) => format!(
+                        "pending goal: {}",
+                        crate::surface::printing::source_click_proposition(&goal)
+                    ),
+                    None => format!("pending goal has no Surface form: {reasons}"),
+                }
+            },
+        );
+    }
     let over_parameters = describe_runtime_error(error, parameter_binding);
     let missing_parameters = missing_names(&over_parameters);
     if missing_parameters == 0 {
@@ -2824,6 +2854,7 @@ fn execute_step_from_frontier_position_selecting_path(
                         "{}{}",
                         describe_runtime_error_before_statement(
                             error,
+                            execution,
                             &current_state,
                             proof_context.parsed_function,
                             parameter_binding,
@@ -3708,6 +3739,7 @@ fn apply_certified_statement_successor(
                     "{}{}",
                     describe_runtime_error_before_statement(
                         &error,
+                        execution,
                         &current_state,
                         proof_context.parsed_function,
                         parameter_binding,
