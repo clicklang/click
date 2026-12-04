@@ -9014,6 +9014,15 @@ impl ResourceContext {
                 candidates.extend(remaining);
             }
         }
+        // The block bucket is keyed by the element base's raw term. A clause
+        // whose base is another term the e-graph proves equal sits in that
+        // term's class: one class lookup, no scan of the held clauses.
+        if matches!(fact.resource(), Resource::Iterated(_))
+            && let Some(class) = self.class_shape_candidates(fact, assumptions)
+        {
+            let known = candidates.iter().copied().collect::<BTreeSet<_>>();
+            candidates.extend(class.iter().copied().filter(|entry| !known.contains(entry)));
+        }
         let merge_candidates = fact.is_own().then(|| candidates.clone());
         if self.consume_fact_from_candidates(fact, assumptions, candidates) {
             return true;
