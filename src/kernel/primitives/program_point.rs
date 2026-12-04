@@ -265,10 +265,6 @@ impl PartialEq for PointReadWrite {
     }
 }
 
-/// The most cache-only steps between a call's predecessor point and the
-/// call itself that [`PathLink::call_starts_from`] follows.
-const NAMING_STEPS_BEFORE_A_CALL: usize = 8;
-
 #[derive(Debug)]
 pub(super) struct PointNode {
     id: ProgramPointId,
@@ -1180,36 +1176,6 @@ impl PathLink {
     /// The steps the path took from its predecessor to this point.
     pub(crate) fn steps(&self) -> Option<&StepLog> {
         self.0.as_ref().and_then(|node| node.steps.as_deref())
-    }
-
-    /// Whether the call this point's newest step records started from
-    /// `before`, its predecessor's memory: exactly, or after at most
-    /// [`NAMING_STEPS_BEFORE_A_CALL`] steps that only named cells already
-    /// held, such as the observations evaluating its arguments cached. Those
-    /// change no byte, so a read named at `before` reads what the call read.
-    pub(crate) fn call_starts_from(&self, base: &SharedMemory, before: &SharedMemory) -> bool {
-        let mut memory = base.clone();
-        for _ in 0..=NAMING_STEPS_BEFORE_A_CALL {
-            crate::instrumentation::record_deterministic_work(1);
-            if memory.arena_id() == before.arena_id() {
-                return true;
-            }
-            let Some(derivation) = memory.derivation() else {
-                return false;
-            };
-            let names_existing_cells = match derivation.as_ref() {
-                MemoryDerivation::CellObserved { .. } => true,
-                MemoryDerivation::CellsSeeded { base, run } => {
-                    crate::kernel::primitives::run_names_existing_cells(base, run)
-                }
-                _ => false,
-            };
-            if !names_existing_cells {
-                return false;
-            }
-            memory = derivation.base().clone();
-        }
-        false
     }
 
     /// For a branch join, the point where its arms split.
