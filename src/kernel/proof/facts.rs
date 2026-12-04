@@ -1113,9 +1113,21 @@ impl PureFactStore {
             return self.clone();
         }
         let fact = Arc::new(fact);
-        let context_fact = reasoning_form(&fact)
-            .filter(|form| form != fact.as_ref())
-            .map_or_else(|| fact.clone(), Arc::new);
+        // A closed comparison that fails (`0 == 1`) is decided by its
+        // literals just as one that holds. The fact is recorded and indexed
+        // as written; the reasoning context receives its decided form, the
+        // constant false, instead of filing a contradiction among its
+        // literals through every assumption index.
+        let context_fact = if closed_condition_truth(&fact) == Some(false) {
+            Arc::new(Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            ))
+        } else {
+            reasoning_form(&fact)
+                .filter(|form| form != fact.as_ref())
+                .map_or_else(|| fact.clone(), Arc::new)
+        };
         let assumptions = self
             .assumptions
             .clone()
@@ -2802,16 +2814,29 @@ pub(crate) fn is_definedness_guard(proposition: &Proposition) -> bool {
     }
 }
 
-/// A closed comparison that holds: decided from its literal roots alone
-/// (`machine_integer::comparison::closed_condition_value`). The constant
-/// `true` itself is an ordinary fact and is not included.
+/// Whether a closed comparison, as asserted with its polarity, holds:
+/// decided from its literal roots alone
+/// (`machine_integer::comparison::closed_condition_value`), with no fact
+/// lookup. `None` for any other proposition; the constants `true` and
+/// `false` themselves are ordinary facts and are not included.
+fn closed_condition_truth(fact: &Proposition) -> Option<bool> {
+    let Proposition::ConditionIs(condition, value) = fact else {
+        return None;
+    };
+    let operands = condition.operand_view();
+    let actual = match operands.closed_float_predicate_value() {
+        Some(actual) => actual,
+        None if operands.constant().is_none() => {
+            crate::kernel::machine_integer::comparison::closed_condition_value(operands)?
+        }
+        None => return None,
+    };
+    Some(actual == *value)
+}
+
+/// A closed comparison that holds (`closed_condition_truth`).
 fn closed_condition_holds(fact: &Proposition) -> bool {
-    matches!(fact, Proposition::ConditionIs(condition, value)
-    if condition.operand_view().closed_float_predicate_value().map_or_else(
-        || condition.operand_view().constant().is_none()
-            && crate::kernel::machine_integer::comparison::closed_condition_value(condition.operand_view()) == Some(*value),
-        |actual| actual == *value,
-    ))
+    closed_condition_truth(fact) == Some(true)
 }
 
 fn index_guarded_implication_fact(
@@ -5443,6 +5468,65 @@ mod propagated_fact_publication_tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/proof/facts/propagated_publication.rs");
+    }
+}
+
+#[cfg(test)]
+mod closed_condition_tests {
+    use super::*;
+    use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
+
+    fn closed(relation: CompareRelation, left: u32, right: u32, value: bool) -> Proposition {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                relation,
+                [
+                    &OldMachineTerm::constant(left),
+                    &OldMachineTerm::constant(right),
+                ]
+                .map(MachineOperandView::Old),
+            ),
+            value,
+        )
+    }
+
+    fn bound(index: u32) -> Proposition {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    &OldMachineTerm::var(Variable(0)),
+                    &OldMachineTerm::constant(index),
+                ]
+                .map(MachineOperandView::Old),
+            ),
+            true,
+        )
+    }
+
+    #[test]
+    fn closed_comparisons_are_decided_by_their_literals_in_either_polarity() {
+        let fails = closed(CompareRelation::Equal, 0, 1, true);
+        let holds = closed(CompareRelation::Equal, 0, 1, false);
+        assert_eq!(closed_condition_truth(&fails), Some(false));
+        assert_eq!(closed_condition_truth(&holds), Some(true));
+        assert_eq!(closed_condition_truth(&bound(3)), None);
+        let root = PureFactStore::from_ordered(&[bound(3)]);
+        let child = root.with_fact(fails.clone());
+        // Recorded and presented as written; only the context is decided.
+        assert!(child.contains(&fails));
+        assert!(child.occurrences().any(|fact| fact == &fails));
+        assert!(child.assumptions().is_inconsistent());
+        assert!(!root.assumptions().is_inconsistent());
+        let held = root.with_fact(holds.clone());
+        assert!(held.contains(&holds) && !held.assumptions().is_inconsistent());
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../scaling_tests/kernel/proof/facts/closed_condition_tests.rs");
     }
 }
 

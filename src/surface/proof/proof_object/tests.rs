@@ -3453,7 +3453,13 @@ fn proof_if_fork_and_join_work_is_logarithmic_in_unrelated_facts() {
             .expect("proof if should open both sibling case goals");
         let branch_allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
-        let allocation_bound = 8 * logarithmic_height + 16;
+        // Both branches, per unit of height: the then-fact's semantic
+        // indexes (3), the else-fact's membership, order and exact paths (2),
+        // one presentation entry per branch (2), and the context's admission
+        // of the decided false: exact propagation, polarity and condition
+        // source (3). Constant: branch bookkeeping, the conflict and its
+        // connection, and fixed-size indexes.
+        let allocation_bound = 10 * logarithmic_height + 24;
         assert!(
             branch_allocations <= allocation_bound,
             "size {size} branch fork allocated {branch_allocations} fact nodes (bound {allocation_bound})"
