@@ -248,12 +248,10 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
             ProgramType::UInt8Pointer,
         );
         let slice = data.shared().with_element_count(count.clone());
+        let value = ExecutionValue::Shared(KernelTerm::shared_pointer_value(slice.clone()));
         let memory = SymbolicMemory::new()
             .with_block("stored_slice_count", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
-            .store_retained(
-                cell.clone(),
-                KernelTerm::shared_pointer_value(slice.clone()).into(),
-            );
+            .store_retained(cell.clone(), value.clone());
         let point = ExecutionState::new().with_memory(memory).program_point();
         let read = OldMachineTerm::read_named(point, cell, LoadKind::SliceCount);
         let inspect = |operand: MachineOperandView<'_>| {
@@ -270,6 +268,9 @@ fn slice_count_read_over_write_keeps_the_producer_after_written_output() {
             with_read_over_write_operand(&read, inspect)
         });
         assert_eq!(result, Some(()));
+        assert_eq!(value.slice_length().unwrap().shared(), Some(&count));
+        let value = read_over_write_execution_value(ProgramValue::UInt64(read).into());
+        assert_eq!(value.shared(), Some(&count));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         work
     });

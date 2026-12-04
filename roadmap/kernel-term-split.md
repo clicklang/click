@@ -1471,10 +1471,11 @@ Comparison read-over-write can resolve a slice's data without rebuilding
 its count. It carries the selected metadata through unchanged when the
 count is already known. If the count is a separate read, it borrows the
 stored operand at that read's point. A read of just the data projects the
-thin pointer before requesting its written form. Proof read-over-write
-continues to borrow the selected count after a written pointer view has
-filled its compatibility cache. The pointer comparison rewrite's final
-offset canonicalization carries the already rewritten count through directly.
+thin pointer before requesting its written form. Proof read-over-write and
+retained length projection continue to borrow the selected count after a
+written pointer view has filled its compatibility cache. The pointer
+comparison rewrite's final offset canonicalization carries the already
+rewritten count through directly.
 
 Explicit native outputs still need the old count constructor.
 `LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
