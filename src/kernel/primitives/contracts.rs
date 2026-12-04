@@ -2911,6 +2911,11 @@ impl MemoryRange {
         self
     }
 
+    pub(in crate::kernel) fn with_carrier_array(mut self, carrier: ArrayObject) -> Self {
+        self.carrier = carrier.with_bounds(None);
+        self
+    }
+
     pub(in crate::kernel) fn carrier_owner(&self) -> Option<&Address> {
         self.carrier.owner()
     }
