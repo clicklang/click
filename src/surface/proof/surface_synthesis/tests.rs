@@ -12980,3 +12980,134 @@ fn conjunct_observations_keep_a_raised_signed_arithmetic_observation() {
     assert_eq!(spelling, "to_integer(x) == to_integer((y + 3))");
     assert_eq!(lower(&spelling), original, "{spelling}");
 }
+
+#[test]
+fn declared_resource_raises_its_retained_pointer_argument_cold() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, Pointer, ResourceArguments, ResourceFieldValue,
+        StoredResourceField, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let address = Address::symbolic(Variable(1_083_341));
+    let at_base = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer);
+    let pointer = Pointer::new(
+        address.with_offset(AddressOffset::constant(4)),
+        ProgramType::Int32Pointer,
+    );
+    let root = KernelTerm::shared_pointer_value(pointer.shared().clone());
+    let resource = Resource::Token {
+        name: "entry".into(),
+        arguments: ResourceArguments::from_stored([StoredResourceField::from_program(
+            ExecutionValue::Shared(root.clone()),
+        )]),
+    };
+    let parameters = [crate::languages::interface::ImportedParameter::new(
+        InterfaceType::Int32Pointer,
+        "p".into(),
+        None,
+    )];
+    let arguments = [ProgramExpression::value(at_base.clone())];
+    let binding = ParameterBinding::new(&parameters, &arguments);
+    let state = ExecutionState::new().with_local("p", at_base);
+    let names = BTreeMap::new();
+    let expected = synthesize_surface_resource_argument(
+        ResourceFieldValue::Program(&ProgramValue::Pointer(pointer)),
+        binding,
+        &state,
+        &names,
+    )
+    .expect("the written displaced pointer should raise");
+    assert!(!root.has_cached_native_argument());
+    let Some(ResourceSubject::Declared {
+        name, arguments, ..
+    }) = synthesize_surface_resource_subject(&resource, binding, &state, &names)
+    else {
+        panic!("the retained displaced pointer should raise");
+    };
+    assert_eq!(name, "entry");
+    assert_eq!(arguments, [expected]);
+    assert!(!root.has_cached_native_argument());
+}
+
+#[test]
+fn declared_resource_retained_pointer_keeps_proof_binder_provenance() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, Pointer, Producer, ResourceArguments, StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable::produced(Producer::AlgebraicBinder, 1_083_342);
+    let address = Address::symbolic(variable);
+    let payload = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    let parent = Pointer::new(
+        Address::symbolic(Variable(1_083_343)),
+        ProgramType::Int32Pointer,
+    )
+    .with_address(address);
+    let roots = [&payload, &parent]
+        .map(|pointer| KernelTerm::shared_pointer_value(pointer.shared().clone()));
+    let resource =
+        Resource::Token {
+            name: "entry".into(),
+            arguments: ResourceArguments::from_stored(roots.iter().map(|root| {
+                StoredResourceField::from_program(ExecutionValue::Shared(root.clone()))
+            })),
+        };
+    let parameters = [crate::languages::interface::ImportedParameter::new(
+        InterfaceType::Int32Pointer,
+        "parent".into(),
+        None,
+    )];
+    let parent = ProgramValue::Pointer(parent);
+    let state = ExecutionState::new().with_local("parent", parent.clone());
+    let arguments = [ProgramExpression::value(parent)];
+    let bindings = BTreeMap::from([(variable, SurfaceBinder::from("payload"))]);
+    let Some(ResourceSubject::Declared { arguments, .. }) =
+        with_proof_binder_names(bindings.clone().into(), || {
+            synthesize_surface_resource_subject(
+                &resource,
+                ParameterBinding::new(&parameters, &arguments),
+                &state,
+                &BTreeMap::new(),
+            )
+        })
+    else {
+        panic!("both retained pointer arguments should raise");
+    };
+    assert_eq!(
+        arguments,
+        ["payload", "parent"].map(|name| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
+        })
+    );
+    assert!(!roots[0].has_cached_native_argument());
+    assert!(
+        with_proof_binder_names(bindings.into(), || {
+            synthesize_surface_resource_subject(
+                &resource,
+                ParameterBinding::default(),
+                &ExecutionState::new(),
+                &BTreeMap::new(),
+            )
+        })
+        .is_none(),
+        "the second slot has no spelling without its exact local"
+    );
+    let unnamed = Resource::Token {
+        name: "entry".into(),
+        arguments: ResourceArguments::from_stored([StoredResourceField::from_program(
+            ExecutionValue::Shared(roots[0].clone()),
+        )]),
+    };
+    assert!(
+        synthesize_surface_resource_subject(
+            &unnamed,
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+        .is_none(),
+        "a live name holding another pointer cannot name the unmapped binder"
+    );
+}
