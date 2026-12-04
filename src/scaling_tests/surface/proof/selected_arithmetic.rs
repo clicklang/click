@@ -438,3 +438,104 @@ fn connected_rewrite_chain_refutation_ignores_unrelated_equalities() {
         "the refusal read unrelated equalities: {samples:?}"
     );
 }
+
+/// Verify `ensures claim;` beside `related` equalities `y == x` connected to
+/// it and `bounds` facts `x != c` that each decision of a rewritten goal
+/// reads. Returns the result, the work, and how many rewritten goals the
+/// connected chain searches decided as `solve` does, per search entered.
+#[cfg(not(feature = "fast-gate"))]
+fn undecided_rewrite_chain(
+    related: usize,
+    bounds: usize,
+    claim: &str,
+) -> (Result<(), String>, usize, usize, usize) {
+    let parameters = (0..related)
+        .map(|index| format!(", y{index}: uint64"))
+        .collect::<String>();
+    let requirements = (0..bounds)
+        .map(|index| format!("requires x != {}u64; ", 1000 + index))
+        .chain((0..related).map(|index| format!("requires y{index} == x; ")))
+        .collect::<String>();
+    let source = format!(
+        "theorem undecided(x: uint64, p: uint64{parameters}) {{ \
+         requires x == (p | 1u64); {requirements}ensures {claim}; }}"
+    );
+    let decisions = CHAIN_SOLVE_DECISIONS.with(std::cell::Cell::get);
+    let searches = CHAIN_SEARCHES.with(std::cell::Cell::get);
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        crate::surface::verify_c_sources(&source, &[])
+    });
+    (
+        result.map(|_| ()).map_err(|error| error.to_string()),
+        work,
+        CHAIN_SOLVE_DECISIONS.with(std::cell::Cell::get) - decisions,
+        CHAIN_SEARCHES.with(std::cell::Cell::get) - searches,
+    )
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: undecided claims beside 8 to 64 connected equalities take 6.5s"]
+fn connected_rewrite_chain_solve_decisions_stay_within_their_allowance() {
+    undecided_rewrite_chain(0, 0, "x == x").0.unwrap();
+    let sizes = [8, 16, 32, 64];
+    let samples = sizes.map(|related| undecided_rewrite_chain(related, 0, "x <= 5u64"));
+    for (result, _, decisions, searches) in &samples {
+        result.as_ref().expect_err("x <= 5 does not follow");
+        assert!(
+            *decisions <= REWRITE_SOLVE_CLOSURES * *searches,
+            "solve decisions escaped the allowance: {decisions} in {searches} searches"
+        );
+    }
+    // Once the allowance binds, a larger component decides no more goals.
+    assert!(
+        samples
+            .iter()
+            .all(|sample| (sample.2, sample.3) == (samples[0].2, samples[0].3)),
+        "{:?}",
+        samples.each_ref().map(|sample| (sample.2, sample.3))
+    );
+    let work = samples.each_ref().map(|sample| sample.1);
+    for (pair, size) in work.windows(2).zip(sizes.windows(2)) {
+        assert!(
+            pair[1] * size[0] <= 2 * pair[0] * size[1],
+            "chain work grew faster than the component: {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: undecided claims beside growing bounds take 4.4s"]
+fn connected_rewrite_chain_decides_a_bounded_number_of_larger_goals() {
+    undecided_rewrite_chain(0, 0, "x == x").0.unwrap();
+    let sizes = [4, 16, 64];
+    let samples = sizes.map(|bounds| undecided_rewrite_chain(32, bounds, "x <= 5u64"));
+    for (result, _, decisions, searches) in &samples {
+        result.as_ref().expect_err("x <= 5 does not follow");
+        assert!(*decisions <= REWRITE_SOLVE_CLOSURES * *searches);
+    }
+    // The facts each decision reads do not buy more decisions.
+    assert!(
+        samples.iter().all(|sample| sample.2 == samples[0].2),
+        "{:?}",
+        samples.each_ref().map(|sample| sample.2)
+    );
+    let work = samples.each_ref().map(|sample| sample.1);
+    for (pair, size) in work.windows(2).zip(sizes.windows(2)) {
+        assert!(
+            pair[1] * size[0] <= 2 * pair[0] * size[1],
+            "decision work grew faster than the facts it reads: {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two rewrite-chain proofs take 0.7s"]
+fn connected_rewrite_chain_still_closes_a_goal_one_rewrite_away() {
+    for related in [8, 64] {
+        let (result, ..) = undecided_rewrite_chain(related, 0, "(y5 & 1u64) == 1u64");
+        result.expect("rewriting y5 by x and x by p | 1u64 proves the low bit");
+    }
+}
