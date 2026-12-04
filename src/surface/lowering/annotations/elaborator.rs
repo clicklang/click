@@ -866,16 +866,18 @@ impl Elaborator<'_> {
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<u32> {
+    ) -> Result<Option<u32>, String> {
         match expression {
             SyntaxTerm::RegionResult(region) => {
-                let value = self
-                    .retained_states?
-                    .region_result_value_at(region, typing.call_result_point())
-                    .ok()?;
-                self.definitions
-                    .pointer_element_width(value.value().pointer()?)
-                    .ok()
+                let Some(pointer) = self.retained_states.and_then(|states| {
+                    let value = states
+                        .region_result_value_at(region, typing.call_result_point())
+                        .ok()?;
+                    value.value().pointer().cloned()
+                }) else {
+                    return Ok(None);
+                };
+                self.definitions.pointer_element_width(&pointer).map(Some)
             }
             SyntaxTerm::ProgramBinding(name) => self.program_expression_array_element_width(
                 &ProgramExpression::Variable((name.clone()).into()),
@@ -894,13 +896,16 @@ impl Elaborator<'_> {
                 selector,
                 expression,
             } => self.contract_pointer_element_width(expression, &typing.at_call(selector)),
-            SyntaxTerm::Add(left, right) => self
-                .contract_pointer_element_width(left, typing)
-                .or_else(|| self.contract_pointer_element_width(right, typing)),
+            SyntaxTerm::Add(left, right) => {
+                match self.contract_pointer_element_width(left, typing)? {
+                    Some(width) => Ok(Some(width)),
+                    None => self.contract_pointer_element_width(right, typing),
+                }
+            }
             SyntaxTerm::Subtract(left, _) => self.contract_pointer_element_width(left, typing),
-            _ => self
+            _ => Ok(self
                 .contract_pointer_element_type(expression, typing)
-                .map(ProgramType::byte_width),
+                .map(ProgramType::byte_width)),
         }
     }
 
@@ -911,15 +916,21 @@ impl Elaborator<'_> {
         &self,
         expression: &ProgramExpression,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<u32> {
+    ) -> Result<Option<u32>, String> {
         if let ProgramExpression::Variable(name) = expression
             && let Some(width) =
                 name.metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
         {
-            return Some(*width);
+            return Ok(Some(*width));
         }
-        if let Some(element) = self.direct_pointer_element(expression, typing) {
-            return self.definitions.element_width(&element).ok();
+        // A pointer to a struct steps by the struct's size; a struct with no
+        // known layout refuses rather than stepping by the carrier's width.
+        match self.direct_pointer_element(expression, typing) {
+            Some(crate::surface::PointerElement::Pointee(pointee)) => {
+                return Ok(pointee.map(ProgramType::byte_width));
+            }
+            Some(element) => return self.definitions.element_width(&element).map(Some),
+            None => {}
         }
         if matches!(expression, ProgramExpression::Variable(name) if name.is_named("result"))
             && typing.contract_result_in_scope()
@@ -929,7 +940,7 @@ impl Elaborator<'_> {
                 typing,
             );
         }
-        match expression {
+        Ok(match expression {
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target)
                 if matches!(target.as_ref(), ProgramExpression::Index(..)) =>
@@ -937,7 +948,7 @@ impl Elaborator<'_> {
                 let ProgramExpression::Index(base, _) = target.as_ref() else {
                     unreachable!()
                 };
-                self.program_expression_array_element_width(base, typing)
+                return self.program_expression_array_element_width(base, typing);
             }
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
@@ -997,16 +1008,19 @@ impl Elaborator<'_> {
             },
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. } => {
-                self.program_expression_array_element_width(pointer, typing)
+                return self.program_expression_array_element_width(pointer, typing);
             }
-            ProgramExpression::Add(left, right) => self
-                .program_expression_array_element_width(left, typing)
-                .or_else(|| self.program_expression_array_element_width(right, typing)),
+            ProgramExpression::Add(left, right) => {
+                match self.program_expression_array_element_width(left, typing)? {
+                    Some(width) => Some(width),
+                    None => self.program_expression_array_element_width(right, typing)?,
+                }
+            }
             ProgramExpression::Subtract(left, _) => {
-                self.program_expression_array_element_width(left, typing)
+                return self.program_expression_array_element_width(left, typing);
             }
             _ => None,
-        }
+        })
     }
 
     /// The pointer `expression` directly is, by what it steps by: a pointer

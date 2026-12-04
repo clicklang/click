@@ -215,13 +215,19 @@ impl TypeScope for DeclaredScope<'_> {
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
         let name = self.declarations.source_binding(name.clone());
-        // A name with no C declaration of its own is a parameter or
-        // `result` a function's contract spells, whose value the function
-        // declares: its struct, or its declared type's pointee.
+        // A name with no C declaration of its own steps as its value does:
+        // a theorem's parameter by the pointer it is bound to, and a
+        // parameter or `result` a function's contract spells by what the
+        // function declares, its struct or its declared type's pointee.
         PointerElement::of_name(
             &name,
             || self.declarations.c_variable_type(name.clone()),
             || {
+                if let Some(crate::kernel::ProgramValue::Pointer(pointer)) =
+                    name.metadata_in(self.declarations.entry_values.as_ref())
+                {
+                    return Some(PointerElement::of(pointer));
+                }
                 let ty = self
                     .declarations
                     .c_variable_type(name.clone())

@@ -600,8 +600,11 @@ fn verify_click_file_theorems_with_environment(
     verify_theorem_definitions(
         TheoremEnvironment::with_standard_library(&[])?.with_discovery_library(file)?,
         file.theorem_definitions(),
-        SpecDefinitions::new(&predicate_environment, &click_function_environment)
-            .with_struct_sizes(&file.struct_sizes),
+        SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        ),
         function_environment,
         &ResourceEnvironment::new(&combined_resource_definitions(file)?),
         function_source_registry,
@@ -633,7 +636,7 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
     verify_theorem_definitions(
         TheoremEnvironment::new(&[]),
         standard_library_theorem_definitions()?,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         None,
         &ResourceEnvironment::new(&combined_resource_definitions(&empty)?),
         function_source_registry,
@@ -706,9 +709,11 @@ fn verify_click_file_theorem_context(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
     );
-    let spec_definitions =
-        SpecDefinitions::new(&predicate_environment, &click_function_environment)
-            .with_struct_sizes(&file.struct_sizes);
+    let spec_definitions = SpecDefinitions::of_file(
+        &predicate_environment,
+        &click_function_environment,
+        &file.struct_sizes,
+    );
     let resource_environment =
         ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let external_and_user_function_blocks = combined_external_function_blocks(&file)?;
@@ -2289,9 +2294,11 @@ fn verify_program_in_context(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
         );
-        let spec_definitions =
-            SpecDefinitions::new(&predicate_environment, &click_function_environment)
-                .with_struct_sizes(&file.struct_sizes);
+        let spec_definitions = SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        );
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
@@ -2432,9 +2439,11 @@ fn verify_program_in_context(
             program_contracts,
         )
     };
-    let spec_definitions =
-        SpecDefinitions::new(&predicate_environment, &click_function_environment)
-            .with_struct_sizes(&file.struct_sizes);
+    let spec_definitions = SpecDefinitions::of_file(
+        &predicate_environment,
+        &click_function_environment,
+        &file.struct_sizes,
+    );
 
     // Frame evidence may look through composite definitions to decide that a
     // call's mutable ranges or a store's written cell cannot touch a loaded
@@ -2953,7 +2962,7 @@ fn verify_program_in_context(
     let (proved_program, _termination_certificate) = super::proof::program_termination::prove(
         generated_program,
         termination_proof,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        spec_definitions.without_termination(),
         &theorem_environment,
         &tactic_names,
         &termination_source_names,

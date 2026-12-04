@@ -2985,10 +2985,7 @@ impl<'a> Proof<'a> {
                 None => fixed_state,
             },
             surface_propositions: &execution.presentation.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.function_block.requires(),
             requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
@@ -3275,10 +3272,7 @@ impl<'a> Proof<'a> {
             )
             .with_retained_result(&data.core.result),
             surface_propositions: &data.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.function_block.requires(),
             requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),

@@ -1133,7 +1133,7 @@ fn evaluate_program_expression_with_binding_policy(
         states.current_values,
         result,
         &RecordedStates::new(),
-        SpecDefinitions::new(
+        SpecDefinitions::without_structs(
             &PredicateEnvironment::new(&[]),
             &ClickFunctionEnvironment::new(&[]),
         ),

@@ -2791,10 +2791,7 @@ impl<'p> FixedStateOperationView<'p> {
             parameter_binding: context.parameter_binding,
             fixed_state,
             surface_propositions: context.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.original_requirements,
             requirement_facts: context.requirement_facts,
