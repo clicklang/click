@@ -11364,6 +11364,9 @@ impl ExecutionState {
         let base = from.program_point();
         self.install_memory(memory);
         self.record_memory_continuation(&base);
+        // The path goes on from the producer's, so it carries the mints that
+        // path made (the call's own among them).
+        self.mint_log = from.mint_log.clone();
         self.with_resource_context(resources)
     }
 
