@@ -1318,6 +1318,24 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
+    /// Once the body copies a by-value parameter, its name denotes the
+    /// copy: a read of the input object is spelled through `old` or a
+    /// recorded point, never as `dst->data`, which would lower to the copy.
+    #[test]
+    fn an_input_object_read_is_not_spelled_by_the_copied_parameter() {
+        let lines = round_trip_reasons(
+            "by_value_parameter_entry_range_separation.md",
+            include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
+        );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original.starts_with("separate(memory(dst->data["))
+            .map(|(outcome, _, _)| outcome.as_str())
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{lines:#?}");
+        assert!(separations.iter().all(|outcome| *outcome == "same"), "{lines:#?}");
+    }
+
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         round_trip_field(name, text, 6)

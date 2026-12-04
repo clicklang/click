@@ -497,6 +497,10 @@ fn range_struct_owners(
                 .pointee_struct_layout()
                 .or_else(|| parameter.struct_layout()),
             argument.pointer_literal(),
+        ) && parameter_names_its_argument(
+            &crate::surface::surface_parameter_binding(parameter.binding_name()),
+            argument,
+            state,
         ) {
             owners.push(StructOwner {
                 base: ProgramExpression::Variable(crate::surface::surface_parameter_binding(
@@ -7265,6 +7269,15 @@ fn parameter_names_its_argument(
     argument: &ProgramExpression,
     state: &ExecutionState,
 ) -> bool {
+    // A by-value aggregate parameter's name denotes the object its binding
+    // holds in `state`: the input object until the body copies it, and the
+    // copy afterwards. The input object is then read only through `old` or a
+    // recorded point, never through the bare name.
+    if let Some(slot) = state.locals().aggregate_object_pointer(name) {
+        return argument
+            .pointer_literal()
+            .is_none_or(|passed| passed.address() == slot);
+    }
     let ProgramExpression::Value(passed) = argument else {
         return true;
     };
@@ -7542,6 +7555,13 @@ fn synthesize_parameter_field_pointer_value(
         else {
             continue;
         };
+        if !parameter_names_its_argument(
+            &crate::surface::surface_parameter_binding(parameter.binding_name()),
+            argument,
+            state,
+        ) {
+            continue;
+        }
         for (field_name, field) in layout.fields() {
             let value_type = field.interface_type().to_kernel_type();
             if !value_type.is_pointer() {
