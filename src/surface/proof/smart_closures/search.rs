@@ -10691,77 +10691,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("surface_fact_raw_for_purpose");
-        let _binder_names = search_input.induction_binder_name_scope();
         if crate::instrumentation::deadline_exceeded() {
             return None;
         }
         let _qualified_sources =
             super::surface_synthesis::QualifiedSynthesisScope::enter(surface_facts);
-        let (bound_variable_names, binder_names) = search_input.binder_variable_names();
-        // One raising route per context, chosen by where the fact's values
-        // are named: the proof's binders and source names in a pure proof,
-        // the entry and current states (and recorded points) in execution.
-        if let ProofContext::Pure(context) = search_input.context.as_ref() {
-            let mut selected = BTreeSet::new();
-            crate::kernel::planning_api::collect_proposition_connection_variables(
-                kernel,
-                &mut selected,
-            );
-            let mut bindings = selected
-                .iter()
-                .filter_map(|variable| {
-                    context
-                        .source_names
-                        .get(variable)
-                        .map(|name| (*variable, name.clone()))
-                })
-                .collect::<BTreeMap<_, _>>();
-            for (variable, name) in binder_names.clone().into_iter().chain(bound_variable_names) {
-                if selected.contains(&variable) {
-                    bindings.insert(variable, name);
-                }
-            }
-            return synthesize_surface_proposition_with_bound_variable_names(
-                kernel,
-                ParameterBinding::default(),
-                &context.source_state,
-                &bindings,
-            );
-        }
-        if let Some(view) = search_input.premise_fixed_state_view() {
-            let _recorded_points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
-                view.fixed_state.recorded_states,
-            );
-            return super::surface_synthesis::with_proof_binder_names(
-                std::sync::Arc::new(binder_names),
-                || {
-                    super::surface_synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                        kernel,
-                        view.parameter_binding,
-                        view.fixed_state.pre_state,
-                        view.fixed_state.state,
-                        &bound_variable_names,
-                    )
-                },
-            );
-        }
-        let ProofContext::FixedState(context) = search_input.context.as_ref() else {
-            return None;
-        };
-        super::surface_synthesis::with_proof_binder_names(
-            std::sync::Arc::new(binder_names),
-            || {
-                synthesize_surface_proposition_with_bound_variable_names(
-                    kernel,
-                    ParameterBinding::new(
-                        context.parameter_binding.parameters,
-                        context.parameter_binding.arguments,
-                    ),
-                    context.fixed_state.state,
-                    &bound_variable_names,
-                )
-            },
-        )
+        // Raise the fact recursively by the canonical raiser: names come
+        // only from the values the proof's states and binders name.
+        search_input.structural_proposition_candidate(kernel)
     }
 
     /// A cheap indexed rewrite can close a goal without exploring its
