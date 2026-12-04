@@ -3713,11 +3713,20 @@ fn synthesize_surface_atomic_proposition(
         } else if signed_word
             // A signed comparison over C arithmetic lowers as an Integer
             // comparison of observations, so it raises as one: both sides
-            // become `to_integer(..)` below. `>` and `>=` keep the cast,
+            // become `to_integer(..)` below. The kernel term decides, not its
+            // spelling: arithmetic the store now holds under a variable's
+            // name raises as that name, and `i <= n` would lower to an
+            // Integer comparison of the names. `>` and `>=` keep the cast,
             // whose Integer spelling lowers with its operands swapped.
             && matches!(
-                expression,
-                SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..)
+                term,
+                OldMachineTerm::RetainedBinary {
+                    format: MachineIntegerType::Int32,
+                    op: MachineBinaryOp::Add
+                        | MachineBinaryOp::Subtract
+                        | MachineBinaryOp::Multiply,
+                    ..
+                }
             )
             && !matches!(
                 relation,
