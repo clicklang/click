@@ -4341,11 +4341,11 @@ pub(super) fn finish_ordered_proof<'a>(
                             None
                         }
                     });
-                    let refuted_match =
+                    let refuted_path =
                         matches!(path.outcome(), FunctionOutcome::VerificationDiverges)
-                            && proof_execution.core.path_ends_in_refuted_match(path_index);
+                            && proof_execution.core.path_is_refuted(path_index);
                     let empty_post_tactics = PersistentSequence::default();
-                    let post_execution_tactics = if refuted_match {
+                    let post_execution_tactics = if refuted_path {
                         &empty_post_tactics
                     } else {
                         loop_return
@@ -4511,7 +4511,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut closures = claims
                         .iter()
                         .map(|claim| {
-                            if refuted_match || claim.is_vacuous_for(&outcome) {
+                            if refuted_path || claim.is_vacuous_for(&outcome) {
                                 ClaimClosure::vacuous(
                                     &completed_execution,
                                     path_index,
