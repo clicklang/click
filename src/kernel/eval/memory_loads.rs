@@ -4739,9 +4739,7 @@ pub(crate) fn point_named_pointer_cell_read(
     if !value_type.is_pointer() {
         return None;
     }
-    let version = source
-        .ordinary_typed_version(pointer, value_type)
-        .or_else(|| source.id().map(|_| source.pointer_read_point(pointer)))?;
+    let version = source.place_read_version(pointer, value_type)?;
     Some(Pointer::from_point_read(version, value_type, pointer))
 }
 

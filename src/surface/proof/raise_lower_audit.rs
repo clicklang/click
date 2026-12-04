@@ -1093,8 +1093,11 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A memory range whose base raises (`dst->data`, read at the version
+    /// the plain read names) but whose end bound, an integer read of the
+    /// marked parameter, has no spelling names the bound as the reason.
     #[test]
-    fn an_unspelled_memory_range_base_is_named_as_the_reason() {
+    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
         let lines = round_trip_reasons(
             "by_value_parameter_entry_range_separation.md",
             include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
@@ -1107,7 +1110,7 @@ int32 short_sum(int32 seed) {
         assert!(
             unraised.iter().all(|(_, _, reasons)| reasons
                 .split("; ")
-                .any(|reason| reason == "memory range: base unspelled")),
+                .any(|reason| reason == "memory range: end bound unspelled")),
             "{unraised:#?}"
         );
     }
@@ -1691,6 +1694,28 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
                     click::integer::uint64_wrapping_add(old(rng->state), old(rng->inc))";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// An exact read of a cell the path left unchanged is a different load
+    /// from the place's plain read, which names the cell's entry version: it
+    /// raises as `exact(h->next)`, the spelling that lowers back to it, and
+    /// the plain read beside it as `h->next`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn an_exact_read_of_an_unchanged_cell_round_trips_as_exact() {
+        let lines = raised_round_trips(
+            "an_exact_read_takes_a_field_or_a_dereference.md",
+            include_str!("../../../mdtests/an_exact_read_takes_a_field_or_a_dereference.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), "exact(h->next) == h->next".to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
             "{lines:#?}"
         );
     }

@@ -389,6 +389,52 @@ fn boolean_and_complete_pointer_reads_keep_their_stores_across_sibling_writes() 
 }
 
 #[test]
+fn a_place_read_names_the_read_its_cell_holds_across_sibling_writes() {
+    // `place_read_version` answers from the cell's own stored read, then the
+    // point indexes: neither walks the sibling writes after it.
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = slot();
+    let sibling = cell.offset_by_bytes(8);
+    let start =
+        ExecutionState::new().with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 16));
+    let earlier = start.program_point();
+    let own_read = Pointer::from_point_read(
+        earlier.pointer_read_point(&cell),
+        ProgramType::Int32Pointer,
+        &cell,
+    );
+    let held = start.clone().with_memory(
+        start
+            .memory()
+            .clone()
+            .store(cell.clone(), ProgramValue::Pointer(own_read.clone())),
+    );
+    let expected = own_read.address().as_loaded_value().unwrap().point;
+    let mut samples = Vec::new();
+    for count in [4, 64, 1024] {
+        let mut state = held.clone();
+        for value in 0..count {
+            state = state.clone().with_memory(state.memory().clone().store(
+                sibling.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(value)),
+            ));
+        }
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let version = state
+                .program_point()
+                .place_read_version(&cell, ProgramType::Int32Pointer)
+                .unwrap();
+            assert_eq!(version.read_key(), expected.read_key());
+        });
+        samples.push((count, work));
+    }
+    assert!(
+        samples.iter().all(|&(_, work)| work <= samples[0].1 + 8),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn opaque_integer_call_outputs_follow_checked_local_effects() {
     for ty in [
         ProgramType::Int32,
