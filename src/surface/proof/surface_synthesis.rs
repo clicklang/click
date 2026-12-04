@@ -5762,11 +5762,14 @@ pub(super) fn synthesize_surface_resource_subject(
     // entry and exit it runs between; lowering reads that region's footprint
     // back from the same records.
     if let Resource::Footprint(footprint) = resource {
-        return SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            Some(ResourceSubject::Footprint(
-                slot.borrow().as_ref()?.footprint_region(footprint)?,
-            ))
-        });
+        let region = SYNTHESIS_RECORDED_POINTS
+            .with(|slot| slot.borrow().as_ref()?.footprint_region(footprint));
+        if region.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "footprint: no recorded region runs between its points".to_string()
+            });
+        }
+        return Some(ResourceSubject::Footprint(region?));
     }
     // A declared composite or token is its name applied to its arguments,
     // `list(node)` or `slot(&pool, p)`, which lowering reads back to the
