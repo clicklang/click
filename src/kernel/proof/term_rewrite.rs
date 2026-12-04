@@ -2533,7 +2533,7 @@ pub(crate) struct TermRewrite<'a> {
     integer_cache: HashMap<(u64, u64, bool, bool), IntegerTerm>,
     fold_integer_bridge: KernelTermExport,
     application_rewrites: HashMap<(usize, u64, bool, bool), ApplicationRewrite>,
-    pointer_origin_cache: HashMap<(crate::kernel::Load, u64, bool, bool), AddressBase>,
+    pointer_origin_cache: HashMap<(crate::kernel::Load, u64, bool, bool, bool), AddressBase>,
     scope_renaming_max: u64,
     integer_body_summaries: crate::kernel::prelude::RetainedIntegerScopeSummaries,
     integer_variables: Option<IntegerVariableRewrite<'a>>,
@@ -6444,7 +6444,22 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    pub(in crate::kernel) fn address(&mut self, address: &Address) -> Address {
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            collect_pointer_carriers(address, &mut variables);
+            self.reserve_source_variables(variables);
+        }
+        // Direct substitution keeps a certified exact point while rewriting
+        // the address expression. Other rewrites keep their version policy.
+        self.pointer_with_read_point(address, self.bitvector.is_some())
+    }
+
     fn pointer(&mut self, p: &Address) -> Address {
+        self.pointer_with_read_point(p, false)
+    }
+
+    fn pointer_with_read_point(&mut self, p: &Address, preserve_exact: bool) -> Address {
         if self.checked_work_exhausted() {
             return exhausted_pointer();
         }
@@ -6483,23 +6498,28 @@ impl<'a> TermRewrite<'a> {
                 self.scope_id,
                 self.source_disabled,
                 self.resolve_registered_loads,
+                preserve_exact,
             );
             let offset = self.offset(&read.displacement);
             if let Some(block) = self.pointer_origin_cache.get(&key) {
                 self.changed |= block != &p.base;
                 return Address::new(block.clone(), offset);
             }
-            let address = self.pointer(&read.defining_address);
+            let address = self.pointer_with_read_point(&read.defining_address, preserve_exact);
             let block = if address != read.defining_address {
                 self.changed = true;
                 // Rewriting changes the selected address, not the read into
                 // its stored value. Keep the immutable defining state.
-                crate::kernel::Load::at(
+                let point = if preserve_exact
+                    && read.point.is_exact_read()
+                    && read.point.has_certified_read_view()
+                {
                     read.point
-                        .reread_at_site(&address, Some(crate::kernel::C_POINTER_BYTE_WIDTH)),
-                    &address,
-                )
-                .base()
+                } else {
+                    read.point
+                        .reread_at_site(&address, Some(crate::kernel::C_POINTER_BYTE_WIDTH))
+                };
+                crate::kernel::Load::at(point, &address).base()
             } else {
                 p.base.clone()
             };
@@ -6664,7 +6684,14 @@ impl<'a> TermRewrite<'a> {
         let native = view
             .literal()
             .map(std::borrow::Cow::Owned)
-            .or_else(|| view.read_source());
+            .or_else(|| match view {
+                MachineOperandView::Shared(root)
+                    if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) =>
+                {
+                    None
+                }
+                _ => view.read_source(),
+            });
         if let Some(native) = native {
             let native = if self.resolve_registered_loads {
                 canonicalize_integer_to_machine_constant(native.into_owned())
