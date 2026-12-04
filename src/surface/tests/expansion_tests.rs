@@ -4685,7 +4685,8 @@ theorem bounded(flag: Bool, a: Integer, b: Integer) {
     assert!(!expanded.contains("normalize()"), "{expanded}");
     assert!(!expanded.contains("solve()"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
-    let missing = source.replace("0 <= a; 0 <= b; };", "0 <= a; };");
+    let missing = source.replace("deduce(0 <= a, 0 <= b)", "deduce(0 <= a)");
+    assert_ne!(missing, source);
     assert!(verify_c_sources(&missing, &[]).is_err());
 }
 
@@ -7299,7 +7300,7 @@ theorem unsigned_compound(n: int32) {
     let expanded = expand_c_claim_source_by_label(source, &[], "unsigned_compound.ensures_0")
         .expect("compound unsigned arithmetic should expand to a source certificate");
     assert!(
-        expanded.contains("apply(click::integer::difference_le("),
+        expanded.contains("apply(click::integer::le_rearrange("),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -11012,10 +11013,8 @@ fn deduce_expands_negated_strict_order_to_greater_equal() {
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("negated strict-order solve should expand");
-    assert!(
-        (expanded.contains("click::integer::") || expanded.contains("normalize")),
-        "{expanded}"
-    );
+    // The negated premise is read as `0 <= x` directly; no law is needed.
+    assert!(!expanded.contains("normalize"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded negated-order proof should check");
 }
@@ -25606,7 +25605,8 @@ fn sign_changes_in_integer_certificates_expand_without_normalize() {
         expand_c_claim_source_by_label(&source, &sources, "set_before_terminator.contract")
             .expect("a memory predicate proof should expand");
     assert!(
-        expanded.contains("apply(click::integer::equal_negate("),
+        // A reversed equality is read as an order in its written direction.
+        expanded.contains("apply(click::integer::equal_ge("),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize();"), "{expanded}");

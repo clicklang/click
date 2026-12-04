@@ -223,8 +223,8 @@ fn collect_operand_bitvector_variables(
     if let Some((point, pointer, _)) = operand.read_point() {
         // A read is a leaf: its point names a place, not a term, so only
         // its address is free in it (`design/point-named-reads.md`, 4g).
-        let memory = point.shared_memory();
-        collect_read_point(point.shared_memory(), variables);
+        let memory = point.seen_memory();
+        collect_read_point(point.seen_memory(), variables);
         collect_pointer_bitvector_variables(pointer, variables);
         collect_stored_load_connection_variables(memory, pointer, variables);
         collect_state_havoc_ranges(memory, variables);
@@ -1108,7 +1108,7 @@ pub(in crate::kernel) fn collect_term_bitvector_variables(
         }
         // A point names a place, not a term: it contributes no variables
         // beyond its mark to a freshness ceiling.
-        Term::ArrayReadPoint(point) => collect_read_point(point.shared_memory(), variables),
+        Term::ArrayReadPoint(point) => collect_read_point(point.seen_memory(), variables),
         Term::ExecutionState(state) => {
             collect_execution_state_bitvector_variables(state, variables)
         }
@@ -1202,7 +1202,7 @@ fn collect_algebraic_term_bitvector_variables(
                         // no term, so it contributes only its mark to a
                         // freshness ceiling.
                         if let Some(point) = memory {
-                            collect_read_point(point.shared_memory(), variables);
+                            collect_read_point(point.seen_memory(), variables);
                         }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
@@ -3614,7 +3614,7 @@ fn collect_integer_variables_seen(
                         // no term, so it contributes only its mark to a
                         // freshness ceiling.
                         if let Some(point) = memory {
-                            collect_read_point(point.shared_memory(), variables);
+                            collect_read_point(point.seen_memory(), variables);
                         }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
@@ -3771,8 +3771,8 @@ fn collect_machine_read_variables(
     // A read is a leaf: its point contributes no variables of the state it
     // stands at, only its address does (`design/point-named-reads.md`, 4g).
     // The connection and framing heuristics below still look at that state.
-    let memory = point.shared_memory();
-    collect_read_point(point.shared_memory(), variables);
+    let memory = point.seen_memory();
+    collect_read_point(point.seen_memory(), variables);
     collect_pointer_bitvector_variables(pointer, variables);
     collect_stored_load_connection_variables(memory, pointer, variables);
     collect_state_havoc_ranges(memory, variables);
@@ -3809,7 +3809,7 @@ fn collect_machine_variable(variable: &Variable, variables: &mut BTreeSet<Variab
         {
             // The canonical state may be a jumped placeholder.
             // Frame dependencies belong to the live origin DAG.
-            collect_state_havoc_ranges(origin.shared_memory(), variables);
+            collect_state_havoc_ranges(origin.seen_memory(), variables);
         }
     }
 }

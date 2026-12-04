@@ -75,6 +75,10 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         ProgramExpression::TypedLoad {
             value_type:
                 ProgramType::Bool
+                | ProgramType::Int8
+                | ProgramType::UInt8
+                | ProgramType::Int16
+                | ProgramType::UInt16
                 | ProgramType::Int32
                 | ProgramType::UInt32
                 | ProgramType::Int64
@@ -1289,11 +1293,20 @@ mod tests {
     }
 
     #[test]
-    fn typed_load_returns_the_cells_retained_machine_match() {
+    fn typed_load_reads_or_refuses_the_cells_retained_machine_match() {
         use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
 
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        for format in [
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+        ] {
             let value_type = format.program_type();
             let ty = KernelType::Program(value_type);
             let scrutinee =
@@ -1320,7 +1333,7 @@ mod tests {
                 .store_retained(address.clone(), root.clone().into());
             let state = ExecutionState::new().with_memory(memory);
             let operand = ProgramExpression::value(ProgramValue::typed_pointer(
-                address,
+                address.clone(),
                 ProgramType::pointer_to(value_type).unwrap(),
             ));
             let expression = ProgramExpression::TypedLoad {
@@ -1332,11 +1345,13 @@ mod tests {
                 source: Default::default(),
             };
             let read = || {
+                let mut budget = ExecutionBudget::new();
+                budget.install_program_byte_order(super::super::ByteOrder::Little);
                 evaluate_expression_value_paths(
                     &state,
                     &expression,
                     &PureFactContext::new(),
-                    &mut ExecutionBudget::new(),
+                    &mut budget,
                 )
                 .unwrap()
             };
@@ -1347,10 +1362,21 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("expected one cell read");
             };
-            let ExpressionOutcome::Value(value) = &path.outcome else {
-                panic!("expected a value from the owned cell");
-            };
-            assert_eq!(value.shared(), Some(&root));
+            if format.format().bits() == 128 {
+                assert!(matches!(
+                    &path.outcome,
+                    ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                        pointer,
+                        value_type: refused_type,
+                        stored: None,
+                    }) if pointer == &address && *refused_type == value_type
+                ));
+            } else {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    panic!("expected a value from the owned cell");
+                };
+                assert_eq!(value.shared(), Some(&root));
+            }
             assert!(!root.has_cached_native_argument());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arms);
@@ -3285,7 +3311,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.5s in the parallel gate"]
-    fn complete_machine_handoffs_keep_roots_across_native_memory_cells() {
+    fn complete_machine_handoffs_keep_roots_across_retained_memory_cells() {
         for rust in [false, true] {
             for size in [16, 64, 256] {
                 let _session = crate::kernel::VerificationSession::enter();
@@ -3311,8 +3337,13 @@ mod tests {
                     value.shared(),
                     state.locals.get("received").unwrap().shared()
                 );
-                // Declared slots still synchronize through the native memory-cell boundary.
-                assert!(KernelTermExport::machine_export_count() > exports);
+                // Declared slots synchronize retained roots with their memory
+                // cells without exporting the expression to a native term.
+                assert_eq!(
+                    KernelTermExport::machine_export_count(),
+                    exports,
+                    "rust={rust}, size={size}"
+                );
             }
         }
     }
@@ -4089,7 +4120,7 @@ mod tests {
             panic!("state read")
         };
         assert_eq!(
-            point.shared_memory(),
+            point.seen_memory(),
             &crate::kernel::intern_memory_ref(&source_memory)
         );
         let address = SymbolicMemory::local_pointer("pointer_step_cell");

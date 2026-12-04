@@ -268,23 +268,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// has the requested disequality as a fact.
     pub(in crate::surface::proof) fn disequality_by_refutation(
         search_input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Option<Result<Proof<'a>, ClickError>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("disequality_by_refutation");
         let (_, equality) =
             crate::kernel::search::ProofSearch::disequality_goal_equality(search_input)?;
-        let mut listed = premises.to_vec();
-        listed.push(equality.clone());
         Some((|| {
             let (split_proof, split, ids) = search_input.split_focused_if(equality.clone())?;
             let marker = split_proof.checkpoint();
             let equal_arm = split_proof.focus_branch(ids[0])?;
+            let mut listed = premises.to_vec();
+            listed.push(equal_arm.cite_premise(equality.clone(), "refuted equality")?);
             let falsehood = SyntaxProposition::Value(crate::surface::bool_literal(false));
             let refuted_scope = equal_arm.driver().open_have(falsehood)?;
             let refuted = refuted_scope
                 .driver()
-                .apply_step(ProofStep::ArithmeticUsing(listed))?
+                .apply_cited_arithmetic(&listed)?
                 .join()?;
             let equal_done = refuted.driver().apply_step(ProofStep::CloseByFact)?;
             let unequal_done = equal_done
@@ -328,6 +328,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             };
             let Ok(ordered) = closed.join() else {
+                continue;
+            };
+            let Ok(order) = ordered.cite_premise(order, "refuting order") else {
                 continue;
             };
             if let Some(Ok(closed)) =

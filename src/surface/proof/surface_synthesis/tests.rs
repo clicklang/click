@@ -2730,7 +2730,9 @@ fn load_defining_equation_round_trips() {
         unreachable!()
     };
     let defining_load = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+        crate::kernel::ProgramPoint::from(memory)
+            .seen_memory()
+            .clone(),
         address.into(),
         kind,
     );
@@ -11801,8 +11803,8 @@ fn declared_predicate_array_raises_and_lowers_its_entry_point() {
         entry.observation_point_id()
     );
     assert_ne!(
-        entry_view.program_point().shared_memory().arena_id(),
-        entry.program_point().shared_memory().arena_id()
+        entry_view.program_point().seen_memory().arena_id(),
+        entry.program_point().seen_memory().arena_id()
     );
     let file = crate::surface::parse(
         "predicate first_is(p: int32[], value: int32) { p[0] == value }
@@ -12673,4 +12675,64 @@ fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
             );
         }
     }
+}
+
+#[test]
+fn declared_resource_raises_retained_machine_arguments() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, ResourceArguments,
+        StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let definition = Variable(1_083_334);
+    let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), definition);
+    let increment = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [word.clone(), KernelTerm::int32_literal(1)],
+    );
+    let narrow = KernelTerm::written_machine_literal(MachineIntegerType::UInt8, 251);
+    let resource = Resource::Token {
+        name: "entry".into(),
+        arguments: ResourceArguments::from_stored([
+            StoredResourceField::from_program(ExecutionValue::Shared(increment.clone())),
+            StoredResourceField::from_program(ExecutionValue::Shared(narrow.clone())),
+        ]),
+    };
+    let exports = KernelTermExport::machine_export_count();
+    let Some(ResourceSubject::Declared {
+        kind,
+        name,
+        arguments,
+        ..
+    }) = synthesize_surface_resource_subject(
+        &resource,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::from([(definition, SurfaceBinder::from("value"))]),
+    )
+    else {
+        panic!("the declared resource and both arguments should raise");
+    };
+    assert_eq!(kind, crate::surface::ResourceKind::Token);
+    assert_eq!(name, "entry");
+    let [
+        SyntaxTerm::Add(left, _),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(literal)),
+    ] = arguments.as_slice()
+    else {
+        panic!("the arguments should keep their addition and typed literal forms");
+    };
+    assert_eq!(
+        **left,
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            SurfaceBinder::from("value").into()
+        ))
+    );
+    assert_eq!(literal.program_type(), ProgramType::UInt8);
+    assert!(!increment.has_cached_native_argument());
+    assert!(!word.has_cached_native_argument());
+    assert!(!narrow.has_cached_native_argument());
+    assert_eq!(exports, KernelTermExport::machine_export_count());
 }

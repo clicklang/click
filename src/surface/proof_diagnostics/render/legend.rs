@@ -150,7 +150,7 @@ impl MemoryStateLabels {
             return "null pointer (0)".into();
         }
         if let Some(read) = pointer.as_loaded_value() {
-            let retained_state = self.memory_state_name(read.point.memory());
+            let retained_state = self.memory_state_name(read.point.seen_memory().memory());
             let address = self.pointer_value_name(&read.defining_address);
             let displacement = self.legend_offset(&read.displacement, 4);
             return format!(
@@ -162,7 +162,7 @@ impl MemoryStateLabels {
         {
             return format!(
                 "pointer read at {}, address {}",
-                self.memory_state_name(memory.memory()),
+                self.memory_state_name(memory.seen_memory().memory()),
                 self.pointer_value_name(&address)
             );
         }

@@ -1697,15 +1697,6 @@ impl<'a> Proof<'a> {
             .proposition_goal("`witness` requires a proposition goal")?
             .clone();
 
-        let values = parameter_values(view.parameter_binding)
-            .map_err(|error| self.step_error(error.message))?;
-        let array_refs = array_refs_for_parameters(
-            view.parameter_binding.parameters,
-            &values,
-            &view.fixed_state.state.program_point(),
-        );
-        let (values, array_refs) =
-            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
         let checked_witness = ProofWitness::single(
             self.substitute_fixed_state_locals_in_expression(witness.value())?,
         );
@@ -1716,28 +1707,7 @@ impl<'a> Proof<'a> {
             body,
         } = &goal
         {
-            let names = contract_expression_referenced_names(checked_witness.value());
-            let algebraic_values = names
-                .into_iter()
-                .filter_map(|name| {
-                    self.known_algebraic_value(&name)
-                        .cloned()
-                        .map(|value| (name, value))
-                })
-                .collect();
-            let value = capture_fixed_state_algebraic_value(
-                checked_witness.value(),
-                self.facts().assumptions(),
-                ContractEnvironment::new(&values, &array_refs),
-                algebraic_values,
-                view.fixed_state.pre_state,
-                view.fixed_state.state,
-                view.fixed_state.recorded_states,
-                view.spec_definitions,
-            )
-            .map_err(|message| {
-                self.step_error(format!("could not capture algebraic witness: {message}"))
-            })?;
+            let value = self.capture_algebraic_value_at(checked_witness.value(), view)?;
             if &value.algebraic_type != algebraic_type {
                 return Err(self.step_error("algebraic witness has the wrong datatype"));
             }
@@ -1766,6 +1736,15 @@ impl<'a> Proof<'a> {
                 Vec::new(),
             ));
         }
+        let values = parameter_values(view.parameter_binding)
+            .map_err(|error| self.step_error(error.message))?;
+        let array_refs = array_refs_for_parameters(
+            view.parameter_binding.parameters,
+            &values,
+            &view.fixed_state.state.program_point(),
+        );
+        let (values, array_refs) =
+            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
         let value = evaluate_witness_tactic_value(
             &checked_witness,
             view.claim_label,
@@ -2039,7 +2018,7 @@ impl<'a> Proof<'a> {
                 "pure algebraic `witness` requires an algebraic existential proposition",
             ));
         };
-        let value = self.capture_pure_algebraic_witness(witness.value())?;
+        let value = self.capture_pure_algebraic_value(witness.value())?;
         if value.algebraic_type != algebraic_type {
             return Err(self.step_error("algebraic witness has the wrong datatype"));
         }
@@ -2068,7 +2047,42 @@ impl<'a> Proof<'a> {
         ))
     }
 
-    pub(super) fn capture_pure_algebraic_witness(
+    fn capture_algebraic_value_at(
+        &self,
+        expression: &SyntaxTerm,
+        view: FixedStateOperationView<'_>,
+    ) -> Result<crate::kernel::AlgebraicTerm, ClickError> {
+        let values = parameter_values(view.parameter_binding)
+            .map_err(|error| self.step_error(error.message))?;
+        let array_refs = array_refs_for_parameters(
+            view.parameter_binding.parameters,
+            &values,
+            &view.fixed_state.state.program_point(),
+        );
+        let (values, array_refs) =
+            contract_environment_at_state(&values, &array_refs, view.fixed_state.state);
+        let names = contract_expression_referenced_names(expression);
+        let algebraic_values = names
+            .into_iter()
+            .filter_map(|name| {
+                self.known_algebraic_value(&name)
+                    .cloned()
+                    .map(|value| (name, value))
+            })
+            .collect();
+        capture_fixed_state_algebraic_value(
+            expression,
+            self.facts().assumptions(),
+            ContractEnvironment::new(&values, &array_refs),
+            algebraic_values,
+            &self.local_integer_values(),
+            view.fixed_state,
+            view.spec_definitions,
+        )
+        .map_err(|message| self.step_error(format!("could not capture algebraic value: {message}")))
+    }
+
+    pub(super) fn capture_pure_algebraic_value(
         &self,
         expression: &SyntaxTerm,
     ) -> Result<crate::kernel::AlgebraicTerm, ClickError> {
@@ -2113,19 +2127,22 @@ impl<'a> Proof<'a> {
                     .map(|value| (name.clone(), value))
             })
             .collect();
+        let mut integers = context.theorem_context.integer_values.clone();
+        for name in &names {
+            if let Some(value) = self.state().locals().integer_values.get(name) {
+                integers = integers.with_inserted(name.clone(), value.clone());
+            }
+        }
         capture_fixed_state_algebraic_value(
             &expression,
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &arrays),
             algebraic_values,
-            &state,
-            &state,
-            &RecordedStates::new(),
+            &integers,
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             context.spec_definitions,
         )
-        .map_err(|message| {
-            self.step_error(format!("could not capture algebraic witness: {message}"))
-        })
+        .map_err(|message| self.step_error(format!("could not capture algebraic value: {message}")))
     }
 
     fn capture_pure_integer_witness(
@@ -2226,16 +2243,26 @@ impl<'a> Proof<'a> {
                 .capture_instantiate_integer_argument(argument)
                 .map(InstanceArgument::Integer);
         }
+        if let Sort::Algebraic(_) = binder {
+            let value = if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
+                self.capture_pure_algebraic_value(argument)?
+            } else {
+                let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
+                self.capture_algebraic_value_at(&argument, self.instantiate_operation_view()?)?
+            };
+            return Ok(InstanceArgument::Algebraic(value));
+        }
         let value = self.capture_program_argument(argument)?;
+        if let Some(format) = binder.machine_integer_type() {
+            if value.program_type() != format.program_type() {
+                return Err(self.step_error(format!(
+                    "`instantiate` argument did not evaluate to {}",
+                    format.name()
+                )));
+            }
+            return Ok(InstanceArgument::Machine(value));
+        }
         match binder {
-            Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64) => value
-                .machine_word(crate::kernel::MachineIntegerType::UInt64)
-                .map(|word| {
-                    InstanceArgument::Machine(word.written_predicate_operand().into_owned())
-                })
-                .ok_or_else(|| {
-                    self.step_error("`instantiate` argument did not evaluate to uint64")
-                }),
             Sort::ProgramPointer(_) | Sort::ProgramObjectPointer(_, _) => value
                 .pointer()
                 .cloned()
@@ -2243,13 +2270,7 @@ impl<'a> Proof<'a> {
                 .ok_or_else(|| {
                     self.step_error("`instantiate` argument did not evaluate to a pointer")
                 }),
-            Sort::ProgramInt32 => value
-                .int32_word()
-                .map(|word| {
-                    InstanceArgument::Machine(word.written_predicate_operand().into_owned())
-                })
-                .ok_or_else(|| self.step_error("`instantiate` argument did not evaluate to int32")),
-            _ => Err(self.step_error("`instantiate` argument did not evaluate to int32")),
+            _ => Err(self.step_error("`instantiate` does not support this binder type")),
         }
     }
 
@@ -2265,14 +2286,22 @@ impl<'a> Proof<'a> {
             let mut names = Vec::new();
             for binder in binders {
                 if self.local_integer_values().get(&binder).is_some()
-                    || context.theorem_context.integer_values.get(&binder).is_some()
+                    || context
+                        .theorem_context
+                        .integer_values
+                        .get(&binder)
+                        .is_some()
                 {
                     let name = binder.written().map_or_else(
-                        || crate::surface::diagnostics::describe_contract_expression(written_argument),
+                        || {
+                            crate::surface::diagnostics::describe_contract_expression(
+                                written_argument,
+                            )
+                        },
                         str::to_owned,
                     );
                     return Err(self.step_error(format!(
-                        "`instantiate` argument requires int32 values; `{name}` is an Integer binding"
+                        "expected a program value; `{name}` is an Integer binding"
                     )));
                 }
                 if let SurfaceBinder::Written(name) = binder {
@@ -2324,30 +2353,7 @@ impl<'a> Proof<'a> {
                 &BTreeSet::new(),
             )
         } else {
-            let view = match self.context.as_ref() {
-                ProofContext::FixedState(context) => {
-                    self.fixed_state_operation_view(context)
-                }
-                // An instantiation on a judgment stated at a function outcome
-                // evaluates its argument and quantified fact in that outcome's
-                // result-aware fixed-state environment.
-                ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
-                    .outcome_fixed_state_view()
-                    .expect("a focused outcome judgment resolves its fixed-state view"),
-                ProofContext::Execution(_) => self
-                    .execution_proposition_fixed_state_view()
-                    .or_else(|| self.execution_frontier_fixed_state_view())
-                    .ok_or_else(|| {
-                        self.step_error(
-                            "`instantiate` requires a proposition proof or execution frontier",
-                        )
-                    })?,
-                _ => {
-                    return Err(
-                        self.step_error("`instantiate` requires a fixed-state proposition proof")
-                    );
-                }
-            };
+            let view = self.instantiate_operation_view()?;
             let parameter_values = parameter_values(view.parameter_binding)
                 .map_err(|error| self.step_error(error.message))?;
             let array_refs = array_refs_for_parameters(
@@ -2386,18 +2392,8 @@ impl<'a> Proof<'a> {
         Ok(value.into())
     }
 
-    /// An `Integer` binder's argument, captured as a mathematical value in
-    /// the current proof context: the theorem's and the proof's `Integer`
-    /// bindings in a pure proof, the fixed-state environment otherwise.
-    pub(in crate::surface::proof) fn capture_instantiate_integer_argument(
-        &self,
-        argument: &SyntaxTerm,
-    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
-        if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
-            return self.capture_pure_integer_witness(argument);
-        }
-        let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
-        let view = match self.context.as_ref() {
+    fn instantiate_operation_view(&self) -> Result<FixedStateOperationView<'_>, ClickError> {
+        Ok(match self.context.as_ref() {
             ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
                 .outcome_fixed_state_view()
@@ -2411,7 +2407,21 @@ impl<'a> Proof<'a> {
                     )
                 })?,
             ProofContext::Pure(_) => unreachable!("handled above"),
-        };
+        })
+    }
+
+    /// An `Integer` binder's argument, captured as a mathematical value in
+    /// the current proof context: the theorem's and the proof's `Integer`
+    /// bindings in a pure proof, the fixed-state environment otherwise.
+    pub(in crate::surface::proof) fn capture_instantiate_integer_argument(
+        &self,
+        argument: &SyntaxTerm,
+    ) -> Result<crate::kernel::IntegerTerm, ClickError> {
+        if matches!(self.context.as_ref(), ProofContext::Pure(_)) {
+            return self.capture_pure_integer_witness(argument);
+        }
+        let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
+        let view = self.instantiate_operation_view()?;
         let parameter_values = parameter_values(view.parameter_binding)
             .map_err(|error| self.step_error(error.message))?;
         let array_refs = array_refs_for_parameters(
@@ -2478,11 +2488,8 @@ impl<'a> Proof<'a> {
         surface: Option<&SyntaxProposition>,
         argument: &SyntaxTerm,
     ) -> Result<(KernelProofHandle, Proposition, Option<SyntaxProposition>), ClickError> {
-        // The argument has the binder's type. A fact that is not a universal
-        // is refused by the kernel below; it is read as `int32` here.
-        let binder = match &quantified {
-            Proposition::ForAll { sort, .. } => sort.clone(),
-            _ => Sort::ProgramInt32,
+        let Proposition::ForAll { sort, .. } = &quantified else {
+            return Err(self.step_error("`instantiate` requires a universally quantified fact"));
         };
         let source_instance = match surface {
             Some(SyntaxProposition::ForAll { name, body, .. })
@@ -2496,25 +2503,19 @@ impl<'a> Proof<'a> {
             }
             _ => None,
         };
-        let argument = self.capture_instantiate_argument(argument, &binder)?;
+        let argument = self.capture_instantiate_argument(argument, sort)?;
         // Freeze the evaluated argument so `old`/`at` inside the quantified
         // body cannot reinterpret a source memory expression at another point.
-        // An `Integer` instance keeps no frozen spelling: the recorded
-        // lowering below is optional, and only C values have a fragment form.
+        // Only captured program values have a frozen surface spelling. All
+        // argument types retain their checked kernel instance.
         let surface_argument = match &argument {
-            InstanceArgument::Machine(value) => {
-                Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    if binder == Sort::ProgramInteger(crate::kernel::MachineIntegerType::UInt64) {
-                        ProgramValue::UInt64(value.clone())
-                    } else {
-                        ProgramValue::Int32(value.clone())
-                    },
-                )))
-            }
+            InstanceArgument::Machine(value) => Some(SyntaxTerm::ProgramExpression(
+                ProgramExpression::value(value.clone()),
+            )),
             InstanceArgument::Pointer(pointer) => Some(SyntaxTerm::ProgramExpression(
                 ProgramExpression::value(ProgramValue::Pointer(pointer.clone())),
             )),
-            InstanceArgument::Integer(_) => None,
+            InstanceArgument::Integer(_) | InstanceArgument::Algebraic(_) => None,
         };
 
         let (checked, conclusion) =

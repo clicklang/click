@@ -706,7 +706,7 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn arithmetic_refusal(
         &self,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Proof<'a>, ClickError> {
         // A ranking decrease compares the loop-head value with its checked
         // predecessor.  At the back edge the ordinary spelling of a loop
@@ -719,19 +719,31 @@ impl<'a> Proof<'a> {
             && let Some(bundle) = context.constants.invariant_body_context.as_deref()
             && let Some(selector) = bundle.iteration_entry_selector.as_ref()
         {
-            surface_premises
+            // The anchored spellings state other facts than the cited ones,
+            // so each is lowered at its anchor.
+            let spellings = surface_premises
                 .iter()
                 .map(|premise| {
-                    surface_at_program_point(premise, selector).unwrap_or_else(|_| premise.clone())
+                    surface_at_program_point(&premise.spelling, selector)
+                        .unwrap_or_else(|_| premise.spelling.clone())
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            let premises = spellings
+                .iter()
+                .map(|premise| self.lower_cited_surface_proposition(premise, "`deduce` premise"))
+                .collect::<Result<Vec<_>, _>>()?;
+            crate::surface::proof::smart_closures::CitedPremise::pairs(premises, spellings)
         } else {
             surface_premises.to_vec()
         };
         let premises = anchored_surface_premises
             .iter()
-            .map(|premise| self.lower_cited_surface_proposition(premise, "`deduce` premise"))
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|premise| premise.kernel.clone())
+            .collect::<Vec<_>>();
+        let anchored_surface_premises =
+            crate::surface::proof::smart_closures::CitedPremise::spellings(
+                &anchored_surface_premises,
+            );
         for (index, premise) in premises.iter().enumerate() {
             if !self.facts().listed_premise_available(premise, &[], false) {
                 return Err(
@@ -1532,16 +1544,21 @@ impl<'a> Proof<'a> {
         .map_err(|message| {
             self.step_error(format!("could not evaluate induction argument: {message}"))
         })?;
-        let argument = match (
-            context.theorem_context.values.get(&setup.parameter),
-            value.written_machine(),
+        if !matches!(
+            (
+                context.theorem_context.values.get(&setup.parameter),
+                value.written_machine()
+            ),
+            (
+                Some(ProgramValue::Int32(_)),
+                Some((MachineIntegerType::Int32, _))
+            ) | (
+                Some(ProgramValue::UInt64(_)),
+                Some((MachineIntegerType::UInt64, _))
+            )
         ) {
-            (Some(ProgramValue::Int32(_)), Some((MachineIntegerType::Int32, argument)))
-            | (Some(ProgramValue::UInt64(_)), Some((MachineIntegerType::UInt64, argument))) => {
-                argument.written_predicate_operand().into_owned()
-            }
-            _ => return Err(self.step_error("induction argument must have the measure's type")),
-        };
+            return Err(self.step_error("induction argument must have the measure's type"));
+        }
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
             setup,
             context.theorem_context,
@@ -1550,7 +1567,7 @@ impl<'a> Proof<'a> {
         self.state
             .apply_induction_instance(
                 quantified,
-                crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(argument),
+                crate::kernel::proof::fact_reasoning::InstanceArgument::Machine(value.into()),
                 &explicit_premises,
             )
             .map(|state| {

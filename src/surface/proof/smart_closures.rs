@@ -950,6 +950,67 @@ type SpellingCache = std::cell::RefCell<
     std::collections::BTreeMap<Proposition, Option<(Proposition, SyntaxProposition)>>,
 >;
 
+/// A premise cited by an arithmetic step: the checked fact the proof holds
+/// and the spelling a certificate writes for it. A written `deduce(...)`
+/// lowers its spelling once; a closer that holds the fact pairs it with its
+/// spelling directly, and nothing lowers that spelling again.
+#[derive(Clone, Debug)]
+pub(in crate::surface::proof) struct CitedPremise {
+    pub(in crate::surface::proof) kernel: Proposition,
+    pub(in crate::surface::proof) spelling: SyntaxProposition,
+}
+
+impl<'a> Proof<'a> {
+    /// Pair one premise spelling with the fact it lowers to here.
+    pub(in crate::surface::proof) fn cite_premise(
+        &self,
+        spelling: SyntaxProposition,
+        description: &str,
+    ) -> Result<CitedPremise, ClickError> {
+        Ok(CitedPremise {
+            kernel: self.lower_cited_surface_proposition(&spelling, description)?,
+            spelling,
+        })
+    }
+
+    /// Pair written premises with the facts they lower to here.
+    pub(in crate::surface::proof) fn cite_premises(
+        &self,
+        spellings: &[SyntaxProposition],
+        description: &str,
+    ) -> Result<Vec<CitedPremise>, ClickError> {
+        spellings
+            .iter()
+            .map(|spelling| {
+                Ok(CitedPremise {
+                    kernel: self.lower_cited_surface_proposition(spelling, description)?,
+                    spelling: spelling.clone(),
+                })
+            })
+            .collect()
+    }
+}
+
+impl CitedPremise {
+    pub(in crate::surface::proof) fn pairs(
+        kernels: Vec<Proposition>,
+        spellings: Vec<SyntaxProposition>,
+    ) -> Vec<Self> {
+        kernels
+            .into_iter()
+            .zip(spellings)
+            .map(|(kernel, spelling)| Self { kernel, spelling })
+            .collect()
+    }
+
+    pub(in crate::surface::proof) fn spellings(premises: &[Self]) -> Vec<SyntaxProposition> {
+        premises
+            .iter()
+            .map(|premise| premise.spelling.clone())
+            .collect()
+    }
+}
+
 /// A certificate node that cites no premise's spelling for its bound: a
 /// machine value's type range, an operation's bound from its operand, or
 /// the bound a cited disequality with a type endpoint gives.
@@ -2034,24 +2095,32 @@ impl<'a> Proof<'a> {
             }
         };
         // The additions of a chain of three or more inequalities: an `Add`
-        // whose left input is an `Add` of two inequalities, and that input.
-        // Each is spelled as the comparison of the chain's ends, because the
-        // sum of the source operands grows by one term per premise and no
-        // longer reads back as the claim it denotes.
+        // with an `Add` of two inequalities as one input, and that input,
+        // whichever side the chain nests on. Each is spelled as the
+        // comparison of the chain's ends, because the sum of the source
+        // operands grows by one term per premise and no longer reads back as
+        // the claim it denotes.
         let mut chain_additions = BTreeSet::new();
         for (index, node) in plan.nodes.iter().enumerate() {
-            if let SignedArithmeticNode::Add { left, right, .. } = node
-                && matches!(
-                    plan.nodes.get(*left),
-                    Some(SignedArithmeticNode::Add { .. })
-                )
-                && !matches!(
-                    plan.nodes.get(*right),
-                    Some(SignedArithmeticNode::Trivial { .. })
-                )
-            {
-                chain_additions.insert(index);
-                chain_additions.insert(*left);
+            if let SignedArithmeticNode::Add { left, right, .. } = node {
+                let is_add = |input: usize| {
+                    matches!(
+                        plan.nodes.get(input),
+                        Some(SignedArithmeticNode::Add { .. })
+                    )
+                };
+                let is_trivial = |input: usize| {
+                    matches!(
+                        plan.nodes.get(input),
+                        Some(SignedArithmeticNode::Trivial { .. })
+                    )
+                };
+                for (inner, other) in [(*left, *right), (*right, *left)] {
+                    if is_add(inner) && !is_trivial(other) {
+                        chain_additions.insert(index);
+                        chain_additions.insert(inner);
+                    }
+                }
             }
         }
         let has_affine_premise = plan

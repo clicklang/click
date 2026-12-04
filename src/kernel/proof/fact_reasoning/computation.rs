@@ -371,6 +371,7 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<&OldMachineTerm> {
     };
     crate::instrumentation::record_deterministic_work(1);
     let ProgramValue::Int32(value) = point
+        .seen_memory()
         .memory()
         .indexed_union_value(pointer, ProgramType::Int32)?
     else {
@@ -386,7 +387,8 @@ fn stored_int32_literal(term: &OldMachineTerm) -> Option<MachineIntegerConstant>
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::Int32(stored) = point.memory().indexed_scalar_value(pointer)? else {
+    let ProgramValue::Int32(stored) = point.seen_memory().memory().indexed_scalar_value(pointer)?
+    else {
         return None;
     };
     MachineIntegerType::Int32.constant_from_term(stored)
@@ -418,7 +420,8 @@ fn stored_uint8_literal(
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::UInt8(stored) = point.memory().indexed_stored_value(pointer)? else {
+    let ProgramValue::UInt8(stored) = point.seen_memory().memory().indexed_stored_value(pointer)?
+    else {
         return None;
     };
     let value = MachineIntegerType::UInt8.constant_from_term(stored)?;
@@ -495,6 +498,45 @@ fn retained_int32_literal_comparison(
     Some(relation.holds(left.to_integer(), right.to_integer()))
 }
 
+/// Wide equality has a written word reader in addition to its literal rule.
+/// Admit only root-local shapes whose constant reading agrees with that reader.
+fn retained_integer_conversion_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    let wide_equality = format == MachineIntegerType::Int64 && relation == CompareRelation::Equal;
+    if !operands
+        .iter()
+        .any(|operand| operand.integer_conversion_destination().is_some())
+        || !operands.iter().all(|operand| {
+            operand.written_literal().is_some()
+                || operand.integer_conversion_destination().is_some()
+                || (wide_equality && written_wide_peer(*operand))
+        })
+    {
+        return None;
+    }
+    crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
+        format, relation, operands,
+    )
+}
+
+fn written_wide_peer(operand: MachineOperandView<'_>) -> bool {
+    if let Some((encoding, _, _, child)) = operand.cast() {
+        return encoding
+            .legacy_formats()
+            .is_some_and(|(_, destination)| destination.format().bits() == 64)
+            && child.written_literal().is_some();
+    }
+    if let Some((guard, arms)) = operand.conditional_view() {
+        return guard
+            .constant()
+            .is_some_and(|truth| arms[usize::from(!truth)].written_literal().is_some());
+    }
+    false
+}
+
 fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
     use IntegerComparisonOperator as Op;
     if let Some((operator, operands)) = written_integer_comparison(condition.operand_view()) {
@@ -549,32 +591,15 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
     if let Some(answer) = known_int32_match_comparison_value(condition.producer_view()) {
         return Some(answer);
     }
-    if let Some((MachineIntegerType::Int32, relation, operands)) = view.comparison()
-        && let Some(answer) = retained_int32_literal_comparison(relation, operands)
-    {
-        return Some(answer);
-    }
-    // Literal Integer conversions already retain their checked destination
-    // and Integer operand. Only handle literal peers here so the native
-    // arithmetic, selected-arm, and exact read rules keep their own cases.
-    if let Some((format, relation, operands)) = view.comparison()
-        && operands.iter().any(|operand| {
-            matches!(
-                operand,
-                MachineOperandView::Shared(root)
-                    if matches!(root.node(), KernelTermNode::IntegerToMachine { .. })
-            )
-        })
-        && operands.iter().all(|operand| {
-            operand.written_literal().is_some()
-                || operand.integer_conversion_destination().is_some()
-        })
-        && let Some(value) =
-            crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
-                format, relation, operands,
-            )
-    {
-        return Some(value);
+    if let Some((format, relation, operands)) = view.comparison() {
+        if format == MachineIntegerType::Int32
+            && let Some(value) = retained_int32_literal_comparison(relation, operands)
+        {
+            return Some(value);
+        }
+        if let Some(value) = retained_integer_conversion_comparison(format, relation, operands) {
+            return Some(value);
+        }
     }
     if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
         let a = MachineOperandView::Old(left);
@@ -608,8 +633,9 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
                 CompareRelation::Equal | CompareRelation::LessEqual | CompareRelation::GreaterEqual
             ));
         }
-        if (matches!(left, OldMachineTerm::IntegerToMachine { .. })
-            || matches!(right, OldMachineTerm::IntegerToMachine { .. }))
+        if [a, b]
+            .iter()
+            .any(|operand| operand.integer_conversion_destination().is_some())
             && let Some(value) =
                 crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
                     format,
@@ -2033,6 +2059,41 @@ mod tests {
                 [&native, &literal].map(MachineOperandView::Old),
             );
             assert_eq!(condition_value(&native_field), Some(expected));
+        }
+    }
+
+    #[test]
+    fn wide_integer_conversion_comparison_keeps_the_written_extension() {
+        use MachineCastSpelling as Cast;
+        use MachineIntegerType as T;
+        let _session = VerificationSession::enter();
+        let word = KernelTerm::int32_literal(u32::MAX);
+        let exact =
+            KernelTerm::integer_to_machine(T::Int64, KernelTerm::integer_literal((-1).into()))
+                .unwrap();
+        for (spelling, source, expected) in [
+            (Cast::Int64From32, T::Int32, Some(true)),
+            (Cast::Int64FromUInt32, T::UInt32, Some(false)),
+            (Cast::Generic, T::Int32, None),
+        ] {
+            let cast = KernelTerm::machine_cast_shared(spelling, source, T::Int64, word.clone());
+            let field = StoredConditionTerm::written_machine_comparison(
+                T::Int64,
+                CompareRelation::Equal,
+                [&exact, &cast].map(MachineOperandView::Shared),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(condition_value(&field), expected);
+            if expected.is_some() {
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+            let native = [&exact, &cast].map(|root| KernelTermExport::machine(root).unwrap());
+            let field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                T::Int64,
+                CompareRelation::Equal,
+                native.each_ref().map(MachineOperandView::Old),
+            );
+            assert_eq!(condition_value(&field), expected);
         }
     }
 

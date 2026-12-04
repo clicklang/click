@@ -112,7 +112,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Emit local word laws in an owned have body.
     pub(in crate::surface::proof) fn try_address_words_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some(body) = crate::kernel::search::ProofSearch::try_address_words_using(
             &self.proof.body,
@@ -133,7 +133,10 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some((body, _)) = crate::kernel::search::ProofSearch::rewrite_conditional_arms_using(
             &self.proof.body,
-            premises,
+            &self
+                .proof
+                .body
+                .cite_premises(premises, "conditional-arm premise")?,
         )?
         else {
             return Ok(None);
@@ -146,7 +149,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Construct a selected scalar interval leaf without normalization.
     pub(in crate::surface::proof) fn try_interval_fact_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some(body) = crate::kernel::search::ProofSearch::try_interval_fact_using(
             &self.proof.body,
@@ -178,7 +181,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Construct a signed addition or subtraction certificate from the selected bounds.
     pub(in crate::surface::proof) fn try_int32_add_sub_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some(body) = crate::kernel::search::ProofSearch::try_int32_add_sub_using(
             &self.proof.body,
@@ -195,7 +198,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Construct the selected countdown bound in its owned have body.
     pub(in crate::surface::proof) fn try_signed_countdown_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some(body) = crate::kernel::search::ProofSearch::try_signed_countdown_using(
             &self.proof.body,
@@ -212,7 +215,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Run only the ordinary Integer emitter in a selected have body.
     pub(in crate::surface::proof) fn try_integer_composition_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some(body) = crate::kernel::search::ProofSearch::try_integer_composition_using(
             &self.proof.body,
@@ -243,7 +246,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// Emit the explicit interval-product proof inside a selected have body.
     pub(in crate::surface::proof) fn try_product_bound_using(
         &self,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let Some(body) = crate::kernel::search::ProofSearch::try_product_bound_using(
             &self.proof.body,
@@ -348,6 +351,31 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
             .body
             .driver()
             .apply_step_with_origin(step, None)?;
+        if matches!(
+            driver_proof.structure.as_ref(),
+            ProofScopeStructure::Open { .. }
+        ) {
+            for fact in body.added_facts() {
+                if !next.introduced_facts.contains(fact) {
+                    next.introduced_facts.push(fact.clone());
+                }
+            }
+        }
+        next.body = body;
+        Ok(next)
+    }
+
+    /// [`ProofDriver::apply_cited_arithmetic`] inside the nested body.
+    pub(in crate::surface::proof) fn apply_cited_arithmetic(
+        &self,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<ProofScope<'a>, ClickError> {
+        let driver_proof = self.proof;
+        let mut next = driver_proof.clone();
+        let body = driver_proof
+            .body
+            .driver()
+            .apply_cited_arithmetic(premises)?;
         if matches!(
             driver_proof.structure.as_ref(),
             ProofScopeStructure::Open { .. }

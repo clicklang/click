@@ -361,6 +361,42 @@ fn a_switch_match_on_a_stored_constructor_selects_its_written_payload() {
     assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 }
 
+#[test]
+fn a_switch_match_on_a_symbolic_algebraic_conditional_keeps_both_paths_cold() {
+    use crate::kernel::{AlgebraicTermNode, KernelMatch};
+
+    let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
+    let then_term = scrutinee.clone();
+    let mut else_term = scrutinee.clone();
+    else_term.node = AlgebraicTermNode::Variable(Variable(996_039));
+    scrutinee.node = AlgebraicTermNode::If {
+        condition: StoredConditionTerm::variable(Variable(996_040)),
+        then_term: Box::new(then_term),
+        else_term: Box::new(else_term),
+    };
+    assert_unresolved_switch_match_stays_retained(scrutinee);
+}
+
+#[test]
+fn a_switch_match_on_a_symbolic_algebraic_match_keeps_both_paths_cold() {
+    use crate::kernel::{AlgebraicResultMatchArm, AlgebraicTermNode, KernelMatch};
+
+    let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
+    let inner_scrutinee = scrutinee.clone();
+    let mut body = scrutinee.clone();
+    body.node = AlgebraicTermNode::Variable(Variable(996_041));
+    scrutinee.node = AlgebraicTermNode::Match {
+        scrutinee: Box::new(inner_scrutinee),
+        arms: vec![AlgebraicResultMatchArm {
+            variant: "Arm".into(),
+            bindings: vec![],
+            body,
+            binding_names: Default::default(),
+        }],
+    };
+    assert_unresolved_switch_match_stays_retained(scrutinee);
+}
+
 fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::AlgebraicTerm) {
     use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 

@@ -302,7 +302,7 @@ impl ChildArgumentTrace {
             format!(
                 "pointer_read(address {}, memory {})",
                 labels.pointer_value_name(&address),
-                labels.memory_state_name(memory.memory())
+                labels.memory_state_name(memory.seen_memory().memory())
             )
         } else {
             labels.pointer_value_name(pointer)

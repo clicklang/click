@@ -1697,7 +1697,7 @@ fn collect_memory_load_work_with<'a>(
                         // The checked source state's cell gives the loaded
                         // scalar's ABI width, and the read is never narrower
                         // than its own kind; absent evidence is ambiguous.
-                        let Some(value) = memory.memory().known_value(pointer) else {
+                        let Some(value) = memory.seen_memory().memory().known_value(pointer) else {
                             *uncertain = true;
                             continue;
                         };
@@ -1706,7 +1706,7 @@ fn collect_memory_load_work_with<'a>(
                             *uncertain = true;
                             continue;
                         }
-                        let retained_state = MemoryStateIdentity::of(memory.memory());
+                        let retained_state = MemoryStateIdentity::of(memory.seen_memory().memory());
                         if source_memory_state.is_some_and(|previous| previous != retained_state) {
                             *uncertain = true;
                             continue;
