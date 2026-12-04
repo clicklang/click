@@ -137,8 +137,35 @@ impl EqualityGraph {
         if !exact.is_empty() {
             return exact;
         }
+        self.transported_uint64_equals(term)
+    }
+
+    /// [`Self::recorded_uint64_equals`], keeping of the exact equals only
+    /// those that mention a pointer address, from their admission index.
+    /// The load transport applies, as there, when the word has no exact equal.
+    pub(in crate::kernel) fn recorded_uint64_address_equals(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
+        let key = ScalarOperandKey::for_format(MachineIntegerType::UInt64, term);
+        if self.admitted.bitvector64_equality_facts.contains_key(&key) {
+            return self
+                .admitted
+                .wide_address_citations
+                .get(&key)
+                .into_iter()
+                .flat_map(super::admitted::WideCitations::neighbors)
+                .collect();
+        }
+        self.transported_uint64_equals(term)
+    }
+
+    fn transported_uint64_equals(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
         let Some((query_memory, pointer, kind)) = load_state_and_pointer(term) else {
-            return exact;
+            return Vec::new();
         };
         let mut transported = Vec::new();
         let candidates = self
