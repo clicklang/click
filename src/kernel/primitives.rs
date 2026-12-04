@@ -221,12 +221,12 @@ mod load;
 mod memory_construction_tests;
 #[cfg(test)]
 pub(crate) use load::allow_cross_arena_loads;
-#[cfg(test)]
-pub(crate) use load::interned_load_count;
 pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
+#[cfg(test)]
+pub(crate) use load::{interned_load_contents, interned_load_count};
 pub(crate) use load::{legacy_pointer_word_read, read_operands};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
@@ -10777,6 +10777,10 @@ struct MemoryArena {
     static_block_versions: Vec<Option<StaticBlockVersions>>,
     /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
+    /// The last program point sequence this arena handed out
+    /// ([`program_point::ProgramPointId`]). Shared by every capture of the
+    /// arena, so restoring a capture never hands out a sequence again.
+    point_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl MemoryArena {
@@ -11099,6 +11103,25 @@ pub(super) fn restore_memory_arena(state: &MemoryArenaState) {
 /// contents of states owned by different verification sessions.
 fn memory_arena_token() -> u32 {
     C_MEMORY_ARENA.with(|arena| arena.borrow().0)
+}
+
+/// This thread's arena token and the next program point sequence in it,
+/// counting from one. A fresh arena starts its own count; a restored capture
+/// continues the count it shares.
+fn next_program_point_sequence() -> (u32, u32) {
+    C_MEMORY_ARENA.with(|arena| {
+        let arena = arena.borrow();
+        let previous = arena
+            .1
+            .point_sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (
+            arena.0,
+            previous
+                .checked_add(1)
+                .expect("program point sequence exhausted"),
+        )
+    })
 }
 
 pub(super) fn start_fresh_memory_arena() {
