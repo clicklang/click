@@ -4438,8 +4438,9 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
 
 #[test]
 fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_introduced() {
-    // A call replaces `o`'s model, so the earlier `o.size` value is held by
-    // no current instance; the point after the first call held it.
+    // A loop head replaces `o`'s model, so the earlier `o.size` value is
+    // held by no current instance; it is spelled at the head that minted
+    // it, by the point its mint recorded.
     use crate::kernel::{
         AlgebraicValue, Resource, ResourceContext, ResourceFact, ResourceFieldSchema,
         ResourceFieldType, ResourceInstance,
@@ -4468,8 +4469,12 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
         )
     };
+    // The head's state, at its own program point.
+    let head = holding(earlier).with_memory(SymbolicMemory::new());
+    let minted_at = head.observation_point_id();
+    assert!(minted_at.is_some());
     crate::kernel::model_fields::register_instance_spelling(identity, "o");
-    for value in [earlier, later] {
+    for (value, minted_at) in [(earlier, minted_at), (later, None)] {
         crate::kernel::model_fields::register_model_field_variable(
             value,
             crate::kernel::model_fields::ModelFieldOrigin {
@@ -4477,7 +4482,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field: "size".into(),
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
-                minted_at: None,
+                minted_at,
                 holder: None,
             },
         );
@@ -4490,7 +4495,14 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
     };
     let now = holding(later);
     let mut recorded_states = RecordedStates::new();
-    recorded_states.insert(point(0), holding(earlier));
+    let head_point = ProgramPointSelector::from(ProgramPointRef {
+        region: CodeRegionRef::Loop(0),
+        kind: ProgramPointKind::Head,
+    });
+    recorded_states.insert(head_point.clone(), head.clone());
+    // The body's first entry shares the head's point id and is recorded
+    // after it; the mint stays named at the head.
+    recorded_states.insert(point(0), head);
     recorded_states.insert(point(1), now.clone());
     let fact = Proposition::condition_is(
         raw_machine_comparison(
@@ -4521,7 +4533,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
     else {
         panic!("the earlier field value must be read at a recorded point: {spelled:?}");
     };
-    assert_eq!(selector, &point(0));
+    assert_eq!(selector, &head_point);
     assert!(
         matches!(expression.as_ref(), SyntaxTerm::ResourceField(field) if field.field == "size"),
         "the value must be spelled as the instance's field: {spelled:?}"

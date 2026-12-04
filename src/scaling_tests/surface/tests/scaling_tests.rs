@@ -10658,79 +10658,6 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
 }
 
 #[test]
-fn recorded_algebraic_field_names_use_changed_instances_and_direct_lookups() {
-    use crate::kernel::model_fields::{ModelFieldOrigin, ModelMint, register_model_field_variable};
-    use crate::kernel::{
-        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, Variable,
-    };
-    let ty = AlgebraicType::parameter("T".into());
-    let schema = crate::kernel::ResourceFieldSchema::new(vec![(
-        "items".into(),
-        crate::kernel::ResourceFieldType::Algebraic(ty.clone()),
-    )])
-    .unwrap();
-    for size in [16usize, 64, 256, 1024] {
-        let mut retained_states = RecordedStates::new();
-        let mut state = ExecutionState::new();
-        for index in 0..size {
-            let variable = Variable(900_000 + index as u64);
-            let identity =
-                crate::kernel::InstanceId::from_variable(Variable(800_000 + index as u64));
-            register_model_field_variable(
-                variable,
-                ModelFieldOrigin {
-                    identity,
-                    field: "items".into(),
-                    field_index: 0,
-                    minted_by: ModelMint::CallReturn {
-                        callee: "update".into(),
-                    },
-                    minted_at: None,
-                    holder: None,
-                },
-            );
-            let instance = crate::kernel::ResourceInstance::new(
-                identity,
-                "object".into(),
-                vec![].into(),
-                schema.clone(),
-                vec![AlgebraicValue::Algebraic(AlgebraicTerm {
-                    algebraic_type: ty.clone(),
-                    node: AlgebraicTermNode::Variable(variable),
-                })]
-                .into(),
-            )
-            .unwrap();
-            let resources =
-                state
-                    .resources()
-                    .clone()
-                    .unchecked_with_fact(crate::kernel::ResourceFact::own(
-                        crate::kernel::Resource::Instance(instance),
-                    ));
-            state = state.with_resource_context(resources);
-            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                retained_states.insert(
-                    ProgramPointRef {
-                        region: CodeRegionRef::Region(index),
-                        kind: ProgramPointKind::Exit,
-                    },
-                    state.clone(),
-                );
-            });
-            assert!(work <= 4, "{size}/{index}: insertion {work}");
-        }
-        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-            retained_states
-                .point_holding_field_value(Variable(900_000))
-                .is_some()
-        });
-        assert!(found);
-        assert!(work <= 4, "{size}: lookup {work}");
-    }
-}
-
-#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: end-to-end explicit claim closing scaling; 2.8s under build load"]
 fn explicit_claim_closers_have_near_linear_finishing_work() {
@@ -12222,5 +12149,50 @@ fn struct_copy_field_equalities_expand_and_replay() {
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{claim}: {error}"));
+    }
+}
+
+#[test]
+fn a_mint_point_is_named_and_found_in_constant_work_as_recorded_states_grow() {
+    use crate::kernel::SymbolicMemory;
+    use crate::kernel::model_fields::ModelMint;
+    for size in [16usize, 64, 256, 1024] {
+        let mut recorded_states = RecordedStates::new();
+        let mut state = ExecutionState::new();
+        for index in 0..size {
+            state = state.with_memory(SymbolicMemory::new());
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index),
+                    kind: ProgramPointKind::Exit,
+                },
+                state.clone(),
+            );
+        }
+        let head = state.with_memory(SymbolicMemory::new());
+        let minted_at = head.observation_point_id().unwrap();
+        let head_point = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Loop(0),
+            kind: ProgramPointKind::Head,
+        });
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states.insert(head_point.clone(), head.clone());
+            // The body's first entry shares the head's point id.
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(size),
+                    kind: ProgramPointKind::Entry,
+                },
+                head.clone(),
+            );
+        });
+        assert!(work <= 8, "{size}: recording {work}");
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states
+                .minted_point(minted_at, &ModelMint::LoopHead)
+                .map(|(selector, _)| selector)
+        });
+        assert_eq!(found, Some(head_point));
+        assert!(work <= 4, "{size}: lookup {work}");
     }
 }
