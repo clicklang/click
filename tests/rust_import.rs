@@ -6291,7 +6291,12 @@ fn rust_byte_slice_unsupported_shapes_and_borrow_errors_are_refused() {
 
     assert_native_boundary_proof(
         "pub fn bad(bytes:&mut [u8], index:usize) { bytes[index] += 1; }",
-        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8], index: usize) { requires index < bytes.len(); requires bytes[index] < 255; owns *bytes; ensures bytes[index] == old(bytes[index]) + 1; }",
+        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8], index: usize) { requires index < bytes.len(); requires bytes[index] < 255; owns *bytes; ensures bytes[index] == old(bytes[index]) + 1; } by { \
+             step_until(function.exit); \
+             have bytes[index] == ((old(bytes[index]) + 1u8) as u8) by { close(); } \
+             have to_integer((old(bytes[index]) as i32) + 1) == to_integer(old(bytes[index])) + 1 by { close(); } \
+             have to_integer((old(bytes[index]) as i32) + 1) <= 255 by { close(); } \
+             have to_integer((old(bytes[index]) as i32) + 1) >= 0 by { close(); } }",
     );
 
     for (source, message) in [
@@ -6426,7 +6431,12 @@ fn rust_fixed_array_access_requires_memory_authority() {
 fn rust_fixed_array_unsupported_shapes_and_conflicting_borrows_are_refused() {
     assert_native_boundary_proof(
         "pub fn bad(bytes: &mut [u8; 4]) { bytes[0] += 1; }",
-        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8; 4]) { requires bytes[0] < 255; owns bytes[0..1]; ensures bytes[0] == old(bytes[0]) + 1; }",
+        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8; 4]) { requires bytes[0] < 255; owns bytes[0..1]; ensures bytes[0] == old(bytes[0]) + 1; } by { \
+             step_until(function.exit); \
+             have bytes[0] == ((old(bytes[0]) + 1u8) as u8) by { close(); } \
+             have to_integer((old(bytes[0]) as i32) + 1) == to_integer(old(bytes[0])) + 1 by { close(); } \
+             have to_integer((old(bytes[0]) as i32) + 1) <= 255 by { close(); } \
+             have to_integer((old(bytes[0]) as i32) + 1) >= 0 by { close(); } }",
     );
 
     for (source, message) in [
