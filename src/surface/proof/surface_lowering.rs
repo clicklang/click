@@ -311,6 +311,7 @@ impl<'a> Proof<'a> {
                     .theorem_context
                     .surface_requirements
                     .available_kernel_matching(surface, |kernel| self.facts().contains(kernel))
+                    && !self.rebinds_a_referenced_name(surface)
                 {
                     return Ok(recorded.clone());
                 }
@@ -992,7 +993,7 @@ impl<'a> Proof<'a> {
             .map(|goal| &goal.surface_bindings);
         names.into_iter().any(|name| {
             surface_bindings.is_some_and(|bindings| bindings.get(&name).is_some())
-                || self.local_binding(&name).is_some()
+                || self.has_proof_local_binding(&name)
         })
     }
 

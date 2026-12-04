@@ -1193,7 +1193,7 @@ When `intro` must freshen a universal binder, it uses a logical witness, a
 variable kind of its own. Existential choices use witnesses too, separate from
 C execution, load and binder identities. Issued witnesses remain reserved even when their
 instantiated body does not mention them, so later introductions and choices
-cannot reuse a live proof binding. Narrow machine binders also supply their
+cannot reuse an issued witness identity. Narrow machine binders also supply their
 intrinsic bounds at introduction; these type facts need no extra `intro()`.
 A written range quantifier still has its explicit range-membership guard.
 
@@ -2462,32 +2462,22 @@ instead of `x`, and continue with the body goal written in terms of `name`.
 The proof chooses its own name where bare `intro()` takes the one the
 proposition was written with.
 
-**Accepts** exactly the universal goals bare `intro()` accepts, for every
-binder type it accepts, when `name` is new:
+**Accepts** the same universal goals as bare `intro()`, with the same
+lexical scope:
 
-- `name` is not a theorem or function parameter, C local, or earlier proof
-  binding, including a variable an earlier `intro` introduced. The
-  quantifier's own variable name, the name of a binder nested inside the
-  body, and the name of a pure function do not count as in scope.
-- A fact named by `have name: P` is hidden, not refused: `name` reads the
-  variable for the rest of the block, and the fact stays available by its
-  proposition.
-- For a written range, the block normally introduces membership with the
-  binder. An intervening lowering premise has its own introduction.
+- A value already named `name` is visible as `outer.name` in the block.
+  Nested introductions can reach older values with `outer.outer.name`.
+  Free references to those values in the goal and in range bounds keep their
+  original meaning.
+- A fact named by `have name: P` remains available by its proposition.
+- A written range normally introduces membership with the binder. An
+  intervening lowering premise has its own introduction.
 
-**Outside it**, with what to write instead:
+For an implication, write `intro() { ... }` and cite the premise by its
+proposition. Click checks the same introduction rule for both forms, and
+expansion preserves the form you wrote.
 
-- A name already in scope: choose another; nothing is shadowed.
-- An implication or negation goal, which introduces a fact: write `intro() { ... }` and
-  cite the premise by its proposition.
-
-**Failure, checking, and tools:**
-
-A name clash is refused with "`name` is already in scope here; choose a name
-that is not". Click checks the same one introduction rule; expansion is
-unchanged.
-
-**Checked examples:** [`intro_as_names_the_introduced_variable.md`](https://github.com/clicklang/click/blob/master/mdtests/intro_as_names_the_introduced_variable.md), [`intro_as_requires_a_new_name.md`](https://github.com/clicklang/click/blob/master/mdtests/intro_as_requires_a_new_name.md), [`intro_as_names_a_range_quantifier_variable.md`](https://github.com/clicklang/click/blob/master/mdtests/intro_as_names_a_range_quantifier_variable.md), [`intro_as_on_a_range_quantifier_refuses_a_name_in_scope.md`](https://github.com/clicklang/click/blob/master/mdtests/intro_as_on_a_range_quantifier_refuses_a_name_in_scope.md), [`intro_as_names_only_a_universal.md`](https://github.com/clicklang/click/blob/master/mdtests/intro_as_names_only_a_universal.md), [`intro_as_hides_a_fact_name.md`](https://github.com/clicklang/click/blob/master/mdtests/intro_as_hides_a_fact_name.md)
+**Checked examples:** [Explicit binder name](https://github.com/clicklang/click/blob/master/mdtests/intro_as_names_the_introduced_variable.md), [Shadowing an outer value](https://github.com/clicklang/click/blob/master/mdtests/intro_name_shadows_outer_binding.md), [Shadowing a range endpoint](https://github.com/clicklang/click/blob/master/mdtests/intro_name_shadows_range_endpoint.md).
 
 ### Finite enumeration
 
@@ -3019,8 +3009,7 @@ with that reason
 [`have_name_is_cited_only_in_its_block.md`](https://github.com/clicklang/click/blob/master/mdtests/have_name_is_cited_only_in_its_block.md)).
 
 A quantifier variable, including one named by `intro(name) { ... }`, hides a
-fact of the same name in its body. The chosen name must not reuse an active
-value binding.
+fact of the same name in its body.
 The container stays intrinsically control; its selectable source site may own
 simple work or expandable automation from its body.
 

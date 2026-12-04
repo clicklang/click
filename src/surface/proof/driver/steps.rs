@@ -368,16 +368,23 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return driver_proof.driver().apply_bare_statement_step(step);
         }
 
-        // Expansion must retain the name chosen for an implicit binder. A cold
-        // parse can then rename a newly desugared goal before referring to it.
+        // Give a binder with no source name an explicit identity for replay.
+        // An internally freshened binder with a written name still introduces
+        // that written name, just as a cold parse does.
         let step = if matches!(step, ProofStep::Intro)
             && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
         {
             match driver_proof.surface_goal() {
-                Some(SyntaxProposition::ForAll { name, .. })
-                | Some(SyntaxProposition::RangeAll { item: name, .. })
-                    if matches!(name, SurfaceBinder::Generated(_)) =>
-                {
+                Some(SyntaxProposition::ForAll {
+                    name,
+                    written_name: None,
+                    ..
+                })
+                | Some(SyntaxProposition::RangeAll {
+                    item: name,
+                    written_item: None,
+                    ..
+                }) if matches!(name, SurfaceBinder::Generated(_)) => {
                     ProofStep::IntroBinder(name.clone())
                 }
                 _ => step,
