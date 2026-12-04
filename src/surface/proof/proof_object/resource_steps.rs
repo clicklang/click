@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
-use crate::kernel::{IntegerTerm, SharedIntegerTerm};
+use crate::kernel::{IntegerTerm, SharedIntegerTerm, StoredResourceField};
 
 impl<'a> Proof<'a> {
     /// Whether `resource` names a declared family that is not an
@@ -3041,13 +3041,20 @@ impl<'a> Proof<'a> {
         else {
             return Ok(resource.clone());
         };
-        let values = values.native_values().into_owned();
         let mut resolved = resource.clone();
         if let ResourceClause::Declared { arguments, .. } = &mut resolved {
-            for (argument, value) in arguments.iter_mut().zip(values) {
-                if let (SyntaxTerm::Old(_), AlgebraicValue::Program(value)) = (&*argument, value) {
-                    *argument = SyntaxTerm::ProgramExpression(ProgramExpression::value(value));
+            for (index, argument) in arguments.iter_mut().enumerate() {
+                if !matches!(argument, SyntaxTerm::Old(_)) {
+                    continue;
                 }
+                let captured = match values.stored_field(index) {
+                    Some(StoredResourceField::Program(value)) => ProgramExpression::value(value),
+                    Some(StoredResourceField::Input(AlgebraicValue::Program(value))) => {
+                        ProgramExpression::value(value)
+                    }
+                    _ => continue,
+                };
+                *argument = SyntaxTerm::ProgramExpression(captured);
             }
         }
         Ok(resolved)
