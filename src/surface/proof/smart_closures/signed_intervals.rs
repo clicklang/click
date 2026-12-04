@@ -1143,6 +1143,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut proof = proof.clone();
         let mut values = Vec::<Value>::new();
         let mut identities = Vec::new();
+        // Each endpoint fact is established once per certificate; a later
+        // interval with the same endpoint cites the earlier `have`.
+        let mut established = std::collections::HashSet::<SyntaxProposition>::new();
         let last_interval = certificate.nodes.iter().rposition(|node| {
             crate::instrumentation::record_deterministic_work(1);
             matches!(
@@ -1735,6 +1738,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             && inputs.iter().any(has_retained_read_source))
                 });
                 for bound in [&lower, &upper] {
+                    if !established.insert(bound.clone()) {
+                        continue;
+                    }
                     if let Some(identity) = &retained_identity {
                         // Retain the native endpoint after proving its bound
                         // through the checked exact-operation identity.

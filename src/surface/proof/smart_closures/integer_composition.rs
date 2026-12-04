@@ -47,6 +47,10 @@ struct Node {
     equal: bool,
     claim: SyntaxProposition,
     semantic: IntegerAffineClaim,
+    /// The written sides of a [`native_plan`] node's claim, `left <= right`
+    /// or `left == right`, whose difference is `form`. `None` for a
+    /// difference-form claim `form <= 0`.
+    native: Option<(SyntaxTerm, SyntaxTerm)>,
 }
 
 fn literal(value: &BigInt) -> SyntaxTerm {
@@ -161,6 +165,25 @@ fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
         });
     }
     result.expect("a linear form includes its zero")
+}
+
+/// The two sides `left <= right` of `form <= 0`: its positive terms on the
+/// left and its negative terms, negated, on the right.
+fn form_sides(form: &Form, atoms: &BTreeMap<u64, Atom>) -> (SyntaxTerm, SyntaxTerm) {
+    let (mut left, mut right) = (Form::default(), Form::default());
+    for (key, coefficient) in &form.terms {
+        if coefficient.is_positive() {
+            left.terms.insert(*key, coefficient.clone());
+        } else {
+            right.terms.insert(*key, -coefficient);
+        }
+    }
+    if form.constant.is_positive() {
+        left.constant = form.constant.clone();
+    } else {
+        right.constant = -&form.constant;
+    }
+    (expression(&left, atoms), expression(&right, atoms))
 }
 
 fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u64, Atom>) -> Form {
@@ -312,10 +335,15 @@ fn prepare_relation(
     // A native constant expression must remain its evaluated value when it
     // becomes an Integer theorem argument. Re-state that value explicitly;
     // contextual Integer arithmetic can otherwise retain a different tree.
-    let mut left = relation.left.as_const().map(literal).unwrap_or(left);
+    let left = relation.left.as_const().map(literal).unwrap_or(left);
     let right = relation.right.as_const().map(literal).unwrap_or(right);
-    let mut form = operand(&relation.left, left.clone(), atoms)
-        .add(&operand(&relation.right, right.clone(), atoms).scaled(&BigInt::from(-1)));
+    let left_form = operand(&relation.left, left, atoms);
+    let right_form = operand(&relation.right, right, atoms);
+    let mut form = left_form.add(&right_form.scaled(&BigInt::from(-1)));
+    // Each side keeps the plan's atom spellings, as the identities relating
+    // the plan's forms to the written operands expect.
+    let mut left = expression(&left_form, atoms);
+    let right = expression(&right_form, atoms);
     let mut body = Vec::new();
     let mut ordered = SyntaxProposition::Comparison {
         left: left.clone(),
@@ -375,6 +403,249 @@ fn prepare_relation(
     ));
     body.extend(transfer(&target, &shifted));
     (form, relation.equal, body)
+}
+
+/// [`prepare_relation`] for a native plan: the premise keeps its written
+/// order `left <= right` (or `left == right`), after `lt_step_le` for a
+/// strict one, instead of moving to `left - right <= 0`. Returns the claim's
+/// two sides; the form is still `left - right`.
+fn prepare_native_relation(
+    relation: Reading,
+    canonical: &SyntaxProposition,
+    source: &SyntaxProposition,
+    atoms: &mut BTreeMap<u64, Atom>,
+) -> (Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>) {
+    let (left, operator, right) = integer_surface_ordered_parts(canonical).expect("ordered source");
+    let left = relation.left.as_const().map(literal).unwrap_or(left);
+    let right = relation.right.as_const().map(literal).unwrap_or(right);
+    let left_form = operand(&relation.left, left, atoms);
+    let right_form = operand(&relation.right, right, atoms);
+    let mut form = left_form.add(&right_form.scaled(&BigInt::from(-1)));
+    // Each side keeps the plan's atom spellings, as the identities relating
+    // the plan's forms to the written operands expect.
+    let mut left = expression(&left_form, atoms);
+    let right = expression(&right_form, atoms);
+    let ordered = SyntaxProposition::Comparison {
+        left: left.clone(),
+        operator,
+        right: right.clone(),
+    };
+    let mut body = Vec::new();
+    if relation.strict {
+        if &ordered != source {
+            body.push(have(ordered.clone(), vec![ProofStep::Known]));
+        }
+        form.constant += 1;
+        body.push(application(
+            "lt_step_le",
+            vec![left.clone(), right.clone()],
+            vec![ordered],
+        ));
+        left = add(left, literal(&BigInt::one()));
+    } else {
+        body.push(ProofStep::Known);
+    }
+    (form, relation.equal, (left, right), body)
+}
+
+/// Whether a plan is summed in written order ([`prepare_native_relation`]):
+/// its order premises, scales, sums, constant tautologies and equality
+/// directions keep their sides, and only the conclusion moves to difference
+/// form, once. Other node kinds, an equality result, a negated goal and a
+/// refutation keep the difference-form emitter. Decided from the plan
+/// before any step is emitted.
+fn native_plan(
+    plan: &IntegerArithmeticPlan,
+    used: &BTreeSet<usize>,
+    uses_negated_goal: bool,
+    contradictory: bool,
+) -> bool {
+    let order = |claim: &IntegerAffineClaim| claim.relation == IntegerAffineRelation::LessEqual;
+    !uses_negated_goal
+        && !contradictory
+        && order(node_claim(&plan.nodes[plan.conclusion]))
+        && used.iter().all(|index| match &plan.nodes[*index] {
+            IntegerArithmeticNode::Premise { .. }
+            | IntegerArithmeticNode::TypeRange { .. }
+            | IntegerArithmeticNode::OperationBound { .. }
+            | IntegerArithmeticNode::EqualityToLessEqual { .. } => true,
+            IntegerArithmeticNode::Add { result, .. }
+            | IntegerArithmeticNode::Trivial { result } => order(result),
+            IntegerArithmeticNode::Scale {
+                result,
+                coefficient,
+                ..
+            } => order(result) && !coefficient.is_negative(),
+            _ => false,
+        })
+}
+
+/// One node of a [`native_plan`]: its form, whether it is an equality, its
+/// written sides and the steps that establish `left <= right` (or `==`)
+/// from the nodes before it. `None` declines the plan's ordinary proof, as
+/// the difference-form emitter does for an unreadable source.
+#[allow(clippy::type_complexity)]
+fn native_node(
+    proof: &Proof<'_>,
+    plan: &IntegerArithmeticPlan,
+    index: usize,
+    pairs: &[(Proposition, SyntaxProposition)],
+    ranges: &[SpelledBound],
+    nodes: &BTreeMap<usize, Node>,
+    atoms: &mut BTreeMap<u64, Atom>,
+) -> Result<Option<(Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>)>, ClickError> {
+    let sides = |node: &Node| {
+        node.native
+            .clone()
+            .expect("a native plan's nodes keep their sides")
+    };
+    Ok(Some(match &plan.nodes[index] {
+        IntegerArithmeticNode::Premise { index, result } => {
+            let (kernel, source) = &pairs[*index];
+            let observed = observed_native_surface_comparison(kernel, source);
+            let lowered =
+                proof.lower_cited_surface_proposition(&observed, "Integer composition premise")?;
+            let (Some(relation), Some(canonical)) = (
+                reading_matching(&lowered, result),
+                canonical_surface(&observed),
+            ) else {
+                return Ok(None);
+            };
+            prepare_native_relation(relation, &canonical, source, atoms)
+        }
+        node @ (IntegerArithmeticNode::TypeRange { value, upper, .. }
+        | IntegerArithmeticNode::OperationBound { value, upper, .. }) => {
+            let kind = if matches!(node, IntegerArithmeticNode::TypeRange { .. }) {
+                BoundSource::TypeRange
+            } else {
+                BoundSource::Operation
+            };
+            let Some(source) = spelled_bound(ranges, kind, value, *upper) else {
+                return Ok(None);
+            };
+            let lowered =
+                proof.lower_cited_surface_proposition(&source, "Integer intrinsic bound")?;
+            let (Some(relation), Some(canonical)) = (
+                reading_matching(&lowered, node_claim(node)),
+                canonical_surface(&source),
+            ) else {
+                return Ok(None);
+            };
+            let (form, equal, sides, mut body) =
+                prepare_native_relation(relation, &canonical, &source, atoms);
+            // The written range bound is established once; the node's claim
+            // restates it only when spelled through the plan's atoms.
+            if compare(sides.0.clone(), equal, sides.1.clone()) != source {
+                body.insert(0, have(source, vec![ProofStep::Known]));
+            }
+            (form, equal, sides, body)
+        }
+        IntegerArithmeticNode::EqualityToLessEqual {
+            source, reverse, ..
+        } => {
+            let source = &nodes[source];
+            let (left, right) = sides(source);
+            let (law, sides, form) = if *reverse {
+                (
+                    "equal_ge",
+                    (right, left.clone()),
+                    source.form.scaled(&BigInt::from(-1)),
+                )
+            } else {
+                ("equal_le", (left.clone(), right), source.form.clone())
+            };
+            let arguments = if *reverse {
+                vec![sides.1.clone(), sides.0.clone()]
+            } else {
+                vec![sides.0.clone(), sides.1.clone()]
+            };
+            let body = vec![application(law, arguments, vec![source.claim.clone()])];
+            (form, false, sides, body)
+        }
+        IntegerArithmeticNode::Add { left, right, .. } => {
+            let (left, right) = (&nodes[left], &nodes[right]);
+            let ((a, b), (c, d)) = (sides(left), sides(right));
+            let form = left.form.add(&right.form);
+            let sum = application(
+                "add_le",
+                vec![a.clone(), b.clone(), c.clone(), d.clone()],
+                vec![left.claim.clone(), right.claim.clone()],
+            );
+            let (sum_left, sum_right) = (add(a, c), add(b, d));
+            // An atom the two sides cancel would stay in the summed spelling
+            // and grow every later step along a chain. Such a sum is restated
+            // once with its own form's sides.
+            let cancels = left.form.terms.iter().any(|(key, coefficient)| {
+                right
+                    .form
+                    .terms
+                    .get(key)
+                    .is_some_and(|other| coefficient.is_positive() != other.is_positive())
+            });
+            if !cancels {
+                return Ok(Some((form, false, (sum_left, sum_right), vec![sum])));
+            }
+            let (normal_left, normal_right) = form_sides(&form, atoms);
+            let summed = compare(sum_left.clone(), false, sum_right.clone());
+            let identity = compare(
+                SyntaxTerm::Subtract(Box::new(sum_left.clone()), Box::new(sum_right.clone())),
+                true,
+                SyntaxTerm::Subtract(
+                    Box::new(normal_left.clone()),
+                    Box::new(normal_right.clone()),
+                ),
+            );
+            let body = vec![
+                have(summed.clone(), vec![sum]),
+                computational_fact(identity.clone()),
+                application(
+                    "le_rearrange",
+                    vec![
+                        sum_left,
+                        sum_right,
+                        normal_left.clone(),
+                        normal_right.clone(),
+                    ],
+                    vec![summed, identity],
+                ),
+            ];
+            (form, false, (normal_left, normal_right), body)
+        }
+        IntegerArithmeticNode::Scale {
+            source,
+            coefficient,
+            ..
+        } => {
+            let source = &nodes[source];
+            let (left, right) = sides(source);
+            let factor = literal(coefficient);
+            let positive = compare(zero(), false, factor.clone());
+            let body = vec![
+                computational_fact(positive.clone()),
+                application(
+                    "multiply_order_nonnegative",
+                    vec![left.clone(), right.clone(), factor.clone()],
+                    vec![source.claim.clone(), positive],
+                ),
+            ];
+            (
+                source.form.scaled(coefficient),
+                false,
+                (multiply(left, factor.clone()), multiply(right, factor)),
+                body,
+            )
+        }
+        IntegerArithmeticNode::Trivial { result } => (
+            Form {
+                constant: result.constant.clone(),
+                ..Form::default()
+            },
+            false,
+            (literal(&result.constant), zero()),
+            vec![ProofStep::Known],
+        ),
+        _ => return Ok(None),
+    }))
 }
 
 fn restore(target: &SyntaxProposition, node: &Node, atoms: &BTreeMap<u64, Atom>) -> Vec<ProofStep> {
@@ -782,6 +1053,25 @@ pub(super) fn observed_argument(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
     }
 }
 
+/// Whether an Integer `let` occurs on a term's arithmetic spine.
+fn integer_let_spine(term: &SyntaxTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(node) = pending.pop() {
+        match node {
+            SyntaxTerm::Let {
+                click_type: Some(ClickType::Integer),
+                ..
+            } => return true,
+            SyntaxTerm::Negate(value) => pending.push(value),
+            SyntaxTerm::Add(a, b) | SyntaxTerm::Subtract(a, b) | SyntaxTerm::Multiply(a, b) => {
+                pending.extend([a.as_ref(), b.as_ref()])
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn run_scope<'a>(
     mut scope: super::super::proof_object::ProofScope<'a>,
     steps: &[ProofStep],
@@ -1104,8 +1394,38 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut atoms = BTreeMap::new();
         let mut nodes: BTreeMap<usize, Node> = BTreeMap::new();
         let mut steps = Vec::new();
+        let native =
+            goal_surface.is_some() && native_plan(plan, &used, uses_negated_goal, contradictory);
         for index in used {
             check_verification_deadline()?;
+            if native {
+                let Some((form, equal, (left, right), body)) =
+                    native_node(proof, plan, index, pairs, ranges, &nodes, &mut atoms)?
+                else {
+                    return Ok(None);
+                };
+                let claim = compare(left.clone(), equal, right.clone());
+                // A premise used as written is already a fact.
+                let written_premise = matches!(
+                    &plan.nodes[index],
+                    IntegerArithmeticNode::Premise { index: premise, .. }
+                        if pairs[*premise].1 == claim
+                ) && matches!(body.as_slice(), [ProofStep::Known]);
+                if !written_premise {
+                    steps.push(have(claim.clone(), body));
+                }
+                nodes.insert(
+                    index,
+                    Node {
+                        form,
+                        equal,
+                        claim,
+                        semantic: node_claim(&plan.nodes[index]).clone(),
+                        native: Some((left, right)),
+                    },
+                );
+                continue;
+            }
             let (form, equal, body) = match &plan.nodes[index] {
                 IntegerArithmeticNode::Premise { index, result } => {
                     let (kernel, source) = &pairs[*index];
@@ -1222,6 +1542,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         equal,
                         claim: base_claim.clone(),
                         semantic: integer_affine_claim(&base_kernel).unwrap(),
+                        native: None,
                     };
                     let (form, equal, mut body) =
                         strict_node(proof, &base, &pairs[*premise], &mut atoms)?;
@@ -1392,9 +1713,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     equal,
                     claim,
                     semantic: node_claim(&plan.nodes[index]).clone(),
+                    native: None,
                 },
             );
         }
+        // A native conclusion `left <= right` reaches the goal's written
+        // order in one rearrangement below; it never passes through `F <= 0`.
+        let native_conclusion = nodes
+            .get_mut(&plan.conclusion)
+            .and_then(|node| node.native.take());
         let conclusion = &nodes[&plan.conclusion];
         let refuted_fact = if contradictory {
             Some(conclusion.claim.clone())
@@ -1410,8 +1737,69 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let (left, _, right) =
                 integer_surface_non_strict_parts(&canonical).expect("ordered goal");
-            let non_strict = compare(left, relation.equal, right);
-            steps.extend(restore(&canonical, conclusion, &atoms));
+            let non_strict = compare(left.clone(), relation.equal, right.clone());
+            if let Some((native_left, native_right)) = native_conclusion {
+                // The plan's conclusion and the goal have one affine form, so
+                // their differences agree as an Integer identity. A conclusion
+                // spelled as the goal is proved in place, not as a `have` of
+                // the goal.
+                if (&native_left, &native_right) == (&left, &right) {
+                    // A strict goal cites the non-strict claim, so keeps it.
+                    if !relation.strict
+                        && let Some(ProofStep::Have { proposition, proof }) = steps.last()
+                        && *proposition == non_strict
+                    {
+                        let body = proof.steps().to_vec();
+                        steps.pop();
+                        steps.extend(body);
+                    }
+                } else {
+                    let identity = compare(
+                        SyntaxTerm::Subtract(
+                            Box::new(native_left.clone()),
+                            Box::new(native_right.clone()),
+                        ),
+                        true,
+                        SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
+                    );
+                    // A goal operand spelled through an Integer `let` agrees
+                    // with the plan's form only exactly as it is written, so
+                    // the identity passes through that form: algebra on the
+                    // plan's side, the exact spelling on the goal's.
+                    let body = if [&left, &right].into_iter().any(integer_let_spine) {
+                        let value = expression(&conclusion.form, &atoms);
+                        vec![
+                            computational_fact(compare(
+                                SyntaxTerm::Subtract(
+                                    Box::new(native_left.clone()),
+                                    Box::new(native_right.clone()),
+                                ),
+                                true,
+                                value.clone(),
+                            )),
+                            computational_fact(compare(
+                                value,
+                                true,
+                                SyntaxTerm::Subtract(
+                                    Box::new(left.clone()),
+                                    Box::new(right.clone()),
+                                ),
+                            )),
+                            ProofStep::Known,
+                        ]
+                    } else {
+                        Vec::new()
+                    };
+                    steps.push(have(identity.clone(), body));
+                    steps.push(application(
+                        "le_rearrange",
+                        vec![native_left, native_right, left, right],
+                        vec![conclusion.claim.clone(), identity],
+                    ));
+                }
+            } else {
+                steps.extend(restore(&canonical, conclusion, &atoms));
+            }
             if relation.strict {
                 let (left, _, right) =
                     integer_surface_ordered_parts(&canonical).expect("strict goal");
@@ -1424,7 +1812,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if uses_negated_goal {
                 Some(surface_goal.clone())
             } else {
-                steps = vec![have(canonical.clone(), steps), ProofStep::Known];
+                // A goal written in its canonical spelling is the steps' own
+                // conclusion; only another spelling needs the closing bridge.
+                if &canonical != surface_goal {
+                    steps = vec![have(canonical.clone(), steps), ProofStep::Known];
+                }
                 None
             }
         };

@@ -2158,6 +2158,9 @@ theorem check_integer_congruence(a: Integer, b: Integer, c: Integer, d: Integer,
     ensures a <= b by {
         apply(integer::equal_le(a, b));
     }
+    ensures b <= a by {
+        apply(integer::equal_ge(a, b));
+    }
 }
 
 theorem check_integer_strict_step(a: Integer, b: Integer) {
@@ -2190,6 +2193,9 @@ theorem composition_differences(a: Integer, b: Integer) {
             apply(integer::le_difference(a, b, a - b));
         }
         apply(integer::difference_le(a, b, a - b));
+    }
+    ensures a + 1 <= b + 1 by {
+        apply(integer::le_rearrange(a, b, a + 1, b + 1));
     }
 }
 
