@@ -798,6 +798,7 @@ impl<'a> Proof<'a> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             unreachable!("an execution frontier has an execution context")
         };
+        let route = new_terminal_execution_route()?;
         let arm_presentation =
             |surface_fact: SyntaxProposition, fact: &Proposition, value: bool| {
                 let mut presentation = parent_execution.presentation.clone();
@@ -843,6 +844,7 @@ impl<'a> Proof<'a> {
                     condition: case_surface,
                     value: case_value,
                 });
+                presentation.branch_decisions.record_route(route, value);
                 if let Some(occurrence) = preservation_site
                     && presentation.surface_record.blocker.is_none()
                     && let ProofCaseCondition::Cases(disjunction) = &case_condition
@@ -917,6 +919,7 @@ impl<'a> Proof<'a> {
         successor.record_trace_branch(&successor.node, ids, &path_facts, &then_surface);
         let record = Box::new(ExecutionProofCaseSplitData {
             marker: successor.checkpoint(),
+            route,
             split,
             arm_branches: ids,
             case_condition,
