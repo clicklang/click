@@ -2698,6 +2698,16 @@ fn int32_scaled_value(
     }
 }
 
+/// The struct a pointer parameter points at, recorded on the parameter as
+/// `range_struct_owners` reads it.
+fn pointer_parameter_struct(
+    parameter: &crate::languages::interface::ImportedParameter,
+) -> Option<&crate::languages::interface::RecordLayout> {
+    parameter
+        .pointee_struct_layout()
+        .or_else(|| parameter.struct_layout())
+}
+
 /// Every pointer this proof context can name, with the element width its
 /// declared type steps by: the call's own parameters first, then the state's
 /// pointer locals. The walk is over those two named lists only.
@@ -2724,6 +2734,24 @@ fn named_pointer_bases<'a>(
         let width = base.program_type().pointee_type()?.byte_width();
         Some((name, base.clone(), width))
     };
+    // A struct pointer's range counts whole structs, as lowering counts
+    // `p[a..b]`; its four-byte carrier type is not its element.
+    let parameter_structs = parameter_binding
+        .parameters
+        .iter()
+        .filter_map(|parameter| {
+            parameter.interface_type().pointee_type()?;
+            Some((
+                parameter.binding_name(),
+                pointer_parameter_struct(parameter)?.size(),
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let parameter_structs = std::rc::Rc::new(parameter_structs);
+    let struct_width = |size: crate::kernel::LayoutSize| match size {
+        crate::kernel::LayoutSize::Bytes(size) => Some(size),
+        crate::kernel::LayoutSize::Of(_) => None,
+    };
     parameter_binding
         .parameters
         .iter()
@@ -2736,18 +2764,36 @@ fn named_pointer_bases<'a>(
             if base.is_wide() {
                 return named(name, base);
             }
-            let width = parameter
-                .interface_type()
-                .pointee_type()?
-                .to_kernel_type()
-                .byte_width();
+            let pointee = parameter.interface_type().pointee_type()?;
+            let width = match pointer_parameter_struct(parameter) {
+                Some(layout) => struct_width(layout.size())?,
+                None => pointee.to_kernel_type().byte_width(),
+            };
             Some((ProgramExpression::Variable(name), base.clone(), width))
         })
         .chain(state.into_iter().flat_map(move |state| {
+            let parameter_structs = parameter_structs.clone();
             state
                 .locals()
                 .object_values()
-                .filter_map(move |(name, value)| named(surface_local_name(name), value.pointer()?))
+                .filter_map(move |(name, value)| {
+                    let (surface, base, width) = named(surface_local_name(name), value.pointer()?)?;
+                    // A parameter is a local of the frame too; its declared
+                    // struct comes from the signature.
+                    let size = SYNTHESIS_STRUCT_OWNERS
+                        .with(|slot| {
+                            slot.borrow()
+                                .as_ref()
+                                .and_then(|owners| owners.locals.get(name))
+                                .map(crate::languages::interface::RecordLayout::size)
+                        })
+                        .or_else(|| parameter_structs.get(name).copied());
+                    let width = match size {
+                        Some(size) => struct_width(size)?,
+                        None => width,
+                    };
+                    Some((surface, base, width))
+                })
         }))
 }
 

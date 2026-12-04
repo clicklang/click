@@ -685,7 +685,7 @@ fn verify_click_file_theorem_context(
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     modules::reject_theorem_justification_cycles(&file)?;
     let parsed_sources = parse_verified_sources_context(&file, sources)?;
-    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources, struct_layouts)?;
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
     let theorem = file
         .theorem_definitions()
@@ -840,6 +840,7 @@ fn parse_click_file_with_program_sources(
 fn with_tactic_procedures(
     mut file: ClickFile,
     mut parsed_sources: BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
 ) -> Result<
     (
         ClickFile,
@@ -885,10 +886,9 @@ fn with_tactic_procedures(
         ));
         append_on_every_path(&mut script, &suffix);
         block.grouped_proof = Some(std::sync::Arc::new(SourceProof::Script(script)));
-        let procedure = external_c_function(&block).with_proof_body(syntax::CStatement::Return(
-            syntax::CExpression::Void,
-            syntax::CSite::NONE,
-        ));
+        let procedure = external_c_function_with_layouts(&block, struct_layouts).with_proof_body(
+            syntax::CStatement::Return(syntax::CExpression::Void, syntax::CSite::NONE),
+        );
         parsed_sources.insert(name, ("<tactic>".to_string(), procedure));
         file.function_blocks.push(block);
     }
@@ -2124,7 +2124,8 @@ fn verify_program_in_context(
         };
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
-        let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+        let (file, parsed_sources) =
+            with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
         record_never_address_taken_locals(&parsed_sources, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
@@ -5489,6 +5490,10 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     )
     .with_return_pointee_constant(function_block.signature().return_pointee_is_constant())
     .with_return_reference(function_block.signature().returns_reference())
+    // A struct pointer's declared pointee is its element: `p[a..b]` counts
+    // whole structs in the contract's clauses, and raising reads the same
+    // layout back.
+    .with_parameter_pointee_layouts(struct_layouts)
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at

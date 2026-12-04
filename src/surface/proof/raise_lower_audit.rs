@@ -2027,4 +2027,53 @@ pass
         );
         assert!(unfold("same", "old(pair(p).first.v) >= 0"), "{lines:#?}");
     }
+
+    /// A struct pointer's range counts whole structs, so the second
+    /// four-byte field of an eight-byte struct is not `p[1..2]`: a tactic's
+    /// struct-pointer parameter carries its declared layout, and the raised
+    /// range lowers back to the same bytes.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn a_tactic_struct_pointer_range_raises_by_the_struct_width() {
+        let c = "struct pr { int32 a; int32 b; };\nvoid split(struct pr *p) {}\n";
+        let source = r#"verifying "split.c";
+resource both(p: struct pr*) { field tag: int32; owns p->a; owns p->b; }
+resource first(p: struct pr*) { field tag: int32; owns p->a; }
+resource second(p: struct pr*) { field tag: int32; owns p->b; }
+tactic divide(p: struct pr*) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    unfold(x);
+    let y = fold(first(p), { tag: 0 });
+    let z = fold(second(p), { tag: 0 });
+}
+void split(struct pr* p) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    step_until(function.exit);
+    let { y: y, z: z } = divide(p, { x: x });
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("split.c", c)]).unwrap();
+        });
+        let loadable = lines
+            .iter()
+            .filter(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                fields.get(2) == Some(&"MemoryLoadable")
+                    && fields.get(3) == Some(&"divide.contract")
+            })
+            .collect::<Vec<_>>();
+        assert!(loadable.len() >= 2, "{lines:#?}");
+        assert!(
+            loadable.iter().all(|line| line.starts_with("same\t")),
+            "{loadable:#?}"
+        );
+    }
 }
