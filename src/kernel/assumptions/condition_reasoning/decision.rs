@@ -1144,18 +1144,14 @@ impl PureFactContext {
                         CompareRelation::Equal,
                         arguments.each_ref().map(MachineOperandView::Shared),
                     )
-                    .is_some_and(|matched| {
-                        matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
-                    }));
+                    .is_some_and(has_symbolic_machine_match_scrutinee));
             let wide_literal_match = format.format().bits() == 64
                 && literal_machine_match_operand(
                     *format,
                     *relation,
                     arguments.each_ref().map(MachineOperandView::Shared),
                 )
-                .is_some_and(|matched| {
-                    matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
-                });
+                .is_some_and(has_symbolic_machine_match_scrutinee);
             let operands = if narrow_match || wide_literal_match {
                 view.comparison()?.2
             } else {
@@ -1263,9 +1259,7 @@ impl PureFactContext {
                             return Some(value);
                         }
                         if literal_machine_match_operand(format, CompareRelation::Equal, operands)
-                            .is_some_and(|matched| {
-                                matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
-                            })
+                            .is_some_and(has_symbolic_machine_match_scrutinee)
                         {
                             return self.decide_symbolic_match_comparison(
                                 view, format, relation, operands,
@@ -3119,6 +3113,13 @@ impl PureFactContext {
             self.signed_constant_known_equal_view(right)?,
         ))
     }
+}
+
+fn has_symbolic_machine_match_scrutinee(matched: &crate::kernel::KernelMatch) -> bool {
+    matches!(
+        matched.arguments[0].node(),
+        KernelTermNode::Variable(_) | KernelTermNode::AlgebraicCall(_)
+    )
 }
 
 fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation, CompareRelation) {
