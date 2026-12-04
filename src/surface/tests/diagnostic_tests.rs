@@ -1532,7 +1532,7 @@ fn identical_load_renders_name_distinct_state_loads() {
         "{message}"
     );
     assert!(
-        message.contains("`result` reads the memory recorded at `statement(1).exit`"),
+        message.contains("`result` reads the outcome memory"),
         "{message}"
     );
     assert!(
