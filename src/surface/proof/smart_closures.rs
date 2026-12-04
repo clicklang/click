@@ -3698,26 +3698,43 @@ impl<'a> Proof<'a> {
             }
         }
         check_verification_deadline()?;
-        Ok(synthesize_surface_proposition(
-            &requirement.proposition,
-            context.parameter_binding(),
-            &execution.core.state,
-        )
-        .and_then(|surface| {
-            // Synthesis spells a conjunction conjunct by conjunct, but one
-            // conjunct's spelling can already state the whole requirement:
-            // `defined(owner->len + 1)` over a read through a resource lowers
-            // to the sum's overflow condition and the read's definedness, so
-            // spelling the read's definedness again changes the lowering.
-            let conjuncts = match &surface {
-                SyntaxProposition::And(left, right) => {
-                    vec![left.as_ref().clone(), right.as_ref().clone()]
-                }
-                _ => Vec::new(),
-            };
-            admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
-        })
-        .map(|surface| RequirementSpelling { surface }))
+        // A requirement introduced in this execution names the function's
+        // entry as goals and premises here do (`old(x.model)`): raise it with
+        // the entry state the step's fixed-state view gives them.
+        let entry = spelling_view
+            .as_ref()
+            .map(|view| view.fixed_state.pre_state);
+        let synthesized = match entry {
+            Some(entry) => {
+                super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
+                    &requirement.proposition,
+                    context.parameter_binding(),
+                    entry,
+                    &execution.core.state,
+                )
+            }
+            None => synthesize_surface_proposition(
+                &requirement.proposition,
+                context.parameter_binding(),
+                &execution.core.state,
+            ),
+        };
+        Ok(synthesized
+            .and_then(|surface| {
+                // Synthesis spells a conjunction conjunct by conjunct, but one
+                // conjunct's spelling can already state the whole requirement:
+                // `defined(owner->len + 1)` over a read through a resource lowers
+                // to the sum's overflow condition and the read's definedness, so
+                // spelling the read's definedness again changes the lowering.
+                let conjuncts = match &surface {
+                    SyntaxProposition::And(left, right) => {
+                        vec![left.as_ref().clone(), right.as_ref().clone()]
+                    }
+                    _ => Vec::new(),
+                };
+                admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
+            })
+            .map(|surface| RequirementSpelling { surface }))
     }
 
     /// Keep an incoming slice descriptor at function entry when a local
