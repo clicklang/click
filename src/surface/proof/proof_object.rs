@@ -3415,15 +3415,15 @@ impl<'a> Proof<'a> {
             return self.structural_goal_spelling(goal);
         }
         let recorded = (self).premise_surface_facts()?;
-        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, None, goal)
-            .or_else(|| {
+        crate::kernel::search::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
+            || {
                 crate::kernel::search::ProofSearch::available_surface_fact(
                     self,
                     self.local_surface_facts(),
-                    None,
                     goal,
                 )
-            })
+            },
+        )
     }
 
     /// Structural presentation from indexed names. Planning may use this for

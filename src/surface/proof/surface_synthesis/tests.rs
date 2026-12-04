@@ -4411,6 +4411,7 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
                 field_index,
                 minted_by: ModelMint::ContractEntry { owner: "t".into() },
                 minted_at: None,
+                holder: None,
             },
         );
     }
@@ -4477,6 +4478,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
                 minted_at: None,
+                holder: None,
             },
         );
     }
@@ -6290,7 +6292,7 @@ fn common_match_surface_preserves_typed_binders_and_relowers_nested_results() {
     let _session = crate::kernel::VerificationSession::enter();
     let scrutinee =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
-    let algebraic_values = BTreeMap::from([(
+    let algebraic_values = PersistentBinderMap::from([(
         "payload".to_string(),
         crate::kernel::SpecAlgebraicExpression {
             algebraic_type: scrutinee.algebraic_type.clone(),

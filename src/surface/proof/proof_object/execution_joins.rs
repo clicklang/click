@@ -1095,7 +1095,7 @@ impl<'a> Proof<'a> {
                                 |site| site.scope(),
                             ),
                         &PersistentBinderMap::default(),
-                        &BTreeMap::new(),
+                        &Default::default(),
                         false,
                         Some(&common_states),
                         context.spec_definitions,

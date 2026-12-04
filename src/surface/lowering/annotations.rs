@@ -636,6 +636,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    holder: None,
                 },
             );
         }
@@ -2722,7 +2723,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     current_type_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
@@ -2752,7 +2753,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     // forming and casting its address must not read uninitialized storage.
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
     // machine values supplied as predicate arguments. This one source walk
@@ -2825,7 +2826,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
@@ -2845,7 +2846,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
         opaque_click_functions,
         pointer_element_widths,
     );
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     lowerer.capture_referenced_names =
         Some(Arc::new(contract_expression_referenced_names(expression)));
@@ -2874,7 +2875,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
         entry_values,
         current_values,
         &PersistentBinderMap::default(),
-        BTreeMap::new(),
+        Default::default(),
         result,
         retained_states,
         spec_definitions,
@@ -2896,7 +2897,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
@@ -2929,7 +2930,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
         }
     }
     context.integer_values = referenced_integer_values.clone();
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     lowerer.capture_referenced_names =
         Some(Arc::new(contract_expression_referenced_names(expression)));
 
@@ -3035,7 +3036,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
         entry_state,
         entry_values,
         current_values,
-        BTreeMap::new(),
+        Default::default(),
         result,
         retained_states,
         spec_definitions,
@@ -3051,7 +3052,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
@@ -3081,7 +3082,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
@@ -3101,7 +3102,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
         opaque_click_functions,
         pointer_element_widths,
     );
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     // Capture only bindings mentioned by this argument. Reserve their Integer
     // identities before a nested fold or function allocates fresh binders.
     let names = contract_expression_referenced_names(expression);
@@ -3817,7 +3818,7 @@ fn elaborate_loop_invariants<'a>(
                     parsed_function,
                     bindings,
                     &context.integer_values,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     false,
                     None,
                     spec_definitions,
@@ -11223,7 +11224,7 @@ mod integer_source_quantifier_tests {
                     &state,
                     ProgramValueBindings::new(),
                     [("x".to_string(), captured.clone())].into_iter().collect(),
-                    BTreeMap::new(),
+                    Default::default(),
                     &PersistentBinderMap::default(),
                     None,
                     &RecordedStates::new(),
@@ -11288,7 +11289,7 @@ mod integer_source_quantifier_tests {
                 &state,
                 ProgramValueBindings::new(),
                 ProgramValueBindings::new(),
-                BTreeMap::new(),
+                Default::default(),
                 &integer_values,
                 None,
                 &RecordedStates::new(),

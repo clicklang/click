@@ -117,7 +117,6 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
                         crate::kernel::search::ProofSearch::available_surface_fact(
                             &(root),
                             &surfaces,
-                            Some(&anchor),
                             fact,
                         )
                     })

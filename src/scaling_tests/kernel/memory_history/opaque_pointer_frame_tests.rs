@@ -221,14 +221,15 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
                 true,
             );
         }
-        let before = intern_memory(memory);
+        let state = crate::kernel::ExecutionState::new().with_memory(memory);
+        let before = intern_memory(state.memory().clone());
         let bits = OldMachineTerm::read_named(
-            ProgramPoint::at(&before),
+            state.program_point(),
             Box::new(field.clone()),
             LoadKind::Bits64,
         );
         let value = Pointer::from_read(
-            Address::from_integer_address(bits),
+            Address::from_integer_address(bits.clone()),
             ProgramType::VoidPointer,
             &before,
             &field,
@@ -242,56 +243,72 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
             true,
         );
         context = context.assume_proposition(source.clone());
-        let one_write = before.memory().clone().store(
-            field.offset_by_bytes(24),
+        let one_write = state.clone().with_memory(state.memory().clone().store(
+            field.clone().offset_by_bytes(24),
             ProgramValue::Int32(OldMachineTerm::constant(1)),
-        );
+        ));
         let (one_theorem, unrelated_work) =
             crate::instrumentation::measure_deterministic_work(|| {
+                let selected = OldMachineTerm::read_named(
+                    one_write.program_point(),
+                    Box::new(field.clone()),
+                    LoadKind::Bits64,
+                );
+                assert_eq!(selected, bits, "a disjoint word keeps the read version");
                 prove_program_condition_fact_transport(
                     &source,
-                    &crate::kernel::ProgramPoint::of_memory(&one_write),
+                    &one_write.program_point(),
                     &context,
                 )
             });
-        assert!(one_theorem.is_some());
+        assert!(
+            one_theorem.is_none(),
+            "an unchanged read needs no transport"
+        );
         assert!(unrelated_work > 0);
-        // The long case supplies each preservation link explicitly. A query
-        // naming only the two endpoints must not discover this history.
+        let changed = state.clone().with_memory(state.memory().clone().store(
+            field.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(2)),
+        ));
+        let changed_word = OldMachineTerm::read_named(
+            changed.program_point(),
+            Box::new(field.clone()),
+            LoadKind::Bits64,
+        );
+        assert_ne!(
+            changed_word, bits,
+            "an overlapping write changes the version"
+        );
+        // Each disjoint write retains the selected word's version. A query
+        // naming only the two endpoints must not search the older stores.
         let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut after = before.memory().clone();
-            let mut current = source.clone();
-            let mut explicit_context = context.clone();
+            let mut after = state;
             for index in 0..size {
-                after = after.store(
+                after = after.clone().with_memory(after.memory().clone().store(
                     field.offset_by_bytes(24),
                     ProgramValue::Int32(OldMachineTerm::constant(index)),
+                ));
+                let selected = OldMachineTerm::read_named(
+                    after.program_point(),
+                    Box::new(field.clone()),
+                    LoadKind::Bits64,
                 );
-                let theorem = prove_program_condition_fact_transport(
-                    &current,
-                    &crate::kernel::ProgramPoint::of_memory(&after),
-                    &explicit_context,
-                )
-                .expect("the supplied adjacent transition preserves the packed pointer");
-                let (premises, target) = program_condition_fact_transport_parts(&theorem, &current)
-                    .expect("a condition transport retains its explicit premises");
+                assert_eq!(selected, bits, "step {index} changed the selected word");
                 assert!(
-                    premises
-                        .iter()
-                        .all(|premise| explicit_context.proves_exact(premise))
+                    prove_program_condition_fact_transport(
+                        &source,
+                        &after.program_point(),
+                        &context
+                    )
+                    .is_none(),
+                    "an unchanged read needs no transport"
                 );
-                current = target.clone();
-                explicit_context = explicit_context.assume_proposition(current.clone());
             }
             after
         });
         assert!(
-            prove_program_condition_fact_transport(
-                &source,
-                &crate::kernel::ProgramPoint::of_memory(&after),
-                &context
-            )
-            .is_none(),
+            prove_program_condition_fact_transport(&source, &after.program_point(), &context)
+                .is_none(),
             "a cold endpoint query must not search the older stores"
         );
         assert!(work > 0);
