@@ -5562,3 +5562,53 @@ fn every_claim_name_selects_its_claim() {
         }
     }
 }
+
+/// Expansion names an unwritten covering proof at the function's closing
+/// brace. Its source-position claim must also be present in the lookup used
+/// when checking the rewritten source.
+#[test]
+fn implicit_covering_proofs_have_source_position_regions() {
+    for (name, line, label) in [
+        (
+            "a_64_bit_allocation_requirement_is_assumed_at_entry.md",
+            25,
+            "a_64_bit_allocation_requirement_is_assumed_at_entry.md:25:1",
+        ),
+        ("cpp_new_delete.md", 49, "cpp_new_delete.md:49:1"),
+        (
+            "rb_augment_callbacks_const_suite.md",
+            77,
+            "rb_augment_callbacks_const_suite.md:77:1",
+        ),
+    ] {
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+            .expect("read the fixture");
+        let source = fixture.click_source.as_deref().unwrap();
+        let c_sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let inputs = ProgramInputs::Bundle(c_sources);
+        let selected = claim_at(
+            None,
+            source,
+            &inputs,
+            line,
+            Some(1),
+            ClaimLocationScope::Innermost,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {}", error.reason));
+        assert_eq!(selected.label.as_str(), label);
+        assert_eq!(
+            claim_in_rewritten_source(None, source, source, &inputs, label)
+                .unwrap()
+                .as_str(),
+            label
+        );
+        let rewritten = source.replacen('}', "\n}", 1);
+        let relocated = claim_in_rewritten_source(None, source, &rewritten, &inputs, label)
+            .unwrap_or_else(|error| panic!("{name}: {}", error.report()));
+        assert_ne!(relocated.as_str(), label);
+    }
+}

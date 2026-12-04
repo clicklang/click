@@ -4462,7 +4462,7 @@ fn claim_source_regions(
         let owner = function_name.to_string();
         let grouped_span = if function_block.grouped_proof().is_some() {
             find_grouped_proof_span(&tokens, &function).ok()
-        } else if function_block.has_refinement_claims() {
+        } else if expansion_covering_proof(function_block).is_some() {
             Some(tokens[function.body_close].span.clone())
         } else {
             None
