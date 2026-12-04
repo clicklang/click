@@ -5,9 +5,10 @@ use super::*;
 use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
 use crate::kernel::{IntegerComparisonOperator as Op, IntegerTerm, SharedIntegerTerm};
 
+/// A linear form over the plan's atoms, keyed by each atom's [`Atoms`] index.
 #[derive(Clone, Default)]
 struct Form {
-    terms: BTreeMap<u64, BigInt>,
+    terms: BTreeMap<usize, BigInt>,
     constant: BigInt,
 }
 
@@ -40,6 +41,35 @@ struct Atom {
     // Retain the interned term for as long as its id keys a source operand.
     _term: SharedIntegerTerm,
     surface: SyntaxTerm,
+}
+
+/// The plan's atoms, indexed in order of first appearance in the plan walk.
+/// A form lists its atoms in this order, never in interner-id order: an id
+/// depends on which terms other live verifications interned first, so it
+/// would make the written proof depend on thread timing.
+#[derive(Default)]
+struct Atoms {
+    indices: std::collections::HashMap<u64, usize>,
+    list: Vec<Atom>,
+}
+
+impl Atoms {
+    /// The index of `term`'s atom, appending it with `surface` if new.
+    fn index(&mut self, term: &SharedIntegerTerm, surface: SyntaxTerm) -> usize {
+        let next = self.list.len();
+        let index = *self.indices.entry(term.id()).or_insert(next);
+        if index == next {
+            self.list.push(Atom {
+                _term: term.clone(),
+                surface,
+            });
+        }
+        index
+    }
+
+    fn of(&self, term: &SharedIntegerTerm) -> Option<&Atom> {
+        Some(&self.list[*self.indices.get(&term.id())?])
+    }
 }
 
 struct Node {
@@ -135,7 +165,7 @@ fn computational_fact(claim: SyntaxProposition) -> ProofStep {
     have(claim, Vec::new())
 }
 
-fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
+fn expression(form: &Form, atoms: &Atoms) -> SyntaxTerm {
     if form.terms.is_empty() {
         // The callee supplies Integer context for a theorem argument;
         // compare() adds a lexical type only to detached constant claims.
@@ -144,7 +174,7 @@ fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
 
     let mut result = None;
     for (key, coefficient) in &form.terms {
-        let term = atoms[key].surface.clone();
+        let term = atoms.list[*key].surface.clone();
         let term = if coefficient.is_one() {
             term
         } else if coefficient == &BigInt::from(-1) {
@@ -169,7 +199,7 @@ fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
 
 /// The two sides `left <= right` of `form <= 0`: its positive terms on the
 /// left and its negative terms, negated, on the right.
-fn form_sides(form: &Form, atoms: &BTreeMap<u64, Atom>) -> (SyntaxTerm, SyntaxTerm) {
+fn form_sides(form: &Form, atoms: &Atoms) -> (SyntaxTerm, SyntaxTerm) {
     let (mut left, mut right) = (Form::default(), Form::default());
     for (key, coefficient) in &form.terms {
         if coefficient.is_positive() {
@@ -229,7 +259,7 @@ fn operand(
     term: &SharedIntegerTerm,
     surface: SyntaxTerm,
     split: bool,
-    atoms: &mut BTreeMap<u64, Atom>,
+    atoms: &mut Atoms,
 ) -> Form {
     if let Some(constant) = term.as_const() {
         return Form {
@@ -279,12 +309,9 @@ fn operand(
         }
         _ => {}
     }
-    atoms.entry(term.id()).or_insert_with(|| Atom {
-        _term: term.clone(),
-        surface,
-    });
+    let index = atoms.index(term, surface);
     Form {
-        terms: BTreeMap::from([(term.id(), BigInt::one())]),
+        terms: BTreeMap::from([(index, BigInt::one())]),
         constant: BigInt::zero(),
     }
 }
@@ -294,14 +321,14 @@ fn operand(
 fn spelled_as_plan_atom(
     term: &SharedIntegerTerm,
     surface: &SyntaxTerm,
-    atoms: &BTreeMap<u64, Atom>,
+    atoms: &Atoms,
 ) -> bool {
     if let Some(constant) = term.as_const() {
         return literal(constant) == *surface;
     }
     !integer_let_spine(surface)
         && atoms
-            .get(&term.id())
+            .of(term)
             .is_some_and(|atom| atom.surface == *surface)
 }
 
@@ -450,7 +477,7 @@ fn prepare_relation(
     relation: Reading,
     canonical: &SyntaxProposition,
     source: &SyntaxProposition,
-    atoms: &mut BTreeMap<u64, Atom>,
+    atoms: &mut Atoms,
 ) -> (Form, bool, Vec<ProofStep>) {
     let (left, operator, right) = integer_surface_ordered_parts(canonical).expect("ordered source");
     // A native constant expression must remain its evaluated value when it
@@ -529,7 +556,7 @@ fn prepare_native_relation(
     relation: Reading,
     canonical: &SyntaxProposition,
     source: &SyntaxProposition,
-    atoms: &mut BTreeMap<u64, Atom>,
+    atoms: &mut Atoms,
 ) -> (Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>) {
     let (left, operator, right) = integer_surface_ordered_parts(canonical).expect("ordered source");
     let left = relation.left.as_const().map(literal).unwrap_or(left);
@@ -608,7 +635,7 @@ fn native_node(
     pairs: &[(Proposition, SyntaxProposition)],
     ranges: &[SpelledBound],
     nodes: &BTreeMap<usize, Node>,
-    atoms: &mut BTreeMap<u64, Atom>,
+    atoms: &mut Atoms,
 ) -> Result<Option<(Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>)>, ClickError> {
     let sides = |node: &Node| {
         node.native
@@ -771,7 +798,7 @@ fn native_node(
     }))
 }
 
-fn restore(target: &SyntaxProposition, node: &Node, atoms: &BTreeMap<u64, Atom>) -> Vec<ProofStep> {
+fn restore(target: &SyntaxProposition, node: &Node, atoms: &Atoms) -> Vec<ProofStep> {
     let (_, operator, right) = integer_surface_non_strict_parts(target).expect("ordered target");
     let equal = operator == ComparisonOperator::Equal;
     if !equal {
@@ -841,7 +868,7 @@ fn strict_node(
     proof: &Proof<'_>,
     bound: &Node,
     disequal: &(Proposition, SyntaxProposition),
-    atoms: &mut BTreeMap<u64, Atom>,
+    atoms: &mut Atoms,
 ) -> Result<(Form, bool, Vec<ProofStep>), ClickError> {
     let observed = observed_native_surface_comparison(&disequal.0, &disequal.1);
     let lowered = proof.lower_cited_surface_proposition(&observed, "Integer disequality")?;
@@ -1495,7 +1522,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             ranges
         };
-        let mut atoms = BTreeMap::new();
+        let mut atoms = Atoms::default();
         let mut nodes: BTreeMap<usize, Node> = BTreeMap::new();
         let mut steps = Vec::new();
         let native =
@@ -2728,6 +2755,83 @@ mod tests {
         ] {
             assert!(verify_c_sources(source, &[]).is_err(), "{source}");
         }
+    }
+
+    /// A form lists its atoms in plan order, whatever order their terms were
+    /// interned in: another live verification may intern either term first.
+    #[test]
+    fn a_form_lists_atoms_in_plan_order_not_interning_order() {
+        let render = |x_first: bool| {
+            let (x, y) = (Variable(871_101), Variable(871_102));
+            let (x, y) = if x_first {
+                let x: SharedIntegerTerm = IntegerTerm::Variable(x).into();
+                (x, IntegerTerm::Variable(y).into())
+            } else {
+                let y: SharedIntegerTerm = IntegerTerm::Variable(y).into();
+                (IntegerTerm::Variable(x).into(), y)
+            };
+            let mut atoms = Atoms::default();
+            let form = operand(&x, SyntaxTerm::Binding("x".into()), true, &mut atoms).add(
+                &operand(&y, SyntaxTerm::Binding("y".into()), true, &mut atoms)
+                    .scaled(&BigInt::from(-1)),
+            );
+            format!("{:?}", expression(&form, &atoms))
+        };
+        let in_plan_order = render(true);
+        assert_eq!(render(false), in_plan_order);
+        assert!(
+            in_plan_order.find("\"x\"") < in_plan_order.find("\"y\""),
+            "{in_plan_order}"
+        );
+    }
+
+    /// A verification's written proof does not depend on another
+    /// verification that is live at the same time. The other session spells
+    /// `b` before `a`, so while it holds its terms, `b`'s interned term is the
+    /// older one.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: three verifications"]
+    fn expansion_does_not_depend_on_another_live_verification() {
+        const C: &str = "int add(int a, int b) { return a + b; }";
+        const PROOF: &str = "verifying \"add.c\"; int add(int a, int b) { requires 0 <= a and a <= 100; requires 0 <= b and b <= 100; ensures result == a + b; }";
+        const OTHER_C: &str = "int add(int a, int b) { return b + a; }";
+        const OTHER: &str = "verifying \"add.c\"; int add(int a, int b) { requires 0 <= b and b <= 100; requires 0 <= a and a <= 100; ensures result == b + a; }";
+        fn on_thread<R: Send + 'static>(run: impl FnOnce() -> R + Send + 'static) -> R {
+            std::thread::Builder::new()
+                .stack_size(64 << 20)
+                .spawn(run)
+                .unwrap()
+                .join()
+                .unwrap()
+        }
+        fn expand() -> String {
+            let sources = [("add.c", C)];
+            let label = crate::surface::claim_labels::claim(PROOF, &sources, "ensures");
+            expand_c_claim_source_by_label(PROOF, &sources, &label)
+                .unwrap_or_else(|error| panic!("{}", error.report()))
+        }
+        let alone = on_thread(expand);
+        let (held, holding) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let session = crate::surface::ProgramVerificationSession::new(
+                    OTHER,
+                    &[("add.c", OTHER_C)],
+                )
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+                held.send(()).unwrap();
+                released.recv().unwrap();
+                drop(session);
+            })
+            .unwrap();
+        holding.recv().unwrap();
+        let beside_another = on_thread(expand);
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(alone, beside_another);
     }
 }
 
