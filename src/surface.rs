@@ -5262,27 +5262,35 @@ impl RecordedStates {
     }
 
     /// The region a footprint runs across, which `R.footprint` names: the
-    /// region its entry point is recorded as entering, when that region's
-    /// recorded exit is the footprint's end point and its recorded footprint
+    /// region its entry point is recorded at, when that region's recorded
+    /// entry and exit are the footprint's points and its recorded footprint
     /// is this one. A point can carry several names (a statement and the
-    /// call it makes end together), so the exit is confirmed by its identity
-    /// rather than read from the point's name.
+    /// call it makes end together, and a region that makes no transition
+    /// enters and exits at one point, recorded under its exit), so the
+    /// region is read from the point's name and both ends are confirmed by
+    /// their identity.
     pub(in crate::surface) fn footprint_region(
         &self,
         footprint: &crate::kernel::RegionFootprint,
     ) -> Option<CodeRegionRef> {
-        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region,
-            kind: ProgramPointKind::Entry,
-        }) = self.point_names.get(&footprint.before_point.id()?)?
+        if std::env::var_os("CLICK_DEBUG_FP").is_some() {
+            eprintln!("FPDBG source={} before={:?} name={:?} after={:?}", footprint.source, footprint.before_point.id(), footprint.before_point.id().and_then(|id| self.point_names.get(&id)), footprint.after_point.id());
+        }
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, .. }) =
+            self.point_names.get(&footprint.before_point.id()?)?
         else {
             return None;
         };
-        let exit = ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: region.clone(),
-            kind: ProgramPointKind::Exit,
-        });
-        if self.get(&exit)?.observation_point_id() != footprint.after_point.id() {
+        let point = |kind| {
+            self.get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            }))?
+            .observation_point_id()
+        };
+        if point(ProgramPointKind::Entry) != footprint.before_point.id()
+            || point(ProgramPointKind::Exit) != footprint.after_point.id()
+        {
             return None;
         }
         // A region of several recorded effects has a combined footprint of

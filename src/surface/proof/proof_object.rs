@@ -1190,7 +1190,12 @@ impl ProofExecutionView<'_> {
                         self.context.parameter_binding(),
                         &case.state,
                     )
-                    .ok_or_else(|| "terminal statement case has no Click spelling".to_string())?;
+                    .ok_or_else(|| {
+                        if std::env::var_os("CLICK_DEBUG_FP").is_some() {
+                            eprintln!("TERMDBG {condition:?}");
+                        }
+                        "terminal statement case has no Click spelling".to_string()
+                    })?;
                     let condition = super::cursor_execution::surface_frozen_at_program_point(
                         &condition,
                         &case.point,
