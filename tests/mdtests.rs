@@ -953,6 +953,7 @@ const NIGHTLY: &[&str] = &[
     "loop_measure_reads_a_model_function.md",                // 1.9s
     "loop_measure_reads_a_nat_model_function.md",            // 0.8s
     "loop_node_link_frames_across_parent_link_store.md",     // 2.3s
+    "a_fold_refusal_names_an_owner_read_through_a_match_binder.md", // 1.7s
     "loop_node_link_rejects_store_to_same_link.md",          // 4.6s
     "loop_old_count_invariant.md",                           // 1.2s
     "loop_otherwise.md",                                     // 0.8s

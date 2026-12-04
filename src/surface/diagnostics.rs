@@ -3634,6 +3634,7 @@ pub(super) fn describe_model_field_mismatch(
 /// write it has to rule out and how.
 pub(super) fn describe_unseparated_write(
     value: &StoredProgramValue,
+    stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
     let (read, _) = unresolved_load(value)?;
@@ -3648,7 +3649,7 @@ pub(super) fn describe_unseparated_write(
     describe_resource_version_mismatch(
         &explanation,
         "earlier in this function",
-        &[],
+        stated,
         parameter_binding,
     )
     .map(|mismatch| format!("; {mismatch}"))
@@ -4063,14 +4064,25 @@ pub(super) fn describe_proposition_version_mismatch_explained(
 /// implicit tail's store search spelled and could not prove before it.
 /// `fact` is that search's own spelling; the cell is spelled as the history
 /// explanation spells it, and is left unnamed where that has no spelling.
+/// `known_here` says the refusal's facts already hold `fact`: it was learned
+/// after the statement, by a later case split, so the repair is to have it
+/// before the statement, not to state it again.
 pub(in crate::surface) fn describe_store_separation_miss(
     statement: &str,
     cell: Option<&str>,
     fact: &str,
+    known_here: bool,
 ) -> String {
     let overwritten = cell
         .map(|cell| format!("`{cell}`"))
         .unwrap_or_else(|| "the cell this goal reads".to_string());
+    if known_here {
+        return format!(
+            "{statement} may have overwritten {overwritten}; `{fact}` holds here but was not \
+             known before {statement}; split on it before {statement}, or prove the cell \
+             unchanged across {statement} with `preserve`"
+        );
+    }
     format!(
         "{statement} may have overwritten {overwritten}; it is kept if you state \
          `have {fact} by {{ ... }};` before {statement}"
@@ -4396,11 +4408,17 @@ fn describe_cell_cause(
                 .to_string()
         }
         resource_tracker::Change::Call { ranges } => {
-            describe_havoc_cause("the call in between", cell, ranges, parameter_binding)
+            describe_havoc_cause("the call in between", cell, ranges, stated, parameter_binding)
         }
         resource_tracker::Change::Loop {
             ranges: Some(ranges),
-        } => describe_havoc_cause("the loop in between", cell, ranges, parameter_binding),
+        } => describe_havoc_cause(
+            "the loop in between",
+            cell,
+            ranges,
+            stated,
+            parameter_binding,
+        ),
         resource_tracker::Change::Loop { ranges: None } => {
             "the loop in between may have written it. The loop declares no write set, so nothing \
              can be shown separate from it: carry the fact through it as an invariant instead."
@@ -4523,7 +4541,16 @@ fn describe_store_cause(
         return describe_same_object_store_cause(cell, store, widths, stated);
     }
     let repair = match (cell.element_range(), store.element_range()) {
-        (Some(read), Some(written)) => format!(" {}", spelled_separation_repair(&read, &written)),
+        (Some(read), Some(written)) => format!(
+            " {}",
+            spelled_separation_repair(
+                &read,
+                Some(&cell.text()),
+                &written,
+                stated,
+                parameter_binding
+            )
+        ),
         _ => format!(
             " If they are separate, require a `separate(memory({}[…]), memory({}[…]))` between \
              them.",
@@ -4880,6 +4907,7 @@ fn describe_havoc_cause(
     step: &str,
     cell: Option<&SourceCell>,
     ranges: &[MemoryRange],
+    stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
     let spelled = ranges
@@ -4897,7 +4925,13 @@ fn describe_havoc_cause(
     if let ([written], Some(read)) = (spelled.as_slice(), cell_range.as_ref()) {
         return format!(
             "{step} may write `{written}`, which is not shown separate from it. {}",
-            spelled_separation_repair(read, written)
+            spelled_separation_repair(
+                read,
+                cell.map(SourceCell::text).as_deref(),
+                written,
+                stated,
+                parameter_binding
+            )
         );
     }
     format!(
@@ -4923,12 +4957,57 @@ fn describe_havoc_cause(
 /// composite. Every range that reaches here is spelled through a parameter
 /// or a file-scope declaration — `SourceCell::element_range` yields nothing
 /// for a local — so both clauses are ones the reader can write.
-fn spelled_separation_repair(read: &str, written: &str) -> String {
+///
+/// Where a stated fact already separates the two ranges, requiring it again
+/// is no repair: this history walk does not read stated facts, so the read
+/// is carried across the step with `preserve` instead.
+fn spelled_separation_repair(
+    read: &str,
+    read_cell: Option<&str>,
+    written: &str,
+    stated: &[&Proposition],
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    if separation_is_stated(read, read_cell, written, stated, parameter_binding) {
+        return format!(
+            "`separate(memory({read}), memory({written}))` is already stated, and this check \
+             does not read stated facts; prove the read unchanged across the step with \
+             `preserve(memory({read}), ...)`."
+        );
+    }
     format!(
         "If they are separate, require `separate(memory({read}), memory({written}))`; where the \
          contract already transfers `{written}` with `owns` or `consumes`, declaring \
          `views {read}` says the same."
     )
+}
+
+/// Whether a stated `separate` relates the two ranges, compared as their
+/// source spellings, in either order. A one-element range is spelled as its
+/// cell (`out[0]` for `out[0..1]`), so the read matches either spelling.
+/// Only stated memory separations are read; nothing is derived.
+fn separation_is_stated(
+    read: &str,
+    read_cell: Option<&str>,
+    written: &str,
+    stated: &[&Proposition],
+    parameter_binding: ParameterBinding<'_>,
+) -> bool {
+    let spelled = |resource: &Resource| match resource {
+        Resource::Memory(range) => describe_source_range(range, parameter_binding),
+        _ => None,
+    };
+    stated.iter().any(|proposition| {
+        crate::instrumentation::record_deterministic_work(1);
+        let Proposition::ResourceSeparate { left, right } = proposition else {
+            return false;
+        };
+        let (Some(left), Some(right)) = (spelled(left), spelled(right)) else {
+            return false;
+        };
+        let is_read = |side: &str| side == read || Some(side) == read_cell;
+        (is_read(&left) && right == written) || (left == written && is_read(&right))
+    })
 }
 
 /// At most three written ranges, so a wide write set stays one short clause.

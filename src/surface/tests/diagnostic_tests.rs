@@ -4840,3 +4840,24 @@ fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
         assert!(!report.contains("did not classify"), "{report}");
     }
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.7s in the parallel gate"]
+fn fold_refusal_names_an_owner_read_through_a_match_binder() {
+    let (source, sources) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let report = verify_c_sources(&source, &sources)
+        .unwrap_err()
+        .concise_report();
+    assert!(
+        report.contains("goal: owns (*((char *)iid + 8))[0..1]"),
+        "{report}"
+    );
+    assert!(!report.contains("owns …"), "{report}");
+}

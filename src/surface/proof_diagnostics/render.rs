@@ -1313,6 +1313,7 @@ pub(crate) fn render_memory_history_check(
                     &miss.statement,
                     miss.cell.as_deref(),
                     &miss.fact,
+                    miss.known_here,
                 )
             )
         })

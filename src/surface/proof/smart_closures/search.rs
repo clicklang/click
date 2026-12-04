@@ -15621,6 +15621,7 @@ fn record_store_separation_misses<'a>(
                         cell_text,
                         store: candidate.store.clone(),
                         fact,
+                        indices_differ: candidate.indices_differ.clone(),
                     },
                 );
             }
