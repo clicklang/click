@@ -1106,15 +1106,16 @@ int32 short_sum(int32 seed) {
     }
 
     /// A bare binder names the instance its state holds. Once a call
-    /// consumes that instance, a fact about it is raised at the point its
-    /// mint recorded: the contract's entry for the entry instance `b`, which
-    /// the recorded states name as the first statement's entry, and the exit
-    /// of the call that returned it for the first call's `c`.
+    /// consumes that instance, a fact about it is raised where it was minted:
+    /// the function's entry for the entry instance `b`, even when the proof
+    /// holds it open across the first statement (whose recorded entry shares
+    /// the function entry's point), and the exit of the call that returned it
+    /// for the first call's `c`.
     #[test]
     fn a_consumed_instance_is_raised_at_its_introduction() {
         let c = "struct node { struct node *next; };\n\
                  void touch(struct node *child) {}\n\
-                 void caller(struct node *child, int *slot) { touch(child); touch(child); }\n";
+                 void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
         let source = r#"
 import click::separation;
 verifying "named.c";
@@ -1135,6 +1136,9 @@ void caller(struct node* child, int32* slot) {
     produces c: box(child);
 } by {
     have separate(b, memory(*slot)) by { close(); }
+    unfold(b);
+    step();
+    fold(b);
     let { c: c } = step(touch, { b: b });
     have separate(c, memory(*slot)) by { close(); }
     let { c: c } = step(touch, { b: c });
@@ -1163,12 +1167,12 @@ void caller(struct node* child, int32* slot) {
         );
         assert!(
             raised.iter().any(|(outcome, raised, _)| outcome == "same"
-                && raised.contains("at(statement(0).entry, b)")),
+                && raised.contains("at(function.entry, b)")),
             "{raised:#?}"
         );
         assert!(
             raised.iter().any(|(outcome, raised, _)| outcome == "same"
-                && raised.contains("at(statement(0).exit, c)")),
+                && raised.contains("at(statement(1).exit, c)")),
             "{raised:#?}"
         );
         assert!(

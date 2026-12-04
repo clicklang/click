@@ -6578,6 +6578,34 @@ pub(super) fn synthesize_surface_resource_subject(
         {
             return Some(current);
         }
+        // The contract's own entry instance is spelled at the function's
+        // entry, where the entry state holds it.
+        if let Some(introduced) = instance.introduction()
+            && let crate::kernel::model_fields::ModelMint::ContractEntry { .. } =
+                introduced.minted_by
+        {
+            let held_at_entry = SYNTHESIS_ENTRY_STATE.with(|slot| {
+                slot.borrow().as_ref().is_some_and(|entry| {
+                    entry
+                        .resource_instance_at_path(identity, &[])
+                        .is_some_and(|held| held.is_same_value(instance))
+                })
+            });
+            if !held_at_entry {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    "resource instance: the contract entry it was minted at does not hold it"
+                        .to_string()
+                });
+                return None;
+            }
+            return Some(ResourceSubject::At {
+                selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                }),
+                resource: Box::new(current),
+            });
+        }
         if instance.introduction().is_none() {
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
