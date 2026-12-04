@@ -2221,7 +2221,7 @@ fn close_claim_directly_from_outcome<'a>(
                     root.facts().assumptions(),
                     ContractEnvironment::new(&values, &array_refs)
                         .with_parameters(parameter_binding),
-                    BTreeMap::new(),
+                    Default::default(),
                     FixedStateFrame::new(pre_state, state, None, &RecordedStates::new())
                         .with_retained_result(value),
                     spec_definitions,

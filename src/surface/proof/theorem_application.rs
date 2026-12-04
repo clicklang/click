@@ -140,7 +140,7 @@ pub(super) struct TheoremApplicationContext<'a> {
     pub(super) parameters: ParameterBinding<'a>,
     pub(super) values: &'a ProgramValueBindings,
     pub(super) array_refs: &'a ClickArrayRefs,
-    pub(super) algebraic_values: &'a BTreeMap<String, SpecAlgebraicExpression>,
+    pub(super) algebraic_values: &'a PersistentBinderMap<SpecAlgebraicExpression>,
     pub(super) pre_state: &'a ExecutionState,
     pub(super) post_state: &'a ExecutionState,
     pub(super) result: Option<FixedStateResult<'a>>,
@@ -793,7 +793,7 @@ fn instantiate_population_member_count_zero(
                 assumptions,
                 ContractEnvironment::new(context.values, context.array_refs)
                     .with_parameters(context.parameters),
-                BTreeMap::new(),
+                Default::default(),
                 &PersistentBinderMap::default(),
                 FixedStateFrame::from_result(
                     context.pre_state,
@@ -1134,7 +1134,7 @@ pub(super) fn theorem_application_bindings(
     (
         ProgramValueBindings,
         ClickArrayRefs,
-        BTreeMap<String, SpecAlgebraicExpression>,
+        PersistentBinderMap<SpecAlgebraicExpression>,
         PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     ),
     String,
@@ -1142,7 +1142,7 @@ pub(super) fn theorem_application_bindings(
     let active_functions = BTreeSet::new();
     let mut values = ProgramValueBindings::new();
     let mut array_refs = BTreeMap::new();
-    let mut algebraic_values = BTreeMap::new();
+    let mut algebraic_values = PersistentBinderMap::default();
     // Callee parameters are substituted simultaneously.  Keep the caller's
     // bindings as the immutable lookup environment, and accumulate the
     // resulting parameter bindings separately; otherwise an earlier callee
@@ -1327,7 +1327,7 @@ pub(super) fn theorem_application_bindings(
                     .map_err(|error| error.message().to_owned())?;
                 }
             }
-            algebraic_values.insert(parameter.name().to_string(), value);
+            algebraic_values = algebraic_values.with_inserted(parameter.name().to_string(), value);
             continue;
         };
         // The C null pointer constant at a pointer-typed theorem parameter is
@@ -1651,7 +1651,7 @@ mod observed_integer_argument_tests {
         values.insert_retained("object".into(), ExecutionValue::Shared(pointer.clone()));
         let state = ExecutionState::new();
         let arrays = BTreeMap::new();
-        let algebraic = BTreeMap::new();
+        let algebraic = PersistentBinderMap::default();
         let integers = PersistentBinderMap::default();
         let recorded = RecordedStates::new();
         let context = TheoremApplicationContext {
@@ -2035,7 +2035,7 @@ theorem nested_count(value: int32) {
         let post_state = pre_state.clone().with_local("x", int32(9u32));
         let values = ProgramValueBindings::new();
         let arrays = BTreeMap::new();
-        let algebraic = BTreeMap::new();
+        let algebraic = PersistentBinderMap::default();
         let integers = PersistentBinderMap::default();
         let result = int32(11u32);
         let mut retained_states = RecordedStates::default();

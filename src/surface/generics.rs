@@ -854,16 +854,17 @@ pub(super) fn syntactic_expression_type(
 
 pub(super) fn concrete_variable_types(
     values: &ProgramValueBindings,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
 ) -> BTreeMap<String, ClickType> {
     values
         .iter_retained()
         .map(|(name, value)| (name.clone(), click_type_from_stored_value(value)))
-        .chain(algebraic_values.iter().map(|(name, value)| {
-            (
-                name.clone(),
+        // The map is keyed by source spelling; a generated binder has none.
+        .chain(algebraic_values.iter().filter_map(|(name, value)| {
+            Some((
+                name.written()?.to_owned(),
                 click_type_from_algebraic_value_type(&value.algebraic_type.value_type()),
-            )
+            ))
         }))
         .collect()
 }

@@ -2560,4 +2560,44 @@ int32 *select(int32 *result, int32 *next) {
             "{rows:#?}"
         );
     }
+
+    #[test]
+    fn an_introduced_generated_algebraic_binder_lowers_in_the_facts_that_name_it() {
+        // Solve proves `unfold`'s definedness requirement for `depth`'s
+        // `Node` arm. The theorem's `left` takes the arm's field name, so the
+        // requirement binds its fields with generated binders, which solve
+        // introduces with `intro()`. Each introduced fact naming a generated
+        // `Tree` binder lowers back.
+        let source = r#"spec enum Tree {
+    Leaf,
+    Node(int, Tree, Tree),
+}
+
+function depth(tree: Tree) -> int
+    decreases tree
+{
+    match tree {
+        Tree::Leaf => 0,
+        Tree::Node(value, left, right) => depth(left) + 1,
+    }
+}
+
+theorem leaf_depth(left: Tree) {
+    requires left == Tree::Leaf;
+    ensures depth(left) == 0;
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        let introduced = lines
+            .iter()
+            .filter(|line| line.contains("\tintro()\t") && line.contains("Tree::Node("))
+            .collect::<Vec<_>>();
+        assert!(!introduced.is_empty(), "{lines:#?}");
+        assert!(
+            introduced.iter().all(|line| line.starts_with("same\t")),
+            "{introduced:#?}"
+        );
+    }
 }

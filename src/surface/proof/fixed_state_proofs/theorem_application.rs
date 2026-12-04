@@ -23,7 +23,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     surface_propositions: &SurfacePropositionMap,
     effect_facts: &(impl ExecutionFactSource + ?Sized),
     spec_definitions: SpecDefinitions<'_>,
