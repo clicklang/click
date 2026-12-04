@@ -12,7 +12,8 @@ items it checked fail.
 
 With no audit named, all three run on the same target and the run ends with
 an `AUDITS:` block of their headlines. Only the expansion audit's failures
-fail the command; the lowering audits are tracked.
+fail the command; the lowering audits are tracked. Any audit that stops at its
+`--time-limit` also fails it.
 
 ## Synopsis
 
@@ -26,6 +27,21 @@ usage: click audit [expansion|raise-lower|fact-stability] [OPTIONS] <sidecar.cli
 on its own verifier thread, with their records on. They write
 `raise-lower.tsv` and `fact-stability.tsv` under `--records DIR` (default
 `target/click-audit`); each record's last field names its container.
+
+They take the options all three audits share, applied to whole proof
+containers in path order. A lowering audit always verifies every selected container, so
+`--keep-going` is its default and has no effect. `--start-at PATH:LINE:COLUMN`
+resumes at the container `PATH`, ignoring the line and column, and is refused
+when `PATH` is not one of the audited containers. `--max-sites COUNT` verifies
+at most `COUNT` containers. `--time-limit` has no default here: when given, the
+audit starts no further container once it has passed, lets the containers
+already started finish, and fails the run. A run that
+covers only some containers ends its headline with `covers N of M proof
+containers` and prints a `RESUME:` command that starts at the next one. Each
+run replaces the records, so a resumed run's records and headline cover only
+the containers it verified. The expansion audit's other options are refused
+when a lowering audit runs alone, and apply only to the expansion audit when
+all three run.
 
 The raise-lower headline counts a fact once per container, claim and
 rendering, however many steps restate it. A fact fails when it has no raised
@@ -67,10 +83,9 @@ eleventh field, empty when it noted none):
 | Reason | Meaning |
 |---|---|
 | `point read: its version point has no name` | the read's version point is no recorded point, so no selector names it |
+| `point read: its named point has no recorded state` | a selector names the version point, but no state is recorded under it |
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
-| `snapshot read: its memory matches no recorded point (read site: yes\|no)` | a memory-named integer read whose memory no recorded point reads |
-| `snapshot read: the recorded point with its memory names the cell differently` | the point is found, but its own read of the cell is another term |
 | `snapshot pointer load: ...` | the same, for a memory-named pointer load in a pointer comparison |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
 
@@ -161,14 +176,14 @@ the phase watchdog's configured time limit in place.
 | `--discovery-time-limit DURATION` | `10m` | Compatibility alias for `--session-time-limit`. |
 | `--expansion-time-limit DURATION` | `10m` | Contain a hung expansion or re-expansion. |
 | `--verification-time-limit DURATION` | `10m` | Contain a hung proof-unit verification. |
-| `--time-limit DURATION` | `10m` | Limit the whole audit, including inventory; print a resume cursor when sites are known. |
-| `--start-at PATH:LINE:COLUMN` | none | Resume inclusively at a source location. |
+| `--time-limit DURATION` | `10m` (expansion), none (lowering) | Limit the whole audit, including inventory; print a resume cursor when sites are known. A lowering audit stops starting containers. |
+| `--start-at PATH:LINE:COLUMN` | none | Resume inclusively at a source location; a lowering audit resumes at the container `PATH`. |
 | `--claim CLAIM` | all | Select an exact claim by its [label](expand.md#claim-labels), or `PATH:LINE[:COLUMN]`: the claim whose clause or proof covers that line of an audited sidecar or mdtest (Markdown lines), as `click expand --claim` resolves it, except that a line of a loop phase written in a `loop` tactic selects the proof that writes the tactic, whose sites include the phase's. A label shared by several audited files is ambiguous; a location names one. Repeat the option to select several claims. |
 | `--changed-since REVISION` | none | Select claims affected since a Git revision. |
 | `--verbose` | off | Include phase costs, proof size, and throughput for each claim batch. |
-| `--keep-going` | off | Continue after failures instead of stopping at the first failure. |
+| `--keep-going` | off (expansion), on (lowering) | Continue after failures instead of stopping at the first failure. |
 | `--exclude PATH` | none | Leave out a proof container, or every one under a directory. Repeat the option for several. A path that matches nothing in the audited path is an error. |
-| `--max-sites COUNT` | unlimited | Run a positive bounded number of sites and print the next cursor. |
+| `--max-sites COUNT` | unlimited | Run a positive bounded number of sites (proof containers, for a lowering audit) and print the next cursor. |
 | `-h`, `--help` | none | Print command help and exit successfully. |
 
 Duplicate claim selection, a zero site count, an unknown claim, and an

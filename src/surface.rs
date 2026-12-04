@@ -5415,34 +5415,6 @@ impl RecordedStates {
             .then_some((selector, state))
     }
 
-    /// Name the retained read point. Detached legacy reads may carry a
-    /// canonical projection, so they consult the index of its source memory.
-    fn point_reading_load(
-        &self,
-        point: &crate::kernel::ProgramPoint,
-        pointer: &crate::kernel::Address,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        if point.id().is_some() {
-            return self.point_naming_read(point);
-        }
-        let memory = point.seen_memory();
-        self.point_reading_memory(memory)
-            .or_else(|| {
-                let source = crate::kernel::load_projection_source(memory, pointer)?;
-                self.point_reading_memory(&source)
-            })
-            .or_else(|| self.point_holding_memory(point))
-    }
-
-    /// The recorded point a point's memory is the state at,
-    /// when that point has a name.
-    fn point_holding_memory(
-        &self,
-        point: &crate::kernel::ProgramPoint,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        self.recorded_point_holding(point.memory_point_id()?)
-    }
-
     /// The recorded point a memory first occurred at, when it has a name.
     fn point_holding_shared_memory(
         &self,
