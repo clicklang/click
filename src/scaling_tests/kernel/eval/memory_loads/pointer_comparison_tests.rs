@@ -174,3 +174,54 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
         "{ambient:?}"
     );
 }
+
+#[test]
+fn slice_data_resolution_does_not_read_the_selected_counts_application_slots() {
+    use crate::kernel::{PureFunctionArgument, SharedPureApplication};
+
+    let work = [4, 16, 64].map(|arity| {
+        let _session = VerificationSession::enter();
+        let cell = Address::new("slice_data_read_cell".into(), AddressOffset::constant(0));
+        let data = Pointer::new(
+            Address::symbolic(Variable(1_006_496)),
+            ProgramType::UInt8Pointer,
+        );
+        let stored = data
+            .clone()
+            .with_element_count(OldMachineTerm::uint64_constant(7));
+        let memory = SymbolicMemory::new()
+            .with_block(
+                "slice_data_read_cell",
+                crate::kernel::WIDE_POINTER_BYTE_WIDTH,
+            )
+            .store(cell.clone(), ProgramValue::Pointer(stored.clone()));
+        let point = ExecutionState::new().with_memory(memory).program_point();
+        let read = Pointer::slice_read(point, &cell, stored.program_type());
+        let application = SharedPureApplication::intern(
+            "selected_count".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Void); arity],
+        );
+        let count = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            OldMachineTerm::PureApplicationCount(application.clone()),
+        );
+        let side = read.clone().with_replaced_typed_count(count.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            slice_read_side_over_write_value(&side).expect("selected slice data")
+        });
+        assert_eq!(resolved.as_ptr(), data);
+        let written_pointer = resolved.shared().export().unwrap();
+        assert_eq!(
+            written_pointer.counted_application().unwrap().payload_id(),
+            application.payload_id(),
+        );
+        let Some(WrittenWordSlot::Count(_, written)) = count.node().written_word_slot() else {
+            panic!("written count slot");
+        };
+        assert!(written.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        work
+    });
+    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
+}
