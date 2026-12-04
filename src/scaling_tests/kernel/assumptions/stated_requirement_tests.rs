@@ -170,15 +170,29 @@ fn a_32_bit_equality_is_one_fact_at_either_signedness() {
                 context.fact_counts().0,
                 "the other signedness files no second fact, size {size}"
             );
-            let (own, own_work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.exact_written_condition_value(&equality(filed, u32::MAX))
+            // Importing a signed literal as an unsigned word costs an extra
+            // unit. Measure the lookup itself, not construction of its key.
+            let own_key = equality(filed, u32::MAX);
+            let other_key = equality(queried, u32::MAX);
+            let ((own, own_work), own_index_work) = crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    context.exact_written_condition_value(&own_key)
+                })
             });
-            let (other, other_work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.exact_written_condition_value(&equality(queried, u32::MAX))
-            });
+            let ((other, other_work), other_index_work) =
+                crate::persistent::measure_persistent_work(|| {
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        context.exact_written_condition_value(&other_key)
+                    })
+                });
             assert_eq!(own, Some(true), "size {size}");
             assert_eq!(other, own, "{filed:?} found at {queried:?}, size {size}");
             assert_eq!(other_work, own_work, "size {size}");
+            assert_eq!(other_index_work, own_index_work, "size {size}");
+            assert!(
+                other_index_work <= 4 * (u32::BITS - size.leading_zeros()) as usize,
+                "lookup traversed too many indexed facts, size {size}: {other_index_work}"
+            );
             assert_eq!(
                 context.exact_written_condition_value(&equality(queried, 7)),
                 context.exact_written_condition_value(&equality(filed, 7)),
