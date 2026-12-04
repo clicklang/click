@@ -5554,21 +5554,28 @@ fn transport_framed_atomic_bitvector(
                 .unwrap_or_else(|| after.clone().for_exact_read()),
             &target,
         );
-        let unchanged = memories_match_for_pointer_load(memory.seen_memory().memory(), after.seen_memory().memory(), pointer)
-            || memory_materializes_atomic_load(after.seen_memory().memory(), memory.seen_memory().memory(), pointer, kind)
-            || assumptions.is_some_and(|(facts, direct)| {
-                if direct {
-                    memory_load_is_directly_unchanged(
-                        memory.seen_memory().memory(),
-                        after.seen_memory().memory(),
-                        pointer,
-                        crate::kernel::load_term_access_width_at(&memory, &pointer, kind),
-                        facts,
-                    )
-                } else {
-                    checked_atomic_load_equality(term, &cell.written_scalar(kind))
-                }
-            });
+        let unchanged = memories_match_for_pointer_load(
+            memory.seen_memory().memory(),
+            after.seen_memory().memory(),
+            pointer,
+        ) || memory_materializes_atomic_load(
+            after.seen_memory().memory(),
+            memory.seen_memory().memory(),
+            pointer,
+            kind,
+        ) || assumptions.is_some_and(|(facts, direct)| {
+            if direct {
+                memory_load_is_directly_unchanged(
+                    memory.seen_memory().memory(),
+                    after.seen_memory().memory(),
+                    pointer,
+                    crate::kernel::load_term_access_width_at(&memory, &pointer, kind),
+                    facts,
+                )
+            } else {
+                checked_atomic_load_equality(term, &cell.written_scalar(kind))
+            }
+        });
         return Some(if unchanged {
             cell.written_scalar(kind)
         } else {
