@@ -9768,7 +9768,12 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
             .expect("the exact selected predicate should unfold");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
-        let allocation_bound = 32 * logarithmic_height + 128;
+        // Unfolding records the body's written surface form (about 200
+        // nodes, independent of the ambient facts) and admits the body and
+        // its exact-propagation consequences: each written once to the
+        // semantic indexes, the admission order and the presentation order,
+        // with a logarithmic path per index.
+        let allocation_bound = 32 * logarithmic_height + 160;
         assert!(
             allocations <= allocation_bound,
             "size {size} unfold allocated {allocations} persistent nodes (bound {allocation_bound})"
