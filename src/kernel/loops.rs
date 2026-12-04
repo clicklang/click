@@ -6523,7 +6523,7 @@ pub(super) fn prepare_loop_top_state(
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         }) || kept_by_function(
             pointer,
-            crate::kernel::reasoning::cell_access_byte_width(value.native()),
+            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
         );
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
