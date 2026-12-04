@@ -203,6 +203,41 @@ fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u
     }
 }
 
+/// Whether a goal operand is written exactly as the plan spells it: its
+/// constant's literal, or its atom's spelling with no Integer `let` on it.
+fn spelled_as_plan_atom(
+    term: &SharedIntegerTerm,
+    surface: &SyntaxTerm,
+    atoms: &BTreeMap<u64, Atom>,
+) -> bool {
+    if let Some(constant) = term.as_const() {
+        return literal(constant) == *surface;
+    }
+    !integer_let_spine(surface)
+        && atoms
+            .get(&term.id())
+            .is_some_and(|atom| atom.surface == *surface)
+}
+
+/// Whether an Integer `let` occurs on a term's arithmetic spine.
+fn integer_let_spine(term: &SyntaxTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(node) = pending.pop() {
+        match node {
+            SyntaxTerm::Let {
+                click_type: Some(ClickType::Integer),
+                ..
+            } => return true,
+            SyntaxTerm::Negate(value) => pending.push(value),
+            SyntaxTerm::Add(a, b) | SyntaxTerm::Subtract(a, b) | SyntaxTerm::Multiply(a, b) => {
+                pending.extend([a.as_ref(), b.as_ref()])
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn is_non_strict_integer_comparison(proposition: &Proposition) -> bool {
     matches!(
         proposition.written_integer_comparison(),
@@ -1738,29 +1773,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         true,
                         SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
                     );
-                    // The goal's written operands agree with the plan's atom
-                    // spellings only through the plan's form (a goal operand
-                    // may be an Integer `let` or a value the atom spells at
-                    // another program point), so the identity passes through
-                    // that form: algebra on the plan's side, the written
-                    // spelling on the goal's.
-                    let value = expression(&conclusion.form, &atoms);
-                    let body = vec![
-                        computational_fact(compare(
-                            SyntaxTerm::Subtract(
-                                Box::new(native_left.clone()),
-                                Box::new(native_right.clone()),
-                            ),
-                            true,
-                            value.clone(),
-                        )),
-                        computational_fact(compare(
-                            value,
-                            true,
-                            SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
-                        )),
-                        ProofStep::Known,
-                    ];
+                    // When each goal operand is spelled as the plan spells
+                    // it, the identity is algebra over one set of spellings.
+                    // Otherwise (an Integer `let`, or a value the plan's atom
+                    // spells at another program point) the operands agree
+                    // with the plan only through its form, so the identity
+                    // passes through that form. The route follows from the
+                    // spellings alone.
+                    let plan_spelled = [(&relation.left, &left), (&relation.right, &right)]
+                        .into_iter()
+                        .all(|(term, surface)| spelled_as_plan_atom(term, surface, &atoms));
+                    let body = if plan_spelled {
+                        Vec::new()
+                    } else {
+                        let value = expression(&conclusion.form, &atoms);
+                        vec![
+                            computational_fact(compare(
+                                SyntaxTerm::Subtract(
+                                    Box::new(native_left.clone()),
+                                    Box::new(native_right.clone()),
+                                ),
+                                true,
+                                value.clone(),
+                            )),
+                            computational_fact(compare(
+                                value,
+                                true,
+                                SyntaxTerm::Subtract(
+                                    Box::new(left.clone()),
+                                    Box::new(right.clone()),
+                                ),
+                            )),
+                            ProofStep::Known,
+                        ]
+                    };
                     steps.push(have(identity.clone(), body));
                     steps.push(application(
                         "le_rearrange",
