@@ -1448,12 +1448,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // solve reaches the same failing frame question through several of
         // its strategies and candidates; one closure attempt answers each
         // exact failed question once (`with_closure_failure_memo`).
-        crate::kernel::search::proposition_search::with_solve_atomic_reduction_cache(|| {
-            crate::kernel::with_closure_failure_memo(|| {
-                Self::try_solve_closure_strategies(search_input, direct_logical_missed)
+        crate::surface::proof::planned_steps::within_search(|| {
+            crate::kernel::search::proposition_search::with_solve_atomic_reduction_cache(|| {
+                crate::kernel::with_closure_failure_memo(|| {
+                    Self::try_solve_closure_strategies(search_input, direct_logical_missed)
+                })
             })
         })
-        .map_err(|error| search_input.attach_step_diagnostic(error))
+        .map_err(|error| {
+            crate::surface::proof::planned_steps::classify_escaped(
+                search_input.attach_step_diagnostic(error),
+            )
+        })
     }
 
     /// Close a mathematical `Integer` bound goal with selected-premise arithmetic behind

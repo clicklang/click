@@ -933,6 +933,12 @@ pub(super) fn instantiate_predicate_for_surface_call(
     instantiate_predicate(definition, &substitution)
 }
 
+/// Substitutes `substitution` into a theorem, its proof included. Proving
+/// a generic theorem uses this once, with each type parameter replaced by a
+/// rigid type that stands for an arbitrary one, so a generic theorem is
+/// proved once, not per use (`verify_theorem_definition`). Applying a
+/// theorem at concrete types uses [`instantiate_theorem_statement`], which
+/// leaves the proof out.
 pub(super) fn instantiate_theorem(
     definition: &TheoremDefinition,
     substitution: &TypeSubstitution,
@@ -940,7 +946,9 @@ pub(super) fn instantiate_theorem(
     instantiate_theorem_with_proof(definition, substitution, true)
 }
 
-/// Instantiate a checked declaration for application without visiting its proof.
+/// Instantiate a checked declaration for application without visiting its
+/// proof: a use of the theorem at concrete types. Proving it is
+/// [`instantiate_theorem`] at rigid types.
 pub(super) fn instantiate_theorem_statement(
     definition: &TheoremDefinition,
     substitution: &TypeSubstitution,
