@@ -799,7 +799,9 @@ impl NodeKey {
         ty.hash(&mut hash);
         let arena =
             matches!(node, KernelTermNode::IntegerAddress { .. }).then(super::memory_arena_token);
-        arena.hash(&mut hash);
+        // The arena token is an allocation counter: equality compares it, the
+        // fingerprint does not.
+        arena.is_some().hash(&mut hash);
         if let KernelTermNode::MemoryLoad { point, .. }
         | KernelTermNode::PointerRead { point, .. } = &node
         {
@@ -1222,9 +1224,14 @@ impl PartialEq for KernelTerm {
     }
 }
 impl Eq for KernelTerm {}
+/// Hashing writes the key's stored fingerprint, not the id. The id is an
+/// allocation counter that depends on what the process interned before; the
+/// fingerprint is a fixed-key hash of the node over its children's own
+/// fingerprints, so every hash over terms depends only on their content.
+/// Equal ids share one key, so this agrees with equality.
 impl Hash for KernelTerm {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.id.hash(state);
+        self.0.key.0.fingerprint.hash(state);
     }
 }
 
@@ -1294,6 +1301,12 @@ impl Interner {
 }
 
 impl KernelTerm {
+    /// The content fingerprint [`Hash`] writes: computed once when the key is
+    /// built, from the node and its children's fingerprints.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.0.key.0.fingerprint
+    }
+
     /// A captured mixed-sort call lends its name and indexed descriptors via
     /// the original producer, even before its first whole-word output.
     pub(in crate::kernel) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
@@ -3149,17 +3162,14 @@ impl KernelTermExport {
         }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.
-        if let KernelTermNode::Variable(variable) = term.node() {
-            match term.ty() {
-                KernelType::Algebraic(ty) => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {
-                        algebraic_type: ty.clone(),
-                        node: AlgebraicTermNode::Variable(*variable),
-                    }));
-                }
-                _ => {}
-            }
+        if let KernelTermNode::Variable(variable) = term.node()
+            && let KernelType::Algebraic(ty) = term.ty()
+        {
+            crate::instrumentation::record_deterministic_work(1);
+            return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Variable(*variable),
+            }));
         }
         if term.ty() == &KernelType::Integer {
             return Ok(PureFunctionArgument::Integer(SharedIntegerTerm::from_root(

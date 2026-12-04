@@ -1,9 +1,9 @@
 use super::*;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{constant_i64, constant_u32};
 
 impl ProgramParameter {
     pub fn new(name: impl Into<BindingName>, program_type: ProgramType) -> Self {
@@ -2911,11 +2911,6 @@ impl MemoryRange {
         self
     }
 
-    /// The array object of the pointer that named the range.
-    pub(in crate::kernel) fn carrier_array(&self) -> &ArrayObject {
-        &self.carrier
-    }
-
     pub(in crate::kernel) fn with_carrier_array(mut self, carrier: ArrayObject) -> Self {
         self.carrier = carrier.with_bounds(None);
         self
@@ -2931,6 +2926,15 @@ impl MemoryRange {
 
     pub(crate) fn carrier_has_known_bounds(&self) -> bool {
         self.carrier.is_allocation()
+    }
+
+    /// The object a member-array carrier was selected within: the range was
+    /// formed through a member of that object, `p->data`, not from the
+    /// object's own pointer.
+    pub(crate) fn member_carrier_within(&self) -> Option<&Address> {
+        (self.carrier.is_known() && !self.carrier.is_allocation())
+            .then(|| self.carrier.owner())
+            .flatten()
     }
 
     /// Whether a pointer at this range's base address carries its whole

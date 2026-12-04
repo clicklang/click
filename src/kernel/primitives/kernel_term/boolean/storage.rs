@@ -15,61 +15,6 @@ fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMac
     Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned()))
 }
 
-#[cfg(test)]
-mod predicate_key_tests {
-    use super::*;
-    use std::hash::BuildHasher;
-
-    #[test]
-    fn predicate_keys_keep_the_selected_reads_and_the_written_identity() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let point = ExecutionState::new()
-            .begin_function_entry_memory()
-            .program_point();
-        let address = Address::symbolic(Variable(998913));
-        let format = MachineIntegerType::Int64;
-        let exact = point.clone().for_exact_read();
-        let indexed = point.for_indexed_cell_read();
-        let typed = KernelTerm::shared_scalar_read_descriptor(
-            format,
-            &indexed,
-            address.shared(),
-            LoadKind::Bits64,
-        );
-        let written = KernelTerm::owned_written_machine_operand(
-            format,
-            OldMachineTerm::read_named(exact.clone(), address, LoadKind::Bits64),
-        );
-        let make = |root| {
-            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
-                format,
-                CompareRelation::Equal,
-                [root, KernelTerm::written_machine_literal(format, 7)],
-            ))
-            .unwrap()
-        };
-        let hashes = std::hash::RandomState::new();
-        for order in [
-            [(written.clone(), &exact), (typed.clone(), &indexed)],
-            [(typed.clone(), &indexed), (written.clone(), &exact)],
-        ] {
-            let [first, second] = order.each_ref().map(|(root, point)| {
-                let condition = make(root.clone());
-                let key = AtomicConditionKey::machine_predicate(condition.operand_view()).unwrap();
-                let (operator, words) = condition.written_machine_predicate_operands().unwrap();
-                let legacy = ConditionIdentity::machine_predicate(operator, words);
-                assert!(key.identity().cmp(&legacy).is_eq());
-                assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(legacy));
-                let (selected, _, _) = MachineOperandView::from(words[0]).read_point().unwrap();
-                assert!(selected.written_read_key() == point.written_read_key());
-                key
-            });
-            assert!(first.cmp(&second).is_eq());
-            assert_eq!(hashes.hash_one(&first), hashes.hash_one(&second));
-        }
-    }
-}
-
 impl KernelTerm {
     pub(in crate::kernel) fn cached_predicate_operands(
         &self,
@@ -280,5 +225,60 @@ impl KernelTerm {
             );
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod predicate_key_tests {
+    use super::*;
+    use std::hash::BuildHasher;
+
+    #[test]
+    fn predicate_keys_keep_the_selected_reads_and_the_written_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998913));
+        let format = MachineIntegerType::Int64;
+        let exact = point.clone().for_exact_read();
+        let indexed = point.for_indexed_cell_read();
+        let typed = KernelTerm::shared_scalar_read_descriptor(
+            format,
+            &indexed,
+            address.shared(),
+            LoadKind::Bits64,
+        );
+        let written = KernelTerm::owned_written_machine_operand(
+            format,
+            OldMachineTerm::read_named(exact.clone(), address, LoadKind::Bits64),
+        );
+        let make = |root| {
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [root, KernelTerm::written_machine_literal(format, 7)],
+            ))
+            .unwrap()
+        };
+        let hashes = std::hash::RandomState::new();
+        for order in [
+            [(written.clone(), &exact), (typed.clone(), &indexed)],
+            [(typed.clone(), &indexed), (written.clone(), &exact)],
+        ] {
+            let [first, second] = order.each_ref().map(|(root, point)| {
+                let condition = make(root.clone());
+                let key = AtomicConditionKey::machine_predicate(condition.operand_view()).unwrap();
+                let (operator, words) = condition.written_machine_predicate_operands().unwrap();
+                let legacy = ConditionIdentity::machine_predicate(operator, words);
+                assert!(key.identity().cmp(&legacy).is_eq());
+                assert_eq!(hashes.hash_one(key.identity()), hashes.hash_one(legacy));
+                let (selected, _, _) = MachineOperandView::from(words[0]).read_point().unwrap();
+                assert!(selected.written_read_key() == point.written_read_key());
+                key
+            });
+            assert!(first.cmp(&second).is_eq());
+            assert_eq!(hashes.hash_one(&first), hashes.hash_one(&second));
+        }
     }
 }

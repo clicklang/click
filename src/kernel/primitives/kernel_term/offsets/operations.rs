@@ -386,7 +386,7 @@ mod tests {
         let left = AddressOffset::raw_add(left, AddressOffset::constant(0));
         assert_eq!(
             StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone()),
-            StoredConditionTerm::written_offset_equal(&left, &right).into()
+            StoredConditionTerm::written_offset_equal(&left, &right)
         );
     }
 

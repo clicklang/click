@@ -193,8 +193,12 @@ mod tests {
         let source = format!(
             "theorem specialized({parameters}) {{ {requirements} ensures {goal} by {{ deduce({listed}); }} }}"
         );
-        let expanded = expand_c_claim_source_by_label(&source, &[], "specialized.ensures_0")
-            .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &[],
+            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+        )
+        .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|e| panic!("{}\n{expanded}", e.message()));
@@ -279,7 +283,11 @@ mod tests {
             let source = format!(
                 "theorem tagged(p: int32*, word: uint64) {{ {requirements} ensures {goal} by {{ deduce({listed}); }} }}"
             );
-            match expand_c_claim_source_by_label(&source, &[], "tagged.ensures_0") {
+            match expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            ) {
                 Ok(expanded) => {
                     if expanded.contains("normalize(") || expanded.contains("solve(") {
                         failures.push(expanded);
@@ -300,8 +308,12 @@ mod tests {
     fn returning_pointer_alignment_replays_without_normalize() {
         let c = [("bump.c", "int32* bump(int32* p) { return p + 2; }")];
         let source = "verifying \"bump.c\"; int32* bump(int32* p) { requires viewable(p[0..3]); views p[0..3]; requires aligned(p,8); ensures aligned(result,8) by { step_until(function.exit); deduce(aligned(p,8)); } }";
-        let expanded = expand_c_claim_source_by_label(source, &c, "bump.ensures_0")
-            .unwrap_or_else(|e| panic!("{}", e.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &c,
+            &crate::surface::claim_labels::claim(source, &c, "ensures"),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message()));
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &c))
@@ -326,8 +338,12 @@ mod tests {
                 deduce(node->word == address(next) + 3, aligned(next,8));
             }
         }"#;
-        let expanded = expand_c_claim_source_by_label(source, &c, "untag.ensures_0")
-            .unwrap_or_else(|e| panic!("{}", e.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &c,
+            &crate::surface::claim_labels::claim(source, &c, "ensures"),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message()));
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &c))
@@ -389,8 +405,12 @@ mod tests {
                 let source = format!(
                     "theorem offset(p: {ty}*,i: {index}) {{ requires aligned(p,{alignment}); ensures (address(p + i) & {mask}u64) == 0u64 by {{ deduce(aligned(p,{alignment})); }} }}"
                 );
-                let expanded = expand_c_claim_source_by_label(&source, &[], "offset.ensures_0")
-                    .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
+                let expanded = expand_c_claim_source_by_label(
+                    &source,
+                    &[],
+                    &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                )
+                .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
                 assert!(!expanded.contains("normalize("), "{expanded}");
                 assert!(!expanded.contains("solve("), "{expanded}");
                 without_implicit_solve(|| verify_c_sources(&expanded, &[]))

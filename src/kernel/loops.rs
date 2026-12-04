@@ -929,11 +929,31 @@ fn execute_modeled_pthread_mutex_paths(
                         1,
                     );
                     let identity = budget.allocate_kernel_variable()?;
-                    let memory = next.memory().clone().with_storage_memory_havoc(
-                        identity,
-                        &[storage_range],
-                        &current,
-                    );
+                    let memory = if function_name == binding.mutex_destroy_name {
+                        // Successful destruction consumed the live authority for
+                        // this complete mutex object. Record its storage as the
+                        // exact bound on the runtime representation write.
+                        let storage_bound = MemoryRange::new_with_element_width(
+                            mutex.address().clone(),
+                            0u32.into(),
+                            binding.mutex_storage_bytes.into(),
+                            1,
+                        )
+                        .with_typed_carrier()
+                        .with_bounds_owner(None, true);
+                        next.memory().clone().with_bounded_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                            std::sync::Arc::new(Resource::Memory(storage_bound)),
+                        )
+                    } else {
+                        next.memory().clone().with_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                        )
+                    };
                     next.set_memory(memory);
                     if let Some(error) = target.and_then(|target| {
                         assign_call_result(
@@ -3030,7 +3050,7 @@ fn indexed_loop_exit_load_equality(
             .exact_stored_condition_value(&condition)
             .map(|answer| answer == expected);
     };
-    if let Some(answer) = context.exact_condition_value(&native) {
+    if let Some(answer) = context.exact_condition_value(native) {
         return Some(answer == expected);
     }
     let [left, right] = native.operand_view().written_address_operands()?;
@@ -3325,6 +3345,13 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        // The join mints the exit's model: the instance is held from the
+        // loop's exit point on.
+        let joined_at = successor.program_point().id();
+        let joined = joined.introduced(crate::kernel::InstanceIntroduction::at(
+            joined_at,
+            &crate::kernel::model_fields::ModelMint::Join,
+        ));
         // Joined fields are fresh values just as call-return fields are.
         // Retain their declared names at the mint so explicit branch proofs
         // can cite the exported disjunction through this binder.
@@ -3346,6 +3373,7 @@ fn abstract_loop_exit_binders(
                         field: std::sync::Arc::from(name.as_str()),
                         field_index,
                         minted_by: crate::kernel::model_fields::ModelMint::Join,
+                        minted_at: joined_at,
                     },
                 );
             }
@@ -7735,12 +7763,17 @@ fn havoc_loop_binder_instance_fields(
             Some((_, arguments)) => arguments,
             None => instance.arguments.clone(),
         };
+        // The loop head mints the model the body starts from, held at the
+        // head's point.
+        let site = crate::kernel::functions::ModelFieldMintSite {
+            identity,
+            minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
+            minted_at: state.program_point().id(),
+        };
+        let introduction = site.introduction();
         let fields = crate::kernel::functions::fresh_resource_instance_fields(
             &instance.schema,
-            crate::kernel::functions::ModelFieldMintSite {
-                identity,
-                minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
-            },
+            site,
             variables,
             budget,
         )?;
@@ -7762,9 +7795,9 @@ fn havoc_loop_binder_instance_fields(
         else {
             continue;
         };
-        state = state.with_resource_context(
-            resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(havoced))),
-        );
+        state = state.with_resource_context(resources.unchecked_with_fact(ResourceFact::own(
+            Resource::Instance(havoced.introduced(introduction)),
+        )));
     }
     Ok(state)
 }

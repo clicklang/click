@@ -3249,7 +3249,7 @@ fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
             operation,
             [&read, &one].map(MachineOperandView::Old),
         );
-        let root: &KernelTerm = guard.root().unwrap();
+        let _root: &KernelTerm = guard.root().unwrap();
         assert_eq!(
             context.decide_boolean_operand(guard.operand_view()),
             Some(expected)
@@ -3831,7 +3831,7 @@ mod shared_order_pipeline_tests {
                             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 format,
                                 relation,
-                                [&term, &right],
+                                [term, &right],
                             );
                         let roots = [term, &right].map(|t| {
                             KernelTermImport::default()
@@ -4626,7 +4626,7 @@ mod shared_offset_evidence_tests {
         let right = AddressOffset::variable(Variable(1008153));
         let source = StoredConditionTerm::address_offset_equal(&right.clone(), &left.clone());
         let facts = PureFactContext::new().assume_condition_field(source.clone(), true);
-        let query = StoredConditionTerm::address_offset_equal(&left, &right);
+        let _query = StoredConditionTerm::address_offset_equal(&left, &right);
         let evidence = facts
             .pointer_offset_congruence_evidence(&left, &right)
             .unwrap();

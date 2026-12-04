@@ -489,11 +489,11 @@ mod tests {
             AddressOffset::constant(0),
         );
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let format = MachineIntegerType::Int32;
         let native = OldMachineTerm::written_binary(
@@ -541,11 +541,11 @@ mod tests {
         );
         let pointer = Address::new("retained_state-key".into(), AddressOffset::constant(0));
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let loaded = crate::kernel::eval::capture_load_variable_registry();
         let shared = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);

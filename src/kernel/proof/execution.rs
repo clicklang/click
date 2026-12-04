@@ -108,8 +108,8 @@ pub(crate) enum CheckedExecutionEvent {
     Context(Box<PureFactContext>),
     Branch(Box<CheckedExecutionBranch>),
     ProofCase(Box<CheckedProofCaseArm>),
-    /// An exhaustive constructor partition whose arms all prove false.
-    RefutedMatch(Arc<CheckedProofCasePartition>),
+    /// A frontier whose checked facts or exhaustive constructor cases refute it.
+    RefutedFrontier(Box<CheckedFrontierRefutation>),
     /// Every live arm of one logical partition, rejoined at one program
     /// point and one state. What follows it is checked once.
     ProofCaseJoin(Box<CheckedProofCaseJoin>),
@@ -130,6 +130,19 @@ pub(crate) enum CheckedExecutionEvent {
     /// What the kernel established along the path a completing statement
     /// just ended, recorded right after its effects.
     CompletedContext(Arc<CheckedPathContext>),
+}
+
+/// Issued by the recorder only after checking a contradiction at this frontier.
+#[derive(Clone)]
+pub(crate) struct CheckedFrontierRefutation {
+    state: SharedValue<ExecutionState>,
+    facts: PureFactStore,
+}
+
+impl CheckedFrontierRefutation {
+    pub(crate) fn state(&self) -> &ExecutionState {
+        &self.state
+    }
 }
 
 /// Append-only evidence with the states its producers most recently constructed.
@@ -170,7 +183,7 @@ impl ExecutionEvidence {
                     self.presented = None;
                 }
             }
-            CheckedExecutionEvent::RefutedMatch(_) => {
+            CheckedExecutionEvent::RefutedFrontier(_) => {
                 self.origin = Some(Arc::new(StatementOutcome::VerificationDiverges));
                 self.retained = None;
                 self.presented = None;
@@ -855,7 +868,7 @@ impl CheckedPopulationAuthorityRewrite {
     fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
         if !state
             .memory()
-            .same_storage_roots(&self.before_state.memory())
+            .same_storage_roots(self.before_state.memory())
             || !state.shares_non_memory_storage_with(&self.before_state)
         {
             return None;
@@ -2665,7 +2678,7 @@ impl CheckedViewRelease {
     fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
         (state
             .memory()
-            .same_storage_roots(&self.before_state.memory())
+            .same_storage_roots(self.before_state.memory())
             && state.shares_non_memory_storage_with(&self.before_state))
         .then_some(&self.after_state)
     }
@@ -3584,10 +3597,6 @@ impl CheckedProofCasePartition {
         self.witness_scope.is_some()
             && !self.excluded.is_empty()
             && self.live_cases().next().is_none()
-    }
-
-    pub(crate) fn witness_state(&self) -> Option<&ExecutionState> {
-        self.witness_scope.as_deref()
     }
 
     /// Excludes a constructor whose arm refutes itself after bridging steps.
@@ -6418,7 +6427,7 @@ fn collect_retained_call_events<'e>(
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
             | CheckedExecutionEvent::ProofCase(_)
-            | CheckedExecutionEvent::RefutedMatch(_)
+            | CheckedExecutionEvent::RefutedFrontier(_)
             | CheckedExecutionEvent::ResourceObservation(_)
             | CheckedExecutionEvent::ViewRelease(_)
             | CheckedExecutionEvent::AutomaticLifetimeEnd(_)
@@ -6888,8 +6897,8 @@ fn check_evidence_events(
             }
             CheckedExecutionEvent::ReturnProposition(_) => return None,
             CheckedExecutionEvent::ProofCase(_) => continue,
-            CheckedExecutionEvent::RefutedMatch(partition) => {
-                if !partition.is_refuted_match() || partition.witness_state()? != &state {
+            CheckedExecutionEvent::RefutedFrontier(refutation) => {
+                if refutation.state() != &state {
                     return None;
                 }
                 remaining = None;
@@ -7003,7 +7012,7 @@ fn check_evidence_events(
                 remaining = tail;
             }
             CheckedExecutionEvent::ProofCase(_)
-            | CheckedExecutionEvent::RefutedMatch(_)
+            | CheckedExecutionEvent::RefutedFrontier(_)
             | CheckedExecutionEvent::ProofCaseJoin(_)
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_) => {
@@ -7621,13 +7630,13 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                     return Err("a trace continues past its completing theorem");
                 }
             }
-            CheckedExecutionEvent::RefutedMatch(partition) => {
-                if completed.is_some() || !partition.is_refuted_match() {
-                    return Err("a retained match does not refute its open trace");
+            CheckedExecutionEvent::RefutedFrontier(refutation) => {
+                if completed.is_some() {
+                    return Err("a refutation follows a completing theorem");
                 }
                 completed = Some((
                     StatementOutcome::VerificationDiverges,
-                    partition.root_facts.assumptions().clone(),
+                    refutation.facts.assumptions().clone(),
                 ));
             }
             // A post-execution case split records its arm after the path's
@@ -7707,7 +7716,7 @@ fn events_use_the_function_definitions<E: std::borrow::Borrow<CheckedExecutionEv
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
             | CheckedExecutionEvent::ProofCase(_)
-            | CheckedExecutionEvent::RefutedMatch(_)
+            | CheckedExecutionEvent::RefutedFrontier(_)
             | CheckedExecutionEvent::ReturnProposition(_) => true,
         })
     }
@@ -7815,13 +7824,6 @@ fn validate_checked_event_shapes_after<'e>(
                 pending_call_views.remove(index);
                 continue;
             }
-            CheckedExecutionEvent::RefutedMatch(partition) => {
-                pending_call_views.clear();
-                if !partition.is_refuted_match() {
-                    return Err("retained match refutation does not cover every constructor");
-                }
-                continue;
-            }
             CheckedExecutionEvent::ProofCase(arm) => {
                 pending_call_views.clear();
                 if !arm.is_valid() {
@@ -7830,6 +7832,7 @@ fn validate_checked_event_shapes_after<'e>(
                 continue;
             }
             CheckedExecutionEvent::LoopEntry { .. }
+            | CheckedExecutionEvent::RefutedFrontier(_)
             | CheckedExecutionEvent::ViewRelease(_)
             | CheckedExecutionEvent::AutomaticLifetimeEnd(_)
             | CheckedExecutionEvent::ResourceObservation(_)
@@ -9695,29 +9698,40 @@ impl ExecutionProofCore {
         true
     }
 
-    /// Completes the open trace without consuming any more source. The
-    /// contradiction belongs to the exact frontier the partition split.
-    pub(crate) fn finish_refuted_match(
+    /// Completes the open trace without consuming any more source after
+    /// checking the contradiction at this frontier.
+    pub(crate) fn finish_refuted_frontier(
         &mut self,
-        partition: Arc<CheckedProofCasePartition>,
+        partition: Option<&CheckedProofCasePartition>,
         facts: &PureFactStore,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
     ) -> Result<(), &'static str> {
-        if !partition.is_refuted_match()
-            || !partition
-                .witness_scope
-                .as_ref()
-                .is_some_and(|scope| scope.shares_storage_with(&self.state))
-            || partition.root_facts.introduced_since(facts).is_none()
-            || self.evidence_completed
-            || self.execution_evidence.len() != 1
-        {
-            return Err("match refutation does not close its exact frontier");
+        if self.evidence_completed || self.execution_evidence.len() != 1 {
+            return Err("a refutation requires one open execution trace");
         }
+        let refuting_context = match partition {
+            Some(partition)
+                if partition.is_refuted_match()
+                    && partition
+                        .witness_scope
+                        .as_ref()
+                        .is_some_and(|scope| scope.shares_storage_with(&self.state))
+                    && partition.root_facts.introduced_since(facts).is_some() =>
+            {
+                partition.root_facts()
+            }
+            None if facts.holds_false() => facts,
+            _ => return Err("the checked facts do not refute this frontier"),
+        };
         let start = self.frontier.execution_start_state(&self.state).clone();
-        self.advance_path_context(partition.root_facts.assumptions());
-        self.execution_evidence[0].push(CheckedExecutionEvent::RefutedMatch(partition));
+        self.advance_path_context(refuting_context.assumptions());
+        self.execution_evidence[0].push(CheckedExecutionEvent::RefutedFrontier(Box::new(
+            CheckedFrontierRefutation {
+                state: self.state.clone(),
+                facts: refuting_context.clone(),
+            },
+        )));
         self.evidence_completed = true;
         self.evidence_state = None;
         self.evidence_source = None;
@@ -9750,12 +9764,12 @@ impl ExecutionProofCore {
         Ok(())
     }
 
-    pub(crate) fn path_ends_in_refuted_match(&self, path: usize) -> bool {
+    pub(crate) fn path_is_refuted(&self, path: usize) -> bool {
         self.execution_evidence.get(path).is_some_and(|trace| {
             trace
                 .recent(2)
                 .iter()
-                .any(|event| matches!(event, CheckedExecutionEvent::RefutedMatch(_)))
+                .any(|event| matches!(event, CheckedExecutionEvent::RefutedFrontier(_)))
         })
     }
 

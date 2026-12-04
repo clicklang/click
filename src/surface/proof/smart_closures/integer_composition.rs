@@ -186,6 +186,16 @@ fn form_sides(form: &Form, atoms: &BTreeMap<u64, Atom>) -> (SyntaxTerm, SyntaxTe
     (expression(&left, atoms), expression(&right, atoms))
 }
 
+/// The number of written nodes in `term`.
+fn spelled_size(term: &SyntaxTerm) -> usize {
+    let mut size = 0;
+    super::super::fixed_state_proofs::conversion_conditions::walk_written_expressions(
+        term,
+        &mut |_| size += 1,
+    );
+    size
+}
+
 /// The value of a written Integer literal, `5` or `-5`.
 fn written_literal(surface: &SyntaxTerm) -> Option<BigInt> {
     match surface {
@@ -688,10 +698,17 @@ fn native_node(
                     .get(key)
                     .is_some_and(|other| coefficient.is_positive() != other.is_positive())
             });
-            if !cancels {
+            let (normal_left, normal_right) = form_sides(&form, atoms);
+            // A node summed with itself, or with a node that shares its
+            // inputs, would spell each shared input once per use: doubling a
+            // sum k times writes 2^k atoms. Such a sum is restated once with
+            // its form's sides, so every spelling stays within twice its
+            // form's own.
+            let grows = spelled_size(&sum_left) + spelled_size(&sum_right)
+                > 2 * (spelled_size(&normal_left) + spelled_size(&normal_right));
+            if !cancels && !grows {
                 return Ok(Some((form, false, (sum_left, sum_right), vec![sum])));
             }
-            let (normal_left, normal_right) = form_sides(&form, atoms);
             let summed = compare(sum_left.clone(), false, sum_right.clone());
             let identity = compare(
                 SyntaxTerm::Subtract(Box::new(sum_left.clone()), Box::new(sum_right.clone())),
@@ -2313,7 +2330,7 @@ mod tests {
         };
         for (index, value) in values.iter().enumerate() {
             context.integer_values = context.integer_values.with_inserted(
-                &format!("x{index}"),
+                format!("x{index}"),
                 SpecIntegerExpression::Term(value.clone()),
             );
         }
@@ -2412,8 +2429,16 @@ mod tests {
                 }
             }
         "#;
-        let expanded = expand_c_claim_source_by_label(source, &[], "composition.ensures_0")
-            .unwrap_or_else(|error| panic!("{}", error.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[],
+                "ensures (let value: Integer = weight(xs) + 1; value) >= 0 by {",
+            ),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message()));
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
@@ -2432,7 +2457,7 @@ mod tests {
                     $requirements.replace("requires ", "").trim_end_matches(';').replace(';', ",")
                 );
                 let expanded =
-                    expand_c_claim_source_by_label(&source, &[], "composition.ensures_0")
+                    expand_c_claim_source_by_label(&source, &[], &crate::surface::claim_labels::claim(&source, &[], "ensures (let value: Integer = weight(xs) + 1; value) >= 0 by {"))
                         .unwrap_or_else(|error| panic!("{}", error.message()));
                 assert!(!expanded.contains("normalize("), "{expanded}");
                 assert!(!expanded.contains("solve("), "{expanded}");
@@ -2592,8 +2617,12 @@ mod tests {
     #[ignore = "nightly: wide default expansion and replay"]
     fn integer_composition_wide_constant_keeps_integer_context_after_expansion() {
         let source = "theorem composition(z: Integer) { requires 0 <= z; requires z <= 4000; ensures z <= 18446744073709551615 by { close(); } }";
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2602,8 +2631,12 @@ mod tests {
     #[ignore = "nightly: two composed branches and replay"]
     fn integer_composition_closes_its_focused_conjunction_branch() {
         let source = "theorem composition(x: Integer) { requires x <= 3; ensures 2 * x <= 6 and 3 * x <= 9 by { all { 2 * x <= 6 => { deduce(x <= 3); } 3 * x <= 9 => { deduce(x <= 3); } } } }";
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2612,8 +2645,12 @@ mod tests {
     #[ignore = "nightly: ordinary expansion and replay take 0.6–0.8s in parallel"]
     fn integer_composition_unrestricted_solve_uses_the_same_ordinary_emitter() {
         let source = "theorem composition(x: Integer, y: Integer) { requires x <= 3; requires y <= 4; ensures 2 * x + 3 * y <= 18 by { close(); } }";
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
@@ -2627,8 +2664,12 @@ mod tests {
             "theorem composition(x: Integer, y: Integer) { let z: Integer = x + y; requires z <= 3; ensures 2 * z <= 6 by { deduce(z <= 3); } }",
             "theorem composition(x: Integer, y: Integer) { requires x * y <= 3; ensures 2 * (x * y) <= 6 by { deduce(x * y <= 3); } }",
         ] {
-            let expanded =
-                expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            )
+            .unwrap();
             assert!(!expanded.contains("normalize("), "{expanded}");
             without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
         }
@@ -2644,8 +2685,12 @@ mod tests {
         // spellings, `defined((hi - 1) as int32)` and `old(...)`, are the
         // same fact here and are not proved again.
         let source = "theorem domain(lo: int32, hi: int32) { requires 0 <= lo; requires lo < hi; requires hi <= 1073741823; ensures 0 <= to_integer(hi - 1) by { close(); } }";
-        let expanded = expand_c_claim_source_by_label(source, &[], "domain.ensures_0")
-            .unwrap_or_else(|error| panic!("{}", error.report()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.report()));
         let (_, domain) = expanded
             .split_once("have defined((hi - 1)) by {")
             .unwrap_or_else(|| panic!("{expanded}"));
@@ -2667,13 +2712,16 @@ mod tests {
     }
 
     #[test]
-    fn integer_scaling_requires_an_explicit_certificate_for_checked_replay() {
+    fn integer_scaling_is_decided_by_the_computed_leaf_without_search() {
+        // Literal coefficients distribute in close()'s computed leaf, so the
+        // written proof is already explicit: it checks with search disabled.
         let source = "theorem identity(x: Integer, y: Integer) { ensures 3 * (x - y) == x + x + x - 3 * y by { close(); } }";
         verify_c_sources(source, &[]).unwrap();
-        crate::surface::without_proof_search_for_claim("identity.ensures_0", || {
-            verify_c_sources(source, &[]).map_err(|error| error.report())
-        })
-        .expect_err("the unexpanded proof needs search");
+        crate::surface::without_proof_search_for_claim(
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            || verify_c_sources(source, &[]).map_err(|error| error.report()),
+        )
+        .expect("the computed leaf decides the identity without search");
         for source in [
             "theorem wrong(x: Integer) { ensures 2 * x == x + x + 1 by { close(); } }",
             "theorem ignores_facts(x: Integer) { requires x == 0; ensures 2 * x == 3 * x by { deduce(); } }",

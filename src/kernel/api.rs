@@ -2149,12 +2149,12 @@ fn abstract_execution_state_for_join_across_with_policy(
         && sibling_states.iter().all(|sibling| {
             state
                 .memory()
-                .differs_only_within(&sibling.memory(), preserved)
+                .differs_only_within(sibling.memory(), preserved)
         });
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
-                branch_memory_delta_supported(&abstract_state.memory(), &sibling.memory(), ledger)?;
+                branch_memory_delta_supported(abstract_state.memory(), sibling.memory(), ledger)?;
             }
         }
         if preserve_exact_common_memory {
@@ -6138,7 +6138,7 @@ pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
     use crate::kernel::proof::CheckedExecutionEvent;
 
     events.into_iter().find_map(|event| match event {
-        CheckedExecutionEvent::RefutedMatch(partition) => partition.witness_state(),
+        CheckedExecutionEvent::RefutedFrontier(refutation) => Some(refutation.state()),
         CheckedExecutionEvent::ProofCase(_)
         | CheckedExecutionEvent::ReturnProposition(_)
         | CheckedExecutionEvent::Context(_)
@@ -6215,7 +6215,7 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
                     }
                 }
                 CheckedExecutionEvent::Statement(_)
-                | CheckedExecutionEvent::RefutedMatch(_)
+                | CheckedExecutionEvent::RefutedFrontier(_)
                 | CheckedExecutionEvent::LoopEntry { .. }
                 | CheckedExecutionEvent::Call(_)
                 | CheckedExecutionEvent::Condition(_)
@@ -8137,7 +8137,7 @@ pub(crate) fn prove_program_function_contract_refinement(
                         .value_arguments()
                         .iter()
                         .cloned()
-                        .map(|value| Term::ProgramValue(value.into())),
+                        .map(Term::ProgramValue),
                 )
                 .collect(),
             };
@@ -8257,12 +8257,7 @@ pub(crate) fn prove_executed_contract_refinement(
                 Term::ProgramValue(ProgramValue::Pointer(pointer.clone()).into()),
             ]
             .into_iter()
-            .chain(
-                source_values
-                    .iter()
-                    .cloned()
-                    .map(|value| Term::ProgramValue(value.into())),
-            )
+            .chain(source_values.iter().cloned().map(Term::ProgramValue))
             .collect(),
         };
         implication = Proposition::Implies(Box::new(premise), Box::new(implication));

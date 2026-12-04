@@ -1,3 +1,4 @@
+use super::cell_store::CellValueRef;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
@@ -38,6 +39,10 @@ fn write_havoc_call(identity: &mut String, call: &PureApplicationIdentity) {
     let mut hasher = DefaultHasher::new();
     call.hash(&mut hasher);
     let _ = write!(identity, "bclick:{:x};", hasher.finish());
+}
+
+fn write_havoc_count(identity: &mut String, application: &SharedPureApplication) {
+    let _ = write!(identity, "tpcount{};", application.id());
 }
 
 fn push_havoc_connective<const N: usize>(
@@ -354,9 +359,18 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(
-                            index.structural_value().clone(),
-                        ));
+                        if let Some(root) = index
+                            .shared_operand()
+                            .map(KernelTerm::retained_observation_producer)
+                            && let KernelTermNode::ApplicationCount(count) = root.node()
+                        {
+                            crate::instrumentation::record_deterministic_work(1);
+                            write_havoc_count(&mut identity, &count.application);
+                        } else {
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                index.structural_value().clone(),
+                            ));
+                        }
                     }
                 }
             }
@@ -370,7 +384,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         let _ = write!(identity, "thread-handle:{id:?};");
                     }
                     OldMachineTerm::PureApplicationCount(application) => {
-                        let _ = write!(identity, "tpcount{};", application.id());
+                        write_havoc_count(&mut identity, &application);
                     }
                     OldMachineTerm::Cast {
                         spelling: MachineCastSpelling::Generic,
@@ -2145,10 +2159,49 @@ impl LocalBinding {
 }
 
 fn held_address_base(binding: &LocalBinding) -> Option<&AddressBase> {
+    held_address(binding).map(|address| &address.base)
+}
+
+/// The address a pointer-valued object holds.
+fn held_address(binding: &LocalBinding) -> Option<&Address> {
     let LocalBinding::Object { value, .. } = binding else {
         return None;
     };
-    Some(&value.pointer()?.address().base)
+    Some(value.pointer()?.address())
+}
+
+/// Adds `name` under `key` in a name-set index.
+fn index_name<K: Ord + Clone>(
+    index: &mut crate::persistent::PersistentMap<
+        K,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
+    key: &K,
+    name: &BindingName,
+) {
+    let mut names = index.get(key).cloned().unwrap_or_default();
+    names.insert(name.clone(), ());
+    index.insert(key.clone(), names);
+}
+
+/// Removes `name` from `key`'s set in a name-set index.
+fn unindex_name<K: Ord + Clone>(
+    index: &mut crate::persistent::PersistentMap<
+        K,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
+    key: &K,
+    name: &BindingName,
+) {
+    let Some(mut names) = index.get(key).cloned() else {
+        return;
+    };
+    names.remove(name);
+    if names.is_empty() {
+        index.remove(key);
+    } else {
+        index.insert(key.clone(), names);
+    }
 }
 
 /// The numeric value of a scalar of integer or truth type.
@@ -2274,6 +2327,9 @@ enum HeldMachineShape {
     Call,
     Conditional,
     WordCall,
+    Read,
+    Address,
+    Fold,
 }
 
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
@@ -2298,6 +2354,9 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         OldMachineTerm::PureFunctionApplication { .. } => HeldMachineShape::WordCall,
         OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
         OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
+        OldMachineTerm::MemoryLoad(..) => HeldMachineShape::Read,
+        OldMachineTerm::IntegerAddress(..) => HeldMachineShape::Address,
+        OldMachineTerm::RangeFold { .. } => HeldMachineShape::Fold,
         other => return std::mem::discriminant(other).hash(hasher),
     };
     shape.hash(hasher);
@@ -2359,6 +2418,14 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
     if hash_held_call(term, hash) {
         return Some(());
     }
+    if let N::MachineObservationInput { observation, .. } = term.node() {
+        let producer = term.retained_observation_producer();
+        if producer != term && held_kernel_term_atom(producer, hash).is_some() {
+            return Some(());
+        }
+        held_term_atom(observation.value(), hash);
+        return Some(());
+    }
     if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
         leaf.hash(hash);
         return Some(());
@@ -2374,20 +2441,15 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         N::BoolCast { .. } => HeldMachineShape::BoolCast,
         N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
         N::MachineIf { .. } => HeldMachineShape::Conditional,
-        N::MemoryLoad { .. } => {
-            held_term_atom(term.machine_read_leaf()?, hash);
-            return Some(());
-        }
+        N::MemoryLoad { .. } => HeldMachineShape::Read,
+        N::IntegerAddress { .. } => HeldMachineShape::Address,
+        N::Fold(_) => HeldMachineShape::Fold,
         N::ApplicationCount(_) => {
             "application count".hash(hash);
             return Some(());
         }
         N::WrittenMachine(input) => {
             held_term_atom(input.value(), hash);
-            return Some(());
-        }
-        N::MachineObservationInput { observation, .. } => {
-            held_term_atom(observation.value(), hash);
             return Some(());
         }
         N::ImportedScalar(input)
@@ -2419,7 +2481,8 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     if hash_held_call(term, &mut hash) {
         return Some(hash.finish());
     }
-    if let Some(application) = MachineOperandView::Shared(term).counted_application() {
+    let producer = term.retained_observation_producer();
+    if let Some(application) = MachineOperandView::Shared(producer).counted_application() {
         hash_held_count(application.payload_id(), &mut hash);
         return Some(hash.finish());
     }
@@ -2452,14 +2515,14 @@ impl LocalEnvironment {
             AddressBase,
             crate::persistent::PersistentMap<BindingName, ()>,
         >::default();
+        let mut pointer_objects_by_address = crate::persistent::PersistentMap::<
+            Address,
+            crate::persistent::PersistentMap<BindingName, ()>,
+        >::default();
         for (name, binding) in bindings.iter() {
-            if let Some(block) = held_address_base(binding) {
-                let mut names = pointer_objects_by_block
-                    .get(block)
-                    .cloned()
-                    .unwrap_or_default();
-                names.insert(name.clone(), ());
-                pointer_objects_by_block.insert(block.clone(), names);
+            if let Some(address) = held_address(binding) {
+                index_name(&mut pointer_objects_by_block, &address.base, name);
+                index_name(&mut pointer_objects_by_address, address, name);
             }
         }
         let automatic_slots = slots
@@ -2473,6 +2536,7 @@ impl LocalEnvironment {
             automatic_slots,
             held_terms,
             pointer_objects_by_block,
+            pointer_objects_by_address,
             visible_names: Default::default(),
         };
         for (name, _) in result.bindings.clone().iter() {
@@ -2490,20 +2554,15 @@ impl LocalEnvironment {
         let old_slot = old.map(LocalBinding::slot).cloned();
         let old_held = old.and_then(held_fingerprint);
         let new_held = held_fingerprint(&binding);
-        let old_block = old.and_then(held_address_base).cloned();
-        let new_block = held_address_base(&binding);
-        if old_block.as_ref() != new_block {
-            if let Some(block) = old_block.as_ref() {
-                self.remove_pointer_object(block, &name);
+        let old_address = old.and_then(held_address).cloned();
+        let new_address = held_address(&binding);
+        if old_address.as_ref() != new_address {
+            if let Some(address) = old_address.as_ref() {
+                self.remove_pointer_object(address, &name);
             }
-            if let Some(block) = new_block {
-                let mut names = self
-                    .pointer_objects_by_block
-                    .get(block)
-                    .cloned()
-                    .unwrap_or_default();
-                names.insert(name.clone(), ());
-                self.pointer_objects_by_block.insert(block.clone(), names);
+            if let Some(address) = new_address {
+                index_name(&mut self.pointer_objects_by_block, &address.base, &name);
+                index_name(&mut self.pointer_objects_by_address, address, &name);
             }
         }
         if old_held != new_held {
@@ -2529,17 +2588,10 @@ impl LocalEnvironment {
         self.slots.insert(slot, name);
     }
 
-    fn remove_pointer_object(&mut self, block: &AddressBase, name: impl Into<BindingName>) {
+    fn remove_pointer_object(&mut self, address: &Address, name: impl Into<BindingName>) {
         let name = self.resolve_binding(&name.into());
-        let Some(mut names) = self.pointer_objects_by_block.get(block).cloned() else {
-            return;
-        };
-        names.remove(&name.clone());
-        if names.is_empty() {
-            self.pointer_objects_by_block.remove(block);
-        } else {
-            self.pointer_objects_by_block.insert(block.clone(), names);
-        }
+        unindex_name(&mut self.pointer_objects_by_block, &address.base, &name);
+        unindex_name(&mut self.pointer_objects_by_address, address, &name);
     }
 
     /// Pointer-valued locals in name order whose held pointers have `block`.
@@ -2555,6 +2607,25 @@ impl LocalEnvironment {
             .map(|(name, ())| {
                 let Some(pointer) = self.get(name).and_then(|value| value.pointer()) else {
                     unreachable!("pointer object index follows its binding")
+                };
+                (name, pointer)
+            })
+    }
+
+    /// Pointer-valued locals in name order holding exactly `address`, from
+    /// an index keyed by the held address: the objects a pointer derived
+    /// from that address may be named from.
+    pub(crate) fn pointer_objects_at<'a>(
+        &'a self,
+        address: &Address,
+    ) -> impl Iterator<Item = (&'a BindingName, &'a Pointer)> {
+        self.pointer_objects_by_address
+            .get(address)
+            .into_iter()
+            .flat_map(|names| names.iter())
+            .map(|(name, ())| {
+                let Some(pointer) = self.get(name).and_then(|value| value.pointer()) else {
+                    unreachable!("pointer address index follows its binding")
                 };
                 (name, pointer)
             })
@@ -2829,8 +2900,8 @@ impl LocalEnvironment {
         if let Some(fingerprint) = held_fingerprint(&binding) {
             self.held_terms.remove(&(fingerprint, name.clone()));
         }
-        if let Some(block) = held_address_base(&binding) {
-            self.remove_pointer_object(block, &name);
+        if let Some(address) = held_address(&binding) {
+            self.remove_pointer_object(address, &name);
         }
         self.bindings.remove(&name);
         self.unindex_source_binding(&name);
@@ -4412,7 +4483,10 @@ impl SymbolicMemory {
                         cell,
                         match value {
                             CachedValue::Cell(value) => {
-                                crate::kernel::assumptions::access_extent_of_value(value)
+                                crate::kernel::assumptions::access_extent_of_type(
+                                    value.program_type(),
+                                    value.byte_width(),
+                                )
                             }
                             CachedValue::UnionView(..) => {
                                 crate::kernel::AccessExtent::Bytes(value.byte_width())
@@ -5293,7 +5367,7 @@ impl SymbolicMemory {
                                     .concrete()
                                     .get(pointer)
                                     .map(|value| value.native())
-                                    == Some(cell)
+                                    == Some(cell.native())
                         })
                 {
                     return CachedValueFate::Kept;
@@ -5709,6 +5783,26 @@ impl SymbolicMemory {
             false,
             None,
             None,
+        )
+    }
+
+    /// A runtime storage write with a checked bound on the bytes it changes.
+    /// Unlike an ordinary call, it may still change automatic storage.
+    pub(in crate::kernel) fn with_bounded_storage_memory_havoc(
+        self,
+        variable: Variable,
+        mutable_ranges: &[MemoryRange],
+        assumptions: &PureFactContext,
+        resource_bound: std::sync::Arc<Resource>,
+    ) -> Self {
+        self.with_memory_havoc(
+            variable,
+            mutable_ranges,
+            assumptions,
+            None,
+            false,
+            None,
+            Some(resource_bound),
         )
     }
 
@@ -6735,34 +6829,6 @@ impl SymbolicMemory {
         Ok(self.with_initialized_object(base, bytes))
     }
 
-    // Authority is checked by the statement executor. External argument
-    // storage follows ordinary typed-load semantics: unknown initialized
-    // bytes remain symbolic. Known automatic storage must be initialized.
-    #[cfg(test)]
-    pub(in crate::kernel) fn write_scalar_array_state(
-        self,
-        base: &Address,
-        element: ProgramType,
-        count: u32,
-        value: ProgramValue,
-        copy: bool,
-        fresh: bool,
-        assumptions: &PureFactContext,
-    ) -> Result<Self, RuntimeError> {
-        let site = ProgramPoint::starting_at(&self);
-        let copy_read = copy.then_some(&site);
-        self.write_scalar_array_state_at(
-            base,
-            element,
-            count,
-            value,
-            copy,
-            fresh,
-            assumptions,
-            copy_read,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(in crate::kernel) fn write_scalar_array_state_at(
         mut self,
@@ -7297,6 +7363,17 @@ impl SymbolicMemory {
                 // The written width check treats a machine match as a word
                 // with no implied width. Its typed arms were checked at construction.
                 Some(KernelTermNode::Match(_)) => None,
+                // A machine read fixes its entire width at the selected kind.
+                // Leave a mismatch to the existing diagnostic.
+                Some(KernelTermNode::MemoryLoad { kind, .. })
+                    if MachineIntegerType::from_program_type(value.program_type()).is_some_and(
+                        |format| {
+                            CarrierWidth::of_machine_type(format) == CarrierWidth::of_load(*kind)
+                        },
+                    ) =>
+                {
+                    None
+                }
                 _ => crate::kernel::value_mismatch(value.native()),
             },
             value.value(),
@@ -7522,30 +7599,36 @@ impl SymbolicMemory {
             })
     }
 
-    /// The integer terms held by the concrete cells this memory changed
+    /// Fingerprints of the integer terms held by the concrete cells this memory changed
     /// since `earlier`, or by every concrete cell when there is no earlier
     /// memory: what a recorded point newly names in memory. The walk visits
     /// only the changed cells of memories derived from one another.
-    pub(crate) fn changed_cell_integers<'a>(
-        &'a self,
-        earlier: Option<&'a Self>,
-    ) -> Vec<&'a OldMachineTerm> {
+    pub(crate) fn changed_cell_integer_fingerprints(&self, earlier: Option<&Self>) -> Vec<u64> {
         self.cells
-            .changed_concrete_cells(earlier.map(|earlier| earlier.cells.as_ref()))
+            .changed_concrete_values(earlier.map(|earlier| earlier.cells.as_ref()))
             .into_iter()
-            .filter_map(|(_, value)| match value.numeric_value() {
-                ProgramValue::Bool(term)
-                | ProgramValue::Int8(term)
-                | ProgramValue::Int16(term)
-                | ProgramValue::Int32(term)
-                | ProgramValue::UInt8(term)
-                | ProgramValue::UInt16(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term)
-                | ProgramValue::Int128(term)
-                | ProgramValue::UInt128(term) => Some(term),
-                _ => None,
+            .filter_map(|value| {
+                if let Some(root) = value.value().shared()
+                    && MachineIntegerType::from_program_type(value.program_type()).is_some()
+                {
+                    let producer = root.retained_observation_producer();
+                    if matches!(
+                        producer.node(),
+                        KernelTermNode::MemoryLoad { .. }
+                            | KernelTermNode::IntegerAddress { .. }
+                            | KernelTermNode::ApplicationCount(_)
+                            | KernelTermNode::Fold(_)
+                    ) && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
+                    {
+                        return Some(fingerprint);
+                    }
+                }
+                match value.native().numeric_value() {
+                    ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
+                        Some(held_term_fingerprint(term))
+                    }
+                    _ => None,
+                }
             })
             .collect()
     }
@@ -8003,7 +8086,7 @@ impl SymbolicMemory {
         let mut forgotten_cells = Vec::new();
         let dropped_run_slots;
         {
-            let mut keep_cell = |pointer: &Address, value: &ProgramValue| match fate(
+            let mut keep_cell = |pointer: &Address, value: CellValueRef<'_>| match fate(
                 pointer,
                 CachedValue::Cell(value),
             ) {
@@ -8048,7 +8131,7 @@ impl SymbolicMemory {
                 |(pointer, program_type): &(Address, ProgramType),
                  value: &crate::kernel::StoredMemoryValue| match fate(
                     pointer,
-                    CachedValue::UnionView(*program_type, value.native()),
+                    CachedValue::UnionView(*program_type, value),
                 ) {
                     CachedValueFate::Kept => true,
                     CachedValueFate::Overwritten | CachedValueFate::Retired => false,
@@ -8090,7 +8173,8 @@ impl SymbolicMemory {
             Arc::make_mut(&mut self.heap)
                 .initialized
                 .forget_partial_values(candidates, |address, value| {
-                    fate(address, CachedValue::Cell(value)) == CachedValueFate::Kept
+                    fate(address, CachedValue::Cell(CellValueRef::Written(value)))
+                        == CachedValueFate::Kept
                 })
         };
         self.record_dropped_initialized_cells(&forgotten_cells);
@@ -8609,7 +8693,7 @@ impl SymbolicMemory {
         let forgot_values = memory.forget_cached_values(
             scope,
             |pointer, value| match value {
-                CachedValue::Cell(value) => cell_fate(pointer, value),
+                CachedValue::Cell(value) => cell_fate(pointer, value.native()),
                 CachedValue::UnionView(program_type, _) => view_fate(pointer, program_type),
             },
             run_rule,
@@ -12423,15 +12507,16 @@ mod join_allocation_spelling_tests {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CachedValue<'a> {
     /// A cell, or one slot of a run.
-    Cell(&'a ProgramValue),
+    Cell(CellValueRef<'a>),
     /// A typed view of union storage, keyed by the member type it records.
-    UnionView(ProgramType, &'a ProgramValue),
+    UnionView(ProgramType, &'a crate::kernel::StoredMemoryValue),
 }
 
 impl<'a> CachedValue<'a> {
     pub(super) fn value(self) -> &'a ProgramValue {
         match self {
-            Self::Cell(value) | Self::UnionView(_, value) => value,
+            Self::Cell(value) => value.native(),
+            Self::UnionView(_, value) => value.native(),
         }
     }
 
@@ -13219,6 +13304,96 @@ mod kept_range_identity_tests {
 #[cfg(test)]
 mod cell_label_tests {
     use super::*;
+
+    #[test]
+    fn ending_a_local_lifetime_does_not_export_its_stored_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("expiring_retained_read");
+        let other = SymbolicMemory::local_pointer("unrelated_read");
+        let source = Address::symbolic(Variable(1_099_396));
+        let memory = SymbolicMemory::new()
+            .with_block(target.base.clone(), 2u32)
+            .with_block(other.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let memory = memory
+            .store_retained(target.clone(), root.clone().into())
+            .store_retained(other.clone(), root.clone().into());
+        let exports = KernelTermExport::machine_export_count();
+
+        let retired = memory.without_local_block(&target.base);
+        assert!(retired.is_ended_local_block(&target.base));
+        assert!(!retired.has_known_cell_at(&target));
+        assert_eq!(
+            retired.known_retained_value(&other).unwrap().shared(),
+            Some(&root)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn storing_a_retained_read_checks_width_without_exporting_the_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("retained_read_destination");
+        let source = Address::symbolic(Variable(1_099_394));
+        let memory = SymbolicMemory::new().with_block(target.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let memory = memory.store_retained(target.clone(), root.clone().into());
+        let value = memory.known_retained_value(&target).expect("stored cell");
+        assert_eq!(value.shared(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn recording_changed_cells_fingerprints_the_retained_read_without_exporting_the_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = SymbolicMemory::local_pointer("recorded_cell_destination");
+        let source = Address::symbolic(Variable(1_099_395));
+        let before = SymbolicMemory::new().with_block(target.base.clone(), 2u32);
+        let point = ProgramPoint::starting_at(&before).for_exact_read();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &point,
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let expected =
+            held_term_fingerprint(&OldMachineTerm::read_named(point, source, LoadKind::UInt16));
+        let exports = KernelTermExport::machine_export_count();
+        let after = before.clone().store_retained(target, root.clone().into());
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(None),
+            vec![expected]
+        );
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(Some(&before)),
+            vec![expected]
+        );
+        assert!(
+            after
+                .changed_cell_integer_fingerprints(Some(&after))
+                .is_empty()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
 
     fn int32(value: u32) -> ProgramValue {
         ProgramValue::Int32(OldMachineTerm::constant(value))

@@ -107,5 +107,5 @@ int32 run() {
 ```
 
 ```expect
-fail: run.contract
+fail: 39:3 (in run)
 ```

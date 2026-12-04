@@ -751,6 +751,19 @@ fn rewrite_guard(
     to: MachineOperandView<'_>,
     rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
+    // A whole-guard rewrite of its written byte cast selects the replacement
+    // guard directly. The native leaf rule would substitute the cast and
+    // immediately unpack the same stored guard.
+    if let (MachineOperandView::Shared(from), MachineOperandView::Shared(to)) = (from, to)
+        && let KernelTermNode::BoolCast {
+            destination: T::UInt8,
+            operand: selected,
+        } = from.node()
+        && selected == root
+        && let KernelTermNode::BoolCast { operand, .. } = to.node()
+    {
+        return Some(operand.clone());
+    }
     if matches!(root.node(), KernelTermNode::Call { .. }) {
         let guard = OldMachineTerm::BoolCast {
             to: T::UInt8,
@@ -768,19 +781,6 @@ fn rewrite_guard(
         return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
             root, &call, from, to,
         ));
-    }
-    // A whole-guard rewrite of its written byte cast selects the replacement
-    // guard directly. The native leaf rule would substitute the cast and
-    // immediately unpack the same stored guard.
-    if let (MachineOperandView::Shared(from), MachineOperandView::Shared(to)) = (from, to)
-        && let KernelTermNode::BoolCast {
-            destination: T::UInt8,
-            operand: selected,
-        } = from.node()
-        && selected == root
-        && let KernelTermNode::BoolCast { operand, .. } = to.node()
-    {
-        return Some(operand.clone());
     }
     let guard = OldMachineTerm::BoolCast {
         to: T::UInt8,
@@ -1692,6 +1692,47 @@ mod tests {
     }
 
     #[test]
+    fn exact_rewrite_of_a_retained_call_guard_keeps_both_machine_arms() {
+        let _session = VerificationSession::enter();
+        let guard = KernelTerm::checked_call(
+            KernelType::Bool,
+            "step24_guard".into(),
+            vec![KernelTerm::int32_literal(7)],
+        );
+        let next = KernelTerm::variable(KernelType::Bool, Variable(1_009_150));
+        let from = KernelTerm::bool_cast(T::UInt8, guard.clone()).unwrap();
+        let to = KernelTerm::bool_cast(T::Int32, next.clone()).unwrap();
+        let yes = KernelTerm::int32_literal(4);
+        let no = KernelTerm::int32_literal(9);
+        let input =
+            KernelTerm::machine_if_shared(T::Int32, [guard.clone(), yes.clone(), no.clone()]);
+        let from_view = MachineOperandView::Shared(&from);
+        let to_view = MachineOperandView::Shared(&to);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            rewrite_guard(&guard, from_view, to_view, &|_| {
+                panic!("exact retained guard requires no written leaf")
+            }),
+            Some(next.clone())
+        );
+        assert!(!from.has_cached_machine_leaf());
+        assert!(!to.has_cached_machine_leaf());
+        assert!(!guard.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let rewritten = rewrite(&input, from_view, to_view, |leaf| {
+            // The ordinary branch walk can still inspect literal leaves.
+            assert!(leaf.bool_cast_operand().is_none());
+            leaf.clone()
+        })
+        .unwrap();
+        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+            panic!("expected the rewritten choice");
+        };
+        assert_eq!(arguments, &[next, yes, no]);
+    }
+
+    #[test]
     fn exact_rewrite_of_a_call_guard_matches_its_whole_word_before_arguments() {
         let _session = VerificationSession::enter();
         let x = OldMachineTerm::var(Variable(1006201));
@@ -1777,7 +1818,7 @@ mod tests {
         let index = OldMachineTerm::var(Variable(1006200));
         let indexed = pointer.offset_by_int32_elements(index.clone());
         let read = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &indexed,
             LoadKind::Int32,
         );

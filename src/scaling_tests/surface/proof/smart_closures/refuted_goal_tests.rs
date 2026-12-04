@@ -28,7 +28,8 @@ const CONSTANT_SIDES: &str = "requires a == 1u64; requires b == 0u64;";
 
 #[test]
 fn a_goal_with_distinct_constant_sides_is_refused_without_search() {
-    constant_sides_theorem_work(0, CONSTANT_SIDES, "a == b");
+    // Warm the session before measuring.
+    let _ = constant_sides_theorem_work(0, CONSTANT_SIDES, "a == b");
     let sizes = [4, 16, 64];
     let samples = sizes.map(|related| {
         let (result, work) = constant_sides_theorem_work(related, CONSTANT_SIDES, "a == b");

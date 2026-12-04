@@ -20,7 +20,7 @@ the same premise, including inside address casts and `at(...)` expressions.
 
 ```text
 usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]
-       click expand --claim <LABEL|PATH:LINE[:COLUMN]> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>
+       click expand --claim <PATH:LINE[:COLUMN]|program.termination> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>
 ```
 
 Replace the following:
@@ -32,10 +32,9 @@ Replace the following:
 - `PATH`: a path beside the input for the complete rewritten sidecar or mdtest.
 - `LINE` and `COLUMN`: one-based coordinates selecting a smart tactic. The
   column may be omitted when the line starts exactly one smart tactic.
-- `LABEL`: one function, pure-theorem, or loop-phase claim label whose smart
-  tactics are all selected; see [Claim labels](#claim-labels).
-  `--claim PATH:LINE[:COLUMN]` selects the innermost claim whose clause or
-  proof covers that line of the target instead.
+- `--claim PATH:LINE[:COLUMN]` selects the innermost claim whose clause or
+  proof covers that line of the target, and all of its smart tactics. A
+  claim's printed name is such a location; see [Claim names](#claim-names).
 
 ## Selection
 
@@ -96,23 +95,23 @@ body expands as a whole.
 
 The claim form expands every smart tactic in one named claim and is
 useful when aggregate smart work matters even though no individual site is
-slow. The claim is named by its [label](#claim-labels), including in
-compiler-prepared Rust sidecars, or by a location its clause or proof covers:
-`--claim PATH:LINE` or `--claim PATH:LINE:COLUMN`, where `PATH` is the target
+slow. The claim is selected by its [name](#claim-names) or by any location
+its clause or proof covers: `--claim PATH:LINE` or `--claim
+PATH:LINE:COLUMN`, where `PATH` is the target
 sidecar or mdtest (in Markdown coordinates for an mdtest). A claim covers its
 source from the clause keyword (`ensures`, `owns`, `produces`, `exceptional
 ensures`) through the end of its `by`, a loop phase's proof, or a function's
 grouped proof; a clause without its own `by` that the grouped proof covers
-selects that grouped proof, `f.contract`. A loop phase's proof written in a
-`loop` tactic, from its `initialize` or `maintain` keyword through the end of
-its `by`, is a claim inside the proof that writes it, and a location there
-selects the phase, `f.loop(N).initialize` or `f.loop(N).maintain`, rather than
-that proof. Without a column the line must touch exactly one claim, not
+selects that grouped proof. A loop phase's proof written in a `loop` tactic,
+from its `initialize` or `maintain` keyword through the end of its `by`, is a
+claim inside the proof that writes it, and a location there selects the phase
+rather than that proof. The `loop` keyword selects the first of `initialize`
+and `maintain` that the tactic leaves to automation. Without a column the line must touch exactly one claim, not
 counting a claim around another one the line touches; otherwise the command
 fails and lists each claim as a `PATH:LINE:COLUMN` location to rerun with. A
 line that no claim covers fails with `no claim's clause or proof covers this
-line`. Source-cursor and claim-label expansion use the same checked theorem
-verification path.
+line`. Source-cursor and claim expansion use the same checked theorem verification
+path.
 
 A loop phase claim rewrites only that phase: its written `by` clause becomes
 the phase's checked certificate, and a phase the `loop` tactic leaves to
@@ -120,49 +119,35 @@ automation is written out as an explicit `initialize by { ... }` or
 `maintain by { ... }` at the end of the tactic's body. The rest of the proof is
 left as written, and the proof that writes the `loop` tactic is verified with
 the rewrite. A `loop` tactic does not write which C loop it proves; checked
-execution binds it, so resolving a phase label or a phase location checks that
-proof. When several `loop` tactics prove one C loop, for instance one in each
-arm of a proof `if`, the label is ambiguous and the command lists the tactics;
-select one by a line of its phase with `--claim PATH:LINE`. As for any claim,
-a phase without smart tactics is rewritten as its checked certificate.
+execution binds it, so expanding a phase checks that proof. Expanding the
+`loop` keyword again writes the next omitted phase. As for any claim, a phase
+without smart tactics is rewritten as its checked certificate.
 
-### Claim labels
+### Claim names
 
-Click names each proof obligation with a claim label. Diagnostics, `click
-profile`, and `click audit` print it, and `click expand --claim` and `click
-audit --claim` accept it. `click verify --trace-proof` takes the function,
-theorem, or user-defined tactic name before the dot.
+Click names each proof obligation by where it is written, as
+`PATH:LINE:COLUMN`. Diagnostics, `click profile`, and `click audit` print the
+name, and `click expand --claim` and `click audit --claim` accept it, or any
+other location the claim covers. `click verify --trace-proof` takes the
+function, theorem, or user-defined tactic that owns the claim.
 
-| Label | Claim |
+| Written at | Claim |
 | --- | --- |
-| `f.contract` | The grouped proof of function `f` (`{ ... } by { ... }`), which proves every clause without its own `by` and any inherited guarantees; also a tactic's proof. |
-| `f.name` | The clause the author named, `ensures name: P`. |
-| `f.ensures_N` | The `N`th written `ensures` clause of `f`, counted from 0 among its `ensures` clauses only. |
-| `f.exceptional_ensures_N` | The `N`th `exceptional ensures` clause. |
-| `f.owns_N` | The return obligation of the `N`th `owns` clause: the function gives back what it was lent. |
-| `f.produces_N` | The `N`th `produces` clause, counting those inside a contract `if`. |
-| `f.loop(N).initialize`, `f.loop(N).maintain` | A loop phase's proof: the `initialize` or `maintain` proof, written or left to automation, of the `loop` tactic that proves C loop `N` of `f`, counting its loops from 0 in source order. |
-| `f.body_safety` | The body-safety obligation of a contract that states no claim, as diagnostics name it. |
+| An `ensures`, `owns`, or `produces` keyword | That clause. An `owns` clause's claim is its return obligation: the function gives back what it was lent. A clause that names an aggregate resource is one claim however many members it covers. |
+| An `exceptional` keyword | That `exceptional ensures` clause. |
+| The `by` of a grouped proof (`{ ... } by { ... }`) | The grouped proof, which proves every clause without its own `by` and any inherited guarantees; also a tactic's proof. |
+| The closing brace of a contract | The implicit proof of its inherited guarantees, when it has no grouped proof. |
+| An `initialize` or `maintain` keyword in a `loop` tactic | That loop phase's proof. |
+| A `loop` tactic's keyword | The first of its `initialize` and `maintain` phases the tactic leaves to automation. |
+| A function's name | The body-safety obligation of a contract that states no claim. |
+| `program.termination` | The whole-program termination claim. |
 
-An inherited guarantee belongs to the implementation's `.contract` proof,
-including when the implementation leaves that proof implicit. Select an
-implicit refinement proof by its label or by the closing brace of the
-implementation's contract. A failure reports the interface clause that
-supplied the guarantee.
-
-Each clause kind counts separately, so adding an `owns` clause does not
-renumber the `ensures` clauses: in `owns p[0..1]; ensures p[0] == 1;` the
-clauses are `f.owns_0` and `f.ensures_0`. Theorems are labelled the same way,
-`T.ensures_0`, `T.owns_0`, or `T.name`. A clause that names an aggregate
-resource is one claim however many members it covers. `consumes`, `views`,
+An inherited guarantee belongs to the implementation's grouped proof,
+including when the implementation leaves that proof implicit. A failure
+reports the interface clause that supplied the guarantee. `consumes`, `views`,
 `requires`, and `constructs` state no obligation of their own and have no
-label.
-
-A Rust item's label uses its path, `quad::walk.contract`; an operator-trait
-method uses Rust's qualified form,
-`<adler2::algo::U32X4 as MulAssign<u32>>::mul_assign.contract`. Both forms,
-and the name the importer gives the item, are accepted
-([Rust](../rust.md)).
+name. A generic theorem is proved once, so its claims have one name at every
+type.
 
 Generated execution arms may retain logical proof operations after their last
 C step, such as unfolding a predicate on the returned state. Their checked
@@ -267,7 +252,7 @@ click expand path/to/file.click:LINE
 Expand one claim into a review file:
 
 ```console
-click expand --claim function.contract \
+click expand --claim path/to/file.click:LINE \
     --output path/to/file.expanded.click path/to/file.click
 ```
 

@@ -116,9 +116,9 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             if unchanged_integer_folds_equal(left.old_form(), right.old_form()) {
                 Some(true)
             } else {
-                integer_affine_comparison(
-                    IntegerComparisonOperator::Equal,
-                    [&left.clone().into_shared(), &right.clone().into_shared()],
+                let operands = [&left.clone().into_shared(), &right.clone().into_shared()];
+                integer_affine_comparison(IntegerComparisonOperator::Equal, operands).or_else(
+                    || integer_linear_comparison(IntegerComparisonOperator::Equal, operands),
                 )
             }
         }
@@ -597,6 +597,7 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
             condition.operand_view(),
         )
         .or_else(|| integer_affine_comparison(operator, [left, right]))
+        .or_else(|| integer_linear_comparison(operator, [left, right]))
         .or_else(|| integer_operation_bound_comparison(operator, [left, right]));
     }
     let view = condition.operand_view();
@@ -1659,7 +1660,7 @@ pub(super) fn integer_linear_comparison(
     let mut weights: HashMap<u64, BigInt> = HashMap::new();
     *weights.entry(left.id()).or_default() += 1;
     *weights.entry(right.id()).or_default() -= 1;
-    let mut atoms: BTreeMap<Vec<u64>, BigInt> = BTreeMap::new();
+    let mut atoms: BTreeMap<Vec<(u64, BigInt)>, BigInt> = BTreeMap::new();
     let mut constant = BigInt::zero();
     for term in order.iter().rev() {
         if crate::instrumentation::deadline_exceeded_with_work(1) {
@@ -1704,42 +1705,14 @@ pub(super) fn integer_linear_comparison(
                     *weights.entry(value.id()).or_default() += weight * scale;
                 } else {
                     // Collect one monomial without distributing any sum.
-                    // Its factors are opaque shared roots. Work follows the
-                    // written product, never the surrounding fact context.
-                    let mut factors = Vec::new();
-                    let mut coefficient = weight;
-                    let mut pending = vec![term];
-                    while let Some(factor) = pending.pop() {
-                        if crate::instrumentation::deadline_exceeded_with_work(1) {
-                            return None;
-                        }
-                        if let Some(value) = constants.get(&factor.id()) {
-                            if crate::instrumentation::deadline_exceeded_with_work(
-                                (value.bits() as usize + 1)
-                                    .saturating_mul(coefficient.bits() as usize + 1),
-                            ) {
-                                return None;
-                            }
-                            coefficient *= value;
-                        } else {
-                            match factor.as_ref() {
-                                IntegerTerm::Multiply(a, b) => {
-                                    pending.push(a);
-                                    pending.push(b);
-                                }
-                                IntegerTerm::Negate(a) => {
-                                    coefficient = -coefficient;
-                                    pending.push(a);
-                                }
-                                _ => factors.push(factor.id()),
-                            }
-                        }
-                    }
-                    factors.sort_unstable();
-                    *atoms.entry(factors).or_default() += coefficient;
+                    // Its factors are opaque shared roots with multiplicities.
+                    // Work follows the written product, never the
+                    // surrounding fact context.
+                    let (coefficient, factors) = integer_monomial(term, &constants)?;
+                    *atoms.entry(factors).or_default() += weight * coefficient;
                 }
             }
-            _ => *atoms.entry(vec![term.id()]).or_default() += weight,
+            _ => *atoms.entry(vec![(term.id(), BigInt::from(1))]).or_default() += weight,
         }
     }
     if atoms.values().any(|weight| !weight.is_zero()) {
@@ -1747,6 +1720,83 @@ pub(super) fn integer_linear_comparison(
     }
     let zero = BigInt::zero();
     Some(operator.accepts_order(constant.cmp(&zero)))
+}
+
+/// The coefficient and factor multiplicities of the product rooted at `root`,
+/// whose factors are the opaque non-product, non-constant terms below it.
+/// Each node of the product's shared DAG is visited once and passes its
+/// multiplicity to its operands in topological order, so a factor shared by
+/// repeated squaring is counted, not walked once per occurrence.
+fn integer_monomial(
+    root: &SharedIntegerTerm,
+    constants: &std::collections::HashMap<u64, num_bigint::BigInt>,
+) -> Option<(num_bigint::BigInt, Vec<(u64, num_bigint::BigInt)>)> {
+    use num_bigint::BigInt;
+    use num_traits::{One, Pow, ToPrimitive};
+    let mut seen = std::collections::HashSet::new();
+    let mut order = Vec::new();
+    let mut pending = vec![(root, false)];
+    while let Some((term, expanded)) = pending.pop() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return None;
+        }
+        if expanded {
+            order.push(term);
+            continue;
+        }
+        if !seen.insert(term.id()) {
+            continue;
+        }
+        pending.push((term, true));
+        if !constants.contains_key(&term.id()) {
+            match term.as_ref() {
+                IntegerTerm::Multiply(a, b) => {
+                    pending.push((b, false));
+                    pending.push((a, false));
+                }
+                IntegerTerm::Negate(a) => pending.push((a, false)),
+                _ => {}
+            }
+        }
+    }
+    let mut multiplicity = std::collections::HashMap::from([(root.id(), BigInt::one())]);
+    let mut coefficient = BigInt::one();
+    let mut factors = Vec::new();
+    // Reverse post-order visits every product before its operands.
+    for term in order.iter().rev() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return None;
+        }
+        let Some(count) = multiplicity.remove(&term.id()) else {
+            continue;
+        };
+        if let Some(value) = constants.get(&term.id()) {
+            let exponent = count.to_u32()?;
+            if crate::instrumentation::deadline_exceeded_with_work(
+                (value.bits() as usize + 1).saturating_mul(exponent as usize + 1)
+                    + coefficient.bits() as usize,
+            ) {
+                return None;
+            }
+            coefficient *= value.pow(exponent);
+            continue;
+        }
+        match term.as_ref() {
+            IntegerTerm::Multiply(a, b) => {
+                *multiplicity.entry(a.id()).or_default() += &count;
+                *multiplicity.entry(b.id()).or_default() += count;
+            }
+            IntegerTerm::Negate(a) => {
+                if count.bit(0) {
+                    coefficient = -coefficient;
+                }
+                *multiplicity.entry(a.id()).or_default() += count;
+            }
+            _ => factors.push((term.id(), count)),
+        }
+    }
+    factors.sort_unstable();
+    Some((coefficient, factors))
 }
 
 /// Check an exact type range or one intrinsic quotient/shift/remainder bound.
@@ -2480,7 +2530,7 @@ mod tests {
                     &OldMachineTerm::constant(0),
                 ],
             );
-            let root = condition.root().unwrap().clone();
+            let _root = condition.root().unwrap().clone();
             assert_eq!(
                 literal_value_if_guard(condition.producer_view()),
                 Some(expected)

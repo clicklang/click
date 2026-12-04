@@ -120,7 +120,11 @@ fn charon_enumerated_loops_bind_their_index_and_element_without_an_option() {
 #[ignore = "nightly: expand and replay an enumerated slice proof"]
 fn charon_enumerated_slice_count_expands_and_replays() {
     let prepared = prepared_enumeration();
-    let claim = "last_index.contract";
+    let claim = &claims::claim_prepared(
+        SIDECAR,
+        &prepared,
+        "ensures bytes.len() != 0u64 implies result == bytes.len() - 1u64;\n} ‸by {",
+    );
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(SIDECAR, &prepared, claim)
             .unwrap();

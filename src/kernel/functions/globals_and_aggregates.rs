@@ -1013,7 +1013,7 @@ pub(super) fn aggregate_argument_read_refusal(
                 },
             ));
         }
-        if aggregate_copy_reads_uninitialized(&state.memory(), source.address(), layout) {
+        if aggregate_copy_reads_uninitialized(state.memory(), source.address(), layout) {
             return Some(FunctionOutcome::UndefinedBehavior(
                 UndefinedBehavior::UninitializedRead,
             ));

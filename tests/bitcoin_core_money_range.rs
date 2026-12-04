@@ -9,6 +9,8 @@ use click::cli::read_click_project;
 #[cfg(not(feature = "fast-gate"))]
 use click::instrumentation::{self, VerificationEvent};
 use click::languages::cpp::PreparedCppImport;
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use click::surface::{
@@ -168,6 +170,25 @@ const RESULT_FIT_ADJUSTED_NUMERATOR_ADD: &str = "have to_integer(((this->fee as 
 const RESULT_FIT_ADJUSTED_NUMERATOR_SUBTRACT: &str = "have to_integer((((this->fee as uint64 * at_size as uint64) + this->size as uint64) - 1u64)) == to_integer(((this->fee as uint64 * at_size as uint64) + this->size as uint64)) - to_integer(1u64) by {
         apply(integer::uint64_subtract_to_integer((this->fee as uint64 * at_size as uint64) + this->size as uint64, 1u64));
     }";
+
+/// The first clause of the fee-rate roots, `CFeeRate::GetFee` and
+/// `CFeeRate::GetFeePerK`.
+const FEE_RATE_FIRST_CLAUSE: &str =
+    "‸ensures this->m_feerate.base.fee == old(this->m_feerate.base.fee)";
+
+/// A text needle for the first `marker` after the declaration head `head` in
+/// a generated fixture: the text from `head` to `marker`, pointing where
+/// `marker`'s `‸` does.
+fn first_after(source: &str, head: &str, marker: &str) -> String {
+    let start = source
+        .find(head)
+        .unwrap_or_else(|| panic!("`{head}` does not occur in the fixture"));
+    let rest = &source[start..];
+    let end = rest
+        .find(&marker.replace('‸', ""))
+        .unwrap_or_else(|| panic!("`{marker}` does not follow `{head}`"));
+    format!("{}{marker}", &rest[..end])
+}
 
 fn check_upstream_cpp_rounding_phase(
     selected: &str,
@@ -444,10 +465,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 .unwrap_or_else(|error| panic!("{selected}: {}", error.message()));
             None
         };
-        let root_name = if fee_rate_per_k {
-            "CFeeRate::GetFeePerK"
+        // GetFeePerK's contract is implicit: its first clause names it.
+        let root_contract = if fee_rate_per_k {
+            FEE_RATE_FIRST_CLAUSE
         } else {
-            "CFeeRate::GetFee"
+            "implies result != 0i64));\n} ‸by {"
         };
         if matches!(
             phase,
@@ -457,9 +479,10 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             let expanded = click::surface::expand_verified_function_claim_source_by_label(
                 source,
                 &verified,
-                &format!(
-                    "{}.ensures_0",
-                    click::languages::cpp::names::path_name(&import.export().functions[0].path)
+                &claims::claim_in_project(
+                    &project,
+                    &ProgramInputs::program(&import),
+                    FEE_RATE_FIRST_CLAUSE,
                 ),
             )
             .unwrap()
@@ -472,7 +495,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
                 let position = project_tactic_source_position(
                     &rewritten,
                     &ProgramInputs::program(&import),
-                    &format!("{root_name}.contract"),
+                    &claims::claim_in_project(
+                        &rewritten,
+                        &ProgramInputs::program(&import),
+                        root_contract,
+                    ),
                     0,
                 )
                 .unwrap();
@@ -611,7 +638,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             expand_project_claim_source_by_label(
                 &project,
                 &ProgramInputs::program(&import),
-                "FeeFrac::Mul.contract",
+                &claims::claim_in_project(
+                    &project,
+                    &ProgramInputs::program(&import),
+                    "ensures to_integer(result) == to_integer(a) * to_integer(b);\n} ‸by {",
+                ),
             )
             .unwrap()
         };
@@ -656,7 +687,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     }
 
     if evaluation_caller && phase == Some(RoundingPhase::Tools) {
-        let label = format!("{selected}.ensures_0");
+        let label = claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            &first_after(source, &format!("int64 {selected}("), "‸ensures"),
+        );
         let expanded = expand_project_claim_source_by_label(
             &project,
             &ProgramInputs::program(&import),
@@ -677,10 +712,15 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
         } else {
             "false"
         };
+        let evaluate = format!("int64 FeeFrac::EvaluateFee<{instance}>(");
         let expanded = expand_project_claim_source_by_label(
             &project,
             &ProgramInputs::program(&import),
-            &format!("FeeFrac::EvaluateFee<{instance}>.ensures_0"),
+            &claims::claim_in_project(
+                &project,
+                &ProgramInputs::program(&import),
+                &first_after(source, &evaluate, "‸ensures"),
+            ),
         )
         .unwrap();
         let rewritten = project.with_entry_source(expanded.clone());
@@ -690,7 +730,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            &format!("FeeFrac::EvaluateFee<{instance}>.contract"),
+            &claims::claim_in_project(
+                &rewritten,
+                &ProgramInputs::program(&import),
+                &first_after(&expanded, &evaluate, "} ‸by {"),
+            ),
             0,
         )
         .unwrap();
@@ -1039,7 +1083,11 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
         let expanded = expand_project_claim_source_by_label(
             &project,
             &ProgramInputs::program(&import),
-            "FeeFrac::Div.ensures_0",
+            &claims::claim_in_project(
+                &project,
+                &ProgramInputs::program(&import),
+                "requires d <= 2147483647;\n    ‸ensures",
+            ),
         )
         .unwrap();
         verify_program_prepared_project(&project.with_entry_source(expanded), &import).unwrap();
@@ -1438,7 +1486,11 @@ fn pinned_std_byte_values_verify_with_native_integer_contracts_offline() {
     let expanded = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ‸ensures",
+        ),
     )
     .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
@@ -1448,7 +1500,11 @@ fn pinned_std_byte_values_verify_with_native_integer_contracts_offline() {
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -1478,7 +1534,7 @@ fn pinned_std_byte_template_record_keeps_nominal_argument() {
     assert_eq!(record.byte_template_arguments.len(), 1);
     assert_eq!(record.byte_template_arguments[0].index, 0);
     let source = "verifying \"span-probe.cpp\"; int32 probe(const struct Holder__std_byte& h) { views h.value; ensures result == h.value; }";
-    check_pinned_byte_proof(&root, &import, source);
+    check_pinned_byte_proof(&root, &import, source, "‸ensures result == h.value");
 }
 
 #[test]
@@ -1523,7 +1579,7 @@ struct Triple probe(const int32* left, const int32* right) {
     close();
 }
 "#;
-    check_pinned_writable_span_proof(&root, &import, source, "probe.contract");
+    check_pinned_writable_span_proof(&root, &import, source, "ensures result.tag == 42;\n} ‸by {");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1543,7 +1599,12 @@ fn pinned_writable_byte_span_reference_preserves_view_offline() {
         ],
     );
     let source = include_str!("fixtures/cpp-byte-output/span-reference-return.click");
-    check_pinned_writable_span_proof(&root, &import, source, "probe.ensures_0");
+    check_pinned_writable_span_proof(
+        &root,
+        &import,
+        source,
+        "‸ensures std_span_data(result) == std_span_data(span) as (uint8 *)",
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1571,26 +1632,27 @@ fn pinned_writable_byte_span_by_value_preserves_pointer_state() {
     let expanded = click::surface::expand_verified_function_claim_source_by_label(
         source,
         &verified,
-        "probe.contract",
+        &claims::claim_in_project(&project, &ProgramInputs::program(&import), "} ‸by"),
     )
     .unwrap()
     .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
+    let probe = claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by");
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
-    click::surface::without_proof_search_for_claim("probe.contract", || {
+    click::surface::without_proof_search_for_claim(&probe, || {
         session
             .verify_at_project(&expanded, position.line, position.column)
             .map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("retained: {error}"));
     drop(session);
-    click::surface::without_proof_search_for_claim("probe.contract", || {
+    click::surface::without_proof_search_for_claim(&probe, || {
         verify_program_prepared_project(&rewritten, &import).map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("cold: {error}"));
@@ -1737,7 +1799,12 @@ fn pinned_byte_template_metadata_and_span_authority_are_checked() {
         ],
     );
     let source = include_str!("fixtures/cpp-byte-output/span-reference-return.click");
-    check_pinned_byte_proof(&root, &import, source);
+    check_pinned_byte_proof(
+        &root,
+        &import,
+        source,
+        "‸ensures std_span_data(result) == std_span_data(span) as (uint8 *)",
+    );
     for field in ["std_span_data", "std_span_size"] {
         let bad = source.replace(&format!("views {field}(span);"), "");
         fs::write(root.join("bad.click"), &bad).unwrap();
@@ -1889,16 +1956,15 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
         "audit must cover every upstream smart tactic"
     );
     {
-        let claim = "MoneyRange.contract";
+        let claim =
+            &claims::claim_in_project(&project, &ProgramInputs::program(&imported), "} ‸by");
         assert!(
-            sites.iter().any(|site| site.claim_label == claim),
+            sites.iter().any(|site| site.claim_label == *claim),
             "{claim} has no source-selectable smart tactic"
         );
-        let profiled_claim = if claim.ends_with(".ensures_0") {
-            claim.replace(".ensures_0", ".contract")
-        } else {
-            claim.to_owned()
-        };
+        // A clause under the function's grouped proof is named by the
+        // grouped proof, so the profile records the same claim.
+        let profiled_claim = claim.to_owned();
         assert!(
             profile.iter().any(|event| matches!(event,
                 VerificationEvent::TacticFinished { tactic, .. } if tactic.claim == profiled_claim
@@ -1910,7 +1976,7 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
     let expanded_contract = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(&imported),
-        "MoneyRange.contract",
+        &claims::claim_in_project(&project, &ProgramInputs::program(&imported), "} ‸by"),
     )
     .expect("the documented claim expansion must use the locked upstream import");
     verify_program_prepared_project(&project.with_entry_source(expanded_contract), &imported)
@@ -1924,11 +1990,7 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
             site.source_index,
         )
         .expect("each upstream claim has a selectable tactic");
-        let profiled_claim = if claim.ends_with(".ensures_0") {
-            claim.replace(".ensures_0", ".contract")
-        } else {
-            claim.to_owned()
-        };
+        let profiled_claim = claim.to_owned();
         let profiled_position = project_tactic_source_position(
             &project,
             &ProgramInputs::program(&imported),
@@ -1999,7 +2061,7 @@ fn pinned_upstream_money_range_reexports_and_verifies_in_normal_gate() {
     let false_error = verify_program_prepared_project(&false_project, &imported)
         .expect_err("an exclusive upper bound must not prove the upstream function");
     assert!(
-        false_error.message().contains("MoneyRange.contract")
+        false_error.message().contains("(in MoneyRange)`")
             && false_error.message().contains("unclosed goal"),
         "{}",
         false_error.message()
@@ -3591,7 +3653,7 @@ std::span<std::byte> probe(std::span<std::byte>& s) {{
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "} ‸by"),
     )
     .unwrap();
     assert!(!expanded.contains("_M_"), "{expanded}");
@@ -3695,7 +3757,11 @@ int32& probe(std::span<int>& span) {{
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        &format!("{pop_back}.contract"),
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "ensures &result == old(std_span_data(span)) + (old(std_span_size(span)) - 1u64);\n} ‸by {",
+        ),
     )
     .unwrap_or_else(|error| panic!("{}", error.message()));
     assert_ne!(expanded, source);
@@ -4663,8 +4729,10 @@ fn axiomatic_std_array_reference_element_resources_verify() {
                 )
                 .unwrap()
             };
-            let expanded = expand("probe.contract")
-                .or_else(|| expand("probe.ensures_0"))
+            // The grouped proof, or the one clause's own.
+            let probe =
+                claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "ensures");
+            let expanded = expand(probe.as_str())
                 .expect("the verified probe claim is declared in this source");
             verify_program_prepared_project(&parsed.with_entry_source(expanded.clone()), &import)
                 .unwrap_or_else(|error| panic!("{name}: {}\n{expanded}", error.message()));
@@ -4806,7 +4874,7 @@ fn pinned_std_byte_pointer_stores_verify_offline() {
         &["sysroot/usr/include/c++/12/cstddef"],
     );
     let source = "verifying \"span-probe.cpp\"; uint8 probe(uint8* p, uint8 value) { owns p[0..2]; ensures p[1] == value; ensures p[0] == old(p[0]); ensures result == value; }";
-    check_pinned_byte_proof(&root, &import, source);
+    check_pinned_byte_proof(&root, &import, source, "‸ensures p[1] == value");
     let bad = source.replace("owns p[0..2]", "views p[0..2]");
     fs::write(root.join("bad.click"), &bad).unwrap();
     assert!(
@@ -4832,18 +4900,20 @@ fn pinned_std_byte_automatic_pointer_store_initializes_offline() {
         &root,
         &import,
         "verifying \"span-probe.cpp\"; uint8 probe(uint8 value) { ensures result == value; }",
+        "‸ensures result == value",
     );
     fs::remove_dir_all(root).unwrap();
 }
 
-fn check_pinned_byte_proof(root: &Path, import: &PreparedCppImport, source: &str) {
+/// `clause` points at `probe`'s first `ensures` clause.
+fn check_pinned_byte_proof(root: &Path, import: &PreparedCppImport, source: &str, clause: &str) {
     fs::write(root.join("byte.click"), source).unwrap();
     let project = read_click_project(&root.join("byte.click"), source).unwrap();
     verify_program_prepared_project(&project, import).unwrap();
     let expanded = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(import),
-        "probe.ensures_0",
+        &claims::claim_in_project(&project, &ProgramInputs::program(import), clause),
     )
     .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
@@ -4853,7 +4923,7 @@ fn check_pinned_byte_proof(root: &Path, import: &PreparedCppImport, source: &str
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(import),
-        "probe.ensures_0",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(import), clause),
         0,
     )
     .unwrap();
@@ -4979,6 +5049,7 @@ fn pinned_std_byte_modular_pointer_call_verifies_offline() {
         &root,
         &import,
         "verifying \"span-probe.cpp\"; void fill(uint8* p, uint8 value) { owns p[0..1]; ensures p[0] == value; } uint8 probe(uint8 value) { ensures result == value; }",
+        "‸ensures result == value",
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -4998,6 +5069,7 @@ fn pinned_std_byte_reinterpretation_initializes_uint32_offline() {
         &root,
         &import,
         "verifying \"span-probe.cpp\"; uint32 probe() { ensures result == 305419896u32; }",
+        "‸ensures result == 305419896u32",
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -5015,6 +5087,7 @@ fn pinned_std_byte_reinterpreted_call_result_preserves_pointer_identity_offline(
         &root,
         &import,
         "verifying \"span-probe.cpp\"; uint32* echo(uint32* p) { ensures result == p; } uint8* probe(uint32* p) { ensures result == p as (uint8 *); }",
+        "‸ensures result == p as (uint8 *)",
     );
     let artifact_path = cpp_description::artifact(&root.join("span.import-description.json"));
     let lock_path = root.join(click::project::LOCK_NAME);
@@ -5083,7 +5156,7 @@ fn pinned_std_byte_reinterpretation_requires_original_storage_ownership() {
         &["sysroot/usr/include/c++/12/cstddef"],
     );
     let source = "verifying \"span-probe.cpp\"; uint8 probe(uint32* p) { owns p[0..1]; ensures result == 7u8; }";
-    check_pinned_byte_proof(&root, &import, source);
+    check_pinned_byte_proof(&root, &import, source, "‸ensures result == 7u8");
     for bad in [
         source.replace("owns p[0..1];", "views p[0..1];"),
         source.replace("owns p[0..1];", ""),
@@ -5121,11 +5194,16 @@ fn pinned_std_byte_modular_output_initializes_uint32_offline() {
     let expanded = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            "uint32 probe() {\n    ‸ensures",
+        ),
     )
     .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
-    click::surface::without_implicit_solve_for_claim("probe.contract", || {
+    let probe = claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by");
+    click::surface::without_implicit_solve_for_claim(&probe, || {
         verify_program_prepared_project(&rewritten, &import).map_err(|error| error.report())
     })
     .unwrap();
@@ -5134,7 +5212,11 @@ fn pinned_std_byte_modular_output_initializes_uint32_offline() {
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            "uint32 probe() {\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5200,7 +5282,8 @@ fn check_pinned_writable_span_proof(
     root: &Path,
     import: &PreparedCppImport,
     source: &str,
-    label: &str,
+    // Points at `probe`'s claim to expand.
+    claim: &str,
 ) {
     fs::write(root.join("byte.click"), source).unwrap();
     let project = read_click_project(&root.join("byte.click"), source).unwrap();
@@ -5213,11 +5296,14 @@ fn check_pinned_writable_span_proof(
             )
         });
     });
+    let label = &claims::claim_in_project(&project, &ProgramInputs::program(import), claim);
     let expanded =
         expand_project_claim_source_by_label(&project, &ProgramInputs::program(import), label)
             .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
-    click::surface::without_implicit_solve_for_claim("probe.contract", || {
+    let probe = claims::claim_in_project(&rewritten, &ProgramInputs::program(import), "} ‸by");
+    let label = &claims::claim_in_project(&rewritten, &ProgramInputs::program(import), claim);
+    click::surface::without_implicit_solve_for_claim(&probe, || {
         verify_program_prepared_project(&rewritten, import).map_err(|error| error.report())
     })
     .unwrap();
@@ -5254,7 +5340,7 @@ fn pinned_writable_byte_span_modular_output_initializes_uint32_offline() {
         &harness,
         BYTE_SPAN_DEPENDENCIES,
     );
-    check_pinned_writable_span_proof(&root, &import, &source, "probe.ensures_0");
+    check_pinned_writable_span_proof(&root, &import, &source, "‸ensures result == 305419896u32");
     fs::remove_dir_all(root).unwrap();
 
     let short = harness.replace("*>(&obj), 4)", "*>(&obj), 3)");
@@ -5347,7 +5433,7 @@ fn pinned_writable_byte_span_output_requires_live_backing_offline() {
             "expired-span-owner",
             harness.as_str(),
             escaped_owner.as_str(),
-            Some("expire.produces_0"),
+            Some("(in expire)`"),
         ),
     ] {
         let (root, import) =
@@ -5386,7 +5472,7 @@ fn pinned_span_nested_parameter_precondition_expands_offline() {
         &harness,
         BYTE_SPAN_DEPENDENCIES,
     );
-    check_pinned_writable_span_proof(&root, &import, &source, "probe.ensures_0");
+    check_pinned_writable_span_proof(&root, &import, &source, "‸ensures result == 4u32");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -5433,6 +5519,17 @@ fn bitcoin_read32_function(import: &PreparedCppImport, qualified: &str) -> Strin
         .find(|function| function.path.join("::") == qualified)
         .unwrap_or_else(|| panic!("missing source body {qualified}"));
     click::languages::cpp::names::path_name(&function.path)
+}
+
+/// Points at the first `ensures` clause of a read32 body.
+fn bitcoin_read32_first_clause(qualified: &str) -> &'static str {
+    match qualified {
+        "FixtureReader::read" => "‸ensures std_span_data(dst)[0] == old(this->data[0])",
+        "le32toh_internal" => "‸ensures result == little_endian_32bits",
+        "ser_readdata32<FixtureReader>" => "‸ensures result == 305419896u32;\n    ensures s.data",
+        "probe" => "‸ensures result == 305419896u32;\n    ensures stream.data",
+        _ => panic!("no read32 body {qualified}"),
+    }
 }
 
 const BITCOIN_READ32_BODIES: [&str; 4] = [
@@ -5506,7 +5603,11 @@ fn pinned_bitcoin_read32_serialization_expands_all_bodies() {
     // Certificates retain original source positions. Editing backwards keeps
     // every earlier declaration and proof position unchanged.
     for qualified in BITCOIN_READ32_BODIES.into_iter().rev() {
-        let label = format!("{}.ensures_0", bitcoin_read32_function(&import, qualified));
+        let label = claims::claim_in_project(
+            &project,
+            &ProgramInputs::program(&import),
+            bitcoin_read32_first_clause(qualified),
+        );
         expanded = click::surface::expand_verified_function_claim_source_by_label(
             &expanded, &verified, &label,
         )
@@ -5545,7 +5646,11 @@ fn pinned_bitcoin_read32_serialization_expanded_source_checks_strict_cold() {
 fn check_bitcoin_read32_retained(name: &str, qualified: &str) {
     let (root, import, source) = pinned_bitcoin_read32_fixture(name);
     let project = read_click_project(&root.join("byte.click"), &source).unwrap();
-    let label = format!("{}.ensures_0", bitcoin_read32_function(&import, qualified));
+    let label = claims::claim_in_project(
+        &project,
+        &ProgramInputs::program(&import),
+        bitcoin_read32_first_clause(qualified),
+    );
     // Printing a retained certificate does not reverify or reset the kernel
     // epoch. Replay exactly one proof edit against the session's baseline.
     let (session, verified) =
@@ -5886,11 +5991,14 @@ uint32_t probe(SpanReader& reader) { return ser_readdata32(reader); }
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
     let decoder = bitcoin_read32_function(&import, "ser_readdata32<SpanReader>");
-    let label = format!("{decoder}.contract");
+    const READ32_DECODER_CONTRACT: &str =
+        "exceptional ensures std_span_size(s.m_data) == old(std_span_size(s.m_data));\n} ‸by {";
     let inputs = ProgramInputs::program(&import);
+    let label = claims::claim_in_project(&project, &inputs, READ32_DECODER_CONTRACT);
     let expanded = expand_project_claim_source_by_label(&project, &inputs, &label)
         .unwrap_or_else(|error| panic!("{}", error.report()));
     let rewritten = project.with_entry_source(expanded);
+    let label = claims::claim_in_project(&rewritten, &inputs, READ32_DECODER_CONTRACT);
     click::surface::check_audit_claim(&label, true, || {
         click::surface::verify_project_functions(&rewritten, &inputs, [decoder])
             .map_err(|error| error.report())
@@ -5923,14 +6031,13 @@ fn pinned_spanreader_read_verifies_and_replays_both_outcomes_offline() {
     let project = read_click_project(&path, source).unwrap();
     verify_program_prepared_project(&project, &import).unwrap();
 
-    let label = format!(
-        "{}.contract",
-        click::languages::cpp::names::path_name(&["SpanReader".to_owned(), "read".to_owned()])
-    );
     let inputs = ProgramInputs::program(&import);
+    const READ_CONTRACT: &str = "exceptional ensures std_span_size(this->m_data) == old(std_span_size(this->m_data));\n} ‸by {";
+    let label = claims::claim_in_project(&project, &inputs, READ_CONTRACT);
     let expanded = expand_project_claim_source_by_label(&project, &inputs, &label)
         .unwrap_or_else(|error| panic!("{}", error.report()));
     let rewritten = project.with_entry_source(expanded.clone());
+    let label = claims::claim_in_project(&rewritten, &inputs, READ_CONTRACT);
     click::surface::without_proof_search_for_claim(&label, || {
         verify_program_prepared_project(&rewritten, &import).map_err(|error| error.report())
     })
@@ -6000,15 +6107,26 @@ fn pinned_spanreader_ignore_expands_and_replays_both_functions() {
     let source = spanreader_ignore_source();
     fs::write(&path, &source).unwrap();
     let project = read_click_project(&path, &source).unwrap();
-    let ignore_label = format!(
-        "{}.contract",
-        click::languages::cpp::names::path_name(&["SpanReader".to_owned(), "ignore".to_owned(),])
-    );
-    for label in [ignore_label.as_str(), "probe.contract"] {
+    // `SpanReader::ignore`'s grouped contract, then `probe`'s implicit one,
+    // which its expansion groups.
+    let ignore = "old(std_span_data(this->m_data)[k]) };\n} ‸by {";
+    for (contract, expanded_contract) in [
+        (ignore, ignore),
+        (
+            "‸ensures n <= old(std_span_size(reader.m_data))",
+            "old(std_span_data(reader.m_data)[k]) };\n} ‸by {",
+        ),
+    ] {
+        let label = &claims::claim_in_project(&project, &ProgramInputs::program(&import), contract);
         let expanded =
             expand_project_claim_source_by_label(&project, &ProgramInputs::program(&import), label)
                 .unwrap();
         let rewritten = project.with_entry_source(expanded.clone());
+        let label = &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            expanded_contract,
+        );
         click::surface::without_implicit_solve_for_claim(label, || {
             verify_program_prepared_project(&rewritten, &import)
                 .map_err(|error| error.message().to_string())

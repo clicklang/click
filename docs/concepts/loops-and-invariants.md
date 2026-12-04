@@ -1284,10 +1284,12 @@ by why the rest did not run:
   reached.
 
 ```text
-`walk.contract` stopped inside the loop body: the frontier is at statement 5,
-`i = (i - 1)`, after tactic 1 `step`; still ahead on this path: the body's end.
-Already complete: 1 at a `break`. Every path a `maintain` opens must end at the
-body's end, a `continue`, or a `break`
+`loop_preserve_frontier_report.md:48:3 (in walk)` stopped inside the loop
+body: the frontier is at statement 5, `i = (i - 1)`, after tactic 1 `step`;
+still ahead on this path: the body's end. Already complete: 1 at a `break`.
+Every path a `maintain` opens must end at the body's end, a `continue`, a
+`break`, or the loop's test when it is false; the rest of the body did not run
+from there
 ```
 
 `mdtests/loop_preserve_frontier_report.md` is that case, and

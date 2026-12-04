@@ -2244,7 +2244,7 @@ mod tests {
         // pointer offset retains the free Integer ID 0, which must still be
         // reserved before a program-value binder is freshened.
         let load = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );

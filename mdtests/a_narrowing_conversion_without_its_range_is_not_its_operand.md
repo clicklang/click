@@ -18,5 +18,5 @@ signed char narrow(int x) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `narrow.ensures_0`
+fail: did not retain a complete proof for `4:5 (in narrow)`
 ```

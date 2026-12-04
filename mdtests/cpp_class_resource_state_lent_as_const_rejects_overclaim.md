@@ -62,5 +62,5 @@ int peek(const Boxed& boxed) {
 ```
 
 ```expect
-fail: failed for `peek.ensures_1`
+fail: failed for `cpp_class_resource_state_lent_as_const_rejects_overclaim.md:60:5 (in peek)`
 ```

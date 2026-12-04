@@ -135,7 +135,7 @@ Where `solve` was slow or did not close, the proof uses explicit steps and
 `deduce` with listed premises. Already-instantiated facts close with
 `known`; equality chains normalize with their two stated equations.
 `arena_write` transports the unchanged occupancy read across the separated
-data store explicitly. `click expand --claim arena_pipeline.contract`
+data store explicitly. `click expand --claim examples/arena/arena_cells.click:3487`
 replaces the remaining smart steps with checked simple ones.
 
 ## Reuse after a free out of order

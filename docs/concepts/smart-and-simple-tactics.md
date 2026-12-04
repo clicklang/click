@@ -27,10 +27,14 @@ work expands into simple tactics:
   rules. It first checks the whole goal through its index. An exact hit
   closes immediately and expands to `close()`.
   `deduce(P, ...)` closes it from only the listed premises, trying
-  arithmetic over them before a final indexed one-theorem search; a miss
-  adds arithmetic's reason. Theorem discovery matches the conclusion to the
-  goal, then fills missing value arguments by matching requirements to listed
-  facts. It checks the resulting application against those same facts.
+  arithmetic over them and one `rewrite` by a listed pointer equality
+  before a final indexed one-theorem search; a miss adds arithmetic's reason.
+  The rewrite lets a read through one pointer name a store through the other:
+  after it the goal must hold without facts or from the listed premises
+  alone, and expansion writes `{ rewrite(p, q); close(); }`.
+  Theorem discovery matches the conclusion to the goal, then fills missing
+  value arguments by matching requirements to listed facts. It checks the
+  resulting application against those same facts.
   Expansion writes an ordinary `apply(...)` when its
   prerequisites can replay directly, and writes selected evidence for
   applications that still need it.

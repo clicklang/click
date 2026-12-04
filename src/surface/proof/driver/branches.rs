@@ -48,7 +48,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "source proof `if`",
         )?;

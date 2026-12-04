@@ -58,8 +58,9 @@ const REWRITE_DEPTH: usize = 3;
 const REWRITE_EQUALITIES: usize = 64;
 const REWRITE_ATTEMPTS: usize = 256;
 
-/// How many rewritten goals the search offers to `solve`, after the cheap
-/// closers miss: `solve` unfolds and computes what a rewrite exposes.
+/// How many rewritten goals the search decides as `solve` does, after the
+/// cheap closers miss: the typed atomic closure, then `solve` unfolding and
+/// computing what a rewrite exposes. Each such goal spends one unit.
 const REWRITE_SOLVE_CLOSURES: usize = 8;
 
 /// How many rewrites `solve`'s single-rewrite strategy tries, each followed
@@ -168,6 +169,19 @@ fn observed_operation_format(
 #[cfg(test)]
 thread_local! {
     static BRIDGE_ESTABLISHMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Rewritten goals a connected chain search decided as `solve` does.
+    static CHAIN_SOLVE_DECISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Connected chain searches entered.
+    static CHAIN_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Checked rewrite steps a connected chain search applied.
+    static CHAIN_REWRITE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Steps whose goal differed from the one the applicability scan predicted.
+    static CHAIN_PREDICTION_MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The goals the steps reached, with the depth left after each.
+    static CHAIN_EXPLORED: std::cell::RefCell<Vec<(search::RewriteGoalKey, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Turns off the skip of a rewrite whose predicted goal was explored.
+    static CHAIN_SEEN_SKIP_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local! {
@@ -1008,8 +1022,12 @@ fn definition_refutation_expands_with_branch_equations() {
         }
         "#,
     ] {
-        let expanded = expand_c_claim_source_by_label(source, &[], "forced.ensures_0")
-            .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures y == 0;"),
+        )
+        .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
         assert!(expanded.contains("unfold("), "{expanded}");
         assert!(!expanded.contains("contradiction("), "{expanded}");
         assert!(!expanded.contains("normalize("), "{expanded}");

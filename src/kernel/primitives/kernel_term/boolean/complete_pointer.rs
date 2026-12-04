@@ -317,7 +317,7 @@ mod tests {
                     shared_condition.true_pointer_offset_sides(),
                     native.true_pointer_offset_sides()
                 );
-                let stored = StoredConditionTerm::from(native.clone());
+                let stored = native.clone();
                 assert_eq!(stored.root(), Some(&root));
                 let Some([left, right]) = stored.operand_view().written_pointer_values() else {
                     panic!("expected complete pointer equality");
@@ -342,7 +342,7 @@ mod tests {
         let addr = Address::symbolic(Variable(999132));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(
-                (&crate::kernel::intern_memory(SymbolicMemory::new())).memory(),
+                crate::kernel::intern_memory(SymbolicMemory::new()).memory(),
             ),
             &addr,
             LoadKind::Bits64,

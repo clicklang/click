@@ -91,9 +91,7 @@ impl ClaimScope {
             selection
                 .borrow()
                 .as_ref()
-                .filter(|selection| {
-                    crate::languages::claim_label_matches(label.as_str(), &selection.label)
-                })
+                .filter(|selection| label.as_str() == selection.label)
                 .cloned()
         });
         if let Some(selected) = &selected {
@@ -226,17 +224,14 @@ mod tests {
         };
         let replay = |strict, inside| {
             {
-                let _neighbor =
-                    ClaimScope::enter(crate::surface::ClaimId::test("neighbor.contract"));
+                let _neighbor = ClaimScope::enter(crate::surface::ClaimId::test("neighbor"));
                 assert_eq!(query(), 0);
             }
             {
-                let _selected =
-                    ClaimScope::enter(crate::surface::ClaimId::test("selected.contract"));
+                let _selected = ClaimScope::enter(crate::surface::ClaimId::test("selected"));
                 assert_eq!(selected_claim_is_strict(), strict);
                 if inside {
-                    let _nested =
-                        ClaimScope::enter(crate::surface::ClaimId::test("nested.ensures_0"));
+                    let _nested = ClaimScope::enter(crate::surface::ClaimId::test("nested"));
                     assert_eq!(query(), 0);
                 }
             }
@@ -244,12 +239,11 @@ mod tests {
             assert_eq!(query(), 0);
             Ok(())
         };
-        check_audit_claim("selected.contract", true, || replay(true, false)).unwrap();
-        let error =
-            check_audit_claim("selected.contract", true, || replay(true, true)).unwrap_err();
-        assert!(error.contains("selected.contract"), "{error}");
+        check_audit_claim("selected", true, || replay(true, false)).unwrap();
+        let error = check_audit_claim("selected", true, || replay(true, true)).unwrap_err();
+        assert!(error.contains("selected"), "{error}");
         assert!(error.contains("ambient fact search"), "{error}");
-        check_audit_claim("selected.contract", false, || replay(false, true)).unwrap();
+        check_audit_claim("selected", false, || replay(false, true)).unwrap();
         assert_eq!(query(), 0);
     }
 }

@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 mod program_values;
 use crate::kernel::InstanceId;
+#[cfg(test)]
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{RetainedProgramValue, ScalarStorageKey, StoredProgramValue};
 use program_values::ProgramValueBindings;
 use std::fmt;
@@ -27,9 +29,9 @@ use crate::kernel::{
     PureFactContext, Resource, ResourceAccessMode as KernelResourceAccessMode, ResourceContext,
     ResourceContextValidityError, ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource,
     ResourceTransferRole, Sort, SpecAlgebraicExpression, SpecExpression, SpecPoint,
-    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, StoredConditionTerm,
-    SymbolicExecution, SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback,
-    Variable, VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
+    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, SymbolicExecution,
+    SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback, Variable,
+    VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
     loop_invariants_hold_at_entry, program_assign, program_declare,
     program_do_while_with_invariant_and_effect_checks, program_function,
     program_function_contract_refinement_arguments, program_function_entry_state,
@@ -64,8 +66,10 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
 }
 
 mod checking;
-mod claim_labels;
-pub use claim_labels::ClaimId;
+pub(crate) mod claim_labels;
+pub use claim_labels::{ClaimId, strip_printed_owner};
+#[cfg(test)]
+pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_inputs};
 mod diagnostics;
 mod expansion;
 mod generics;
@@ -78,7 +82,7 @@ mod modules;
 mod names;
 mod parser;
 mod pointer_result_types;
-pub use crate::languages::{claim_label_matches, display_source_names, source_display_name};
+pub use crate::languages::{display_source_names, source_display_name};
 pub(crate) mod planning;
 pub(crate) mod proof_diagnostics;
 mod source_registry;
@@ -111,9 +115,9 @@ pub use expansion::{
     ClaimExpansion, ClaimLocationError, ClaimLocationScope, ClickImportSite, ContractProofClaim,
     ProofSourceIndex, SelectedTacticExpansion, SmartTacticCandidate, SmartTacticSelectionError,
     SmartTacticSourceSite, SourceClaim, SourcePosition, c_select_smart_tactic,
-    c_smart_tactic_source_sites, c_tactic_source_position, claim_at,
-    click_declaration_source_position, click_import_sites, expand_c_claim_source,
-    expand_c_claim_source_by_label, expand_c_prepared_claim_source_by_label,
+    c_smart_tactic_source_sites, c_tactic_source_position, claim_at, claim_ids,
+    claim_in_rewritten_source, claim_owners, click_declaration_source_position, click_import_sites,
+    expand_c_claim_source, expand_c_claim_source_by_label, expand_c_prepared_claim_source_by_label,
     expand_c_prepared_tactic_source_at, expand_c_tactic_source_at, expand_c_tactics_source_at,
     expand_claim_by_label, expand_program_prepared_claim_source_by_label,
     expand_program_prepared_tactic_source_at, expand_project_claim_source_by_label,
@@ -1441,10 +1445,9 @@ pub struct TheoremDefinition {
     executes: Option<TheoremExecution>,
     requires: Vec<Requirement>,
     ensures: Vec<EnsureClause>,
-    /// For each entry of `ensures`, the written clause it names in claim
-    /// labels: its kind and its position among the theorem's clauses of
-    /// that kind. Empty when the theorem was built without a source.
-    ensure_claim_ids: Vec<claim_labels::ClaimClauseId>,
+    /// For each entry of `ensures`, the written clause it came from. Empty
+    /// when the theorem was built without a source.
+    ensure_source_clauses: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1871,12 +1874,6 @@ pub struct FunctionBlock {
     exceptional_ensures: Vec<EnsureClause>,
     /// As `requirement_source_clauses`, for `ensures`.
     ensure_source_clauses: Vec<usize>,
-    /// For each entry of `ensures`, the written clause it names in claim
-    /// labels: its kind (`ensures`, `owns`, or `produces`) and its position
-    /// among the block's clauses of that kind. Members of a flattened
-    /// aggregate clause share their clause's id. Empty when the block was
-    /// built without a source; labels then read the kind off each clause.
-    ensure_claim_ids: Vec<claim_labels::ClaimClauseId>,
     /// Shared: every frontier `loop` binds its clause into a copy of this
     /// block, and the grouped proof is the whole claim's script.
     grouped_proof: Option<std::sync::Arc<SourceProof>>,
@@ -3056,7 +3053,7 @@ pub(crate) fn clone_theorem_definition_iteratively(
             .iter()
             .map(clone_ensure_clause_iteratively)
             .collect(),
-        ensure_claim_ids: theorem.ensure_claim_ids.clone(),
+        ensure_source_clauses: theorem.ensure_source_clauses.clone(),
     }
 }
 
@@ -5371,6 +5368,45 @@ impl RecordedStates {
         .then_some(exit)
     }
 
+    /// Where a resource instance is spelled by the mint that introduced it,
+    /// `at(P, b)`: a call's mint at the exit of the region entered at its
+    /// recorded point; a loop's or a join's at the recorded point itself. `None` when
+    /// the instance records no point, the point has no recorded name, or
+    /// the named state does not hold this very instance under its identity.
+    pub(in crate::surface) fn introduced_instance_point(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+    ) -> Option<ProgramPointSelector> {
+        use crate::kernel::model_fields::ModelMint;
+        let introduced = instance.introduction()?;
+        let named = self.point_names.get(&introduced.point)?;
+        let selector = match &introduced.minted_by {
+            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => {
+                let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region,
+                    kind: ProgramPointKind::Entry,
+                }) = named
+                else {
+                    return None;
+                };
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: region.clone(),
+                    kind: ProgramPointKind::Exit,
+                })
+            }
+            ModelMint::LoopHead | ModelMint::Join => named.clone(),
+            // The entry's point is shared by the first statement's entry, which
+            // is recorded after any proof steps before it, such as an unfold:
+            // a contract-entry instance is spelled at the function's entry,
+            // by its kind of mint, not by its point.
+            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
+        };
+        self.get(&selector)?
+            .resource_instance_at_path(instance.identity(), &[])
+            .is_some_and(|held| held.is_same_value(instance))
+            .then_some(selector)
+    }
+
     /// The name of the recorded point a path reached, by that point's
     /// identity.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -5541,16 +5577,14 @@ impl RecordedStates {
             }
         }
         self.last_resources = Some(state.resources().clone());
-        for term in state
+        for fingerprint in state
             .memory()
-            .changed_cell_integers(self.last_memory.as_ref())
+            .changed_cell_integer_fingerprints(self.last_memory.as_ref())
         {
             crate::instrumentation::record_deterministic_work(1);
             let newest_first = usize::MAX - self.cell_points.len();
-            self.cell_points.insert(
-                (crate::kernel::held_term_fingerprint(term), newest_first),
-                selector.clone(),
-            );
+            self.cell_points
+                .insert((fingerprint, newest_first), selector.clone());
         }
         self.last_memory = Some(state.memory().clone());
     }
@@ -8749,11 +8783,11 @@ impl PointerElement {
     }
 }
 
-/// The pure definitions a specification is lowered against: its predicates
-/// and its Click functions.
+/// The pure definitions a specification is lowered against: its predicates,
+/// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
-    struct_sizes: Option<&'a BTreeMap<String, u32>>,
+    struct_sizes: &'a BTreeMap<String, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
     termination_tactics: Option<&'a BTreeSet<String>>,
     termination_source_names: Option<&'a proof::program_termination::TerminationSourceNames>,
@@ -8761,12 +8795,44 @@ struct SpecDefinitions<'a> {
     functions: &'a ClickFunctionEnvironment,
 }
 
+/// The struct sizes of a context that declares no C structs.
+static NO_STRUCT_SIZES: BTreeMap<String, u32> = BTreeMap::new();
+
 impl<'a> SpecDefinitions<'a> {
+    /// Definitions for a file whose C structs have `struct_sizes`. Every
+    /// construction names its layouts, so a pointer to a struct always steps
+    /// by its struct's size; derive narrower definitions from these ones
+    /// ([`Self::without_termination`]) rather than rebuilding them.
+    fn of_file(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+        struct_sizes: &'a BTreeMap<String, u32>,
+    ) -> Self {
+        Self {
+            predicates,
+            functions,
+            struct_sizes,
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+        }
+    }
+
+    /// Definitions for a context with no C structs: the standard library
+    /// and pure Click checks.
+    fn without_structs(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+    ) -> Self {
+        Self::of_file(predicates, functions, &NO_STRUCT_SIZES)
+    }
+
+    #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             predicates,
             functions,
-            struct_sizes: None,
+            struct_sizes: &NO_STRUCT_SIZES,
             termination_scope: None,
             termination_tactics: None,
             termination_source_names: None,
@@ -8790,9 +8856,11 @@ impl<'a> SpecDefinitions<'a> {
             .map_or(Ok(written), |names| names.resolve(written))
     }
 
-    fn with_struct_sizes(mut self, sizes: &'a BTreeMap<String, u32>) -> Self {
-        self.struct_sizes = Some(sizes);
-        self
+    /// These definitions without the termination scope, for lowering that
+    /// checks no calls. Struct layouts stay: C pointer arithmetic steps a
+    /// struct pointer by its struct's size wherever it lowers.
+    fn without_termination(self) -> Self {
+        Self::of_file(self.predicates, self.functions, self.struct_sizes)
     }
 
     fn pointer_element_width(&self, pointer: &crate::kernel::Pointer) -> Result<u32, String> {
@@ -8804,7 +8872,7 @@ impl<'a> SpecDefinitions<'a> {
         match element {
             PointerElement::Struct(tag) => self
                 .struct_sizes
-                .and_then(|sizes| sizes.get(tag))
+                .get(tag)
                 .copied()
                 .ok_or_else(|| format!("struct `{tag}` has no known layout")),
             PointerElement::Pointee(pointee) => pointee
@@ -10273,65 +10341,26 @@ impl TheoremDefinition {
         &self.ensures
     }
 
-    /// The label of ensure `index`: `T.name` when the author named it,
-    /// otherwise its clause kind and position among the theorem's clauses
-    /// of that kind, `T.ensures_0` or `T.owns_0`.
+    /// The claim of ensure `index`: the keyword of the clause it was
+    /// written as. Members of a flattened aggregate clause share it.
     pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
-        let id = self
-            .ensure_claim_ids
+        let clause = self
+            .ensure_source_clauses
             .get(index)
             .copied()
-            .unwrap_or_else(|| fallback_claim_id(&self.ensures, index, |index| index));
-        claim_labels::claim_label(
+            .unwrap_or(index);
+        ClaimId::at_named(
             &self.name,
             self.ensures.get(index).and_then(EnsureClause::name),
-            id,
+            self.body.clauses.get(clause).and_then(Option::as_ref),
         )
     }
 
     /// The ensure `label` names, by [`Self::ensure_claim_label`]. A
     /// flattened aggregate clause's members share a label; this is the
-    /// first of them. An execution theorem's whole-contract label names
-    /// its single postcondition too.
+    /// first of them.
     pub fn ensure_index_by_label(&self, label: &str) -> Option<usize> {
-        if self.executes.is_some()
-            && label == claim_labels::contract_claim_label(&self.name).as_str()
-        {
-            return (!self.ensures.is_empty()).then_some(0);
-        }
-        label.strip_prefix(self.name.as_str())?.strip_prefix('.')?;
         (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index).as_str() == label)
-    }
-}
-
-/// The claim id of ensure `index` read off the clauses themselves, for a
-/// block or theorem built without a source: its kind, and how many earlier
-/// written clauses (by `source_clause`) have that kind. An index past the
-/// clauses is an `ensures` at that position, as the implicit body-safety
-/// claim is.
-fn fallback_claim_id(
-    ensures: &[EnsureClause],
-    index: usize,
-    source_clause: impl Fn(usize) -> usize,
-) -> claim_labels::ClaimClauseId {
-    let Some(clause) = ensures.get(index) else {
-        return claim_labels::ClaimClauseId {
-            kind: claim_labels::ClaimClauseKind::Ensures,
-            index,
-        };
-    };
-    let kind = claim_labels::ClaimClauseKind::of_ensure(clause);
-    let source = source_clause(index);
-    let mut written = BTreeSet::new();
-    for (earlier, ensure) in ensures[..index].iter().enumerate() {
-        let earlier = source_clause(earlier);
-        if earlier != source && claim_labels::ClaimClauseKind::of_ensure(ensure) == kind {
-            written.insert(earlier);
-        }
-    }
-    claim_labels::ClaimClauseId {
-        kind,
-        index: written.len(),
     }
 }
 
@@ -10628,53 +10657,58 @@ impl FunctionBlock {
             .unwrap_or(index)
     }
 
-    /// The label of ensure `index`: `f.name` when the author named it,
-    /// otherwise the kind of clause it was written as and its position
-    /// among the block's clauses of that kind (`f.ensures_0`, `f.owns_0`,
-    /// `f.produces_0`). An index past the ensures (the implicit body-safety
-    /// claim of a contract without any) is `f.ensures_<index>`.
+    /// The claim of ensure `index`: the keyword of the clause it was
+    /// written as, which members of a flattened aggregate clause share. A
+    /// refinement clause is proved by the contract's grouped proof. An
+    /// index past the ensures is the implicit body-safety claim of a
+    /// contract without any.
     pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
-        if self
-            .ensures
-            .get(index)
-            .is_some_and(|clause| clause.refinement.is_some())
-        {
+        let Some(clause) = self.ensures.get(index) else {
+            return self.body_safety_claim_label();
+        };
+        if clause.refinement.is_some() {
             return self.contract_claim_label();
         }
-        let id = self
-            .ensure_claim_ids
-            .get(index)
-            .copied()
-            .unwrap_or_else(|| {
-                fallback_claim_id(&self.ensures, index, |index| {
-                    self.ensure_source_clause(index)
-                })
-            });
-        claim_labels::claim_label(
+        ClaimId::at_named(
             self.signature.name(),
-            self.ensures.get(index).and_then(EnsureClause::name),
-            id,
+            clause.name(),
+            self.body
+                .clauses
+                .get(self.ensure_source_clause(index))
+                .and_then(Option::as_ref),
         )
     }
 
-    /// The label of exceptional ensure `index`: `f.name` or
-    /// `f.exceptional_ensures_<index>`.
+    /// The claim of exceptional ensure `index`: its `exceptional` keyword.
     pub fn exceptional_ensure_claim_label(&self, index: usize) -> ClaimId {
-        claim_labels::claim_label(
+        ClaimId::at_named(
             self.signature.name(),
             self.exceptional_ensures
                 .get(index)
                 .and_then(EnsureClause::name),
-            claim_labels::ClaimClauseId {
-                kind: claim_labels::ClaimClauseKind::ExceptionalEnsures,
-                index,
-            },
+            self.body
+                .exceptional_clauses
+                .get(index)
+                .and_then(Option::as_ref),
         )
     }
 
-    /// The label of the block's grouped proof, `f.contract`.
+    /// The claim of the block's grouped proof: its `by`, or the brace that
+    /// closes the clauses when refinement clauses are proved without one.
     pub fn contract_claim_label(&self) -> ClaimId {
-        claim_labels::contract_claim_label(self.signature.name())
+        ClaimId::at(
+            self.signature.name(),
+            self.body
+                .grouped_proof
+                .as_ref()
+                .or(self.body.close.as_ref()),
+        )
+    }
+
+    /// The claim that the body is safe, proved when the contract states no
+    /// claim: the function's name.
+    pub fn body_safety_claim_label(&self) -> ClaimId {
+        ClaimId::at(self.signature.name(), self.body.name.as_ref())
     }
 
     /// The label of `claim`.
@@ -10696,10 +10730,6 @@ impl FunctionBlock {
         &self,
         label: &str,
     ) -> Option<expansion::ContractProofClaim> {
-        // Every label of this block starts with its name and a dot.
-        label
-            .strip_prefix(self.signature.name())?
-            .strip_prefix('.')?;
         if label == self.contract_claim_label().as_str() && self.covering_proof().is_some() {
             return Some(expansion::ContractProofClaim::Grouped);
         }
@@ -12189,7 +12219,7 @@ impl ClickError {
             .is_some_and(|detail| detail.location_selection)
     }
 
-    pub(crate) fn as_location_selection(mut self) -> Self {
+    pub(crate) fn into_location_selection(mut self) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).location_selection =
             true;
         self
@@ -12374,11 +12404,11 @@ impl ClickError {
 
     /// The step a proof search planned that the checker refused, if this
     /// failure is that refusal.
-    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+    pub(in crate::surface) fn planned_step(&self) -> Option<&proof::PlannedStep> {
         self.report_detail.as_ref()?.planned_step.as_ref()
     }
 
-    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+    pub(in crate::surface) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
             Some(step);
         self.rendered = std::sync::OnceLock::new();

@@ -6,12 +6,10 @@
 fn exact_memory_condition_matches_ignore_other_facts() {
     let var = |id| OldMachineTerm::var(Variable(id));
     let condition = |kind, left, right| match kind {
-        0 => crate::kernel::IntegerComparisonOperator::Equal
-            .written(
-                crate::kernel::IntegerTerm::var(Variable(left)).into(),
-                crate::kernel::IntegerTerm::var(Variable(right)).into(),
-            )
-            .into(),
+        0 => crate::kernel::IntegerComparisonOperator::Equal.written(
+            crate::kernel::IntegerTerm::var(Variable(left)).into(),
+            crate::kernel::IntegerTerm::var(Variable(right)).into(),
+        ),
         1 => StoredConditionTerm::address_equal(
             &Address::symbolic(Variable(left)),
             &Address::symbolic(Variable(right)),
@@ -112,7 +110,11 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                 }
                 eprintln!("symmetric {format:?} {relation:?} related={related}: {samples:?}");
                 assert!(
-                    samples.chunks_exact(2).all(|pair| pair == &samples[..2]),
+                    samples
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .all(|pair| pair == &samples[..2]),
                     "{samples:?}"
                 );
             }
@@ -141,7 +143,6 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
                     &AddressOffset::variable(Variable(left)),
                     &AddressOffset::variable(Variable(right)),
                 )
-                .into()
             };
             let mut context = PureFactContext::new();
             for index in 0..size {
@@ -182,7 +183,11 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
         }
         eprintln!("equivalent equality kind={kind}: {samples:?}");
         assert!(
-            samples.chunks_exact(2).all(|pair| pair == &samples[..2]),
+            samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|pair| pair == &samples[..2]),
             "{samples:?}"
         );
     }
@@ -383,7 +388,11 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
             }
             eprintln!("compound load unsigned={unsigned}, related={related}: {samples:?}");
             assert!(
-                samples.chunks_exact(2).all(|pair| pair == &samples[..2]),
+                samples
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|pair| pair == &samples[..2]),
                 "{samples:?}"
             );
         }

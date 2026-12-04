@@ -14,5 +14,5 @@ theorem read_past_the_end(v: Vec<uint32>, x: uint32, i: uint64) {
 ```
 
 ```expect
-fail: read_past_the_end.ensures_0
+fail: 4:5 (in read_past_the_end)
 ```

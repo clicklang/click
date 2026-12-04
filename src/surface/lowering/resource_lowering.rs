@@ -2214,18 +2214,29 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 .ok_or_else(|| ClickError::new("resource instance has no checked schema"))?;
             // Ownership names select current fields, but the clause still
             // determines the required resource family, arguments, and schema.
-            let fields = state
+            // Fields the binding minted introduce the contract's entry
+            // model here, which its instance records.
+            let held = state
                 .owned_resource_instance(binding.instance()?)
-                .map(|instance| instance.fields().to_vec().into())
-                .or_else(|| binding.fields.clone())
-                .ok_or_else(|| {
-                    ClickError::new(format!(
-                        "no `{}` instance is held under the name `{}`; name the instance a call \
+                .map(|instance| instance.fields().to_vec().into());
+            let introduction = if held.is_none() && binding.fields.is_some() {
+                crate::kernel::InstanceIntroduction::at(
+                    state.program_point().id(),
+                    &crate::kernel::model_fields::ModelMint::ContractEntry {
+                        owner: std::sync::Arc::from(binding.name.as_str()),
+                    },
+                )
+            } else {
+                crate::kernel::InstanceIntroduction::default()
+            };
+            let fields = held.or_else(|| binding.fields.clone()).ok_or_else(|| {
+                ClickError::new(format!(
+                    "no `{}` instance is held under the name `{}`; name the instance a call \
                          produces with `let {{ binder: {} }} = step(callee, {{ ... }})`, or fold \
                          one under that name",
-                        name, binding.name, binding.name
-                    ))
-                })?;
+                    name, binding.name, binding.name
+                ))
+            })?;
             let instance = crate::kernel::ResourceInstance::new_with_resource_arguments(
                 binding.instance()?,
                 name,
@@ -2236,7 +2247,8 @@ fn lower_resource_clause_with_values_mode_at_entry(
             )
             .ok_or_else(|| {
                 ClickError::new("resource instance fields do not match the declared schema")
-            })?;
+            })?
+            .introduced(introduction);
             Ok(ResourceFact::own(Resource::Instance(instance)))
         }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
@@ -2677,7 +2689,7 @@ fn evaluate_resource_argument_with_state(
                     result,
                     recorded_states: &RecordedStates::new(),
                 },
-                SpecDefinitions::new(
+                SpecDefinitions::without_structs(
                     &PredicateEnvironment::new(&[]),
                     &ClickFunctionEnvironment::new(&[]),
                 ),
@@ -3726,13 +3738,6 @@ pub(in crate::surface) fn contract_segment_element_width_for_result_type(
             .iter()
             .find(|parameter| parameter.matches_binding(name))
     })
-}
-
-pub(in crate::surface) fn contract_segment_element_width_with_binding(
-    binding: ParameterBinding<'_>,
-    segment: &ContractSegment,
-) -> u32 {
-    contract_segment_element_width_with_binding_and_result(binding, segment, None)
 }
 
 pub(in crate::surface) fn contract_segment_element_width_with_binding_and_result(

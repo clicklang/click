@@ -27,6 +27,10 @@ pub(crate) enum KernelAddressOffset {
 pub struct SharedAddressOffset(Arc<OffsetData>);
 struct OffsetData {
     id: OffsetIdentity,
+    /// A fixed-key hash of `node` over its children's own fingerprints,
+    /// computed once here. `Hash` writes it instead of the interned id, an
+    /// allocation counter that depends on what the process interned before.
+    fingerprint: u64,
     node: KernelAddressOffset,
     constant: Option<i64>,
     /// A scaled node's written index carrier ([`AddressOffset`]): the one it
@@ -43,8 +47,11 @@ struct OffsetData {
 }
 impl OffsetData {
     fn new(id: OffsetIdentity, node: KernelAddressOffset, constant: Option<i64>) -> Self {
+        let mut hasher = crate::id_hash::FingerprintHasher::default();
+        node.hash(&mut hasher);
         Self {
             id,
+            fingerprint: hasher.finish(),
             node,
             constant,
             index: Default::default(),
@@ -74,7 +81,7 @@ impl PartialEq for SharedAddressOffset {
 impl Eq for SharedAddressOffset {}
 impl Hash for SharedAddressOffset {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.id.hash(state);
+        self.0.fingerprint.hash(state);
     }
 }
 /// The structural order of the written offset ([`AddressOffset`]), so a

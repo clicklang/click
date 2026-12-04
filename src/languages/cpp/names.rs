@@ -326,8 +326,8 @@ mod path_tests {
             assert!(super::super::import::is_identifier(&name), "{name}");
             assert_eq!(cpp_display_name(&name), Some(path.join("::")));
             assert_eq!(
-                display_cpp_names(&format!("`{name}.ensures_0` and {name}_suffix")),
-                format!("`{}.ensures_0` and {name}_suffix", path.join("::"))
+                display_cpp_names(&format!("`3:5 (in {name})` and {name}_suffix")),
+                format!("`3:5 (in {})` and {name}_suffix", path.join("::"))
             );
         }
         assert_eq!(path_name(&["total"]), "total");
@@ -361,10 +361,6 @@ mod tests {
             let key = forward.require(id).unwrap();
             assert_eq!(cpp_display_name(key).as_deref(), Some("C::same"));
             assert_eq!(crate::languages::source_display_name(key), None);
-            assert!(!crate::languages::claim_label_matches(
-                &format!("{key}.ensures_0"),
-                "C::same.ensures_0",
-            ));
         }
         assert_eq!(
             forward

@@ -959,7 +959,7 @@ pub(in crate::surface::proof) fn instantiate_generic_theorem_application_definit
         let width = match parameter.struct_name().filter(|_| !element.is_pointer()) {
             Some(name) => spec_definitions
                 .struct_sizes
-                .and_then(|sizes| sizes.get(name))
+                .get(name)
                 .copied()
                 .ok_or_else(|| format!("struct `{name}` has no known layout"))?,
             None => element.to_kernel_type().byte_width(),
@@ -1493,10 +1493,7 @@ pub(super) fn theorem_application_pointer_element_widths(
                         .pointee_type()
                         .map(|ty| ty.to_kernel_type().byte_width())
                 } else {
-                    spec_definitions
-                        .struct_sizes
-                        .and_then(|sizes| sizes.get(name))
-                        .copied()
+                    spec_definitions.struct_sizes.get(name).copied()
                 }
             });
             declared_width
@@ -1747,8 +1744,16 @@ mod observed_integer_argument_tests {
             "reverse_selected_fact",
             "reverse_observations",
         ] {
-            let expanded =
-                expand_c_claim_source_by_label(source, &[], &format!("{label}.ensures_0")).unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], &{
+                    let theorem = source.find(&format!("theorem {label}(")).unwrap();
+                    let ensures = theorem + source[theorem..].find("ensures").unwrap();
+                    format!("{}‸ensures", &source[theorem..ensures])
+                }),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
         for (before, after) in [
@@ -1787,8 +1792,16 @@ mod observed_integer_argument_tests {
             }
         "#;
         verify_c_sources(source, &[]).unwrap();
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "use_argument.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[],
+                "ensures x == x by { apply(identity(x + 1)); close(); }",
+            ),
+        )
+        .unwrap();
         assert!(expanded.contains("apply(identity((x + 1)));"), "{expanded}");
         assert!(!expanded.contains("have "), "{expanded}");
         crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
@@ -1807,7 +1820,16 @@ mod observed_integer_argument_tests {
             }
         "#;
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "observed.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[],
+                "ensures x == x by { apply(reflexive(x + 1)); close(); }",
+            ),
+        )
+        .unwrap();
         crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
         let apply_start = expanded.find("apply(reflexive(").unwrap();
         let apply_end = apply_start + expanded[apply_start..].find(";\n").unwrap();
@@ -1839,8 +1861,12 @@ mod observed_integer_argument_tests {
             );
             verify_c_sources(&source, &[])
                 .unwrap_or_else(|error| panic!("{ty}: {}", error.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "observed.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             if ty != "int128" {
                 let apply_start = expanded.find("apply(reflexive(").unwrap();
@@ -1910,8 +1936,16 @@ theorem nested_count(value: int32) {
 "#;
         verify_c_sources(source, &[])
             .expect("nested model argument must retain its known overflow guard");
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "nested_count.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[],
+                "ensures to_integer(count(Count::At(value - 1))) < to_integer(value) by {",
+            ),
+        )
+        .unwrap();
         crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("the explicit application must cold-check with its selected guard");
         let apply_start = expanded.find("apply(count_less(").unwrap();
@@ -1961,8 +1995,16 @@ theorem nested_count(value: int32) {
             "#
             );
             verify_c_sources(&source, &[]).unwrap_or_else(|error| panic!("{argument}: {error}"));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "guarded.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(
+                    &source,
+                    &[],
+                    &format!("‸ensures to_integer(count_value({argument})) <= 0 by {{ apply"),
+                ),
+            )
+            .unwrap();
             crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
             let apply_start = expanded.find("apply(known_count(").unwrap();
             let apply_end = apply_start + expanded[apply_start..].find(";\n").unwrap();

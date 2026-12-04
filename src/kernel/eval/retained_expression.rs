@@ -95,6 +95,47 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 budget,
             );
         }
+        ProgramExpression::Load(_) | ProgramExpression::Index(_, _) => {
+            budget.consume_expression_step()?;
+            let mut paths = super::expression::read_retained_lvalue_expression_paths(
+                state,
+                expression,
+                assumptions,
+                budget,
+            )?;
+            for path in &mut paths {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    continue;
+                };
+                let valid_carrier = match value {
+                    ExecutionValue::Native(value) => {
+                        super::expression::valid_expression_carrier(value)
+                    }
+                    ExecutionValue::Shared(_)
+                        if matches!(
+                            value.program_type(),
+                            ProgramType::Int128 | ProgramType::UInt128
+                        ) =>
+                    {
+                        value.written_machine().is_none_or(|(format, word)| {
+                            format.accepts_wide_operand(word.written_input_view())
+                        })
+                    }
+                    ExecutionValue::Shared(_) => true,
+                };
+                if !valid_carrier {
+                    path.outcome = ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+                } else if let ExecutionValue::Native(value) = value {
+                    crate::kernel::debug_assert_widths(
+                        "an evaluated expression",
+                        || crate::kernel::value_mismatch(value),
+                        value,
+                    );
+                }
+            }
+            budget.check_path_width(paths.len())?;
+            return Ok(paths);
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -294,6 +335,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 | IntegerCastMode::Standard
                 | IntegerCastMode::CConversion
                 | IntegerCastMode::ResultConversion
+                | IntegerCastMode::UInt64BitsToInt64
         )
     {
         budget.consume_expression_step()?;
@@ -1054,7 +1096,7 @@ fn slice_from_raw_parts(
     .map_value(ExecutionValue::retain_formed_pointer)
 }
 
-fn refuse_freed_pointer(
+pub(super) fn refuse_freed_pointer(
     state: &ExecutionState,
     path: &mut ExecutionValuePath,
     assumptions: &PureFactContext,
@@ -1290,6 +1332,62 @@ mod tests {
             value.native().as_ref(),
             &ProgramValue::Pointer(pointer.with_type(ProgramType::Int32Pointer)),
         );
+    }
+
+    #[test]
+    fn indexed_and_dereferenced_reads_keep_their_selected_scalar_producer() {
+        use crate::kernel::KernelTermExport;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = SymbolicMemory::local_pointer("indexed_retained_read");
+        let memory = SymbolicMemory::new().with_block(address.base.clone(), 2u32);
+        let source = Address::symbolic(Variable(1_050_916));
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let format = MachineIntegerType::UInt16;
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &source, LoadKind::UInt16)
+            .expect("retained read");
+        let memory = memory.store_retained(address.clone(), root.clone().into());
+        let state = ExecutionState::new().with_memory(memory);
+        let pointer = Box::new(ProgramExpression::value(ProgramValue::Pointer(
+            Pointer::new(address, ProgramType::UInt16Pointer).with_root_bounds(),
+        )));
+        let exports = KernelTermExport::machine_export_count();
+        for expression in [
+            ProgramExpression::Load(pointer.clone()),
+            ProgramExpression::Index(
+                pointer,
+                Box::new(ProgramExpression::value(crate::kernel::int32(0))),
+            ),
+        ] {
+            let mut budget = ExecutionBudget::new();
+            budget.install_program_byte_order(super::super::ByteOrder::Little);
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &mut budget,
+            )
+            .unwrap();
+            let [
+                ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(value),
+                    ..
+                },
+            ] = paths.as_slice()
+            else {
+                panic!("expected one checked scalar read");
+            };
+            assert_eq!(value.shared(), Some(&root));
+            let (actual_format, operand) = value.machine().expect("machine read");
+            let (selected_point, selected_cell, kind) =
+                operand.written_read_point().expect("written cell read");
+            assert_eq!(actual_format, format);
+            assert_eq!(kind, LoadKind::UInt16);
+            assert_eq!(selected_cell, source);
+            assert!(selected_point.written_read_key() == point.written_read_key());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
     }
 
     #[test]
@@ -2000,6 +2098,71 @@ mod tests {
                 assert_eq!(actual.into_native(), expected, "{expression:?}");
             }
         }
+    }
+
+    #[test]
+    fn symbolic_match_index_keeps_the_written_displacement() {
+        use crate::kernel::{
+            AlgebraicValueType, KernelMatch, KernelMatchArm, KernelTermExport, OffsetTree,
+            OffsetView,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(ProgramType::Int32);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        let payload = KernelTerm::variable(ty.clone(), Variable(1_023_003));
+        let root = KernelMatch::new(
+            ty,
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![payload.clone()],
+                    binding_names: Default::default(),
+                },
+                payload,
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let base = SymbolicMemory::local_pointer("retained_index_base");
+        let pointer = Pointer::new(base.clone(), ProgramType::Int32Pointer).with_root_bounds();
+        let expression = ProgramExpression::Index(
+            Box::new(ProgramExpression::value(ProgramValue::Pointer(pointer))),
+            Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                root.clone(),
+            ))),
+        );
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 16u32));
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = super::super::expression::evaluate_program_lvalue_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let address = paths
+            .iter()
+            .find_map(|path| match &path.outcome {
+                LValueOutcome::LValue(value) => value.pointer(&state),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a formed element address, got {paths:?}"));
+        assert_eq!(address.base, base.base);
+        let OffsetView::Int32Scaled { index, byte_width } = address.offset.view() else {
+            panic!("written scaled match index");
+        };
+        assert_eq!(byte_width, 4);
+        assert_eq!(index.ty(), format);
+        assert_eq!(index.shared_operand(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
 
     #[test]
@@ -3804,6 +3967,62 @@ mod tests {
             assert!(
                 matches!(result.node(), KernelTermNode::BoolCast { destination: T::Int16, operand } if operand == &guard)
             );
+        }
+    }
+
+    #[test]
+    fn cpp_signed_word_cast_retains_the_selected_read_and_written_reinterpretation() {
+        use crate::kernel::{KernelTermImport, MachineCastSpelling as S, intern_memory};
+        use MachineIntegerType as T;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_009_146));
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::at(&intern_memory(memory));
+        let word = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
+        let read = KernelTermImport::for_exact_field_inputs().machine(T::UInt64, &word);
+        let signed_read = read.with_machine_observation_type(T::Int64);
+        let signed =
+            KernelTerm::machine_cast_shared(S::UInt64FromInt64, T::Int64, T::UInt64, signed_read);
+        let literal = KernelTerm::written_machine_literal(T::UInt64, u64::MAX as u128);
+        let choice = KernelTerm::machine_if_shared(
+            T::UInt64,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1_009_147)),
+                read.clone(),
+                literal.clone(),
+            ],
+        );
+        for input in [read, signed, literal, choice] {
+            let written = KernelTermExport::machine(&input).unwrap();
+            let expected =
+                crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(written);
+            let expression = crate::kernel::program_expression::uint64_bits_to_int64(
+                ProgramExpression::value(ExecutionValue::Shared(input)),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let mut paths = evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            let path = paths.pop().unwrap();
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(result)) = path.outcome else {
+                panic!("expected retained signed word");
+            };
+            assert_eq!(result.ty(), &KernelType::Program(ProgramType::Int64));
+            assert!(
+                crate::kernel::machine_operand_syntax_cmp(
+                    MachineOperandView::Shared(&result),
+                    MachineOperandView::Old(&expected),
+                )
+                .is_eq()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

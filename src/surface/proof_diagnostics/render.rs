@@ -2944,7 +2944,7 @@ impl Renderer<'_> {
                 if index > 0 {
                     self.push(", ");
                 }
-                self.push(&arm.variant);
+                self.push(arm.variant);
                 self.push(" => ");
                 self.bitvector_operand(arm.body);
             }
@@ -3838,7 +3838,7 @@ mod tests {
                 CompareRelation::GreaterThan,
                 [left, right].map(MachineOperandView::Old),
             );
-            let root = condition.root().unwrap().clone();
+            let _root = condition.root().unwrap().clone();
 
             let fact = Proposition::condition_is(condition.clone(), false);
             assert!(!pointer_comparison_needs_source(&fact));
@@ -4045,6 +4045,7 @@ mod tests {
                     minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
                         callee: "increment".into(),
                     },
+                    minted_at: None,
                 },
             );
         }

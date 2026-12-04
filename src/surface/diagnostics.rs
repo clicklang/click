@@ -293,9 +293,7 @@ impl ParameterPlaceScope {
 }
 
 fn input_struct_pointer_place(base: &SyntaxTerm) -> Option<String> {
-    let Some(pointer) = base.pointer_literal() else {
-        return None;
-    };
+    let pointer = base.pointer_literal()?;
     REFERENCE_CARRIERS.with(|scopes| {
         let scopes = scopes.borrow();
         let scope = scopes.last()?;
@@ -2575,9 +2573,7 @@ fn struct_byte_bounds(
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             if parameter.is_struct_value()
                 || parameter
                     .interface_type()
@@ -3047,11 +3043,11 @@ fn range_end_is_next_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bo
 /// The parameter a range is spelled against, with the element index of the
 /// range's base from that parameter's base.
 ///
-/// Every external pointer parameter shares one block, so any of them can name
-/// a range as a symbolic offset from its own base: `b[0..1]` is also
-/// `a[(b - a)..(b - a) + 1]`. Prefer the parameter the range sits at a
-/// constant offset from, and fall back to the first symbolic one only when no
-/// parameter does.
+/// Every external pointer parameter shares one block, so the block alone does
+/// not say which parameter an address was formed from. The address's offset
+/// does: `src + k * 4` retains `src`'s offset summand and not `dst`'s. The
+/// range is spelled against the parameter whose base it retains; an address
+/// that retains no parameter's base is not spelled as a difference from one.
 fn parameter_relative_base<'a>(
     range: &MemoryRange,
     parameter_binding: ParameterBinding<'a>,
@@ -3059,31 +3055,24 @@ fn parameter_relative_base<'a>(
     &'a crate::languages::interface::ImportedParameter,
     OldMachineTerm,
 )> {
-    let mut symbolic = None;
-    for (parameter, argument) in parameter_binding
+    // A pointer a load read is no offset from a parameter.
+    if loaded_pointer_split(range.base()).is_some() {
+        return None;
+    }
+    parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-    {
-        let Some(base) = argument.pointer_literal() else {
-            continue;
-        };
-        let Some(base_index) = diagnostic_pointer_element_index_from_base(
-            range.base(),
-            base,
-            i64::from(range.element_width()),
-        ) else {
-            continue;
-        };
-        if base_index.as_const().is_some() {
-            return Some((parameter, base_index));
-        }
-        // A pointer a load read is no symbolic offset from a parameter.
-        if loaded_pointer_split(range.base()).is_none() {
-            symbolic.get_or_insert((parameter, base_index));
-        }
-    }
-    symbolic
+        .find_map(|(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            range.base().offset_from_base(base)?;
+            let base_index = diagnostic_pointer_element_index_from_base(
+                range.base(),
+                base,
+                i64::from(range.element_width()),
+            )?;
+            Some((parameter, base_index))
+        })
 }
 
 fn rescale_range_index(index: &OldMachineTerm, from: u32, to: u32) -> Option<OldMachineTerm> {
@@ -5218,12 +5207,33 @@ fn describe_source_cell_of_width(
         if let Some(field) =
             describe_parameter_struct_field_pointer(pointer, parameter, base.address())
         {
-            return Some(SourceCell {
-                object: field,
-                index: CellIndex::Whole,
-                element_bytes: None,
-                index_term: None,
-            });
+            match pointer.as_loaded_value() {
+                // The field's own storage-relative encoding is the field.
+                None => {
+                    return Some(SourceCell {
+                        object: field,
+                        index: CellIndex::Whole,
+                        element_bytes: None,
+                        index_term: None,
+                    });
+                }
+                // A pointer loaded from the field is spelled as the field,
+                // but the cell it points at is one dereference further: the
+                // first element, `input->data[0]`, of a scalar pointee. A
+                // struct pointee's first field is named through the load
+                // (`diagnostic_loaded_pointer_field_cell`), never as the
+                // field the pointer was loaded from.
+                Some(read) => {
+                    if pointee_struct_at(&read.defining_address, parameter_binding).is_none() {
+                        return Some(SourceCell {
+                            object: field,
+                            index: CellIndex::Named("0".to_string()),
+                            element_bytes: None,
+                            index_term: None,
+                        });
+                    }
+                }
+            }
         }
         if let Some(member) =
             describe_parameter_struct_member(pointer, parameter, base.address(), parameter_binding)
@@ -7223,14 +7233,36 @@ pub(in crate::surface) fn diagnostic_loaded_field_load_cell(
     kind: crate::kernel::LoadKind,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
+    loaded_field_cell(pointer, parameter_binding, |field_type| {
+        crate::kernel::LoadKind::of_type(field_type.to_kernel_type())
+            .is_some_and(|read| read.reads_word_of(kind))
+    })
+}
+
+/// A pointer field of the struct a loaded pointer points at, `o->b->next`,
+/// where `o->b` is that load: the cell a pointer read at `pointer` reads.
+pub(in crate::surface) fn diagnostic_loaded_pointer_field_cell(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
+    loaded_field_cell(pointer, parameter_binding, |field_type| {
+        field_type.is_pointer()
+    })
+}
+
+/// The one field of the struct a loaded pointer points at that starts at
+/// `pointer` and whose declared type `accepts`, spelled through the load.
+fn loaded_field_cell(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    accepts: impl Fn(&crate::languages::interface::InterfaceType) -> bool,
+) -> Option<String> {
     pointer.as_loaded_value()?;
     let (address, offset) = loaded_pointer_base(pointer)?;
     let layout =
         object_fields::ambient_struct_layout(&pointee_struct_at(&address, parameter_binding)?)?;
     let mut fields = layout.fields().iter().filter(|(_, field)| {
-        field.offset().bytes().map(u64::from) == Some(offset)
-            && crate::kernel::LoadKind::of_type(field.interface_type().to_kernel_type())
-                .is_some_and(|read| read.reads_word_of(kind))
+        field.offset().bytes().map(u64::from) == Some(offset) && accepts(&field.interface_type())
     });
     let (Some((name, _)), None) = (fields.next(), fields.next()) else {
         return None;
@@ -7280,9 +7312,7 @@ fn describe_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) 
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             (parameter.is_reference() && base.address() == pointer)
                 .then_some((parameter, parameter.name()))
         });
@@ -9480,6 +9510,7 @@ pub(super) fn describe_stated_fact(
     describe_pure_fact(fact, parameter_binding)
 }
 
+#[cfg(test)]
 pub(super) fn describe_binary_condition(
     left: &OldMachineTerm,
     operator: &str,
@@ -10239,6 +10270,7 @@ mod wide_pointer_description_tests {
                 minted_by: ModelMint::ContractEntry {
                     owner: "counter".into(),
                 },
+                minted_at: None,
             },
         );
         let stored = |root: &KernelTerm| {

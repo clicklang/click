@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::{MachineIntegerConstant, MachineIntegerType, StoredProgramValue};
 
 #[test]
 fn struct_pointer_arrays_keep_element_types_layout_and_incomplete_tags() {
@@ -689,9 +690,24 @@ fn c_sequential_profile_rejects_concurrency_builtins() {
     }
 }
 
+fn assert_retained_integer_initializer(
+    initializer: &StoredProgramValue,
+    format: MachineIntegerType,
+    bits: u128,
+) {
+    let expected = MachineIntegerConstant::from_bits(format.format(), bits).unwrap();
+    let output_was_cached = initializer.retained().has_written_machine_output();
+    assert_eq!(initializer.program_type(), format.program_type());
+    assert_eq!(initializer.machine_literal(), Some(expected));
+    assert_eq!(
+        initializer.retained().has_written_machine_output(),
+        output_was_cached
+    );
+}
+
 #[test]
 fn c_wide_static_initializers_use_checked_wide_values() {
-    use crate::kernel::{OldMachineTerm, ProgramValue};
+    use MachineIntegerType::{Int64, UInt32, UInt64};
     let unit = syntax::parse_translation_unit_for_source(
         r#"
         static long low = -9223372036854775807L - 1;
@@ -708,47 +724,20 @@ fn c_wide_static_initializers_use_checked_wide_values() {
         &source::ExpandedLineMap::empty(),
     )
     .unwrap();
-    for (name, expected) in [
-        (
-            "low",
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
-        ),
-        (
-            "high",
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::MAX)),
-        ),
-        (
-            "wrapped",
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::MAX)),
-        ),
-        (
-            "mixed",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
-        ),
-        (
-            "conditional",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX)),
-        ),
-        (
-            "shifted",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX - 1)),
-        ),
-        (
-            "zero",
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-        ),
-        (
-            "promoted",
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::from(u32::MAX))),
-        ),
+    for (name, format, bits) in [
+        ("low", Int64, u128::from(i64::MIN as u64)),
+        ("high", UInt64, u128::from(u64::MAX)),
+        ("wrapped", UInt64, u128::from(u64::MAX)),
+        ("mixed", UInt32, 0),
+        ("conditional", UInt32, u128::from(u32::MAX)),
+        ("shifted", UInt32, u128::from(u32::MAX - 1)),
+        ("zero", UInt64, 0),
+        ("promoted", Int64, u128::from(u32::MAX)),
         // GCC converts an out-of-range constant modulo 2^64.
-        (
-            "converted",
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
-        ),
+        ("converted", Int64, u128::from(i64::MIN as u64)),
     ] {
         let global = unit.globals[name].to_kernel_global().unwrap();
-        assert_eq!(global.initial_value(), &expected, "{name}");
+        assert_retained_integer_initializer(global.retained_initializer(), format, bits);
     }
     // Signed overflow inside the expression is undefined, not a conversion.
     assert!(
@@ -1442,13 +1431,15 @@ fn c_collects_scalar_file_scope_globals() {
         global.interface_type(),
         crate::languages::interface::InterfaceType::Int32
     );
-    assert_eq!(
-        functions[1].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::int32(3)
+    assert_retained_integer_initializer(
+        functions[1].to_kernel_function().global_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        3,
     );
-    assert_eq!(
-        functions[0].to_kernel_function().global_variables()[1].initial_value(),
-        &crate::kernel::uint16(0)
+    assert_retained_integer_initializer(
+        functions[0].to_kernel_function().global_variables()[1].retained_initializer(),
+        MachineIntegerType::UInt16,
+        0,
     );
 }
 
@@ -1471,9 +1462,10 @@ fn c_coalesces_tentative_scalar_declarations_before_initialization() {
     let counter = &functions[0].globals()["counter"];
     assert!(counter.is_defined());
     assert!(counter.is_tentative());
-    assert_eq!(
-        functions[0].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::int32(0)
+    assert_retained_integer_initializer(
+        functions[0].to_kernel_function().global_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        0,
     );
 
     let initialized = syntax::parse_functions_for_source(
@@ -1492,9 +1484,10 @@ fn c_coalesces_tentative_scalar_declarations_before_initialization() {
     let counter = &initialized[0].globals()["counter"];
     assert!(counter.is_defined());
     assert!(!counter.is_tentative());
-    assert_eq!(
-        initialized[0].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::int32(7)
+    assert_retained_integer_initializer(
+        initialized[0].to_kernel_function().global_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        7,
     );
 }
 
@@ -1538,10 +1531,10 @@ fn c_lowers_static_address_initializers_with_pointer_provenance() {
         .iter()
         .find(|global| global.name() == "alias")
         .expect("kernel global address initializer");
-    let global_value = global.initial_value();
-    let crate::kernel::ProgramValue::Pointer(global_pointer) = global_value else {
-        panic!("global address initializer should lower to a pointer value");
-    };
+    let global_pointer = global
+        .retained_initializer()
+        .pointer()
+        .expect("global address initializer should lower to a pointer value");
     assert_eq!(global_pointer.address(), &expected_pointer);
     assert_eq!(
         global_pointer.program_type(),
@@ -1554,10 +1547,10 @@ fn c_lowers_static_address_initializers_with_pointer_provenance() {
         .iter()
         .find(|global| global.name() == "private_alias")
         .expect("kernel file-static pointer initializer");
-    let crate::kernel::ProgramValue::Pointer(private_pointer) = private_alias.initial_value()
-    else {
-        panic!("file-static address initializer should lower to a pointer value");
-    };
+    let private_pointer = private_alias
+        .retained_initializer()
+        .pointer()
+        .expect("file-static address initializer should lower to a pointer value");
     assert_eq!(
         private_pointer.address(),
         &crate::kernel::SymbolicMemory::global_pointer(private_target.kernel_name())
@@ -1572,10 +1565,10 @@ fn c_lowers_static_address_initializers_with_pointer_provenance() {
         .iter()
         .find(|static_local| static_local.source_name() == "local_alias")
         .expect("kernel static address initializer");
-    let static_value = static_local.initial_value();
-    let crate::kernel::ProgramValue::Pointer(static_pointer) = static_value else {
-        panic!("static address initializer should lower to a pointer value");
-    };
+    let static_pointer = static_local
+        .retained_initializer()
+        .pointer()
+        .expect("static address initializer should lower to a pointer value");
     assert_eq!(static_pointer.address(), &expected_pointer);
     assert_eq!(
         static_pointer.program_type(),
@@ -1614,9 +1607,10 @@ fn c_links_static_address_dependencies_after_later_definitions() {
         .iter()
         .find(|global| global.name() == "alias")
         .expect("linked alias definition");
-    let crate::kernel::ProgramValue::Pointer(alias_pointer) = alias.initial_value() else {
-        panic!("alias should have an address initializer");
-    };
+    let alias_pointer = alias
+        .retained_initializer()
+        .pointer()
+        .expect("alias should have an address initializer");
     assert_eq!(
         alias_pointer.address(),
         &crate::kernel::SymbolicMemory::global_pointer("target")
@@ -1627,21 +1621,23 @@ fn c_links_static_address_dependencies_after_later_definitions() {
         .iter()
         .find(|global| global.name() == "alias_ref")
         .expect("linked alias_ref definition");
-    let crate::kernel::ProgramValue::Pointer(alias_ref_pointer) = alias_ref.initial_value() else {
-        panic!("alias_ref should have an address initializer");
-    };
+    let alias_ref_pointer = alias_ref
+        .retained_initializer()
+        .pointer()
+        .expect("alias_ref should have an address initializer");
     assert_eq!(
         alias_ref_pointer.address(),
         &crate::kernel::SymbolicMemory::global_pointer("alias")
     );
-    assert_eq!(
+    assert_retained_integer_initializer(
         kernel
             .global_variables()
             .iter()
             .find(|global| global.name() == "target")
             .expect("linked target definition")
-            .initial_value(),
-        &crate::kernel::int32(7)
+            .retained_initializer(),
+        MachineIntegerType::Int32,
+        7,
     );
 }
 
@@ -1692,10 +1688,10 @@ fn c_lowers_static_subobject_address_initializers_with_byte_offsets() {
         .iter()
         .find(|global| global.name() == "table_middle")
         .expect("array-element address initializer");
-    let crate::kernel::ProgramValue::Pointer(table_middle_pointer) = table_middle.initial_value()
-    else {
-        panic!("array-element address initializer should lower to a pointer value");
-    };
+    let table_middle_pointer = table_middle
+        .retained_initializer()
+        .pointer()
+        .expect("array-element address initializer should lower to a pointer value");
     assert_eq!(
         table_middle_pointer.address(),
         &crate::kernel::SymbolicMemory::global_pointer("table").offset_by_bytes(4)
@@ -1719,9 +1715,10 @@ fn c_lowers_static_subobject_address_initializers_with_byte_offsets() {
             .iter()
             .find(|global| global.name() == name)
             .expect("struct-field address initializer");
-        let crate::kernel::ProgramValue::Pointer(pointer) = global.initial_value() else {
-            panic!("struct-field address initializer should lower to a pointer value");
-        };
+        let pointer = global
+            .retained_initializer()
+            .pointer()
+            .expect("struct-field address initializer should lower to a pointer value");
         assert_eq!(
             pointer.address(),
             &crate::kernel::SymbolicMemory::global_pointer("shared").offset_by_bytes(offset)
@@ -1733,9 +1730,10 @@ fn c_lowers_static_subobject_address_initializers_with_byte_offsets() {
         .iter()
         .find(|static_local| static_local.source_name() == "local_value")
         .expect("static struct-field address initializer");
-    let crate::kernel::ProgramValue::Pointer(pointer) = local_value.initial_value() else {
-        panic!("static struct-field address initializer should lower to a pointer value");
-    };
+    let pointer = local_value
+        .retained_initializer()
+        .pointer()
+        .expect("static struct-field address initializer should lower to a pointer value");
     assert_eq!(
         pointer.address(),
         &crate::kernel::SymbolicMemory::global_pointer("shared").offset_by_bytes(value_offset)
@@ -3149,9 +3147,10 @@ fn c_collects_static_scalar_locals_with_stable_kernel_names() {
         crate::languages::interface::InterfaceType::Int32
     );
     assert_eq!(local.initializer(), &syntax::CExpression::Int32Literal(5));
-    assert_eq!(
-        function.to_kernel_function().static_variables()[0].initial_value(),
-        &crate::kernel::int32(5)
+    assert_retained_integer_initializer(
+        function.to_kernel_function().static_variables()[0].retained_initializer(),
+        MachineIntegerType::Int32,
+        5,
     );
 }
 
@@ -12669,12 +12668,15 @@ fn c_floating_point_storage_initializers_cover_static_local_arrays_and_calloc() 
         stored.initializer(),
         &syntax::CExpression::Float32Literal(2.5f32.to_bits())
     );
+    let kernel = load.to_kernel_function();
+    let initializer = kernel.static_variables()[0].retained_initializer();
     assert_eq!(
-        load.to_kernel_function().static_variables()[0].initial_value(),
-        &crate::kernel::ProgramValue::Float32(crate::kernel::OldMachineTerm::constant(
-            2.5f32.to_bits(),
-        ))
+        initializer.program_type(),
+        crate::kernel::ProgramType::Float32
     );
+    let root = initializer.root().expect("retained floating initializer");
+    let literal = crate::kernel::FloatOperandView::from_shared(root).unwrap();
+    assert_eq!(literal.literal_bits(), Some(u64::from(2.5f32.to_bits())));
 
     let allocate = functions
         .iter()
@@ -12970,10 +12972,14 @@ fn c_bool_objects_normalize_values_and_keep_abi_metadata() {
         functions[0].globals()["global_flag"].interface_type(),
         crate::languages::interface::InterfaceType::Bool
     );
-    assert_eq!(
-        functions[0].to_kernel_function().global_variables()[0].initial_value(),
-        &crate::kernel::bool_value(1)
-    );
+    let kernel = functions[0].to_kernel_function();
+    let initializer = kernel.global_variables()[0].retained_initializer();
+    assert_eq!(initializer.program_type(), crate::kernel::ProgramType::Bool);
+    let root = initializer.root().expect("retained Boolean initializer");
+    assert!(matches!(
+        root.node(),
+        crate::kernel::KernelTermNode::BoolLiteral(true)
+    ));
     let layout = functions[0]
         .structs()
         .get("flags")
@@ -13385,7 +13391,7 @@ fn signed_byte_storage_and_pointer_identity() {
 /// automatic initializer, an assignment, a cast, a return, and an argument.
 #[test]
 fn c_out_of_range_integer_constants_convert_modulo_the_destination_width() {
-    use crate::kernel::{OldMachineTerm, ProgramValue};
+    use MachineIntegerType::{Int8, Int16, Int32, UInt8};
     let unit = syntax::parse_translation_unit_for_source(
         "signed char high = 128; signed char low = -129; unsigned char negative = -56;\n\
          unsigned char wide = 300; short big = 40000; int value = (unsigned char) 256;",
@@ -13393,16 +13399,16 @@ fn c_out_of_range_integer_constants_convert_modulo_the_destination_width() {
         &source::ExpandedLineMap::empty(),
     )
     .unwrap();
-    for (name, expected) in [
-        ("high", crate::kernel::int8(-128i32 as u32)),
-        ("low", crate::kernel::int8(127)),
-        ("negative", crate::kernel::uint8(200)),
-        ("wide", crate::kernel::uint8(44)),
-        ("big", crate::kernel::int16(-25536i32 as u32)),
-        ("value", ProgramValue::Int32(OldMachineTerm::constant(0))),
+    for (name, format, bits) in [
+        ("high", Int8, 128),
+        ("low", Int8, 127),
+        ("negative", UInt8, 200),
+        ("wide", UInt8, 44),
+        ("big", Int16, 40_000),
+        ("value", Int32, 0),
     ] {
         let global = unit.globals[name].to_kernel_global().unwrap();
-        assert_eq!(global.initial_value(), &expected, "{name}");
+        assert_retained_integer_initializer(global.retained_initializer(), format, bits);
     }
 
     let functions = syntax::parse_functions(
@@ -13436,9 +13442,12 @@ fn signed_byte_proof_expansion_preserves_memory_and_negative_values() {
     let c = "int read(signed char *p) { return p[1] + 1; }";
     let proof = "verifying \"byte.c\"; int read(signed char *p) { views p[0..2]; ensures result == p[1] + 1; }";
     crate::surface::verify_c_sources(proof, &[("byte.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(proof, &[("byte.c", c)], "read.ensures_0")
-            .unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("byte.c", c)],
+        &crate::surface::claim_labels::claim(proof, &[("byte.c", c)], "ensures"),
+    )
+    .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("byte.c", c)]).unwrap();
 }
 
@@ -13499,7 +13508,7 @@ fn anonymous_struct_local_proof_expands_and_reverifies() {
     let expanded = crate::surface::expand_c_claim_source_by_label(
         proof,
         &[("anonymous.c", c)],
-        "use_local.ensures_0",
+        &crate::surface::claim_labels::claim(proof, &[("anonymous.c", c)], "ensures"),
     )
     .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("anonymous.c", c)]).unwrap();
@@ -13542,9 +13551,16 @@ fn struct_wide_array_proof_expands_and_reverifies() {
     let c = "struct words { char tag; unsigned long data[3]; }; unsigned long set(struct words *p, unsigned long value) { p->data[1] = value; return p->data[2]; }";
     let proof = "verifying \"wide.c\"; unsigned long set(struct words *p, unsigned long value) { owns p->data[1..2]; views p->data[2..3]; ensures p->data[1] == value; ensures result == old(p->data[2]); }";
     crate::surface::verify_c_sources(proof, &[("wide.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(proof, &[("wide.c", c)], "set.ensures_0")
-            .unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("wide.c", c)],
+        &crate::surface::claim_labels::claim(
+            proof,
+            &[("wide.c", c)],
+            "ensures p->data[1] == value",
+        ),
+    )
+    .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("wide.c", c)]).unwrap();
 }
 
@@ -13738,9 +13754,12 @@ fn c_leaf_memory_proof_expands_and_reverifies() {
     let c = "__attribute__((__nothrow__, __leaf__)) int set(int *p) { *p = 7; return *p; }";
     let proof = "verifying \"leaf.c\"; int set(int *p) { owns p[0..1]; ensures p[0] == 7; ensures result == 7; }";
     crate::surface::verify_c_sources(proof, &[("leaf.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(proof, &[("leaf.c", c)], "set.ensures_0")
-            .unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("leaf.c", c)],
+        &crate::surface::claim_labels::claim(proof, &[("leaf.c", c)], "ensures p[0] == 7"),
+    )
+    .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("leaf.c", c)]).unwrap();
 }
 
@@ -13835,7 +13854,7 @@ fn c_const_pointer_fields_alias_proof_expands_and_reverifies() {
     let expanded = crate::surface::expand_c_claim_source_by_label(
         proof,
         &[("fields.c", c)],
-        "update.ensures_0",
+        &crate::surface::claim_labels::claim(proof, &[("fields.c", c)], "ensures"),
     )
     .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("fields.c", c)]).unwrap();
@@ -13848,10 +13867,13 @@ fn c_const_pointer_fields_store_proof_expands_and_reverifies() {
     let c = "struct holder { const int *value; }; const int *set(struct holder *h, const int *p) { h->value = p; return h->value; }";
     let proof = "verifying \"fields.c\"; const int *set(struct holder *h, const int *p) { owns h->value; ensures result == p; ensures h->value == p; }";
     crate::surface::verify_c_sources(proof, &[("fields.c", c)]).unwrap();
-    for label in ["set.ensures_0", "set.ensures_1"] {
-        let expanded =
-            crate::surface::expand_c_claim_source_by_label(proof, &[("fields.c", c)], label)
-                .unwrap();
+    for label in ["ensures result == p", "ensures h->value == p"] {
+        let expanded = crate::surface::expand_c_claim_source_by_label(
+            proof,
+            &[("fields.c", c)],
+            &crate::surface::claim_labels::claim(proof, &[("fields.c", c)], label),
+        )
+        .unwrap();
         crate::surface::verify_c_sources(&expanded, &[("fields.c", c)]).unwrap();
     }
 }

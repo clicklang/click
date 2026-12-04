@@ -130,8 +130,16 @@ The first link that fails becomes the new `G`; go back to step 2.
 For one recorded transition, write
 `preserve(B, region);` under a read-equality goal.
 The execution-produced footprint includes stores, call effects and releases;
-no free-specific rule is needed. Establish footprint separation from explicitly selected premises or the
-separation library. Compose transitions with
+no free-specific rule is needed. Establish `separate(region.footprint, B)`
+by one of the two routes in the primitive-rule map's footprint row. The
+containment route applies `separation::separate_restrict` to the published
+`contains(R, region.footprint)`. The member route writes one exact separation
+from `B` per recorded member, then `close()`. The member route has no simple
+tactic: `close()`'s direct check applies it. Run it under
+`click verify --checked-only`. If that check refuses with each member's exact
+separation written, the refusal is not a search miss. Stop at `tactic-bug`. If
+a member's exact separation cannot be written, stop at `inexpressible-fact`.
+Compose transitions with
 `have`, `rewrite`, and `close()`. Spell out each transition in the proof. Read the limits in
 `docs/reference/tactics/index.md#preservation`; unsupported resource
 effects are not grounds for silently falling back to a history search.

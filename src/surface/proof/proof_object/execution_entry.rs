@@ -157,6 +157,42 @@ impl<'a> Proof<'a> {
         ))
     }
 
+    /// Tests the indexed contradiction before dispatching a written closer.
+    pub(in crate::surface::proof) fn try_close_refuted_frontier(
+        &self,
+        source_index: usize,
+    ) -> Result<Option<Self>, ClickError> {
+        if self.is_at_function_exit() || !self.facts().holds_false() {
+            return Ok(None);
+        }
+        let proof = self.clone().at_source_tactic(source_index);
+        let view = proof.execution_view()?;
+        let state = proof
+            .state
+            .finish_refuted_frontier(None, view.context.function, view.context.arguments)
+            .map_err(|message| proof.step_error(message))?;
+        let node = ProofNode::step_child(
+            &proof.node,
+            proof.focused_branch_id(),
+            Arc::new(ProofStep::CloseUnreachable),
+        );
+        Ok(Some(Self {
+            state,
+            node,
+            ..proof
+        }))
+    }
+
+    pub(in crate::surface::proof) fn ends_with_frontier_close(&self) -> bool {
+        self.node.focused_branch == self.focused_branch_id()
+            && self
+                .node
+                .step
+                .as_deref()
+                .is_some_and(ProofStep::ends_refuted_path)
+            && self.is_at_function_exit()
+    }
+
     /// Borrows a checked execution frontier without exporting mutable proof
     /// state. Planning uses this at statement and region boundaries.
     pub(in crate::surface::proof) fn execution_view(

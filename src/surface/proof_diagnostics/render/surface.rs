@@ -731,8 +731,8 @@ impl Printer<'_> {
             }
             Proposition::ResourceSeparate { left, right } => Some(atom(format!(
                 "separate({}, {})",
-                self.resource(left),
-                self.resource(right)
+                self.resource_subject(left),
+                self.resource_subject(right)
             ))),
             Proposition::ResourceViewable {
                 memory, resource, ..
@@ -742,8 +742,8 @@ impl Printer<'_> {
             }
             Proposition::ResourceContains { parent, child } => Some(atom(format!(
                 "contains({}, {})",
-                self.resource(parent),
-                self.resource(child)
+                self.resource_subject(parent),
+                self.resource_subject(child)
             ))),
             Proposition::ResourceComposition(context) => {
                 const LIMIT: usize = 8;
@@ -981,12 +981,12 @@ impl Printer<'_> {
                         self.cvalue(&crate::kernel::ProgramValue::Pointer(left.clone()), depth)?;
                     let right =
                         self.cvalue(&crate::kernel::ProgramValue::Pointer(right.clone()), depth)?;
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{} {} {}",
                         operand(left, SHIFT),
                         if polarity { "==" } else { "!=" },
                         operand(right, SHIFT)
-                    )));
+                    )))
                 }
                 crate::kernel::WrittenPointerEquality::Address([left, right]) => {
                     if !self.source_mode() {
@@ -1020,7 +1020,7 @@ impl Printer<'_> {
                     let address_only = *left != Address::null() && *right != Address::null();
                     let left = self.pointer(left, depth)?;
                     let right = self.pointer(right, depth)?;
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{} {} {}",
                         if address_only {
                             format!("address({})", left.text)
@@ -1033,7 +1033,7 @@ impl Printer<'_> {
                         } else {
                             operand(right, SHIFT)
                         }
-                    )));
+                    )))
                 }
                 crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
                     if !self.source_mode() {
@@ -1041,10 +1041,10 @@ impl Printer<'_> {
                     }
                     let left = self.offset(left.shared(), depth);
                     let right = self.offset(right.shared(), depth);
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{left} {} {right}",
                         if polarity { "==" } else { "!=" }
-                    )));
+                    )))
                 }
             })
     }
@@ -1823,12 +1823,9 @@ impl Printer<'_> {
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
-        match value {
-            B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
-                let place = self.place_at(read.load().cell(), depth);
-                return Some(atom(slice_component("len", &place, false)));
-            }
-            _ => {}
+        if let B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) = value {
+            let place = self.place_at(read.load().cell(), depth);
+            return Some(atom(slice_component("len", &place, false)));
         }
         if !self.source_mode() {
             return None;
@@ -2467,6 +2464,11 @@ impl Printer<'_> {
             crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
                 .or_else(|| crate::surface::diagnostics::diagnostic_source_cell(address, binding))
                 .or_else(|| {
+                    crate::surface::diagnostics::diagnostic_loaded_pointer_field_cell(
+                        address, binding,
+                    )
+                })
+                .or_else(|| {
                     address.as_loaded_value()?;
                     crate::surface::diagnostics::diagnostic_load_place(address, binding)
                 })
@@ -2580,9 +2582,7 @@ impl Printer<'_> {
             .iter()
             .zip(&tables.1)
             .find_map(|(parameter, value)| {
-                let Some(base) = value.pointer_literal() else {
-                    return None;
-                };
+                let base = value.pointer_literal()?;
                 if !parameter.is_reference() || base.address() != pointer {
                     return None;
                 }
@@ -2814,6 +2814,26 @@ impl Printer<'_> {
                 .unwrap_or_else(|| self.unnamed_variable(*v)),
             Resource::Memory(range) => {
                 let text = crate::surface::diagnostics::describe_memory_range(range, binding);
+                // The tables name parameters but not proof binders, so an
+                // index such as an introduced `k` elides there. One element
+                // is the cell at its base, spelled as the printer spells any
+                // read of it: `src[k]`.
+                if text.contains('…')
+                    && range.constant_start() == Some(0)
+                    && range.constant_end() == Some(1)
+                {
+                    // Only where the table chose the same base and element
+                    // type: a byte view `((char *)p)[…]` is no `p[k]`.
+                    let cell = self.place_at(range.base(), 0);
+                    let base_of =
+                        |spelling: &str| spelling.split_once('[').map(|(base, _)| base.to_owned());
+                    if !cell.contains('…')
+                        && base_of(&cell).is_some()
+                        && base_of(&cell) == base_of(&text)
+                    {
+                        return cell;
+                    }
+                }
                 if !text.starts_with('…') {
                     return text;
                 }
@@ -3749,7 +3769,7 @@ fn typed_literal(text: String, suffix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue, SharedMemory};
+    use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue};
 
     #[test]
     fn shared_argument_leaves_keep_source_and_exact_spellings_without_export() {
@@ -4081,6 +4101,7 @@ mod tests {
                     field: "count".into(),
                     field_index: 0,
                     minted_by,
+                    minted_at: None,
                 },
             )
         };
@@ -4454,7 +4475,7 @@ mod tests {
         });
         for (root, name) in [(&earlier, "before_ptr"), (&current, "current_ptr")] {
             let text = printer(&mut labels, Mode::Source)
-                .bitvector_operand(MachineOperandView::Shared(&root), Some(Hint::Signed32), 0)
+                .bitvector_operand(MachineOperandView::Shared(root), Some(Hint::Signed32), 0)
                 .unwrap()
                 .text;
             assert!(text.contains(name), "{text}");
@@ -4672,8 +4693,7 @@ fn counted_slice_name(
 mod resource_tests {
     use super::*;
     use crate::kernel::{
-        AddressBase, AlgebraicType, ExecutionState, LoadKind, Pointer, ProgramType, ProgramValue,
-        SharedMemory,
+        AddressBase, AlgebraicType, ExecutionState, LoadKind, ProgramType, ProgramValue,
     };
 
     #[test]

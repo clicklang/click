@@ -556,7 +556,7 @@ fn charon_reborrowed_self_field_requirements_expand_and_verify() {
         &[
             "expand",
             "--claim",
-            "pair::Pair::caller.contract",
+            &p.claim("fn ‸caller(&mut self"),
             "--in-place",
         ],
     );
@@ -565,7 +565,7 @@ fn charon_reborrowed_self_field_requirements_expand_and_verify() {
         &[
             "expand",
             "--claim",
-            "pair::Pair::alone.contract",
+            &p.claim("fn ‸alone(&mut self)"),
             "--in-place",
         ],
     );

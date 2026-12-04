@@ -92,5 +92,5 @@ void fill(uint8* bytes, uint64 length, uint8 value) {
 ```
 
 ```expect
-fail: checked outcome `close` search did not retain a complete proof for `fill.ensures_0`
+fail: checked outcome `close` search did not retain a complete proof for `7:5 (in fill)`
 ```

@@ -97,7 +97,7 @@ impl SignedDivision {
             Some(false)
         } else if assumptions.proves_exact(&exceptional) {
             Some(true)
-        } else if bitwise_excludes(format, right, true, assumptions, &facts) {
+        } else if bitwise_excludes(format, right, true, assumptions, facts) {
             Some(false)
         } else {
             match (

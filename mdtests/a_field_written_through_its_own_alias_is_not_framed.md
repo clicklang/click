@@ -24,5 +24,5 @@ void f(struct holder *h, int32 n) {
 ```
 
 ```expect
-fail: `ensures h->data == old(h->data)` failed for `f.ensures_0`
+fail: `ensures h->data == old(h->data)` failed for `6:5 (in f)`
 ```

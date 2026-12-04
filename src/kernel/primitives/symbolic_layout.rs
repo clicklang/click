@@ -409,10 +409,18 @@ impl SymbolicLayoutName {
         }
     }
 
-    pub(crate) fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
-        super::SpecExpression::value(crate::kernel::program_expression::layout_query_value(
+    fn offset_value(self, field: u32) -> crate::kernel::ExecutionValue {
+        crate::kernel::program_expression::layout_query_value(
             self.entry().offset_terms[field as usize].to_string(),
-        ))
+        )
+    }
+
+    pub(crate) fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
+        super::SpecExpression::value(self.offset_value(field))
+    }
+
+    pub(crate) fn offset_program_expression(self, field: u32) -> super::ProgramExpression {
+        super::ProgramExpression::value(self.offset_value(field))
     }
 
     /// `offsetof(name, field)`.

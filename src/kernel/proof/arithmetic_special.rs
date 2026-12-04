@@ -1,8 +1,10 @@
 //! Local arithmetic rules used by selected-input normalization, and internal
 //! plans selecting those rules for ordinary proof expansion.
+#[cfg(test)]
+use super::super::StoredConditionTerm;
 use super::super::{
     Address, AddressBase, AddressOffset, ComparisonOperator, FloatClassification, FloatOperandView,
-    KernelFloatType, OldMachineTerm, Pointer, Proposition, SignedDefinedWidth, StoredConditionTerm,
+    KernelFloatType, OldMachineTerm, Pointer, Proposition, SignedDefinedWidth,
 };
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 

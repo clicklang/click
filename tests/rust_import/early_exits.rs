@@ -66,7 +66,7 @@ fn charon_labeled_loop_escape_expands_and_replays() {
     let p = Project::from_fixture("design/charon-trial/early-exits");
     fs::write(p.root.join("borrow.click"), SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
-    let claim = "skip_rows.contract";
+    let claim = &claims::claim_prepared(SIDECAR, &prepared, "ensures result <= m;\n} ‸by {");
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(SIDECAR, &prepared, claim)
             .unwrap();

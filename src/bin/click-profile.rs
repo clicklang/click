@@ -7,7 +7,7 @@ use click::cli::{
     DEFAULT_SIMPLE_TACTIC_LIMIT, MdTestExpectation, RunLimits, TargetSelection, VerificationInput,
     format_duration, format_fractional_duration, load_sidecar_inputs, looks_like_mdtest,
     parse_duration, parse_work_limit, prepare_mdtest_inputs, read_mdtest,
-    read_mdtest_project_if_needed, select_targets, shell_quote, source_refs,
+    read_mdtest_click_project, select_targets, shell_quote, source_refs,
 };
 use click::instrumentation::{self, ActiveVerificationWork, TacticEvent, VerificationEvent};
 use click::surface::{
@@ -553,9 +553,12 @@ fn profile_target(
         .and_then(|name| name.to_str())
         .unwrap_or_else(|| project.as_os_str().to_str().unwrap_or("example"))
         .to_string();
+    let mut sources = ProfiledSources::new(target.project_root());
+    let owners = profiled_claim_owners(&events, &mut sources)?;
     let mut profile = profile_from_events(
         &project_name,
         &events,
+        &owners,
         thresholds,
         wall_elapsed >= time_limit
             || work_exhausted
@@ -568,7 +571,6 @@ fn profile_target(
             }),
     )
     .map_err(|message| format!("while profiling `{}`: {message}", project.display()))?;
-    let mut sources = ProfiledSources::new(target.project_root());
     profile.runtime_assumptions = runtime_assumptions(&events, &mut sources)?;
     finish_time_accounting(&mut profile, wall_elapsed);
     profile.verification_failure = verification.err();
@@ -576,6 +578,31 @@ fn profile_target(
     resolve_source_positions(&mut profile, &mut sources)?;
     profile.report_preparation = Some(verification_finished.elapsed());
     Ok(profile)
+}
+
+/// The owner of every claim in each Click source a profile observed. A
+/// source whose claims cannot be read leaves its steps attributed to their
+/// claims.
+fn profiled_claim_owners(
+    events: &[VerificationEvent],
+    sources: &mut ProfiledSources,
+) -> Result<ClaimOwners, String> {
+    let mut owners = ClaimOwners::new();
+    for path in observed_sources(events) {
+        let source = sources.get(path)?;
+        let Ok(claims) = source
+            .source_index()
+            .and_then(|index| index.claim_owners(&source.click_source))
+        else {
+            continue;
+        };
+        owners.extend(
+            claims
+                .into_iter()
+                .map(|(claim, owner)| ((path.to_path_buf(), claim), owner)),
+        );
+    }
+    Ok(owners)
 }
 
 /// The distinct Click sources whose verification a profile observed.
@@ -849,18 +876,30 @@ fn structured_step(tactic: &TacticEvent, source_path: &Path) -> Result<StepKey, 
     })
 }
 
-fn function_name_from_claim(claim: &str) -> &str {
-    claim
-        .split_once('.')
-        .map_or(claim, |(function, _)| function)
+/// The declaration that owns each claim of each profiled source, by the
+/// source path and the claim's identity as timing reports it.
+type ClaimOwners = BTreeMap<(PathBuf, String), String>;
+
+/// The function a timed step's claim belongs to: its owning declaration in
+/// the step's source, or the claim itself when the source has no such claim.
+fn claim_function(owners: &ClaimOwners, key: &StepKey) -> String {
+    let termination = click::surface::ClaimId::program_termination();
+    if key.claim == termination.as_str() {
+        return termination.owner().to_string();
+    }
+    owners
+        .get(&(key.source_path.clone(), key.claim.clone()))
+        .cloned()
+        .unwrap_or_else(|| key.claim.clone())
 }
 
 fn add_attributed_tactic(
     attribution: &mut BTreeMap<String, FunctionAttribution>,
+    owners: &ClaimOwners,
     key: &StepKey,
     elapsed: Duration,
 ) {
-    let function = function_name_from_claim(&key.claim).to_string();
+    let function = claim_function(owners, key);
     let function_row = attribution.entry(function).or_default();
     function_row.buckets.add_tactic(key.category, elapsed);
     let claim_row = function_row.claims.entry(key.claim.clone()).or_default();
@@ -921,6 +960,7 @@ fn finish_attribution(
 fn profile_from_events(
     project: &str,
     events: &[VerificationEvent],
+    owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
@@ -1011,12 +1051,13 @@ fn profile_from_events(
         };
         classified.push(event);
     }
-    build_profile(project, classified, thresholds, timed_out)
+    build_profile(project, classified, owners, thresholds, timed_out)
 }
 
 fn build_profile(
     project: &str,
     events: impl IntoIterator<Item = TimingEvent>,
+    owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
@@ -1060,7 +1101,7 @@ fn build_profile(
                 let exclusive = elapsed.saturating_sub(nested);
                 accounting.add_tactic(key.category, exclusive);
                 work.add_tactic(&key, exclusive);
-                add_attributed_tactic(&mut attribution, &key, exclusive);
+                add_attributed_tactic(&mut attribution, owners, &key, exclusive);
                 if let Some(parent) = open.last_mut() {
                     parent.nested += elapsed;
                 }
@@ -1166,6 +1207,7 @@ fn build_profile(
 fn parse_profile(
     project: &str,
     output: &str,
+    owners: &ClaimOwners,
     thresholds: Thresholds,
     timed_out: bool,
 ) -> Result<ProjectProfile, String> {
@@ -1209,7 +1251,7 @@ fn parse_profile(
                 let exclusive = elapsed.saturating_sub(nested);
                 accounting.add_tactic(key.category, exclusive);
                 work.add_tactic(&key, exclusive);
-                add_attributed_tactic(&mut attribution, &key, exclusive);
+                add_attributed_tactic(&mut attribution, owners, &key, exclusive);
                 if let Some((_, parent_nested)) = open.last_mut() {
                     *parent_nested += elapsed;
                 }
@@ -1608,8 +1650,9 @@ fn load_profiled_source(
         let inputs = prepare_mdtest_inputs(&mdtest)?;
         let click_source = mdtest
             .click_source
+            .clone()
             .ok_or_else(|| format!("mdtest `{}` has no ```click block", path.display()))?;
-        let project = read_mdtest_project_if_needed(path, &click_source, &inputs)?;
+        let project = Some(read_mdtest_click_project(path, &mdtest, &click_source)?);
         return Ok(ProfiledSource {
             click_source,
             inputs,
@@ -1707,7 +1750,7 @@ fn verify_mdtest(path: &Path) -> Result<(), String> {
     if instrumentation::enabled() {
         instrumentation::emit(VerificationEvent::Source(path.to_path_buf()));
     }
-    let project = read_mdtest_project_if_needed(path, click_source, &inputs)?;
+    let project = Some(read_mdtest_click_project(path, &mdtest, click_source)?);
     let result = match (&inputs, &project) {
         (VerificationInput::Bundle(sources), Some(project)) => {
             verify_c_project(project, &source_refs(sources))

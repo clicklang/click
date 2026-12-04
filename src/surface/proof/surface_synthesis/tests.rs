@@ -747,7 +747,7 @@ fn cells_within_bounds(loads: &[OldMachineTerm]) -> Proposition {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterThan,
-                    &load,
+                    load,
                     &OldMachineTerm::constant((-1000i32) as u32),
                 ),
                 true,
@@ -756,7 +756,7 @@ fn cells_within_bounds(loads: &[OldMachineTerm]) -> Proposition {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &load,
+                    load,
                     &OldMachineTerm::constant(1000),
                 ),
                 true,
@@ -1405,7 +1405,7 @@ fn external_byte_range_requirement(binder: Variable, length: &OldMachineTerm) ->
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
                         &index,
-                        &length,
+                        length,
                     ),
                     true,
                 )),
@@ -2028,6 +2028,60 @@ fn named_range_raises_a_retained_compound_constant_as_its_written_start() {
         Some(3)
     );
     assert_eq!(bytes.operand_view().word32_constant(), Some(2));
+}
+
+#[test]
+fn saved_footprint_index_raises_the_selected_read_without_export() {
+    use crate::kernel::{KernelTermExport, StoredMachineTerm, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let pointer = ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32Pointer);
+    let entry = ExecutionState::new()
+        .with_local("index_cell", pointer)
+        .begin_function_entry_memory();
+    let before = local_read_test_store(&entry, &cell, ProgramType::Int32, 7);
+    let current = local_read_test_store(&before, &cell, ProgramType::Int32, 9);
+    let mut points = RecordedStates::new();
+    points.insert(
+        ProgramPointSelector::Mark("before_write".into()),
+        before.clone(),
+    );
+    let _points = SynthesisRecordedPointsScope::enter(&points);
+
+    let read = StoredMachineTerm::read_at(&before, &cell, MachineIntegerType::Int32);
+    let base = Address::symbolic(Variable(1_090_001)).with_offset(AddressOffset::constant(12));
+    let displacement =
+        AddressOffset::int32_scaled(read.operand_view().retain(MachineIntegerType::Int32), 4);
+    let write = base.with_offset(AddressOffset::raw_add(base.offset.clone(), displacement));
+    let exports = KernelTermExport::machine_export_count();
+    let index = write
+        .shared_element_index_from_base_with_width(&base, 4)
+        .unwrap();
+    let binding = ParameterBinding::default();
+    let raised =
+        synthesize_surface_machine_operand_expression(index.operand_view(), binding, &current)
+            .expect("a saved footprint's selected index");
+    let text =
+        crate::surface::diagnostics::describe_click_proposition(&SyntaxProposition::Comparison {
+            left: raised.clone(),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::IntegerLiteral("0".into()),
+        });
+    assert!(text.contains("before_write"), "{text}");
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!read.root().unwrap().has_cached_machine_leaf());
+    assert!(
+        write
+            .shared_element_index_from_base_with_width(&base, 8)
+            .is_none()
+    );
+
+    let written = write.element_index_from_base_with_width(&base, 4).unwrap();
+    assert_eq!(
+        synthesize_surface_machine_expression(&written, binding, &current),
+        Some(raised)
+    );
 }
 
 #[test]
@@ -3187,7 +3241,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &left,
+            left,
             &OldMachineTerm::read_named(
                 state.program_point(),
                 Box::new(wrong_pointer.clone()),
@@ -3209,7 +3263,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &left,
+            left,
             &OldMachineTerm::read_named(
                 ExecutionState::new()
                     .with_memory(wrong_memory.clone())
@@ -3232,7 +3286,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &OldMachineTerm::var(Variable(variable.0 + 1)),
-            &left,
+            left,
         ),
         true,
     );
@@ -4283,6 +4337,7 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
                 field: field.into(),
                 field_index,
                 minted_by: ModelMint::ContractEntry { owner: "t".into() },
+                minted_at: None,
             },
         );
     }
@@ -4348,6 +4403,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field: "size".into(),
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
+                minted_at: None,
             },
         );
     }
@@ -5687,8 +5743,8 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
                 raw_machine_comparison(
                     crate::kernel::MachineIntegerType::Int32,
                     crate::kernel::CompareRelation::Equal,
-                    &term,
-                    &term,
+                    term,
+                    term,
                 ),
                 true,
             ),
@@ -5881,7 +5937,7 @@ fn common_machine_calls_round_trip_source_with_all_native_formats() {
 }
 
 fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
-    use crate::kernel::{KernelTermExport, KernelTermImport, KernelTermNode, PureFunctionArgument};
+    use crate::kernel::{KernelTermExport, KernelTermNode};
     for &(format, spelling) in formats {
         let _session = crate::kernel::VerificationSession::enter();
         let declarations = format!(
@@ -7979,11 +8035,7 @@ fn common_float_predicates_round_trip_existing_spelling() {
             )
             .unwrap();
             let value = value.into_native();
-            assert_eq!(
-                value,
-                ProgramValue::of_stored_bool(condition.into()),
-                "{text}"
-            );
+            assert_eq!(value, ProgramValue::of_stored_bool(condition), "{text}");
             assert!(obligations.is_empty(), "{text}");
             let before = diagnostics::describe_contract_expression(&surface);
             let _ = crate::kernel::KernelTermExport::default()
@@ -8827,7 +8879,7 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
         &right,
         &left,
     );
-    let root = field.root().unwrap();
+    let _root = field.root().unwrap();
 
     let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field.clone());
     let Some(SyntaxTerm::If {
@@ -12892,4 +12944,39 @@ fn declared_resource_raises_retained_machine_arguments() {
     assert!(!word.has_cached_native_argument());
     assert!(!narrow.has_cached_native_argument());
     assert_eq!(exports, KernelTermExport::machine_export_count());
+}
+
+/// A signed comparison over C arithmetic already raises through its Integer
+/// observations. Spelling a presentation's conjunct observations keeps that
+/// single observation instead of observing it again.
+#[test]
+fn conjunct_observations_keep_a_raised_signed_arithmetic_observation() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new()
+        .with_local(
+            "x",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_921))),
+        )
+        .with_local(
+            "y",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_922))),
+        );
+    let lower = |text: &str| {
+        let parsed = parser::parse(&format!(
+            "void probe(int32 x, int32 y) {{ requires {text}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(requirement) = &parsed.function_blocks()[0].requires()[0]
+        else {
+            panic!("comparison requirement");
+        };
+        relower_written_proposition(requirement, &state).unwrap()
+    };
+    let original = lower("to_integer(x) == to_integer(y + 3)");
+    let mut raised =
+        synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
+    spell_conjunct_observations(&original, &mut raised);
+    let spelling = crate::surface::printing::source_click_proposition(&raised);
+    assert_eq!(spelling, "to_integer(x) == to_integer((y + 3))");
+    assert_eq!(lower(&spelling), original, "{spelling}");
 }

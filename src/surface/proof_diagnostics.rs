@@ -915,7 +915,7 @@ mod tests {
                 location: "source tactic 4".into(),
                 source_tactic_path: None,
             },
-            claim_label: "word.contract".into(),
+            claim_label: "word".into(),
             reason: "reason".into(),
             state: Some(state),
         };
@@ -1058,7 +1058,7 @@ mod tests {
                     location: "source tactic 1".into(),
                     source_tactic_path: None,
                 },
-                claim_label: "f.contract".into(),
+                claim_label: "f".into(),
                 reason: "failed".into(),
                 state: Some(Arc::new(TracedState(at(memory)))),
             };

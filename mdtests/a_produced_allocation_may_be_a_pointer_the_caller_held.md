@@ -35,5 +35,5 @@ int32 differs(int32* held) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed for `differs.ensures_0`
+fail: `ensures result == 1` failed for `10:5 (in differs)`
 ```

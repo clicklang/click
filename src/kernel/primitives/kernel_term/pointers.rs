@@ -494,6 +494,32 @@ mod tests {
     pub(super) fn element_source() -> Pointer {
         complete_source().with_type(ProgramType::Int32Pointer)
     }
+    /// A setter given the value the pointer already holds keeps its handle,
+    /// so a rewrite that changes nothing yields the same term.
+    #[test]
+    fn a_setter_that_changes_nothing_keeps_the_handle() {
+        let pointer = complete_source();
+        let same = |other: &Pointer| other.shared() == pointer.shared();
+        assert!(same(
+            &pointer
+                .clone()
+                .with_provenance(pointer.provenance().clone())
+        ));
+        assert!(same(
+            &pointer.clone().with_address(pointer.address().clone())
+        ));
+        assert!(same(
+            &pointer
+                .clone()
+                .with_array_object(pointer.array_object().clone())
+        ));
+        let moved = pointer
+            .clone()
+            .with_provenance(Address::symbolic(Variable(1000007)));
+        assert!(!same(&moved));
+        assert_eq!(moved.provenance(), &Address::symbolic(Variable(1000007)));
+        assert_eq!(moved.address(), pointer.address());
+    }
     /// A written pointer is its kernel handle: the kernel reads the same
     /// payload, and exporting it back shares the handle.
     #[test]

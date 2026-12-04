@@ -1560,8 +1560,17 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by execution_batch_10")]
 fn bounded_solve_loop_expands_without_a_detached_summary() {
     let sources = [("fill3.c", FILL3_C)];
-    let position = c_tactic_source_position(FILL3_CLICK, &sources, "fill3.returns_second", 0)
-        .expect("the default solve proof should have a source position");
+    let position = c_tactic_source_position(
+        FILL3_CLICK,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            FILL3_CLICK,
+            &sources,
+            "ensures returns_second: result == 2;",
+        ),
+        0,
+    )
+    .expect("the default solve proof should have a source position");
     let expanded = expand_c_tactic_source_at(FILL3_CLICK, &sources, position.line, position.column)
         .expect("bounded loop execution should have a surface certificate");
 
@@ -2070,11 +2079,13 @@ fn branch_continuation_tactics_are_timed_as_source_operations() {
     let (verified, events) =
         crate::instrumentation::collect(|| verify_c_sources(click_source, &[("pick.c", c_source)]));
     verified.expect("the branch-continuation proof should verify");
+    let claim_pick_contract =
+        crate::surface::claim_labels::claim(click_source, &[("pick.c", c_source)], "branch {");
     let timed = events
         .iter()
         .filter_map(|event| match event {
             crate::instrumentation::VerificationEvent::TacticFinished { tactic, .. }
-                if tactic.claim == "pick.contract" =>
+                if tactic.claim == claim_pick_contract =>
             {
                 Some((tactic.tactic_name.as_str(), tactic.source_index))
             }
@@ -2819,4 +2830,63 @@ fn a_loop_test_does_not_publish_the_whole_loops_exit_state() {
         verify_c_sources(source, &[("count_two.c", c_source)]).is_err(),
         "a successful head test must not establish the later whole-loop exit"
     );
+}
+
+/// A load's content hash is its first ordering key, and proof search follows
+/// that order. It must be the same in every run that verifies a program,
+/// whatever ran on the thread before: program point ids, term ids and arena
+/// tokens are allocation counters, and none of them may reach the hash.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.2s in a single-test debug run"]
+fn load_contents_do_not_depend_on_earlier_verifications() {
+    const C: &str = r#"
+        int32 get(int32* data, int32 len, int32 i) {
+            int32 first = data[i];
+            data[i] = first + 1;
+            return data[i];
+        }
+    "#;
+    const CLICK: &str = r#"
+        verifying "get.c";
+        int32 get(int32* data, int32 len, int32 i) {
+            owns data[0..len];
+            requires 0 <= i and i < len;
+            requires data[i] < 100;
+            ensures result == old(data[i]) + 1;
+        }
+    "#;
+    const EARLIER_C: &str = r#"
+        void set(int32* data, int32 len, int32 i) {
+            data[i] = 100;
+            data[0] = data[i];
+        }
+    "#;
+    const EARLIER_CLICK: &str = r#"
+        verifying "set.c";
+        void set(int32* data, int32 len, int32 i) {
+            owns data[0..len];
+            requires 0 <= i and i < len;
+            ensures data[0] == 100;
+        }
+    "#;
+    let run = |earlier: bool| {
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                if earlier {
+                    verify_c_sources(EARLIER_CLICK, &[("set.c", EARLIER_C)])
+                        .unwrap_or_else(|error| panic!("{}", error.message()));
+                }
+                verify_c_sources(CLICK, &[("get.c", C)])
+                    .unwrap_or_else(|error| panic!("{}", error.message()));
+                crate::kernel::interned_load_contents()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    let alone = run(false);
+    assert!(!alone.is_empty());
+    assert_eq!(alone, run(true));
 }
