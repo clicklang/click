@@ -806,8 +806,16 @@ fn checked_driver_refusal(
             .join(", ");
         format!("these {} contract claims: {labels}", claim_labels.len())
     };
+    // A structural decline names the tactic it reached; a bare shape
+    // decline has no tactic to name.
+    let reached = match decline {
+        Decline::Unplaced { tactic, index } => format!(
+            ": the structural driver reached the `{tactic}` at tactic {index} and could not place what its arms or continuation hold there, and no driver reported a tactic it refused"
+        ),
+        _ => ", and none reported a tactic it refused. Click could not identify why verification stopped".to_string(),
+    };
     ClickError::new(format!(
-        "`{proof_label}`: no checked proof driver accepts this proof script's shape for {claim_description}, and none reported a tactic it refused. Click could not identify why verification stopped."
+        "`{proof_label}`: no checked proof driver accepts this proof script's shape for {claim_description}{reached}."
     )).with_kind(ClickErrorKind::Internal)
 }
 
@@ -6973,6 +6981,28 @@ mod tests {
         // not called valid.
         assert!(!error.message().contains("It reached tactic"));
         assert!(!error.message().contains("proof script is valid"));
+    }
+
+    #[test]
+    fn unplaced_shape_diagnostic_names_the_tactic_it_reached() {
+        let error = checked_driver_refusal(
+            "f.ensures_0",
+            &["f.ensures_0".to_string()],
+            Decline::Unplaced {
+                tactic: "if",
+                index: 4,
+            },
+        );
+
+        assert!(
+            error
+                .message()
+                .contains("the structural driver reached the `if` at tactic 4"),
+            "{}",
+            error.message()
+        );
+        assert!(!error.message().contains("could not identify why"));
+        assert_eq!(error.kind(), ClickErrorKind::Internal);
     }
 
     #[test]
