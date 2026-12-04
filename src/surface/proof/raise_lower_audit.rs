@@ -1019,6 +1019,25 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn a_non_int32_machine_constructor_field_round_trips() {
+        // An `int32` widened to an `int64` field raised to nothing, with no
+        // reason noted; so did a `uint8` byte read as a `List<uint8>` field.
+        let lines = round_trips(
+            "a_constructor_field_takes_an_exact_widening.md",
+            include_str!("../../../mdtests/a_constructor_field_takes_an_exact_widening.md"),
+        );
+        let constructors = lines
+            .iter()
+            .filter(|(_, original)| original.contains("Seq::Cons(x as int64"))
+            .collect::<Vec<_>>();
+        assert!(!constructors.is_empty(), "{lines:#?}");
+        assert!(
+            constructors.iter().all(|(outcome, _)| outcome == "same"),
+            "{constructors:#?}"
+        );
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn copied_parameter_pointer_definedness_round_trips() {

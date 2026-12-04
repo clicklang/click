@@ -4789,10 +4789,9 @@ fn raise_constructor_field(
         return raise_kernel_term(term, parameter_binding, state, bound_variables)
             .map(integer_typed_expression);
     }
-    if term.ty() == &KernelType::Program(ProgramType::Int32) {
-        return raise_kernel_term(term, parameter_binding, state, bound_variables);
-    }
-    if let (KernelType::Program(ty), Node::Variable(_)) = (term.ty(), term.node())
+    // A machine integer field of any format raises as its own term: a byte
+    // read, a widening cast or a variable alike.
+    if let KernelType::Program(ty) = term.ty()
         && MachineIntegerType::from_program_type(*ty).is_some()
     {
         return raise_kernel_term(term, parameter_binding, state, bound_variables);
