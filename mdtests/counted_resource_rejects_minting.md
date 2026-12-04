@@ -23,5 +23,5 @@ int32 duplicate_ref(int32 object) {
 ```
 
 ```expect
-fail: must return `object_ref(object)` to satisfy `duplicate_ref.produces_0`
+fail: must return `object_ref(object)` to satisfy `7:5 (in duplicate_ref)`
 ```

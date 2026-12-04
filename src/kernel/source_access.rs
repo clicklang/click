@@ -339,7 +339,7 @@ mod tests {
         let Proposition::ConditionIs(condition, true) = fact.proposition() else {
             panic!("expected a positive borrow equation");
         };
-        let root = condition.root().expect("shared borrow equation");
+        let _root = condition.root().expect("shared borrow equation");
         assert!(
             fact.clone()
                 .with_proposition(fact.proposition().clone())

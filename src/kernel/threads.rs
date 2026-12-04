@@ -20,13 +20,15 @@ use std::sync::Arc;
 use crate::persistent::PersistentMap;
 
 #[cfg(test)]
+use super::OldMachineTerm;
+#[cfg(test)]
 use super::Proposition;
 use super::borrows::{BorrowBinding, BorrowBindings, BorrowLedger, StableViewTransferPlan};
 use super::functions::suspend_verified_worker;
 use super::{
     Address, AddressBase, ExecutionBudget, ExecutionEnvironment, ExecutionResult, ExecutionState,
-    MemoryRange, OldMachineTerm, ProgramValue, PureFactContext, ResourceContext, ResourceFact,
-    RuntimeError, SymbolicMemory, VerifiedFunctionRule, VerifiedFunctionTerminationRule,
+    MemoryRange, ProgramValue, PureFactContext, ResourceContext, ResourceFact, RuntimeError,
+    SymbolicMemory, VerifiedFunctionRule, VerifiedFunctionTerminationRule,
 };
 
 pub(super) use super::ThreadHandleId as ThreadHandle;

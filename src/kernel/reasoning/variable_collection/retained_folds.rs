@@ -99,32 +99,30 @@ pub(crate) fn collect_boolean_variables(
     mode: FoldVariableRead,
     variables: &mut BTreeSet<Variable>,
 ) {
-    if let crate::kernel::BooleanOperandView::Shared(root) = condition {
-        if let KernelTermNode::BoolCompare { arguments, .. } = root.node() {
-            if mode == FoldVariableRead::IntegerFree {
-                return;
-            }
-            if let [Some(left), Some(right)] = arguments.each_ref().map(|operand| {
-                operand
-                    .retained_machine_input()
-                    .or_else(|| operand.machine_read_leaf())
-                    .map(std::borrow::Cow::Borrowed)
-                    .or_else(|| operand.written_machine_atom().map(std::borrow::Cow::Owned))
-            }) {
-                let mut seen = SeenTerms::default();
-                for word in [left, right] {
-                    collect_machine_leaf(&word, mode, variables, &mut seen);
-                }
-                return;
-            }
+    let crate::kernel::BooleanOperandView::Shared(root) = condition;
+    if let KernelTermNode::BoolCompare { arguments, .. } = root.node() {
+        if mode == FoldVariableRead::IntegerFree {
+            return;
         }
-        variables.extend(
-            common_variables(root, mode, &mut Default::default())
-                .iter()
-                .copied(),
-        );
-        return;
+        if let [Some(left), Some(right)] = arguments.each_ref().map(|operand| {
+            operand
+                .retained_machine_input()
+                .or_else(|| operand.machine_read_leaf())
+                .map(std::borrow::Cow::Borrowed)
+                .or_else(|| operand.written_machine_atom().map(std::borrow::Cow::Owned))
+        }) {
+            let mut seen = SeenTerms::default();
+            for word in [left, right] {
+                collect_machine_leaf(&word, mode, variables, &mut seen);
+            }
+            return;
+        }
     }
+    variables.extend(
+        common_variables(root, mode, &mut Default::default())
+            .iter()
+            .copied(),
+    );
 }
 
 /// Algebraic argument readers count Integer carriers, including declarations;
@@ -1577,7 +1575,7 @@ mod tests {
                 comparison.clone(),
                 crate::kernel::StoredConditionTerm::constant(true),
             ),
-            comparison.into(),
+            comparison,
         ]
         .into_iter()
         .enumerate()

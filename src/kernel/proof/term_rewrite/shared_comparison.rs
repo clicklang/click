@@ -583,7 +583,7 @@ impl TermRewrite<'_> {
     fn can_replay_written_call(&self) -> bool {
         // Exact compound sources have to be matched before descending into
         // any argument. A variable source cannot be the call itself.
-        self.bitvector.map_or(true, |(source, _)| {
+        self.bitvector.is_none_or(|(source, _)| {
             source
                 .variable()
                 .is_some_and(|variable| !crate::kernel::is_load_variable(variable))

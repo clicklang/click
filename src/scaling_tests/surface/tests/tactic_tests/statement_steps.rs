@@ -314,11 +314,16 @@ void check(int32 x, int32 y) {{ requires x > 0; {ambient} {produces} ensures 1 =
             verify_c_sources(&click, &[("known.c", &c)])
         });
         result.unwrap_or_else(|error| panic!("{tactic}, related={related}, size={size}: {error}"));
+        let claim_check_contract = crate::surface::claim_labels::claim(
+            &click,
+            &[("known.c", &c)],
+            "ensures 1 == 1; } ‸by {",
+        );
         let selected = work
             .iter()
             // Both written `by` forms are represented by StepProved.
             .filter(|sample| {
-                sample.tactic.claim == "check.contract" && sample.tactic.tactic_index == 0
+                sample.tactic.claim == claim_check_contract && sample.tactic.tactic_index == 0
             })
             .map(|sample| sample.work)
             .max()
@@ -362,10 +367,15 @@ void pack(int32* p) {{
             verify_c_sources(&source, &[("fold.c", "void pack(int32* p) {}")])
         });
         result.unwrap_or_else(|error| panic!("{size}: {error}"));
+        let claim_pack_contract = crate::surface::claim_labels::claim(
+            &source,
+            &[("fold.c", "void pack(int32* p) {}")],
+            "} ‸by",
+        );
         let selected = work
             .iter()
             .filter(|sample| {
-                sample.tactic.claim == "pack.contract" && sample.tactic.tactic_index == 0
+                sample.tactic.claim == claim_pack_contract && sample.tactic.tactic_index == 0
             })
             .map(|sample| sample.work)
             .max()
@@ -606,9 +616,13 @@ void make(struct pool* pool) {{
                     ] {
                         let expanded =
                             expand_function_proof_source(&source, &sources, "make").unwrap();
-                        without_implicit_solve_for_claim("make.contract", || {
-                            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-                        })
+                        without_implicit_solve_for_claim(
+                            &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by"),
+                            || {
+                                verify_c_sources(&expanded, &sources)
+                                    .map_err(|error| error.report())
+                            },
+                        )
                         .unwrap();
                         if named {
                             assert!(
@@ -680,9 +694,14 @@ void make(int32 x) {{ requires x > 0; produces positive(x); }} by {{
             samples.push((opaque, size, count));
             if size == 1 {
                 let expanded = expand_function_proof_source(&source, &sources, "make").unwrap();
-                without_implicit_solve_for_claim("make.contract", || {
-                    verify_c_sources(&expanded, &sources).map_err(|e| e.report())
-                })
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim(
+                        &expanded,
+                        &sources,
+                        "void make(int32 x) { requires x > 0; produces positive(x); } ‸by",
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
+                )
                 .unwrap();
                 assert!(
                     verify_c_sources(&source.replace("requires x > 0;", ""), &sources).is_err()
@@ -753,9 +772,14 @@ int32 caller(int32 a, int32* p) {{
             samples.push((callback, size, calls));
             if size == 1 {
                 let expanded = expand_function_proof_source(&source, &sources, "caller").unwrap();
-                without_implicit_solve_for_claim("caller.contract", || {
-                    verify_c_sources(&expanded, &sources).map_err(|e| e.report())
-                })
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim(
+                        &expanded,
+                        &sources,
+                        "ensures result == a",
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
+                )
                 .unwrap();
                 assert!(
                     verify_c_sources(&source.replace("requires a > 0;", ""), &sources).is_err()
@@ -803,9 +827,14 @@ fn prepared_guarded_statement_does_not_retry_execution() {
             samples.push((assertion, size, count));
             if size == 1 {
                 let expanded = expand_function_proof_source(&source, &sources, "f").unwrap();
-                without_implicit_solve_for_claim("f.contract", || {
-                    verify_c_sources(&expanded, &sources).map_err(|e| e.report())
-                })
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim(
+                        &expanded,
+                        &sources,
+                        "ensures result == result",
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
+                )
                 .unwrap();
                 let bad = source
                     .replace("requires x == 5 or x == 7;", "")
@@ -854,9 +883,14 @@ void make(struct holder* h) {{
         let sources = [("fold.c", c.as_str())];
         verify_c_sources(&source, &sources).unwrap();
         let expanded = expand_function_proof_source(&source, &sources, "make").unwrap();
-        without_implicit_solve_for_claim("make.contract", || {
-            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-        })
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(
+                &expanded,
+                &sources,
+                "produces z: cells(old(h->data));\n} ‸by",
+            ),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
         .unwrap();
         let wrong = source.replace("implies p[k] == 1", "implies p[k] == 0");
         assert!(verify_c_sources(&wrong, &sources).is_err());
@@ -889,9 +923,10 @@ void make(int32* p, int32 n) {
     let sources = [("fold.c", "void make(int32* p, int32 n) { *p = n + 1; }")];
     verify_c_sources(source, &sources).unwrap();
     let expanded = expand_function_proof_source(source, &sources, "make").unwrap();
-    without_implicit_solve_for_claim("make.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "step();"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 

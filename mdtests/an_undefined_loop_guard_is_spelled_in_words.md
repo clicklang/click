@@ -37,5 +37,5 @@ int32 f(int32 a, int32 b) {
 ```
 
 ```expect
-fail: `f.loop(0).maintain`: the loop condition could not be evaluated on this path: it reaches undefined behavior (signed overflow)
+fail: `6:3 (in f)` tactic 0 (`loop`), `maintain` phase: the loop condition could not be evaluated on this path: it reaches undefined behavior (signed overflow)
 ```

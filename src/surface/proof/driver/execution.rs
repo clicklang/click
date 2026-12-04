@@ -862,7 +862,7 @@ fn defer_post_execution_match<'a>(
     let proof = if deferred.reads_deferred_binding {
         proof
     } else {
-        let split = match proof.driver().split_outcome_paths(&deferred) {
+        match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
             Err(OutcomeSplitFailure::Condition(reason)) => {
@@ -872,8 +872,7 @@ fn defer_post_execution_match<'a>(
                 check_verification_deadline()?;
                 return decline();
             }
-        };
-        split
+        }
     };
     Ok(Ok(proof.defer_post_execution_source_tactic(
         index,
@@ -2161,7 +2160,7 @@ fn try_check_flat_function_proof_inner<'a>(
         staged_expansion_capture.as_mut(),
         constants.proof_site.as_ref(),
         generated_by_source_index.unwrap_or(usize::MAX),
-        Some(claim_label),
+        Some(claim_label.as_str()),
     ));
     check_verification_deadline()?;
     if !proof.is_at_function_exit() {
@@ -2802,7 +2801,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     staged_expansion_capture.as_mut(),
                     proof_site.as_ref(),
                     generated_by_source_index.unwrap_or(usize::MAX),
-                    Some(claim_label),
+                    Some(claim_label.as_str()),
                 ));
                 proof = advanced;
                 if !unconsumed.is_empty() {
@@ -3539,7 +3538,7 @@ fn advance_terminal_preservation_arms<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     leaves: &mut Vec<Proof<'a>>,
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
@@ -3581,7 +3580,7 @@ fn advance_preservation_arm<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     leaves: &mut Vec<Proof<'a>>,
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
@@ -3796,7 +3795,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     leaves: &mut Vec<Proof<'a>>,
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
@@ -4164,7 +4163,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                             expansion_capture.as_deref_mut(),
                             proof_site,
                             owning_source_index,
-                            Some(claim_label),
+                            Some(claim_label.as_str()),
                         )?;
                         let advanced = match advanced {
                             Ok((advanced, remaining)) if remaining.is_empty() => advanced,
@@ -4228,7 +4227,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                             let statement_index =
                                 proof.execution_frontier_index().unwrap_or_default();
                             let _timing = TacticTiming::new(
-                                claim_label,
+                                claim_label.as_str(),
                                 indexed.index,
                                 indexed.source_index,
                                 &indexed.tactic,
@@ -4645,7 +4644,7 @@ fn advance_detached_maintenance_branch<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     leaves: &mut Vec<Proof<'a>>,
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
@@ -4948,7 +4947,7 @@ fn advance_preservation_match_group<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     leaves: &mut Vec<Proof<'a>>,
     refuted_case_paths: &mut Vec<(ExecutionProofState, ProofCertificate)>,
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
@@ -5060,7 +5059,7 @@ fn advance_focused_execution_arm_in_branch<'a>(
                 source_index: indexed.source_index,
                 tactic: ProofTactic::SmartExecute,
             };
-            let claim_label = proof.claim_label().to_string();
+            let claim_label = proof.claim_label().as_str().to_string();
             proof = driven!(apply_frontier_source_tactic(
                 proof,
                 &execute,
@@ -5108,7 +5107,7 @@ fn advance_focused_execution_arm_in_branch<'a>(
             )?;
             continue;
         }
-        let claim_label = proof.claim_label().to_string();
+        let claim_label = proof.claim_label().as_str().to_string();
         let next = driven!(apply_frontier_source_tactic(
             proof,
             indexed,
@@ -5141,7 +5140,7 @@ fn advance_refuting_bridge<'a>(
     }
     for indexed in tactics {
         proof = proof.at_source_tactic(indexed.source_index);
-        let claim_label = proof.claim_label().to_string();
+        let claim_label = proof.claim_label().as_str().to_string();
         proof = driven!(apply_frontier_source_tactic(
             proof,
             indexed,
@@ -6700,7 +6699,7 @@ fn steps_advance_execution(steps: &[ProofStep]) -> bool {
 fn expanded_execution_if_has_branch_prefix(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
-    allow_two_live_arms: bool,
+    _allow_two_live_arms: bool,
 ) -> bool {
     let starts_with_step = |arm| {
         execution_region_leading_tactic(arm)
@@ -6823,7 +6822,7 @@ fn advance_linear_open_scope<'a>(
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
-                Some(scope.body().claim_label()),
+                Some(scope.body().claim_label().as_str()),
             ));
             scope = scope.join_nested_result(stepped)?;
             continue;
@@ -7580,8 +7579,6 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
     let tactic_index = proof_context.tactic_index;
     let parameters = proof_context.parsed_function.parameters();
     let arguments = proof_context.arguments;
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let claim_label = proof_context.claim_label;
 
     if execution.core.frontier.is_at_function_exit()
@@ -7604,7 +7601,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
                 None,
                 &execution.presentation.recorded_states,
             ),
-            SpecDefinitions::new(predicate_environment, click_function_environment),
+            proof_context.spec_definitions.without_termination(),
         ) {
             let surface_fact = if value {
                 condition.clone()
@@ -7669,7 +7666,7 @@ pub(in crate::surface::proof) fn introduce_proof_case_assumption(
             None,
             &execution.presentation.recorded_states,
         ),
-        SpecDefinitions::new(predicate_environment, click_function_environment),
+        proof_context.spec_definitions.without_termination(),
     )
     .map_err(|message| {
         ClickError::new(format!(

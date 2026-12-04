@@ -84,12 +84,12 @@ fn charon_impl_fn_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "__rust_q_I7_impl_fn_I5_apply.ensures_0",
-        "__rust_q_I7_impl_fn_I5_named.ensures_0",
-        "__rust_q_I7_impl_fn_I5_twice.ensures_0",
-        "__rust_q_I7_impl_fn_I4_both.ensures_0",
+        "requires Increments(f);\n    requires 0 <= x and x <= 2000;\n    ‸ensures result == x + 1;",
+        "fn impl_fn::named(x: i32) -> i32 {\n    requires 0 <= x and x <= 2000;\n    ‸ensures result == x + 1;",
+        "fn impl_fn::twice(k: i32, x: i32) -> i32 {\n    requires 0 <= k and k <= 1000;\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + k + 1;",
+        "fn impl_fn::both(f: impl Fn(i32) -> i32, g: impl Fn(i32) -> i32, x: i32, k: i32) -> i32 {\n    requires Adds(f, { amount: k });\n    requires Increments(g);\n    requires 0 <= x and x <= 1000;\n    requires 0 <= k and k <= 1000;\n    ‸ensures result == x + k + 1;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

@@ -234,6 +234,22 @@ impl ProofSourceIndex {
             .collect())
     }
 
+    /// The declaration that owns each claim of `click_source`, the source
+    /// this index was built from, by the claim's identity. It reads the
+    /// claims from the index's own resolved project, as [`super::claim_owners`]
+    /// does from a fresh one.
+    pub fn claim_owners(
+        &self,
+        click_source: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, ClickError> {
+        let (file, _) = self.proof_tokens()?;
+        Ok(super::claim_owners_of(super::claim_source_regions(
+            click_source,
+            file,
+            super::ClaimLocationScope::Innermost,
+        )?))
+    }
+
     /// Counts lines with written tokens in the selected claim's tactics,
     /// including operands and nested bodies, and excluding comments and blanks.
     pub fn written_proof_lines(&self, claim: &str) -> Result<usize, ClickError> {

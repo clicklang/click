@@ -79,5 +79,5 @@ void consume_population(struct owner* owner, int32 amount) {
 ```
 
 ```expect
-fail: `consume_population.contract` proof step have body tactic 4: arithmetic read the current goal as an Integer linear claim; no combination of the listed premises proves it
+fail: `33:3 (in consume_population)` proof step have body tactic 4: arithmetic read the current goal as an Integer linear claim; no combination of the listed premises proves it
 ```

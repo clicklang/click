@@ -919,11 +919,11 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+            &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
             &field,
             LoadKind::Int32,
             C_POINTER_BYTE_WIDTH,
-            &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+            &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );
         let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
         context.register_pointer_read(&pointer, &retained_state, &field);

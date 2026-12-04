@@ -882,7 +882,7 @@ fn shared_overflow_spelling_does_not_export_growing_operands() {
 
 #[test]
 fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, Pointer, SubobjectBounds};
+    use crate::kernel::{KernelTermExport, Pointer, SubobjectBounds};
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(999990));

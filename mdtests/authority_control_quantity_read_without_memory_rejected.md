@@ -20,5 +20,5 @@ void inspect(struct pool* pool) {
 ```
 
 ```expect
-fail: access outside the subobject the pointer designates
+fail: cannot read `pool->capacity` at entry
 ```

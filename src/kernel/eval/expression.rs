@@ -3571,7 +3571,7 @@ fn read_retained_lvalue_paths_without_ranges(
             ..
         }) = state.locals.binding(name)
         && assumptions.has_memory_read_defined_evidence(
-            &state.memory(),
+            state.memory(),
             &state.memory_point(),
             slot,
             *program_type,
@@ -3765,7 +3765,7 @@ fn read_retained_lvalue_paths_without_ranges(
                 )
                 .or_else(|| {
                     (!SpecificationAccessScope::is_active())
-                        .then(|| effective_type_refusal(&state.memory(), pointer, &lvalue))
+                        .then(|| effective_type_refusal(state.memory(), pointer, &lvalue))
                         .flatten()
                 }) {
                     return Ok(vec![ExecutionValuePath {
@@ -4029,7 +4029,7 @@ fn read_retained_lvalue_paths_without_ranges(
                                 crate::kernel::source_access::ReferenceObservationSource::new(
                                     source.clone(),
                                     pointer.clone(),
-                                    &state.memory(),
+                                    state.memory(),
                                     at,
                                     lvalue.value_type,
                                 );

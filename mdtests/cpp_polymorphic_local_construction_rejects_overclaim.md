@@ -58,5 +58,5 @@ int caller(int scale) {
 ```
 
 ```expect
-fail: `ensures result == 4` failed for `caller.ensures_0`
+fail: `ensures result == 4` failed for `cpp_polymorphic_local_construction_rejects_overclaim.md:51:5 (in caller)`
 ```

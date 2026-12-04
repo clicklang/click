@@ -946,6 +946,7 @@ fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachi
 }
 
 impl StoredConditionTerm {
+    #[cfg(test)]
     /// Fold two literal words and retain the written operands of a symbolic comparison.
     pub(crate) fn signed_word32_comparison(
         relation: CompareRelation,
@@ -1111,6 +1112,7 @@ impl StoredConditionTerm {
         Self(root)
     }
 
+    #[cfg(test)]
     pub(crate) fn written_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         WrittenPointerEquality::Pointer([left, right]).stored()
     }
@@ -1223,7 +1225,7 @@ impl StoredConditionTerm {
                     operands.map(MachineOperandView::Old),
                 )
             },
-            |root| Self(root),
+            Self,
         )
     }
 
@@ -1353,6 +1355,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_divide_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
@@ -1362,6 +1365,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn signed_shift_left_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::machine_overflows(
             MachineIntegerType::Int32,
@@ -1404,6 +1408,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_divide_overflows(
         left: OldMachineTerm,
         right: OldMachineTerm,
@@ -1845,10 +1850,9 @@ impl PartialEq for StoredConditionTerm {
             ) = (left.node(), right.node())
                 && a_yes == b_yes
                 && a_no == b_no
+                && let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b))
             {
-                if let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b)) {
-                    return a == b;
-                }
+                return a == b;
             }
         }
         self.cmp(other).is_eq()
@@ -2061,10 +2065,7 @@ mod protocol_value_tests {
         );
         let retained = StoredConditionTerm::from_root(equality.kernel_operand()).unwrap();
         assert_eq!(hash(&equality), hash(&retained));
-        for field in literals
-            .into_iter()
-            .chain([StoredConditionTerm::from(comparison)])
-        {
+        for field in literals.into_iter().chain([comparison]) {
             assert_ne!(retained, field);
         }
     }
@@ -2165,11 +2166,11 @@ mod protocol_value_tests {
             ),
             (
                 WrittenPointerEquality::Pointer([&p, &q]),
-                StoredConditionTerm::written_pointer_equal(&q.clone(), &p.clone()).into(),
+                StoredConditionTerm::written_pointer_equal(&q.clone(), &p.clone()),
             ),
             (
                 WrittenPointerEquality::Pointer([&p, &p]),
-                StoredConditionTerm::written_pointer_equal(&p.clone(), &p.clone()).into(),
+                StoredConditionTerm::written_pointer_equal(&p.clone(), &p.clone()),
             ),
         ] {
             assert_eq!(pair.reversed_exact_value(&Default::default()), None);
@@ -2565,7 +2566,7 @@ mod protocol_value_tests {
                 let written = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     unsigned,
                     relation,
-                    [&left, &right],
+                    [left, right],
                 );
                 assert_eq!(
                     written.written_comparison_operands(),
@@ -2608,7 +2609,7 @@ mod protocol_value_tests {
                 OldMachineTerm::cast_node(S::Generic, to, T::UInt64, operand),
             ] {
                 let written = condition(value.clone());
-                let stored = StoredConditionTerm::from(written.clone());
+                let stored = written.clone();
                 let root = stored.root().expect("shared cast comparison");
                 assert_eq!(
                     root,
@@ -2665,8 +2666,8 @@ mod protocol_value_tests {
                 CompareRelation::Equal,
                 [&operand, &OldMachineTerm::var(Variable(10994001))],
             );
-            let stored = StoredConditionTerm::from(written.clone());
-            let root = stored.root().expect("shared equality");
+            let stored = written.clone();
+            let _root = stored.root().expect("shared equality");
             assert_eq!(stored.written_comparison_operands().unwrap().2[0], &operand);
 
             let numeric = SharedMachineIntegerTerm::import_arithmetic(format, &operand).unwrap();

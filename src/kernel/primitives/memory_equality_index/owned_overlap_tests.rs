@@ -108,11 +108,11 @@ fn a_query_read_definition_is_registered_in_the_paired_namespace() {
     );
     let retained_state = crate::kernel::intern_memory_ref(&memory);
     let variable = crate::kernel::load_variable_for_cell_with_origin(
-        &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+        &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         &field,
         LoadKind::Int32,
         C_POINTER_BYTE_WIDTH,
-        &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+        &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
     );
     let read = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
     facts.register_pointer_read(&read, &retained_state, &field);

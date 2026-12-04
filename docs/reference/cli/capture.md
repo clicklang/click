@@ -1102,7 +1102,7 @@ name, without `struct`. A member function's receiver `this` is implicit, and
 the head's trailing `const` makes it `const FeeFrac* this`; a contract clause
 names it `this`. Const record reference parameters retain the same
 qualification. This restricts writes through that parameter without
-forbidding an alias through a mutable parameter. Diagnostics, claim labels and proof steps name the function as the head
+forbidding an alias through a mutable parameter. Diagnostics, claim owners and proof steps name the function as the head
 does: `FeeFrac::IsEmpty`, `FeeFrac::operator+=`, `Restore::Restore`,
 `choose<true>`. A member of a class template instance is written with the
 instance as Clang prints it against its template's parameters, which
@@ -1857,7 +1857,7 @@ selects. Declare a pure virtual method's contract in an imported
 Each override inherits the interface of the method it overrides, as a Rust
 trait implementation does
 ([Rust reference](../rust.md#trait-method-interfaces)): the interface's
-`ensures` join its own in the `Square::area.contract` proof, and its
+`ensures` join its own in the contract proof of `Square::area`, and its
 proof establishes them; an override that writes no `requires` takes the
 interface's, and written ones must follow from the interface's, each clause
 read exactly or decided as a bare comparison. The inherited clauses are read
@@ -1956,7 +1956,7 @@ new and `old(size(this))` as at entry
 definitions (`mdtests/cpp_class_const_method_keeps_fields.md`,
 `mdtests/cpp_class_const_method_keeps_fields_rejects_overclaim.md`). An override of a `Shape` method
 proves that method's clauses on its own memory in
-the `Square::area.contract` proof. Click checks refinement against the
+the contract proof of `Square::area`. Click checks refinement against the
 interface translated to `Square::area`'s concrete memory.
 
 A call that binds a `Square` to a `Shape&` transfers its memory to the abstract
@@ -2088,7 +2088,7 @@ int BigSquare::area(int scale) const {
 ```
 
 Each of its overrides keeps the object class's interface read with its own
-definitions, in the `BigSquare::area.contract` proof. Click checks
+definitions, in the contract proof of `BigSquare::area`. Click checks
 refinement against the object class's interface translated through those
 definitions
 (`mdtests/cpp_class_subclass_override_rejects_overclaim.md`). A reference to

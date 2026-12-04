@@ -562,19 +562,26 @@ mod tests {
                 }} by {{ step_until(function.exit); close(); }}"#
             );
             let prepared = crate::languages::rust::import::prepared_for_test(export).unwrap();
-            let claim = "signed.contract";
-            let expanded = expand_program_prepared_claim_source_by_label(&source, &prepared, claim)
-                .unwrap_or_else(|error| panic!("{enumerated}, {length}: {}", error.report()));
+            let claim = "} ‸by {";
+            let expanded = expand_program_prepared_claim_source_by_label(
+                &source,
+                &prepared,
+                &crate::surface::claim_prepared(&source, &prepared, claim),
+            )
+            .unwrap_or_else(|error| panic!("{enumerated}, {length}: {}", error.report()));
             assert_ne!(source, expanded);
             assert!(
                 !expanded.contains("next_option") && !expanded.contains("<iterator option "),
                 "{expanded}"
             );
-            without_implicit_solve_for_claim(claim, || {
-                ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
-                    .map(|_| ())
-                    .map_err(|error| error.report())
-            })
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_prepared(&expanded, &prepared, claim),
+                || {
+                    ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+                        .map(|_| ())
+                        .map_err(|error| error.report())
+                },
+            )
             .unwrap_or_else(|error| panic!("{enumerated}, {length}: {error}\n{expanded}"));
         }
     }

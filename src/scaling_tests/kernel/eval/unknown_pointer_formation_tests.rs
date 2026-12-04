@@ -88,7 +88,7 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         let result = pointer_offset_by_elements_paths(
             &ExecutionState::new(),
             Pointer::new(Address::null(), ProgramType::Int32Pointer),
-            OldMachineTerm::var(Variable(934_001)),
+            (&OldMachineTerm::var(Variable(934_001))).into(),
             4,
             false,
             false,

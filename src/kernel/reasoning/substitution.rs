@@ -3588,7 +3588,7 @@ pub(in crate::kernel) fn collect_execution_state_bound_variables(
             collect_expression_value_bound_variables(value, variables);
         }
     }
-    collect_memory_bound_variables(&state.memory(), variables);
+    collect_memory_bound_variables(state.memory(), variables);
     for fact in state.resources.facts() {
         collect_resource_bound_variables(fact.resource(), variables);
     }
@@ -4594,6 +4594,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_word<'a>(
     BitvectorSubstitution::from_operand(from, to.into()).stored_word(word)
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn substitute_bitvector_variable_in_term<'a>(
     term: &Term,
     from: Variable,
@@ -10131,7 +10132,7 @@ mod integer_mixed_quantifier_tests {
         // free in the replacement even though the load itself is opaque.
         let free_index = Variable(9_101);
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &Address::new(
                 AddressBase::Concrete("integer-witness-capture".into()),
                 AddressOffset::scaled_int32_node(
@@ -10849,7 +10850,7 @@ mod integer_range_fold_substitution_tests {
             AddressOffset::scaled_int32_node(OldMachineTerm::var(item), 4),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );
@@ -10896,7 +10897,7 @@ mod integer_range_fold_substitution_tests {
             ),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );

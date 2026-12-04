@@ -81,5 +81,5 @@ void rewritten_decrease_caller(int32* cell) {
 ```
 
 ```expect
-fail: `decrement_is_decrease.ensures_0`: contract-refinement proof does not establish `Decrease(&decrement)`
+fail: `17:5 (in decrement_is_decrease)`: contract-refinement proof does not establish `Decrease(&decrement)`
 ```

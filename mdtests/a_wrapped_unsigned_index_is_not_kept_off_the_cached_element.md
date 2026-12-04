@@ -26,5 +26,5 @@ int32 read_first(uint32 u) {
 ```
 
 ```expect
-fail: `ensures result == 7` failed for `read_first.ensures_0`
+fail: `ensures result == 7` failed for `6:5 (in read_first)`
 ```

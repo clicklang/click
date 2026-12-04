@@ -32,5 +32,5 @@ struct node* pass_node(struct node* node) {
 ```
 
 ```expect
-fail: left `pass_node.produces_0` unproved
+fail: left `12:5 (in pass_node)` unproved
 ```

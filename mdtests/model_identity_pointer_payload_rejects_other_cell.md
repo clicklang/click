@@ -67,7 +67,7 @@ int cell_same(struct cell* p, struct cell* q) {
 ```
 
 ```expect
-fail: have body tactic 1: `solve` failed for `cell_same.contract`: could not establish `identity == q`
+fail: have body tactic 1: `solve` failed for `26:3 (in cell_same)`: could not establish `identity == q`
 ```
 
 The refusal is a proof failure over pointer equalities, not a lowering

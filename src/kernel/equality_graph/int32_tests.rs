@@ -210,11 +210,11 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     let old_load = load(&before);
     let new_load = load(&after);
     let byte_load = OldMachineTerm::var(load_variable_for_cell_with_origin(
-        &crate::kernel::ProgramPoint::starting_at((&byte_memory).memory()),
+        &crate::kernel::ProgramPoint::starting_at(byte_memory.memory()),
         &pointer,
         crate::kernel::LoadKind::UInt8,
         1,
-        &crate::kernel::ProgramPoint::starting_at((&byte_memory).memory()),
+        &crate::kernel::ProgramPoint::starting_at(byte_memory.memory()),
     ));
     let target = sum(b.clone());
     let premise = eq(&a, &b);
@@ -569,11 +569,11 @@ fn int32_load_identity_keeps_states_separate() {
         )
     };
     let named = OldMachineTerm::var(load_variable_for_cell_with_origin(
-        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+        &crate::kernel::ProgramPoint::starting_at(before.memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
         4,
-        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+        &crate::kernel::ProgramPoint::starting_at(before.memory()),
     ));
     let a = var(41);
     let context = PureFactContext::new()

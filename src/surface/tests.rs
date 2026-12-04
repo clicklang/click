@@ -33,12 +33,16 @@ fn expand_checked_grouped_claim_with_spans(
     function: &str,
 ) -> Result<SelectedTacticExpansion, ClickError> {
     // An omitted proof of one claim is that claim's own proof.
-    for label in ["contract", "ensures_0"] {
-        if let Some(expanded) = expansion::expand_verified_function_claim_with_span(
-            source,
-            verified,
-            &format!("{function}.{label}"),
-        )? {
+    let labels = verified
+        .iter()
+        .map(|theorem| &theorem.function_block)
+        .filter(|block| block.signature().name() == function)
+        .flat_map(|block| [block.contract_claim_label(), block.ensure_claim_label(0)])
+        .collect::<Vec<_>>();
+    for label in labels {
+        if let Some(expanded) =
+            expansion::expand_verified_function_claim_with_span(source, verified, label.as_str())?
+        {
             return Ok(expanded);
         }
     }
@@ -65,19 +69,24 @@ fn expand_function_proof_source(
             // The first written ensure, by its label: an `owns` clause's
             // generated ensure comes first by index. A contract with no
             // written ensure proves that generated one.
-            expand_c_claim_source_by_label(
-                click_source,
-                c_sources,
-                &format!("{function}.ensures_0"),
-            )
-            .or_else(|_| {
-                expand_c_claim_source(
-                    click_source,
-                    c_sources,
-                    function,
-                    ContractProofClaim::Ensure(0),
-                )
-            })
+            expansion::parse_source_with_c_layouts(click_source, c_sources)
+                .and_then(|file| {
+                    let label = file
+                        .function_blocks()
+                        .iter()
+                        .find(|block| block.signature().name() == function)
+                        .map(|block| block.ensure_claim_label(0))
+                        .ok_or_else(|| ClickError::new(format!("no function `{function}`")))?;
+                    expand_c_claim_source_by_label(click_source, c_sources, label.as_str())
+                })
+                .or_else(|_| {
+                    expand_c_claim_source(
+                        click_source,
+                        c_sources,
+                        function,
+                        ContractProofClaim::Ensure(0),
+                    )
+                })
         } else {
             Err(error)
         }
@@ -101,11 +110,14 @@ fn expand_checked_grouped_claims<'a>(
         .collect()
 }
 
+#[track_caller]
 fn expand_checked_function_claim(
     source: &str,
+    c_sources: &[(&str, &str)],
     verified: &[VerifiedProgramTheorem],
     claim: &str,
 ) -> Result<String, ClickError> {
+    let claim = &claim_labels::claim(source, c_sources, claim);
     expand_verified_function_claim_source_by_label(source, verified, claim)?.ok_or_else(|| {
         ClickError::new(format!(
             "checked function claim `{claim}` is not declared in this source"
@@ -2518,8 +2530,9 @@ int32 keep(int32 x, int32 y) {
     )];
     let verified_for_label = verify_c_sources(source, &c_sources)
         .expect("execution-context Integer weakening should verify");
-    let expanded = expand_checked_function_claim(source, &verified_for_label, "keep.weakened")
-        .expect("Integer weakening should expand to a checked certificate");
+    let expanded =
+        expand_checked_function_claim(source, &c_sources, &verified_for_label, "keep.weakened")
+            .expect("Integer weakening should expand to a checked certificate");
     verify_c_sources(&expanded, &c_sources)
         .expect("expanded execution-context Integer weakening should recheck");
 }
@@ -2545,7 +2558,7 @@ theorem integer_affine_two_premise_constant_weakening(x: Integer, y: Integer) {
     let expanded = expand_c_claim_source_by_label(
         source,
         &[],
-        "integer_affine_two_premise_constant_weakening.ensures_0",
+        &crate::surface::claim_labels::claim(source, &[], "ensures -1 <= x + y by {"),
     )
     .expect("two-premise Integer weakening should expand");
     verify_click_theorems(&expanded)
@@ -2580,9 +2593,13 @@ int32 fixed_c_params(int32 i, int32 total, int32 value) {
     )];
     let verified_for_label = verify_c_sources(source, &c_sources)
         .expect("fixed execution scaled lower bound should verify");
-    let expanded =
-        expand_checked_function_claim(source, &verified_for_label, "fixed_c_params.bounded")
-            .expect("fixed execution scaled lower bound should expand");
+    let expanded = expand_checked_function_claim(
+        source,
+        &c_sources,
+        &verified_for_label,
+        "fixed_c_params.bounded",
+    )
+    .expect("fixed execution scaled lower bound should expand");
     assert!(
         expanded.contains("click::integer::add_le"),
         "scaled lower bound expansion should contain ordinary composition: {expanded}"
@@ -2675,6 +2692,10 @@ pub(super) use test_batches;
 mod authority_private_body_tests;
 mod authority_transfer_wrapper_tests;
 mod back_edge_tests;
+/// Unique-text claim needles for a declaration's contract or clauses, shared
+/// with the integration tests.
+#[path = "../../tests/support/claims.rs"]
+pub(crate) mod claim_text;
 mod contract_closing_tests;
 mod contract_tests;
 mod diagnostic_tests;
@@ -2738,9 +2759,12 @@ fn integer_resource_fields_enforce_types_facts_and_states() {
         .replace("total: 18446744073709551617", "total: -1")
         .replace("ensures model.total == 18446744073709551617;", "");
     assert!(verify_c_sources(&negative, &[("change.c", c_source)]).is_err());
-    let expanded =
-        expand_c_claim_source_by_label(source, &[("change.c", c_source)], "change.contract")
-            .unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[("change.c", c_source)],
+        &crate::surface::claim_labels::claim(source, &[("change.c", c_source)], "unfold(model);"),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &[("change.c", c_source)]).unwrap();
 }
 
@@ -2913,7 +2937,11 @@ fn bounded_population_increment_expands_and_checks() {
     let expanded = expand_project_claim_source_by_label(
         project,
         &ProgramInputs::Bundle(inputs.to_vec()),
-        "increment.contract",
+        &crate::surface::claim_in_project(
+            project,
+            &ProgramInputs::Bundle(inputs.to_vec()),
+            "ensures count(tok(o)) == n + 1;",
+        ),
     )
     .unwrap();
     verify_c_project(&project.with_entry_source(expanded), &inputs).unwrap();

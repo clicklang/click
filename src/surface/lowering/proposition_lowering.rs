@@ -1,7 +1,7 @@
 use super::*;
+use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm};
 use MachineIntegerType::Int32;
 
 pub(in crate::surface) fn spec_range_membership_proposition(
@@ -254,41 +254,6 @@ pub(in crate::surface) fn bitvector32_not(value: OldMachineTerm) -> OldMachineTe
             value,
         ),
     }
-}
-
-pub(in crate::surface) fn signed_less_than(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> StoredConditionTerm {
-    StoredConditionTerm::signed_word32_comparison(CompareRelation::LessThan, left, right)
-}
-
-pub(in crate::surface) fn signed_less_equal(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> StoredConditionTerm {
-    StoredConditionTerm::signed_word32_comparison(CompareRelation::LessEqual, left, right)
-}
-
-pub(in crate::surface) fn signed_greater_than(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> StoredConditionTerm {
-    StoredConditionTerm::signed_word32_comparison(CompareRelation::GreaterThan, left, right)
-}
-
-pub(in crate::surface) fn signed_greater_equal(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> StoredConditionTerm {
-    StoredConditionTerm::signed_word32_comparison(CompareRelation::GreaterEqual, left, right)
-}
-
-pub(in crate::surface) fn bitvector32_equal(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> StoredConditionTerm {
-    StoredConditionTerm::signed_word32_comparison(CompareRelation::Equal, left, right)
 }
 
 #[cfg(test)]

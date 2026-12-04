@@ -29,5 +29,5 @@ int32 f(int32 x) { requires x < 100; ensures result == x + 1; }
 ```
 
 ```expect
-fail: failed for `f.ensures_0`
+fail: failed for `5:38 (in f)`
 ```

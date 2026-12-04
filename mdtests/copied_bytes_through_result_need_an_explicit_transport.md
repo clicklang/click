@@ -29,5 +29,5 @@ uint64 copy_r(char* dst, const char* src, uint64 n) {
 ```
 
 ```expect
-fail: checked outcome `implicit tail` search did not retain a complete proof for `copy_r.ensures_0`
+fail: checked outcome `implicit tail` search did not retain a complete proof for `8:5 (in copy_r)`
 ```

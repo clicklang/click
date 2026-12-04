@@ -8500,7 +8500,7 @@ impl<'a> TermRewrite<'a> {
         let bytes = observation
             .as_ref()
             .map(|read| read.bytes)
-            .unwrap_or_else(|| crate::kernel::load_term_access_width_at(&memory, pointer, kind));
+            .unwrap_or_else(|| crate::kernel::load_term_access_width_at(memory, pointer, kind));
         // Changing the address changes which cell's last write matters. A
         // registered observation supplies the point at which to select it.
         if use_origin
@@ -9433,7 +9433,7 @@ mod tests {
             accumulator: Variable(52),
             item: variable,
             body: Box::new(OldMachineTerm::If {
-                condition: condition,
+                condition,
                 then_term: Box::new(OldMachineTerm::constant(7)),
                 else_term: Box::new(OldMachineTerm::constant(0)),
             }),
@@ -10071,7 +10071,7 @@ mod tests {
                         &algebraic_replacements,
                     );
                     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                        rewrite.term(&Term::Condition(condition.into()))
+                        rewrite.term(&Term::Condition(condition))
                     });
                     let result = (
                         rewrite.integer_work_exhausted,
@@ -10604,7 +10604,7 @@ mod tests {
         let base = Address::symbolic(Variable(99833));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(
-                (&crate::kernel::intern_memory(SymbolicMemory::new())).memory(),
+                crate::kernel::intern_memory(SymbolicMemory::new()).memory(),
             ),
             &base,
             LoadKind::Bits64,
@@ -11106,7 +11106,7 @@ mod tests {
         ];
         let offsets = addresses.each_ref().map(|address| {
             let load = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 address,
                 crate::kernel::LoadKind::Int32,
                 4,
@@ -12799,7 +12799,7 @@ mod comparison_read_batch_tests {
 
         let scoped_pointer = Address::symbolic(binder);
         let scoped_name = OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &scoped_pointer,
             LoadKind::Int32,
             4,
@@ -12823,7 +12823,7 @@ mod comparison_read_batch_tests {
         // Equal numeric IDs in different carriers are independent binders.
         let named_address_read =
             OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &scoped_pointer,
                 LoadKind::Int32,
                 4,
@@ -12880,7 +12880,7 @@ mod comparison_read_batch_tests {
             LoadKind::Int32,
         );
         let named = OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             LoadKind::Int32,
             4,

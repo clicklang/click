@@ -34,5 +34,5 @@ void probe(struct holder* h, int32* data, int32 n) {
 }
 ```
 ```expect
-fail: access outside the subobject the pointer designates
+fail: required access authority is unavailable; expression `h->data`
 ```

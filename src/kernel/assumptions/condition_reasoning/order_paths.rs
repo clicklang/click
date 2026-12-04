@@ -1807,7 +1807,7 @@ impl PureFactContext {
             return None;
         }
         // The null pointer's address is zero, which every alignment divides.
-        let null_fact = StoredConditionTerm::address_equal(&pointer, &Address::null());
+        let null_fact = StoredConditionTerm::address_equal(pointer, &Address::null());
         let null = if allow_class_witness {
             self.decide_boolean_operand(null_fact.producer_view())
         } else {
@@ -4275,7 +4275,7 @@ mod shared_read_equality_rule_tests {
         let read = |memory: SymbolicMemory, at: &Address| {
             let memory = crate::kernel::intern_memory(memory);
             OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 at,
                 LoadKind::Int32,
                 4,

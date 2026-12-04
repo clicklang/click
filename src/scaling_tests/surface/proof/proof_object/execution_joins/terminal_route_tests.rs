@@ -1,5 +1,3 @@
-use super::*;
-
 /// C source with one checked allocation and `returns` early returns after it.
 fn fan_out(returns: usize, last: i32) -> String {
     let mut c = String::from(

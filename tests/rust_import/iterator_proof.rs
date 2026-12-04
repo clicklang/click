@@ -85,7 +85,15 @@ fn profile_agrees(fixture: &str) {
 #[cfg(not(feature = "fast-gate"))]
 fn expansion_rechecks(fixture: &str) {
     let p = project(fixture);
-    assert_cli(&p, &["expand", "--claim", "sum.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("bytes.len()));\n} ‸by {"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 #[cfg(not(feature = "fast-gate"))]

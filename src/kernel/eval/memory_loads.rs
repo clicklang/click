@@ -2292,16 +2292,14 @@ fn canonicalized_pointer_value_from_int_cell(
     // storage object containing it. Fresh storage provenance must not
     // manufacture disjointness from the actual pointee.
     // The cached scalar was read at `defining_load`'s address. When that is
-    // not provably this cell, it is a prefix copied from elsewhere, and the
-    // pointer here is this cell's own read, never the other cell's.
+    // another spelling, it is a prefix copied from elsewhere, and the pointer
+    // here is this cell's own read, never the other cell's. Facts proving the
+    // two addresses equal do not change the read: checking relates the two
+    // reads under them (fact-stable lowering).
     let copied_prefix = matches!(
         &defining_load,
         Some(OldMachineTerm::MemoryLoad(_, address, _))
             if address.as_ref() != pointer
-                && (purpose != LoadPurpose::Program || SpecificationReadScope::is_active()
-                    || !crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        address, pointer, assumptions,
-                    ))
     );
     // A volatile read may observe a value memory does not record, so it is
     // never named as the state's read of the cell.
@@ -2343,9 +2341,8 @@ fn canonicalized_pointer_value_from_int_cell(
     // value is still present in the recorded memory. Select that whole value
     // inside the typed read producer; never infer its bounds from the prefix
     // or publish the known pointer as an unconditional name for one cell.
-    // Recovery may cross a store using separation facts. Logical reads and
-    // C expressions in specification scope retain the read term; their
-    // equalities belong in the graph.
+    // Logical reads and C expressions in specification scope retain the read
+    // term; their equalities belong in the graph.
     if purpose != LoadPurpose::Logical
         && !SpecificationReadScope::is_active()
         && let Some(stored) =
@@ -2875,17 +2872,6 @@ fn load_variable_range() -> u64 {
         return range;
     }
     LOAD_VARIABLE_RANGE_SIZE
-}
-
-/// Runs `body` with only the first `range` load-variable ids available, so
-/// distinct loads collide at the hash and a test can watch the probe.
-#[cfg(test)]
-pub(crate) fn with_load_variable_range<T>(range: u64, body: impl FnOnce() -> T) -> T {
-    assert!(range > 0 && range <= LOAD_VARIABLE_RANGE_SIZE);
-    let previous = LOAD_VARIABLE_RANGE_OVERRIDE.with(|cell| cell.replace(Some(range)));
-    let result = body();
-    LOAD_VARIABLE_RANGE_OVERRIDE.with(|cell| cell.set(previous));
-    result
 }
 
 /// Runs `body` with the registry capacity lowered so a test can reach it.
@@ -5725,7 +5711,7 @@ pub(crate) fn load_variable_for_cell(
         at,
         pointer,
         kind,
-        load_term_access_width_at(&at, pointer, kind),
+        load_term_access_width_at(at, pointer, kind),
         at,
     )
 }
@@ -5826,7 +5812,7 @@ pub(crate) mod load_variable_fact_census {
             AddressOffset::constant(0),
         );
         let variable = load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             LoadKind::Int32,
         );
@@ -8131,7 +8117,7 @@ mod tests {
         let mut cache = MemoryLoadAliasCache::default();
 
         let distinct_paths = evaluate_memory_load_paths_with_alias_cache(
-            &current,
+            current,
             read.clone(),
             ProgramType::Int32,
             Vec::new().into(),
@@ -8165,7 +8151,7 @@ mod tests {
         // Reuse the same per-load cache deliberately. Its assumption-context
         // key keeps the distinct answer out of the sibling context where the write aliases.
         let aliasing_paths = evaluate_memory_load_paths_with_alias_cache(
-            &current,
+            current,
             read,
             ProgramType::Int32,
             Vec::new().into(),
@@ -8321,7 +8307,7 @@ mod tests {
                     .generated_load_binding()
                     .is_some()
             );
-            let Proposition::ConditionIs(condition, true) = proposition else {
+            let Proposition::ConditionIs(_condition, true) = proposition else {
                 unreachable!("typed equality");
             };
         }
@@ -9225,6 +9211,73 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_read_through_a_prefix_spelled_elsewhere_is_fact_stable() {
+        // The cell `row + j` caches a prefix read at `row + i`. Whether the
+        // facts prove `i == j` decides only what checking may conclude, never
+        // which read the pointer is: it is this cell's own read either way.
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index: u64| {
+            Address::new(
+                "global:prefix-row".into(),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(index)), 8),
+            )
+        };
+        let (left, right) = (cell(210_181), cell(210_182));
+        let target = Address::symbolic(Variable(210_183));
+        let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
+            .with_bounds(Some(SubobjectBounds::new(target, 4u32.into())));
+        let memory = SymbolicMemory::new()
+            .store(left.clone(), ProgramValue::Pointer(stored.clone()))
+            .without_possible_aliasing_cells(
+                &Address::symbolic(Variable(210_184)),
+                8,
+                &PureFactContext::new(),
+            )
+            .materialize_symbolic_cell(left.clone(), ProgramType::Int32);
+        let prefix = memory.known_value(&left).expect("cached prefix");
+        let memory = memory.store(right.clone(), prefix);
+        let cached = memory.known_value(&right).expect("copied prefix");
+        assert!(
+            matches!(&cached, ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, address, _)) if address.as_ref() == &left),
+            "the cached prefix names the other cell: {cached:?}"
+        );
+        let site = crate::kernel::ProgramPoint::starting_at(&memory);
+        let read_at = |cell: &Address, context: &PureFactContext| {
+            let cached = memory.known_value(cell).expect("cached prefix");
+            let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
+                &memory,
+                cell,
+                &cached,
+                ProgramType::Int32Pointer,
+                &mut ExecutionFacts::new(),
+                context,
+                None,
+                LoadPurpose::Program,
+                &site,
+            )
+            .unwrap() else {
+                panic!("pointer read")
+            };
+            value
+        };
+        let equal = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&left, &right), true);
+        assert!(
+            crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                &left, &right, &equal,
+            )
+        );
+        let none = PureFactContext::new();
+        let under_fact = read_at(&right, &equal);
+        assert_eq!(under_fact, read_at(&right, &none));
+        // Checking relates the two cells' reads where the fact holds.
+        let other = read_at(&left, &none);
+        assert!(equal.pointers_known_equal(under_fact.address(), other.address()));
+        assert!(equal.pointer_provenance_match(&under_fact, &other));
+        assert!(!none.pointer_provenance_match(&under_fact, &other));
+    }
+
+    #[test]
     fn a_pointer_read_through_a_cached_prefix_changes_with_its_upper_half() {
         // A pointer is the whole eight-byte cell. When only its lower four
         // bytes are cached, a store to the upper four bytes changes the
@@ -9500,7 +9553,7 @@ mod tests {
             .store(write.clone(), ProgramValue::Int32(7u32.into()));
         assert!(memory.known_value(&slot).is_none());
         let variable = load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&intern_memory_ref(&memory)).memory()),
+            &crate::kernel::ProgramPoint::starting_at(intern_memory_ref(&memory).memory()),
             &slot,
             LoadKind::Int32,
             8,
@@ -10222,7 +10275,7 @@ mod tests {
             empty.register_pointer_read_at(&value, &state.program_point(), address);
             let cell = crate::kernel::equality_graph::logical_pointer_read_cell(&value)
                 .expect("registered pointer read");
-            record_read_access_width(&cell.parts().0, address, LoadKind::Int32, width);
+            record_read_access_width(cell.parts().0, address, LoadKind::Int32, width);
             value
         };
         let value = read(memory.clone(), &address, 99_103, 8);
@@ -10944,7 +10997,7 @@ mod structural_read_connective_tests {
             SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
         );
         let name = load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
             LoadKind::Int32,
         );
@@ -11187,7 +11240,7 @@ mod structural_read_connective_tests {
             SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
         );
         let name = load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
             LoadKind::Int32,
         );

@@ -581,7 +581,7 @@ mod tests {
         );
         assert!(
             existing_at(
-                &MachineOperandView::Old(&read).read_point().unwrap().0,
+                MachineOperandView::Old(&read).read_point().unwrap().0,
                 &pointer,
                 LoadKind::Int32
             )

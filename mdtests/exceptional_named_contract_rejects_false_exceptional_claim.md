@@ -59,5 +59,5 @@ int32 calm(int32 x) throws int32 {
 ```
 
 ```expect
-fail: apply.exceptional_ensures_0
+fail: 12:1 (in apply)
 ```

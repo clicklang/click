@@ -197,15 +197,14 @@ impl KernelTerm {
             Op::Add | Op::BitwiseOr | Op::BitwiseXor if x == Some(0) => {
                 return right.with_machine_observation_type(format);
             }
-            Op::BitwiseXor => {
+            Op::BitwiseXor
                 if crate::kernel::machine_operand_syntax_cmp(
                     MachineOperandView::Shared(&left),
                     MachineOperandView::Shared(&right),
                 )
-                .is_gt()
-                {
-                    std::mem::swap(&mut left, &mut right);
-                }
+                .is_gt() =>
+            {
+                std::mem::swap(&mut left, &mut right);
             }
             _ => {}
         }

@@ -772,6 +772,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_connected_equality_chain_closure");
+        #[cfg(test)]
+        super::CHAIN_SEARCHES.with(|count| count.set(count.get() + 1));
         use crate::kernel::proof::equality_rewrite::{equality_rewrite_applies, reverse_equality};
         let Some(goal) = search_input.goal() else {
             return Ok(None);
@@ -1825,9 +1827,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             allow_function_unfold,
         } = closers
         {
+            // The typed atomic closure decides the rewritten goal as `solve`
+            // does, so it shares the solve-closure allowance with the
+            // function-unfold solve below: one unit covers both decisions
+            // on one rewritten goal. Once the allowance is spent, only the
+            // direct and local checked closers still run.
+            let mut solved = false;
             if let Some(closed) =
                 crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
                     .or_else(|| {
+                        if budget.solve_closures == 0 {
+                            return None;
+                        }
+                        budget.solve_closures -= 1;
+                        solved = true;
+                        #[cfg(test)]
+                        super::CHAIN_SOLVE_DECISIONS.with(|count| count.set(count.get() + 1));
                         crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(
                             search_input,
                         )
@@ -1844,10 +1859,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 return Ok(Some(closed));
             }
-            if !allow_function_unfold || budget.solve_closures == 0 {
+            if !allow_function_unfold || !solved {
                 return Ok(None);
             }
-            budget.solve_closures -= 1;
             return crate::kernel::search::ProofSearch::try_function_unfold_solve_closure(
                 search_input,
                 &[],

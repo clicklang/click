@@ -195,14 +195,16 @@ pub(super) fn classify(original: &KernelProposition, lowered: &KernelProposition
 /// Appends one audit line: the outcome, the role (`fact` or `goal`), the
 /// census kind, the claim, the tactic, the origin (`written` or `smart`),
 /// the original proposition's diagnostic rendering, the raised form, for
-/// `differs` the lowered proposition's rendering, the container, and the reasons
-/// the raiser noted for reads it could not spell.
+/// `differs` the lowered proposition's rendering, the container, the reasons
+/// the raiser noted for reads it could not spell, and the claim as messages
+/// print it (`identity (in owner)`). The claim column holds the bare
+/// identity, which `--claim` selects and a shell command can carry unquoted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     outcome: RoundTrip,
     role: &str,
     kind: &str,
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     tactic: &str,
     original: &str,
     raised: &str,
@@ -227,13 +229,15 @@ pub(super) fn record(
     // The last field is the verifier thread's name, which names the proof
     // container under `click audit` and the mdtest harness.
     let line = format!(
-        "{}\t{role}\t{kind}\t{claim}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\n",
+        "{}\t{role}\t{kind}\t{}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\t{}\n",
         outcome.tag(),
+        claim.as_str(),
         field(original),
         field(raised),
         field(lowered),
         std::thread::current().name().unwrap_or(""),
         field(reasons),
+        field(claim.printed()),
     );
     #[cfg(test)]
     if CAPTURE.with(|lines| {
@@ -285,7 +289,7 @@ mod tests {
                 RoundTrip::Unraised,
                 "fact",
                 "condition",
-                "f.contract",
+                &crate::surface::ClaimId::test("4:1"),
                 "step",
                 "x == y",
                 "",
@@ -294,10 +298,11 @@ mod tests {
             );
         });
         assert_eq!(lines.len(), 1);
-        assert_eq!(
-            lines[0].trim_end().split('\t').nth(10),
-            Some(reasons.as_str())
-        );
+        let fields = lines[0].trim_end().split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.get(3), Some(&"4:1"));
+        assert_eq!(fields.get(10), Some(&reasons.as_str()));
+        // The last field is the claim as messages print it.
+        assert_eq!(fields.get(11), Some(&"4:1"));
     }
 
     #[test]
@@ -419,8 +424,12 @@ int32 alg_if(int32 x) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
         });
-        for claim in ["int_if", "alg_if"] {
-            let marker = format!("\t{claim}.contract\tintro()\twritten\t");
+        for claim in [
+            "((if 1 < 2 { n } else { 7 }) : Integer) <= n",
+            "(if 1 == 2 { Choice::Left } else { Choice::Right }) == Choice::Right",
+        ] {
+            let claim = crate::surface::claim_labels::claim(source, &[("anchor.c", c)], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("same\tgoal\t")
                     && line.contains(&marker)
@@ -473,16 +482,21 @@ int32 probe(const struct Input* src, {index_type} n, {index_type} k, struct Opti
             let lines = capture(|| {
                 crate::surface::verify_c_sources(&source, &[("indexed_view.c", &c)]).unwrap();
             });
+            let probe = crate::surface::claim_labels::claim(
+                &source,
+                &[("indexed_view.c", &c)],
+                "have at(function.entry, defined(load<uint8>(src->data + k)))",
+            );
             let published = lines.iter().filter(|line| {
-                line.starts_with(
-                    "same\tfact\tforall/implies/MemoryReadDefined\tprobe.contract\thave\t",
-                ) && line.split('\t').nth(7).is_some_and(|raised| {
+                line.starts_with(&format!(
+                    "same\tfact\tforall/implies/MemoryReadDefined\t{probe}\thave\t",
+                )) && line.split('\t').nth(7).is_some_and(|raised| {
                     raised.contains("forall (") && raised.contains("at(function.entry,")
                 })
             });
             assert_eq!(published.count(), 1, "{index_type}: {lines:#?}");
             for kind in ["implies/MemoryReadDefined", "MemoryReadDefined"] {
-                let prefix = format!("same\tfact\t{kind}\tprobe.contract\tinstantiate\t");
+                let prefix = format!("same\tfact\t{kind}\t{probe}\tinstantiate\t");
                 assert!(
                     lines.iter().any(|line| line.starts_with(&prefix)
                         && line
@@ -537,8 +551,9 @@ int32 short_sum(int32 seed) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("folds.c", c)]).unwrap();
         });
-        for claim in ["projection", "short_sum"] {
-            let marker = format!("\t{claim}.contract\tintro()\twritten\t");
+        for claim in ["(1..4).fold(seed", "(1..3).fold(5"] {
+            let claim = crate::surface::claim_labels::claim(source, &[("folds.c", c)], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("same\tgoal\t")
                     && line.contains(&marker)
@@ -563,9 +578,10 @@ int32 short_sum(int32 seed) {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         for claim in [
-            "short_fold_in_arithmetic.ensures_0",
-            "short_fold_with_symbolic_arithmetic.ensures_0",
+            "ensures to_integer(total + 1) == 9 by {",
+            "ensures to_integer(total) == to_integer(seed + 1) by {",
         ] {
+            let claim = &crate::surface::claim_labels::claim(source, &[], claim);
             let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\thave\t");
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
@@ -574,10 +590,12 @@ int32 short_sum(int32 seed) {
                     })),
                 "{claim}: {lines:#?}"
             );
-            let expanded = crate::surface::expand_c_claim_source_by_label(source, &[], claim)
-                .unwrap_or_else(|error| panic!("{}", error.report()));
+            let selected_claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let expanded =
+                crate::surface::expand_c_claim_source_by_label(source, &[], &selected_claim)
+                    .unwrap_or_else(|error| panic!("{}", error.report()));
             assert!(!expanded.contains("normalize("), "{expanded}");
-            crate::surface::without_proof_search_for_claim(claim, || {
+            crate::surface::without_proof_search_for_claim(&selected_claim, || {
                 crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
             })
             .unwrap_or_else(|error| panic!("{claim}\n{error}\n{expanded}"));
@@ -656,6 +674,23 @@ int32 short_sum(int32 seed) {
                 "{name}: {original}: {lines:#?}"
             );
         }
+    }
+
+    /// A pointer a call returned, read as an integer, raises as the call's
+    /// result under the cast, `statement(0).call(f, 0).result as uint64`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_call_result_pointer_read_as_an_integer_round_trips() {
+        let original = "statement(0).call(as_long, 0).result as uint64 == raw as uint64";
+        let lines = round_trips(
+            "a_returned_pointer_designates_its_declared_type.md",
+            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
     }
 
     /// A checked read of a caller's struct field the path leaves unchanged
@@ -994,15 +1029,15 @@ int32 short_sum(int32 seed) {
     }
 
     /// A fact the raiser produces no Surface form for, and no route noted a
-    /// reason for, records the innermost term it failed on: here a returned
-    /// pointer read as an integer, `p as uint64`.
+    /// reason for, records the innermost term it failed on: here a machine
+    /// variable that execution minted and no source construct names.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
         let lines = round_trip_reasons(
-            "a_returned_pointer_designates_its_declared_type.md",
-            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+            "an_empty_population_counts_no_member.md",
+            include_str!("../../../mdtests/an_empty_population_counts_no_member.md"),
         );
         let unraised = lines
             .iter()
@@ -1012,7 +1047,7 @@ int32 short_sum(int32 seed) {
         assert!(
             unraised.iter().all(|(_, _, reasons)| reasons
                 .split("; ")
-                .any(|reason| reason == "unspelled: machine IntegerAddress")),
+                .any(|reason| reason == "unspelled: machine Variable")),
             "{unraised:#?}"
         );
     }
@@ -1603,9 +1638,14 @@ int32 drain(uint32 x) {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
         });
+        let caller = crate::surface::claim_labels::claim(
+            fixture.click_source.as_deref().unwrap(),
+            &sources,
+            "step_until(call(0).entry);",
+        );
         assert!(
             lines.iter().any(|line| {
-                line.starts_with("same\tfact\tMemoryReadDefined\tcaller.contract\tstep\t")
+                line.starts_with(&format!("same\tfact\tMemoryReadDefined\t{caller}\tstep\t"))
                     && line
                         .split('\t')
                         .nth(7)
@@ -1662,7 +1702,10 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "implies/MemoryReadDefined",
             "MemoryReadDefined",
         ] {
-            let prefix = format!("same\tfact\t{kind}\tf.contract\t");
+            let prefix = format!(
+                "same\tfact\t{kind}\t{}\t",
+                crate::surface::claim_labels::claim(source, &[("indexed.c", c)], "step();")
+            );
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
                     && line
@@ -2034,6 +2077,45 @@ pass
         }
     }
 
+    /// A machine comparison over a conversion to its own format, the int32
+    /// comparison `x as uint8 as int32 == x` that the returned byte's
+    /// widening states, lowers as an Integer comparison of observations. It
+    /// raises with `to_integer(..)` on both sides, as C arithmetic does.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s alone"]
+    fn widened_conversion_comparison_round_trips_as_observations() {
+        let text = r#"```c filename=narrow.c
+uint8 narrow_return(int32 x) {
+    return x;
+}
+```
+```click
+verifying "narrow.c";
+uint8 narrow_return(int32 x) {
+    requires x >= 0;
+    requires x <= 255;
+    ensures result == x;
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("widened_conversion_comparison.md", text);
+        let fact = "x as uint8 as int32 == x";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| original != fact || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
@@ -2169,18 +2251,75 @@ void split(struct pr* p) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("split.c", c)]).unwrap();
         });
+        let divide = crate::surface::claim_labels::claim(
+            source,
+            &[("split.c", c)],
+            "produces z: second(p);\n} ‸by {\n    unfold(x);",
+        );
         let loadable = lines
             .iter()
             .filter(|line| {
                 let fields = line.split('\t').collect::<Vec<_>>();
-                fields.get(2) == Some(&"MemoryLoadable")
-                    && fields.get(3) == Some(&"divide.contract")
+                fields.get(2) == Some(&"MemoryLoadable") && fields.get(3) == Some(&divide.as_str())
             })
             .collect::<Vec<_>>();
         assert!(loadable.len() >= 2, "{lines:#?}");
         assert!(
             loadable.iter().all(|line| line.starts_with("same\t")),
             "{loadable:#?}"
+        );
+    }
+
+    /// A range over a struct's array member is formed through the member,
+    /// whose subobject carries it; it raises as `p->data[a..b]` or the one
+    /// element `p->data[j]`, which lower back to that member subobject,
+    /// rather than as a byte view of the owner's own pointer.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.8s in the parallel gate"]
+    fn a_member_array_range_raises_through_its_member() {
+        let c = "struct bytes { int32 tag; uint8 data[4]; };\n\
+                 uint8 set_pointer(struct bytes* p, uint8 value) {\n\
+                 \x20   p->data[2] = value;\n\
+                 \x20   return p->data[1];\n\
+                 }\n";
+        let source = r#"verifying "bytes.c";
+uint8 set_pointer(struct bytes* p, uint8 value) {
+    views p->data[1..2];
+    owns p->data[2..3];
+    ensures p->data[2] == value;
+    ensures result == old(p->data[1]);
+} by {
+    have contains(memory(p->data[2..3]), memory(p->data[2])) by { close(); }
+    have separate(memory(p->data[2]), memory(p->data[1..2])) by {
+        apply(click::separation::separate_restrict(memory(p->data[2..3]), memory(p->data[1..2]), memory(p->data[2]), memory(p->data[1..2])));
+    }
+    step() by { close(); }
+    step_until(function.exit);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("bytes.c", c)]).unwrap();
+        });
+        let resources = lines
+            .iter()
+            .filter(|line| {
+                line.split('\t')
+                    .nth(2)
+                    .is_some_and(|kind| kind == "ResourceContains" || kind == "ResourceSeparate")
+            })
+            .collect::<Vec<_>>();
+        assert!(resources.len() >= 2, "{lines:#?}");
+        assert!(
+            resources.iter().all(|line| line.starts_with("same\t")),
+            "{resources:#?}"
+        );
+        assert!(
+            resources.iter().any(|line| line
+                .split('\t')
+                .nth(7)
+                .is_some_and(|raised| raised.contains("p->data[1..2]"))),
+            "{resources:#?}"
         );
     }
 }

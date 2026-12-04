@@ -33,14 +33,14 @@ fn charon_generic_trait_instances_refine_their_interfaces() {
         (
             "        ensures x < result;\n    }\n}\n\ntrait generic_traits::Scale<u32>",
             "        ensures x + 1 < result;\n    }\n}\n\ntrait generic_traits::Scale<u32>",
-            "`<generic_traits::Square as generic_traits::Scale<i32>>::scale.contract`",
+            "(in <generic_traits::Square as generic_traits::Scale<i32>>::scale)`",
         ),
         // A call through the `u32` instance knows the generic clauses and its
         // own, not the `i32` instance's.
         (
             "    requires x <= 1000;\n    ensures result != x;\n}\n\nfn generic_traits::through_bound",
             "    requires x <= 1000;\n    ensures x < result;\n}\n\nfn generic_traits::through_bound",
-            "generic_traits::wide_total.ensures_0",
+            "(in generic_traits::wide_total)`",
         ),
     ] {
         assert!(SIDECAR.contains(before), "{before}");
@@ -79,28 +79,28 @@ fn charon_generic_trait_objects_carry_state_at_each_instance() {
             Some("fn insert(&mut self, x: i32)"),
             "        ensures count(self) == old(count(self)) + 1;",
             "        ensures count(self) == old(count(self)) + 2;",
-            "`<bags::Counter as bags::Bag<i32>>::insert.contract`",
+            "(in <bags::Counter as bags::Bag<i32>>::insert)`",
         ),
         // A call through the instance knows the interface's fields only.
         (
             Some("fn bags::fill<"),
             "    ensures result == old(count(bag)) + 1;\n    ensures last(bag) == x;\n}\n\nfn bags::fill_dyn",
             "    ensures result == old(count(bag)) + 1;\n    ensures last(bag) == x + 1;\n}\n\nfn bags::fill_dyn",
-            "bags::fill.ensures_1",
+            "(in bags::fill)`",
         ),
         // The packed struct's fields follow its definitions.
         (
             Some("fn bags::through_dyn("),
             "fn bags::through_dyn(x: i32) -> i32 {\n    ensures result == x;",
             "fn bags::through_dyn(x: i32) -> i32 {\n    ensures result == x + 1;",
-            "bags::through_dyn.ensures_0",
+            "(in bags::through_dyn)`",
         ),
         // An implementation defines a `List<T>` field at its instance.
         (
             Some("fn put(&mut self, x: i32)"),
             "        List<i32>::Cons(self.value, List<i32>::Nil)",
             "        List<i32>::Nil",
-            "`<bags::Slot as bags::Holder<i32>>::put.contract`",
+            "(in <bags::Slot as bags::Holder<i32>>::put)`",
         ),
     ] {
         assert!(OBJECT_SIDECAR.contains(before), "{before}");
@@ -141,21 +141,21 @@ fn charon_generic_object_state_is_verified_once_for_every_type() {
             "{\n    }\n    fn get(&self) -> T ",
             "        ensures result == held(self);\n    }\n}",
             "        ensures result != held(self);\n    }\n}",
-            "`<generic_state::Wrap<T> as generic_state::Holder<T>>::get.contract`",
+            "(in <generic_state::Wrap<T> as generic_state::Holder<T>>::get)`",
         ),
         // A caller knows the packed struct's fields from the definitions.
         (
             "fn generic_state::through_dyn(",
             "fn generic_state::through_dyn(x: u32) -> u32 {\n    ensures result == x;",
             "fn generic_state::through_dyn(x: u32) -> u32 {\n    ensures result == x + 1;",
-            "generic_state::through_dyn.ensures_0",
+            "(in generic_state::through_dyn)`",
         ),
         // A shared reference keeps the fields the definitions do not read.
         (
             "fn generic_state::through_peek(",
             "    ensures result == 7;",
             "    ensures result == 8;",
-            "generic_state::through_peek.ensures_0",
+            "(in generic_state::through_peek)`",
         ),
     ] {
         assert!(STATE_SIDECAR.contains(before), "{before}");
@@ -208,24 +208,24 @@ fn charon_generic_implementations_are_verified_once_for_every_type() {
         (
             "        ensures result == x;\n    }\n}\n\n// One",
             "        ensures result != x;\n    }\n}\n\n// One",
-            "<generic_impls::Echo as generic_impls::Keep<T>>::keep.contract",
+            "(in <generic_impls::Echo as generic_impls::Keep<T>>::keep)`",
         ),
         // The generic function's body is checked once for every type.
         (
             "    ensures not first implies result == b;",
             "    ensures result == a;",
-            "generic_impls::pick.ensures_1",
+            "(in generic_impls::pick)`",
         ),
         // A caller at `u32` knows the instance's contract and no more.
         (
             "fn generic_impls::through_wide(x: u32) -> u32 {\n    ensures result == x;",
             "fn generic_impls::through_wide(x: u32) -> u32 {\n    ensures result == x + 1;",
-            "generic_impls::through_wide.ensures_0",
+            "(in generic_impls::through_wide)`",
         ),
         (
             "    ensures result == y;",
             "    ensures result == x;",
-            "generic_impls::choose.ensures_0",
+            "(in generic_impls::choose)`",
         ),
     ] {
         assert!(IMPL_SIDECAR.contains(before), "{before}");
@@ -269,14 +269,14 @@ fn charon_generic_struct_fields_are_verified_once_for_every_type() {
             "fn generic_structs::swap<",
             "    ensures pair.first == old(pair.second);",
             "    ensures pair.first == old(pair.first);",
-            "generic_structs::swap.ensures_0",
+            "(in generic_structs::swap)`",
         ),
         // A caller at `u8` knows the instance's contract and no more.
         (
             "fn generic_structs::swapped(",
             "    ensures result == y;",
             "    ensures result == x;",
-            "generic_structs::swapped.ensures_0",
+            "(in generic_structs::swapped)`",
         ),
         // A stored value of `T` reads back as itself, and only as itself:
         // a generic struct's method is verified once.
@@ -284,7 +284,7 @@ fn charon_generic_struct_fields_are_verified_once_for_every_type() {
             "fn get(",
             "        ensures result == self.value;",
             "        ensures result != self.value;",
-            "generic_structs::Cell<T>::get.ensures_0",
+            "(in generic_structs::Cell<T>::get)`",
         ),
         // Generic code's calls of generic code at its own `U` have their
         // contracts at `U`.
@@ -292,13 +292,13 @@ fn charon_generic_struct_fields_are_verified_once_for_every_type() {
             "fn generic_structs::read_twice<",
             "        ensures result == self.value;\n    }\n\n    fn set",
             "        ensures true;\n    }\n\n    fn set",
-            "generic_structs::read_twice.ensures_0",
+            "(in generic_structs::read_twice)`",
         ),
         (
             "fn generic_structs::via_methods(",
             "fn generic_structs::via_methods(x: u32) -> u32 {\n    ensures result == x;",
             "fn generic_structs::via_methods(x: u32) -> u32 {\n    requires x == 1u32;\n    ensures result == 0u32;",
-            "generic_structs::via_methods.ensures_0",
+            "(in generic_structs::via_methods)`",
         ),
     ] {
         assert!(STRUCT_SIDECAR.contains(before), "{before}");
@@ -331,7 +331,8 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
         (
             "    ensures *left == old(*right);",
             "    ensures *left == old(*left);",
-            "generic_refs::exchange.ensures_0",
+            // Named by the edited clause's position, computed below.
+            "",
         ),
         // A caller at `u32` owns what it lends as `&mut u32`.
         (
@@ -342,12 +343,24 @@ fn charon_references_to_type_parameter_values_are_verified_once() {
     ] {
         assert!(REFERENCE_SIDECAR.contains(before), "{before}");
         let invalid = REFERENCE_SIDECAR.replacen(before, after, 1);
+        let expected = if expected.is_empty() {
+            let clause = invalid.find(after).unwrap() + after.find("ensures").unwrap();
+            let line = invalid[..clause].matches('\n').count() + 1;
+            let column = clause
+                - invalid[..clause]
+                    .rfind('\n')
+                    .map_or(0, |newline| newline + 1)
+                + 1;
+            format!("`{line}:{column} (in generic_refs::exchange)`")
+        } else {
+            expected.to_string()
+        };
         let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
             .err()
             .expect("a claim the generic contracts do not justify must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -361,12 +374,12 @@ fn rust_field_reference_false_postconditions_fail_promptly() {
         (
             "design/charon-trial/generic-refs",
             REFERENCE_SIDECAR,
-            "generic_refs::use_refs.ensures_0",
+            "generic_refs::use_refs",
         ),
         (
             "tests/fixtures/rust-verification/field-reference-calls",
             include_str!("../fixtures/rust-verification/field-reference-calls/refs.click"),
-            "nongeneric_refs::use_refs.ensures_0",
+            "nongeneric_refs::use_refs",
         ),
     ] {
         let project = Project::from_fixture(directory);
@@ -386,7 +399,9 @@ fn rust_field_reference_false_postconditions_fail_promptly() {
             .expect("the swapped field is not the returned value");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(owner), "{rendered}");
+        let expected =
+            claims::named_in_failure(&invalid, &prepared, "ensures result == old(slots.b);");
+        assert!(rendered.contains(&expected), "{rendered}");
         assert!(work < 1_000_000, "{owner}: refusal took {work} work");
     }
 }
@@ -411,12 +426,12 @@ fn charon_generic_resources_are_checked_once_and_used_at_each_type() {
         (
             "    ensures after.value == value;\n",
             "    ensures after.value == old(before.value);\n",
-            "generic_resources::write.ensures_0",
+            "(in generic_resources::write)`",
         ),
         (
             "    ensures after.value == x;\n",
             "    ensures after.value == 0u32;\n",
-            "generic_resources::set_and_get.ensures_1",
+            "(in generic_resources::set_and_get)`",
         ),
     ] {
         assert!(RESOURCE_SIDECAR.contains(before), "{before}");
@@ -450,13 +465,13 @@ fn charon_generic_calls_at_a_copy_struct_compare_whole_struct_values() {
         (
             "    ensures b.x == old(a.x);",
             "    ensures b.x == old(b.x);",
-            "generic_struct_values::swap_pairs.ensures_2",
+            "(in generic_struct_values::swap_pairs)`",
         ),
         // A copy of one field does not make the structs equal.
         (
             "    ensures dst.x == src.x;\n}",
             "    ensures *dst == *src;\n}",
-            "generic_struct_values::copy_first.ensures_0",
+            "(in generic_struct_values::copy_first)`",
         ),
     ] {
         assert!(STRUCT_VALUE_SIDECAR.contains(before), "{before}");

@@ -334,12 +334,6 @@ pub(super) struct PointNode {
     point_writes: Option<PointWrites>,
 }
 
-impl PointNode {
-    pub(in crate::kernel::primitives) fn id(&self) -> ProgramPointId {
-        self.id
-    }
-}
-
 /// Writes made by steps on no path to the point holding them.
 pub(crate) struct PointWrites {
     /// For a loop's iterations, the head point whose step stands for them;
@@ -1815,12 +1809,12 @@ impl Ord for PathLink {
     }
 }
 
-/// A program point: a node a proof path reached, which Surface names with
-/// `at(point, ...)`. A memory read is lowered to its version point, the point
-/// back to which the recorded steps show the cell unchanged, and holds that
-/// point.
-///
-/// Every read includes the version point it names in its term key.
+// A program point: a node a proof path reached, which Surface names with
+// `at(point, ...)`. A memory read is lowered to its version point, the point
+// back to which the recorded steps show the cell unchanged, and holds that
+// point.
+//
+// Every read includes the version point it names in its term key.
 
 /// Where a point's memory is held. A point whose memory is the state its
 /// node recorded holds none of its own (`design/point-named-reads.md`, "Plan":

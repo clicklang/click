@@ -29,7 +29,7 @@ fn unobserved_read_inspection_is_indexed_and_leaves_no_record() {
         });
         assert!(
             existing_at(
-                &MachineOperandView::Old(&read).read_point().unwrap().0,
+                MachineOperandView::Old(&read).read_point().unwrap().0,
                 &pointer,
                 LoadKind::Int32
             )

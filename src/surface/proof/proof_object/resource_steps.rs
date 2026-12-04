@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
-use crate::kernel::{IntegerTerm, SharedIntegerTerm};
+use crate::kernel::{IntegerTerm, SharedIntegerTerm, StoredResourceField};
 
 impl<'a> Proof<'a> {
     /// Whether `resource` names a declared family that is not an
@@ -203,7 +203,7 @@ impl<'a> Proof<'a> {
                     let fact = resource_argument_substitutions(
                         definition,
                         source_resource,
-                        context.claim_label,
+                        context.claim_label.printed(),
                         context.tactic_index,
                     )
                     .ok()
@@ -220,7 +220,7 @@ impl<'a> Proof<'a> {
                     let missing = resource_argument_substitutions(
                         definition,
                         resource,
-                        context.claim_label,
+                        context.claim_label.printed(),
                         context.tactic_index,
                     )
                     .ok()
@@ -265,7 +265,7 @@ impl<'a> Proof<'a> {
             let substitutions = resource_argument_substitutions(
                 definition,
                 source_resource,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
             )?;
             for (index, kernel) in &instantiated.declared {
@@ -2425,7 +2425,7 @@ impl<'a> Proof<'a> {
                 context.parameter_binding(),
                 selected,
                 result,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 self.facts().assumptions(),
             )?
@@ -2847,7 +2847,7 @@ impl<'a> Proof<'a> {
             &execution.core.state,
             self.facts().assumptions(),
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
         )?;
         let mut transition = super::super::resources::with_unfold_witness_names(names, || {
@@ -2960,7 +2960,7 @@ impl<'a> Proof<'a> {
             self.facts().clone(),
             &mut execution.presentation.surface_propositions,
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             true,
         )?;
@@ -3041,13 +3041,20 @@ impl<'a> Proof<'a> {
         else {
             return Ok(resource.clone());
         };
-        let values = values.native_values().into_owned();
         let mut resolved = resource.clone();
         if let ResourceClause::Declared { arguments, .. } = &mut resolved {
-            for (argument, value) in arguments.iter_mut().zip(values) {
-                if let (SyntaxTerm::Old(_), AlgebraicValue::Program(value)) = (&*argument, value) {
-                    *argument = SyntaxTerm::ProgramExpression(ProgramExpression::value(value));
+            for (index, argument) in arguments.iter_mut().enumerate() {
+                if !matches!(argument, SyntaxTerm::Old(_)) {
+                    continue;
                 }
+                let captured = match values.stored_field(index) {
+                    Some(StoredResourceField::Program(value)) => ProgramExpression::value(value),
+                    Some(StoredResourceField::Input(AlgebraicValue::Program(value))) => {
+                        ProgramExpression::value(value)
+                    }
+                    _ => continue,
+                };
+                *argument = SyntaxTerm::ProgramExpression(captured);
             }
         }
         Ok(resolved)
@@ -3059,7 +3066,7 @@ impl<'a> Proof<'a> {
         resource: &ResourceClause,
     ) -> Result<Self, ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new(
-            self.claim_label(),
+            self.claim_label().as_str(),
             "resource fold",
             "resource fold: apply selected fold",
         );
@@ -3162,7 +3169,7 @@ impl<'a> Proof<'a> {
             context.resource_environment,
             resource,
             source_resource,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             self.facts().clone(),
             context.parameter_binding(),
@@ -3275,7 +3282,7 @@ impl<'a> Proof<'a> {
             self.facts().clone(),
             &mut data.surface_propositions,
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             access,
             access == ResourceBodyAccess::Open,
@@ -3413,7 +3420,7 @@ impl<'a> Proof<'a> {
         let checked = fold_composite_resource_on_outcome_for_proof(
             context.resource_environment,
             resource,
-            context.claim_label,
+            context.claim_label.printed(),
             goal.path_index,
             &*goal.data.core.effect_facts,
             self.facts().clone(),

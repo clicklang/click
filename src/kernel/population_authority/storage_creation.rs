@@ -2591,7 +2591,7 @@ impl CreationEvents {
             if assumptions.exact_signed_add_overflow(&current, &OldMachineTerm::constant(1))
                 != Some(false)
                 && !assumptions
-                    .indexed_constant_interval(&entry)
+                    .indexed_constant_interval(entry)
                     .is_some_and(|(_, high)| {
                         high + i64::from(aggregate.delta) < i64::from(i32::MAX)
                     })
