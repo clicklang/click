@@ -2119,8 +2119,7 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
                 Some(&boolean)
             );
             assert_eq!(
-                symbolic_load_value(&site, &cell, ProgramType::Parameter(abstract_type))
-                    .as_ref(),
+                symbolic_load_value(&site, &cell, ProgramType::Parameter(abstract_type)).as_ref(),
                 Some(&opaque)
             );
             assert_eq!(
