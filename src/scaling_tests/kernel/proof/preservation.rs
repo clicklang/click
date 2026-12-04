@@ -173,7 +173,11 @@ fn preservation_scalar_names_do_not_walk_prior_memory_history() {
                     true,
                 );
                 preservation.result = wider;
-                assert!(preservation.apply(|_| true).is_err());
+                assert!(
+                    preservation
+                        .apply(|fact| fact == &preservation.separation)
+                        .is_err()
+                );
             }
             cost
         });
@@ -203,6 +207,48 @@ fn preservation_uses_selected_observations_without_scanning_the_registry() {
     });
     assert!(costs[0] > 0);
     assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+}
+
+#[test]
+fn interior_preservation_work_ignores_range_size_and_memory_history() {
+    for inside in [true, false] {
+        let costs = [4, 16, 64, 256].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let _reads = typed_reads::ReadScope::enter();
+            let (mut preservation, _) = tests::fixture(size, false);
+            let base = Address::symbolic(Variable(8_310_000));
+            let address = base.offset_by_bytes(4 * (size as u32 - u32::from(inside)));
+            let (before, after) = preservation.points();
+            let read = |point: &ProgramPoint| {
+                integer_bits(tests::observe_point(point, &address, ProgramType::Int32)).unwrap()
+            };
+            let goal = Proposition::condition_is(
+                StoredConditionTerm::int32_equal(read(after), read(before)),
+                true,
+            );
+            let Proposition::ResourceSeparate { right, .. } = &mut preservation.separation else {
+                unreachable!()
+            };
+            **right = Resource::Memory(MemoryRange::new_with_element_width(
+                base,
+                0u32.into(),
+                (size as u32).into(),
+                4,
+            ));
+            preservation.result = goal.clone();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                preservation.apply(|fact| fact == &preservation.separation)
+            });
+            if inside {
+                assert_eq!(result.unwrap(), goal);
+            } else {
+                assert!(result.is_err());
+            }
+            work
+        });
+        assert!(costs[0] > 0);
+        assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+    }
 }
 
 #[test]
