@@ -636,6 +636,45 @@ struct TermData {
     argument_leaf: std::sync::OnceLock<Box<PureFunctionArgument>>,
 }
 
+thread_local! {
+    // Keys of dropped terms whose release an outer drop on this thread will
+    // perform. `None` outside any term drop.
+    static RELEASED_KEYS: std::cell::RefCell<Option<Vec<NodeKey>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Dropping a term releases its key, and with it the key's children, in a
+/// loop: a dropped child queues its own key instead of recursing, so freeing
+/// a deep term needs a bounded stack.
+impl Drop for TermData {
+    fn drop(&mut self) {
+        let key = std::mem::replace(&mut self.key, NodeKey::released());
+        let outermost = RELEASED_KEYS.try_with(|released| {
+            let mut released = released.borrow_mut();
+            match released.as_mut() {
+                Some(queue) => {
+                    queue.push(key);
+                    None
+                }
+                None => {
+                    *released = Some(Vec::new());
+                    Some(key)
+                }
+            }
+        });
+        let Ok(Some(key)) = outermost else {
+            return;
+        };
+        drop(key);
+        while let Some(key) =
+            RELEASED_KEYS.with(|released| released.borrow_mut().as_mut().and_then(Vec::pop))
+        {
+            drop(key);
+        }
+        RELEASED_KEYS.with(|released| *released.borrow_mut() = None);
+    }
+}
+
 struct NodeKeyData {
     fingerprint: u64,
     ty: KernelType,
@@ -748,6 +787,13 @@ impl Hash for NodeKey {
     }
 }
 impl NodeKey {
+    /// The childless key a dropped term holds once its own key is released.
+    fn released() -> Self {
+        static RELEASED: std::sync::OnceLock<NodeKey> = std::sync::OnceLock::new();
+        RELEASED
+            .get_or_init(|| Self::new(KernelType::Bool, KernelTermNode::BoolLiteral(true)))
+            .clone()
+    }
     fn new(ty: KernelType, node: KernelTermNode) -> Self {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         ty.hash(&mut hash);
@@ -1184,26 +1230,45 @@ impl Hash for KernelTerm {
 
 #[derive(Default)]
 struct Interner {
-    // A `NodeKey` hashes as its precomputed fingerprint.
-    terms: HashMap<NodeKey, Weak<TermData>, crate::id_hash::U64BuildHasher>,
-    cleanup: VecDeque<NodeKey>,
+    // Buckets by the key's precomputed fingerprint. An entry holds only a weak
+    // handle: a dead term's key, and with it every child handle and cached
+    // reading, is freed when its last handle drops. A later verification run
+    // therefore never meets a term, or a cache, that an earlier run produced
+    // and that no live handle retains.
+    terms: crate::id_hash::U64Map<Vec<Weak<TermData>>>,
+    cleanup: VecDeque<(u64, usize)>,
     next_id: u64,
 }
 impl Interner {
     fn intern(&mut self, key: NodeKey) -> KernelTerm {
-        // Bounded upkeep. A dead parent's key may retain child handles until
-        // this queue reaches it, but no whole interner scan is performed.
+        // Bounded upkeep of dead weak entries; no whole interner scan.
         for _ in 0..self.cleanup.len().min(8) {
-            let key = self.cleanup.pop_front().unwrap();
-            match self.terms.get(&key) {
-                Some(value) if value.strong_count() > 0 => self.cleanup.push_back(key),
-                Some(_) => {
-                    self.terms.remove(&key);
-                }
-                None => {}
+            let (fingerprint, pointer) = self.cleanup.pop_front().unwrap();
+            let Some(bucket) = self.terms.get_mut(&fingerprint) else {
+                continue;
+            };
+            let Some(index) = bucket
+                .iter()
+                .position(|entry| entry.as_ptr() as usize == pointer)
+            else {
+                continue;
+            };
+            if bucket[index].strong_count() > 0 {
+                self.cleanup.push_back((fingerprint, pointer));
+                continue;
+            }
+            bucket.swap_remove(index);
+            if bucket.is_empty() {
+                self.terms.remove(&fingerprint);
             }
         }
-        if let Some(existing) = self.terms.get(&key).and_then(Weak::upgrade) {
+        let fingerprint = key.0.fingerprint;
+        let bucket = self.terms.entry(fingerprint).or_default();
+        if let Some(existing) = bucket
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|existing| existing.key == key)
+        {
             return KernelTerm(existing);
         }
         let id = self.next_id;
@@ -1213,22 +1278,17 @@ impl Interner {
             .expect("kernel term identity exhausted");
         let value = Arc::new(TermData {
             id,
-            key: key.clone(),
+            key,
             integer_identity: Default::default(),
             integer_reading: Default::default(),
             machine_leaf: Default::default(),
             argument_leaf: Default::default(),
             integer_output: Default::default(),
         });
-        // A dead value can be replaced before its key reaches the front of
-        // the queue. The existing queue entry will examine the replacement.
-        if self
-            .terms
-            .insert(key.clone(), Arc::downgrade(&value))
-            .is_none()
-        {
-            self.cleanup.push_back(key);
-        }
+        let weak = Arc::downgrade(&value);
+        self.cleanup
+            .push_back((fingerprint, weak.as_ptr() as usize));
+        bucket.push(weak);
         KernelTerm(value)
     }
 }
