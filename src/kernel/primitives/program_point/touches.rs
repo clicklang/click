@@ -424,10 +424,15 @@ impl TouchIndex {
             }
             | MemoryDerivation::ContractAllocationRetired {
                 allocation_base, ..
-            } if read_bucket(&allocation_base.base).is_some() => {
-                let bucket = read_bucket(&allocation_base.base).expect("indexed lifetime bucket");
-                self.stamp(bucket, touch);
-            }
+            } => match touch_bucket(&allocation_base.base) {
+                Some(bucket) => self.stamp(bucket, touch),
+                // A free ends one block's lifetime and changes no byte of
+                // any other. A block of no bucket, such as one a caller's
+                // pointer names, is among the unbucketed objects, so only
+                // their history moves; a later read of the freed block itself
+                // is refused by ownership, not by this index.
+                None => self.latest = touch.clone(),
+            },
             _ => self.reset(touch),
         }
     }

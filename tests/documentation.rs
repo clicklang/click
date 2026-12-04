@@ -289,6 +289,11 @@ fn command_line_tests_name_every_wall_clock_bound_they_set() {
             "parses_profile_arguments",
             "parses the option; runs no verification",
         ),
+        (
+            "tests.rs",
+            "lowering_audits_take_the_shared_options",
+            "parses the option; runs no verification",
+        ),
     ];
     let mut files = Vec::new();
     files_with_extension(&root().join("src/bin"), "rs", &mut files);

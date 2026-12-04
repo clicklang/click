@@ -30,7 +30,7 @@ fn read_origin_raising_ignores_other_points_with_equal_memory() {
             points.insert(ProgramPointSelector::Mark(format!("other_{index}")), other);
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(points.point_reading_load(&point, &slot).unwrap().0, &mark);
+            assert_eq!(points.point_naming_read(&point).unwrap().0, &mark);
             let _points = SynthesisRecordedPointsScope::enter(&points);
             for retained in [&point, &indexed] {
                 assert_eq!(

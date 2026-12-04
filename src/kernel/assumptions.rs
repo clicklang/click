@@ -8252,29 +8252,37 @@ impl PureFactContext {
                             && self.contains_known(&Proposition::condition_is(read, truth))
                     });
         }
-        if let Some((format, relation, [a, b])) = field.written_comparison_operands() {
-            if let Some(source) =
-                self.observation_comparisons
-                    .written_machine_source(format, relation, [a, b], value)
-            {
-                record_implicit_consulted_premises(self, source);
-                return true;
-            }
-            let known = |relation, operands: [&OldMachineTerm; 2]| {
-                self.equality_graph.knows_machine_comparison(
-                    format,
-                    relation,
-                    operands.map(MachineOperandView::Old),
-                    value,
-                )
-            };
-            return known(relation, [a, b])
+        let knows_machine =
+            |format: MachineIntegerType,
+             relation: CompareRelation,
+             operands @ [a, b]: [MachineOperandView<'_>; 2]| {
+                if let Some(source) = self
+                    .observation_comparisons
+                    .machine_source(format, relation, operands, value)
+                {
+                    record_implicit_consulted_premises(self, source);
+                    return true;
+                }
+                let known = |relation, operands| {
+                    self.equality_graph
+                        .knows_machine_comparison(format, relation, operands, value)
+                };
+                known(relation, [a, b])
                 // An order fact over a widening may be indexed in the opposite direction.
                 || (matches!(format, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
                     && relation != CompareRelation::Equal
                     && known(relation.mirrored(), [b, a]))
                 || sign_bit_known(self.sign_bit_equivalent_conditions(view))
-                || (!value && self.indexed_address_separation(view));
+                || (!value && self.indexed_address_separation(view))
+            };
+        if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
+            field.root().and_then(KernelTerm::machine_predicate_roots)
+            && operands.iter().any(|operand| operand.has_machine_folds())
+        {
+            return knows_machine(format, relation, operands.map(MachineOperandView::Shared));
+        }
+        if let Some((format, relation, operands)) = field.written_comparison_operands() {
+            return knows_machine(format, relation, operands.map(MachineOperandView::Old));
         }
         if let Some(condition) = field.is_pointer_equality().then_some(field) {
             self.equality_graph.knows_condition(condition, value)
@@ -15042,6 +15050,12 @@ mod resource_alias_scaling_tests {
 mod condition_bucket_scaling_tests {
     use super::*;
     include!("../scaling_tests/kernel/assumptions/condition_buckets.rs");
+}
+
+#[cfg(test)]
+mod fold_lookup_scaling_tests {
+    use super::*;
+    include!("../scaling_tests/kernel/assumptions/fold_lookup.rs");
 }
 
 #[cfg(test)]

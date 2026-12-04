@@ -2,6 +2,58 @@
 use super::*;
 
 #[test]
+fn literal_conditional_computation_skips_the_dormant_arm() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let selected = KernelTerm::int32_literal(23);
+    let unequal = KernelTerm::int32_literal(24);
+    let one = KernelTerm::int32_literal(1);
+    let mut dormant =
+        KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991010));
+    let mut depth = 0;
+    let mut baseline = None;
+    for size in [16, 64, 256] {
+        for _ in depth..size {
+            dormant = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [dormant, one.clone()],
+            );
+        }
+        depth = size;
+        for truth in [false, true] {
+            let arms = if truth {
+                [selected.clone(), dormant.clone()]
+            } else {
+                [dormant.clone(), selected.clone()]
+            };
+            let choice = KernelTerm::machine_if_shared(
+                format,
+                [
+                    KernelTerm::boolean_literal(truth),
+                    arms[0].clone(),
+                    arms[1].clone(),
+                ],
+            );
+            for (operands, answer) in [([&choice, &selected], true), ([&unequal, &choice], false)] {
+                let predicate = StoredConditionTerm::written_machine_comparison(
+                    format,
+                    CompareRelation::Equal,
+                    operands.map(MachineOperandView::Shared),
+                );
+                let exports = KernelTermExport::machine_export_count();
+                let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    condition_value(&predicate)
+                });
+                assert_eq!(value, Some(answer));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(work <= *baseline.get_or_insert(work) + 8, "{size}: {work}");
+            }
+        }
+    }
+}
+
+#[test]
 fn selected_constructor_payload_check_scales_with_written_fields() {
     let types = [
         AlgebraicValueType::Program(ProgramType::Int32),

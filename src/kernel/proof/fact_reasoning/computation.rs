@@ -457,6 +457,44 @@ fn observed_bitwise_or_has_set_bit(value: &IntegerTerm) -> bool {
     bitwise_or_has_set_bit(value.operand_view(), value.ty().format().bits())
 }
 
+/// A literal peer can be compared directly with the selected literal arm or
+/// with the byte at the exact read point of a written promotion.
+fn retained_int32_literal_comparison(
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    let literal = |operand: MachineOperandView<'_>| {
+        operand
+            .written_literal()?
+            .constant_at(MachineIntegerType::Int32)
+    };
+    let read = |operand: MachineOperandView<'_>| {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        match root.node() {
+            KernelTermNode::MachineIf { .. } if relation == CompareRelation::Equal => {
+                let (guard, arms) = operand.conditional_view()?;
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    return None;
+                }
+                literal(arms[usize::from(!int32_conditional_guard(guard)?)])
+            }
+            KernelTermNode::MachineCast { .. } => {
+                stored_uint8_literal(MachineIntegerType::Int32, operand)
+            }
+            _ => None,
+        }
+    };
+    let [left, right] = operands;
+    let (left, right) = match [left, right].map(literal) {
+        [Some(left), None] => (left, read(right)?),
+        [None, Some(right)] => (read(left)?, right),
+        _ => return None,
+    };
+    Some(relation.holds(left.to_integer(), right.to_integer()))
+}
+
 fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
     use IntegerComparisonOperator as Op;
     if let Some((operator, operands)) = written_integer_comparison(condition.operand_view()) {
@@ -509,6 +547,11 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         return None;
     }
     if let Some(answer) = known_int32_match_comparison_value(condition.producer_view()) {
+        return Some(answer);
+    }
+    if let Some((MachineIntegerType::Int32, relation, operands)) = view.comparison()
+        && let Some(answer) = retained_int32_literal_comparison(relation, operands)
+    {
         return Some(answer);
     }
     // Literal Integer conversions already retain their checked destination
@@ -1897,6 +1940,48 @@ fn integer_affine_difference(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computes_retained_byte_promotions_at_the_selected_read_point() {
+        let _session = VerificationSession::enter();
+        let address = Address::new("promoted byte".into(), AddressOffset::constant(0));
+        let store = |value| {
+            ProgramPoint::at(&intern_memory(SymbolicMemory::new().store(
+                address.clone(),
+                crate::kernel::uint8(OldMachineTerm::constant(value)),
+            )))
+        };
+        let format = MachineIntegerType::Int32;
+        let limit = KernelTerm::int32_literal(200);
+        for (point, expected) in [(store(250), true), (store(128), false)] {
+            let byte = KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::UInt8,
+                &point,
+                &address,
+                LoadKind::UInt8,
+            )
+            .unwrap();
+            let promoted = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                MachineIntegerType::UInt8,
+                format,
+                byte,
+            );
+            for (relation, operands) in [
+                (CompareRelation::GreaterThan, [&promoted, &limit]),
+                (CompareRelation::LessThan, [&limit, &promoted]),
+            ] {
+                let condition = StoredConditionTerm::written_machine_comparison(
+                    format,
+                    relation,
+                    operands.map(MachineOperandView::Shared),
+                );
+                let exports = KernelTermExport::machine_export_count();
+                assert_eq!(condition_value(&condition), Some(expected));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
+    }
 
     #[test]
     fn computes_written_integer_conversions_without_exporting_them() {

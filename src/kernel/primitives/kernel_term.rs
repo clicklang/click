@@ -710,6 +710,20 @@ impl PartialEq for NodeKey {
                         KernelTermNode::ArrayReference { point: b, pointer: q, element_type: y },
                     ) => a.as_ref().map(ProgramPoint::written_read_key)
                         == b.as_ref().map(ProgramPoint::written_read_key) && p == q && x == y,
+                    (
+                        KernelTermNode::MachineObservationInput {
+                            format: a_format, observation: a, exact: true,
+                        },
+                        KernelTermNode::MachineObservationInput {
+                            format: b_format, observation: b, exact: true,
+                        },
+                    ) => {
+                        // A mixed call's numeric key can share an array argument
+                        // across different written read selections.
+                        a_format == b_format && a == b
+                            && a.captured_machine_application().map(SharedPureApplication::payload_id)
+                                == b.captured_machine_application().map(SharedPureApplication::payload_id)
+                    }
                     (KernelTermNode::Match(a), KernelTermNode::Match(b)) => {
                         a == b && a.arms.iter().zip(&b.arms).all(|(a, b)| {
                             a.binding_names.spellings().eq(b.binding_names.spellings())
@@ -756,6 +770,15 @@ impl NodeKey {
         } = &node
         {
             point.written_read_key().hash(&mut hash);
+        }
+        if let KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } = &node
+            && let Some(application) = observation.captured_machine_application()
+        {
+            application.payload_id().hash(&mut hash);
         }
         node.hash(&mut hash);
         // A fresh legacy identity belongs to its producer. Read observations
@@ -2009,7 +2032,7 @@ impl KernelTerm {
         Self::machine_observation_input(format, observation, false)
     }
 
-    fn machine_observation_input(
+    pub(super) fn machine_observation_input(
         format: MachineIntegerType,
         observation: SharedMachineIntegerTerm,
         exact: bool,

@@ -2182,7 +2182,7 @@ impl Renderer<'_> {
                     self.integer(i.old_form());
                 }
             }
-            Term::PointerOffset(o) => self.offset(o.old_form(), 0),
+            Term::PointerOffset(o) => self.offset(o.root()),
             Term::ProgramValue(v) => self.stored_cvalue(v.retained()),
             Term::ArrayReadPoint(point) => self.memory(point.memory()),
             Term::ExecutionState(s) => self.state(s),
@@ -2439,9 +2439,9 @@ impl Renderer<'_> {
             .expect("pointer equality")
             .with_written(|pair| match pair {
                 crate::kernel::WrittenPointerEquality::Offset([a, b]) => {
-                    self.offset(a, 0);
+                    self.offset(a.shared());
                     self.push(" = ");
-                    self.offset(b, 0);
+                    self.offset(b.shared());
                 }
                 // A wide pointer is the slice of its address and element count,
                 // as Rust spells an unrecorded construction.
@@ -2943,12 +2943,12 @@ impl Renderer<'_> {
         self.bitvector_operand(right);
         self.push(")");
     }
-    fn offset(&mut self, o: &AddressOffset, _depth: usize) {
+    fn offset(&mut self, o: &crate::kernel::SharedAddressOffset) {
         if self.depth >= MAX_DEPTH || self.truncated {
             self.truncated = true;
             return;
         }
-        match o.view() {
+        match o.written_offset_view() {
             OffsetView::Constant(v) => self.fmt(format_args!("{v}")),
             OffsetView::Variable(v) => {
                 let name = self.variable_name(v, "offset");
@@ -2957,9 +2957,9 @@ impl Renderer<'_> {
             OffsetView::Add(a, b) => {
                 self.depth += 1;
                 self.push("(");
-                self.offset(a, 0);
+                self.offset(a);
                 self.push("+");
-                self.offset(b, 0);
+                self.offset(b);
                 self.push(")");
                 self.depth -= 1;
             }
@@ -3071,7 +3071,7 @@ impl Renderer<'_> {
             }
         };
         self.push("+");
-        self.offset(&p.offset, 0);
+        self.offset(p.offset.shared());
         self.push(")");
     }
     fn resource(&mut self, resource: &Resource) {
@@ -3885,15 +3885,19 @@ mod tests {
             AddressOffset::scaled_int64_node(OldMachineTerm::uint64_constant(3), 8, true),
             AddressOffset::constant(-2),
         );
+        let offset = crate::kernel::StoredPointerOffset::from(offset);
+        let expected = crate::kernel::StoredPointerOffset::from(AddressOffset::constant(22));
         let claim = Proposition::Equal(
-            Term::PointerOffset(offset.into()),
-            Term::PointerOffset(AddressOffset::constant(22).into()),
+            Term::PointerOffset(offset.clone()),
+            Term::PointerOffset(expected.clone()),
         );
         let source = surface::source(&claim, &mut MemoryStateLabels::ambient());
         assert!(source.contains(" * 8 + -2"), "{source}");
         let typed = render_internal_proposition_labeled(&claim, &mut MemoryStateLabels::ambient());
         assert!(typed.contains("uint64("), "{typed}");
         assert!(typed.contains("*8 bytes+-2)"), "{typed}");
+        assert!(!offset.has_cached_native_offset());
+        assert!(!expected.has_cached_native_offset());
     }
 
     #[test]

@@ -6,11 +6,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 use click::cli::{self, MdTestExpectation, VerificationInput, source_refs};
 use click::instrumentation::LoweringAudit;
 
-use super::{AuditSource, audit_targets, load_audit_source};
+use super::{
+    AuditSource, LoweringArguments, audit_targets, canonicalize_location, load_audit_source,
+};
 
 /// The outcome of one lowering audit run.
 pub(super) struct LoweringReport {
@@ -21,6 +25,11 @@ pub(super) struct LoweringReport {
     /// and the slow-tests job own those verdicts; the audit lists them so a
     /// count it reports can be read beside them.
     pub(super) unexpected_outcomes: Vec<String>,
+    /// The command that audits the containers this run left, when
+    /// `--max-sites` or `--time-limit` stopped it before the last.
+    pub(super) resume: Option<String>,
+    /// Why the run stopped short at its `--time-limit`, which fails it.
+    pub(super) stopped: Option<String>,
 }
 
 pub(super) fn name(audit: LoweringAudit) -> &'static str {
@@ -30,15 +39,37 @@ pub(super) fn name(audit: LoweringAudit) -> &'static str {
     }
 }
 
-/// Runs `audit` over every proof container under `path`, recording to
-/// `records`.
+/// Runs `audit` over the selected proof containers under `arguments.path`,
+/// recording to `records`. `--start-at` and `--max-sites` select a run of
+/// containers in path order; at `--time-limit` the run starts no further
+/// container, lets those it started finish, and names the next in its resume
+/// command.
 pub(super) fn run(
     audit: LoweringAudit,
-    path: &Path,
+    arguments: &LoweringArguments,
     records: &Path,
-    claims: &[String],
 ) -> Result<LoweringReport, String> {
-    let targets = audit_targets(path)?;
+    let started = Instant::now();
+    let all_targets = audit_targets(&arguments.path)?;
+    let first = match &arguments.start_at {
+        Some(start_at) => {
+            let start = canonicalize_location(start_at)?.path;
+            if !all_targets.contains(&start) {
+                return Err(format!(
+                    "`--start-at` path `{}` is not a proof container in `{}`",
+                    start_at.path.display(),
+                    arguments.path.display()
+                ));
+            }
+            all_targets.partition_point(|target| *target < start)
+        }
+        None => 0,
+    };
+    let end = arguments.max_containers.map_or(all_targets.len(), |count| {
+        all_targets.len().min(first + count)
+    });
+    let targets = &all_targets[first..end];
+    let claims = arguments.claims.as_slice();
     if let Some(parent) = records.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("failed to create `{}`: {error}", parent.display()))?;
@@ -50,13 +81,52 @@ pub(super) fn run(
     audit
         .record_to(Some(records))
         .map_err(|error| format!("failed to open `{}`: {error}", records.display()))?;
-    println!(
-        "{} audit: verifying {} proof containers",
-        name(audit),
-        targets.len()
-    );
+    if targets.len() == all_targets.len() {
+        println!(
+            "{} audit: verifying {} proof containers",
+            name(audit),
+            targets.len()
+        );
+    } else {
+        println!(
+            "{} audit: verifying {} of {} proof containers",
+            name(audit),
+            targets.len(),
+            all_targets.len()
+        );
+    }
+    let deadline = arguments.time_limit.map(|limit| started + limit);
+    // Containers are started in order, so those the deadline left unstarted
+    // are every one from the first of them.
+    let unstarted = AtomicUsize::new(targets.len());
+    let indices = (0..targets.len()).collect::<Vec<_>>();
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
-    let unexpected = cli::run_parallel(&targets, workers, |target| verify_target(target.as_path()));
+    let unexpected = cli::run_parallel(&indices, workers, |&index| {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            unstarted.fetch_min(index, Ordering::Relaxed);
+            return Ok(());
+        }
+        verify_target(targets[index].as_path())
+    });
+    let unstarted = unstarted.into_inner();
+    let next = if unstarted < targets.len() {
+        Some(first + unstarted)
+    } else {
+        (end < all_targets.len()).then_some(end)
+    };
+    let resume = next.map(|next| resume_command(audit, arguments, &all_targets[next]));
+    let stopped = (unstarted < targets.len()).then(|| {
+        format!(
+            "{} audit stopped at its {} wall-clock run bound after {unstarted} of {} selected \
+             proof containers; this bound paces a long audit and is not a verdict about any \
+             proof, so resume with the command above",
+            name(audit),
+            cli::format_duration(arguments.time_limit.expect("only a time limit stops a run")),
+            targets.len()
+        )
+    });
+    // A run that covers only some containers says so in its headline.
+    let coverage = (unstarted < all_targets.len()).then_some((unstarted, all_targets.len()));
     let checked = audit.checked();
     audit
         .record_to(None)
@@ -96,11 +166,47 @@ pub(super) fn run(
             .collect::<String>(),
     )
     .map_err(|error| format!("failed to write `{}`: {error}", changed_path.display()))?;
+    let mut headline = headline(audit, &counts, records);
+    if let Some((verified, total)) = coverage {
+        headline.push_str(&format!("; covers {verified} of {total} proof containers"));
+    }
     Ok(LoweringReport {
-        headline: headline(audit, &counts, records),
+        headline,
         failures: render_failures(audit, &failures, records),
         unexpected_outcomes,
+        resume,
+        stopped,
     })
+}
+
+/// The command that runs `audit` again from `next`, inclusively, with the
+/// options that selected this run.
+fn resume_command(audit: LoweringAudit, arguments: &LoweringArguments, next: &Path) -> String {
+    let mut words = vec![
+        "click".to_string(),
+        "audit".to_string(),
+        name(audit).to_string(),
+    ];
+    for claim in &arguments.claims {
+        words.push("--claim".to_string());
+        words.push(claim.clone());
+    }
+    if let Some(limit) = arguments.time_limit {
+        words.push("--time-limit".to_string());
+        words.push(cli::format_duration(limit));
+    }
+    if let Some(count) = arguments.max_containers {
+        words.push("--max-sites".to_string());
+        words.push(count.to_string());
+    }
+    words.push("--start-at".to_string());
+    words.push(format!("{}:1:1", relative_path(next).display()));
+    words.push(arguments.path.display().to_string());
+    words
+        .iter()
+        .map(|word| cli::shell_quote(word))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `path` relative to the current directory when it lies under it, without
@@ -465,6 +571,7 @@ fn breakdown(outcomes: &BTreeMap<String, usize>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::SourceLocation;
     use super::*;
 
     fn record(outcome: &str, claim: &str, original: &str, container: &str) -> String {
@@ -485,6 +592,104 @@ mod tests {
             fs::write(&path, fixture).unwrap();
             verify_target(&path).unwrap();
         }
+    }
+
+    /// `--start-at` and `--max-sites` select a run of containers in path
+    /// order, `--time-limit` stops starting them, and each partial run names
+    /// the next container in an inclusive resume command.
+    #[test]
+    fn lowering_audits_select_and_pace_whole_containers() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["a.md", "b.md", "c.md"] {
+            fs::write(
+                directory.path().join(name),
+                "```click\ntheorem bound(x: int32) {\n    requires x <= 5;\n    ensures x <= 10;\n}\n```\n",
+            )
+            .unwrap();
+        }
+        let records = directory.path().join("records/raise-lower.tsv");
+        let path = directory.path().to_path_buf();
+        let start = |name: &str| SourceLocation {
+            path: directory.path().join(name),
+            line: 7,
+            column: 3,
+        };
+        let audit = |arguments: LoweringArguments| {
+            run(LoweringAudit::RaiseLower, &arguments, &records).unwrap()
+        };
+        let resume_at = |name: &str| {
+            let location = format!("{}:1:1", directory.path().join(name).display());
+            format!(
+                "--start-at {} {}",
+                cli::shell_quote(&location),
+                cli::shell_quote(&path.display().to_string())
+            )
+        };
+
+        let whole = audit(LoweringArguments {
+            path: path.clone(),
+            ..LoweringArguments::default()
+        });
+        assert!(!whole.headline.contains("covers"), "{}", whole.headline);
+        assert_eq!((whole.resume, whole.stopped), (None, None));
+
+        let bounded = audit(LoweringArguments {
+            path: path.clone(),
+            start_at: Some(start("b.md")),
+            max_containers: Some(1),
+            ..LoweringArguments::default()
+        });
+        assert!(
+            bounded.headline.ends_with("covers 1 of 3 proof containers"),
+            "{}",
+            bounded.headline
+        );
+        assert_eq!(bounded.stopped, None);
+        let resume = bounded.resume.unwrap();
+        assert!(
+            resume.starts_with("click audit raise-lower --max-sites 1 "),
+            "{resume}"
+        );
+        assert!(resume.ends_with(&resume_at("c.md")), "{resume}");
+
+        let out_of_time = audit(LoweringArguments {
+            path: path.clone(),
+            claims: vec!["bound.contract".to_string()],
+            time_limit: Some(std::time::Duration::ZERO),
+            ..LoweringArguments::default()
+        });
+        assert!(
+            out_of_time
+                .headline
+                .ends_with("covers 0 of 3 proof containers"),
+            "{}",
+            out_of_time.headline
+        );
+        assert!(
+            out_of_time
+                .stopped
+                .unwrap()
+                .contains("after 0 of 3 selected proof containers")
+        );
+        let resume = out_of_time.resume.unwrap();
+        assert!(
+            resume.starts_with("click audit raise-lower --claim bound.contract --time-limit 0s "),
+            "{resume}"
+        );
+        assert!(resume.ends_with(&resume_at("a.md")), "{resume}");
+
+        let Err(error) = run(
+            LoweringAudit::RaiseLower,
+            &LoweringArguments {
+                path,
+                start_at: Some(start("records/raise-lower.tsv")),
+                ..LoweringArguments::default()
+            },
+            &records,
+        ) else {
+            panic!("a cursor at no proof container is refused");
+        };
+        assert!(error.contains("is not a proof container"), "{error}");
     }
 
     /// A fact counts once per container, claim and rendering; a fact at no

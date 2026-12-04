@@ -5306,27 +5306,32 @@ impl RecordedStates {
     }
 
     /// The region a footprint runs across, which `R.footprint` names: the
-    /// region its entry point is recorded as entering, when that region's
-    /// recorded exit is the footprint's end point and its recorded footprint
+    /// region its entry point is recorded at, when that region's recorded
+    /// entry and exit are the footprint's points and its recorded footprint
     /// is this one. A point can carry several names (a statement and the
-    /// call it makes end together), so the exit is confirmed by its identity
-    /// rather than read from the point's name.
+    /// call it makes end together, and a region that makes no transition
+    /// enters and exits at one point, recorded under its exit), so the
+    /// region is read from the point's name and both ends are confirmed by
+    /// their identity.
     pub(in crate::surface) fn footprint_region(
         &self,
         footprint: &crate::kernel::RegionFootprint,
     ) -> Option<CodeRegionRef> {
-        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region,
-            kind: ProgramPointKind::Entry,
-        }) = self.point_names.get(&footprint.before_point.id()?)?
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, .. }) =
+            self.point_names.get(&footprint.before_point.id()?)?
         else {
             return None;
         };
-        let exit = ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: region.clone(),
-            kind: ProgramPointKind::Exit,
-        });
-        if self.get(&exit)?.observation_point_id() != footprint.after_point.id() {
+        let point = |kind| {
+            self.get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            }))?
+            .observation_point_id()
+        };
+        if point(ProgramPointKind::Entry) != footprint.before_point.id()
+            || point(ProgramPointKind::Exit) != footprint.after_point.id()
+        {
             return None;
         }
         // A region of several recorded effects has a combined footprint of
@@ -5417,34 +5422,6 @@ impl RecordedStates {
             .program_point()
             .names_read_view(point)
             .then_some((selector, state))
-    }
-
-    /// Name the retained read point. Detached legacy reads may carry a
-    /// canonical projection, so they consult the index of its source memory.
-    fn point_reading_load(
-        &self,
-        point: &crate::kernel::ProgramPoint,
-        pointer: &crate::kernel::Address,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        if point.id().is_some() {
-            return self.point_naming_read(point);
-        }
-        let memory = point.shared_memory();
-        self.point_reading_memory(memory)
-            .or_else(|| {
-                let source = crate::kernel::load_projection_source(memory, pointer)?;
-                self.point_reading_memory(&source)
-            })
-            .or_else(|| self.point_holding_memory(point))
-    }
-
-    /// The recorded point a point's memory is the state at,
-    /// when that point has a name.
-    fn point_holding_memory(
-        &self,
-        point: &crate::kernel::ProgramPoint,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        self.recorded_point_holding(point.memory_point_id()?)
     }
 
     /// The recorded point a memory first occurred at, when it has a name.
@@ -9611,6 +9588,9 @@ struct ReportDetail {
     written_goal: Option<String>,
     /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
     live_view_write_overlap: Option<bool>,
+    /// The step a proof search planned that the checker refused, as
+    /// `click expand` writes it.
+    planned_step: Option<proof::PlannedStep>,
 }
 
 impl ReportDetail {
@@ -11879,6 +11859,11 @@ impl ClickError {
         if missing_classification {
             report.push_str("\n  Click did not classify this verifier failure.");
         }
+        if self.kind == ClickErrorKind::Internal && self.planned_step().is_some() {
+            report.push_str(
+                "\n  proof search planned a step that Click's own check refused; this is a Click defect, not an error in the proof",
+            );
+        }
         for (nested, line) in concise_reason_lines(reason) {
             report.push_str(if nested { "\n    " } else { "\n  " });
             report.push_str(line);
@@ -11899,6 +11884,9 @@ impl ClickError {
         }
         if let Some(tactic) = self.failed_tactic {
             context.push(format!("tactic: {tactic}"));
+        }
+        if let Some(step) = self.planned_step() {
+            context.push(format!("planned step: {}", step.text()));
         }
         if let Some(required) = self.missing_tactic_requirement() {
             context.push(format!("requires: {required}"));
@@ -12318,6 +12306,19 @@ impl ClickError {
         self.diagnostic
             .as_ref()
             .map(|diagnostic| diagnostic.claim_label.as_str())
+    }
+
+    /// The step a proof search planned that the checker refused, if this
+    /// failure is that refusal.
+    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+        self.report_detail.as_ref()?.planned_step.as_ref()
+    }
+
+    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
+            Some(step);
+        self.rendered = std::sync::OnceLock::new();
+        self
     }
 
     pub(crate) fn with_kind(mut self, kind: ClickErrorKind) -> Self {

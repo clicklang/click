@@ -560,6 +560,24 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A region that makes no transition enters and exits at one point,
+    /// recorded under its exit; its footprint still raises as
+    /// `region(2).footprint`.
+    #[test]
+    fn a_zero_transition_region_footprint_round_trips() {
+        let lines = round_trips(
+            "preserve_defined_pointer_through_return_cleanup.md",
+            include_str!("../../../mdtests/preserve_defined_pointer_through_return_cleanup.md"),
+        );
+        assert!(
+            lines.contains(&(
+                "same".to_string(),
+                "separate(region(2).footprint, link[0])".to_string()
+            )),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn a_theorem_resource_parameter_round_trips_by_name() {
         let source = r#"

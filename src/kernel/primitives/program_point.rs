@@ -255,6 +255,9 @@ struct PointReadWrite {
     end: i64,
     version: Weak<PointNode>,
     source: Arc<MemoryDerivation>,
+    /// Where `source` stands in the version point's own step log, counted
+    /// from its newest step.
+    step: u32,
 }
 
 impl PartialEq for PointReadWrite {
@@ -1533,12 +1536,20 @@ fn point_read_index(
     let mut index = before.point_read_index.clone();
     let record_writes = transition != PointTransition::LoopHead;
     if step.previous.is_none() {
-        record_point_read_effect(&mut index, &step.step, version, id, record_writes);
+        record_point_read_effect(&mut index, &step.step, 0, version, id, record_writes);
     } else {
         let effects =
             std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
-        for effect in effects.into_iter().rev() {
-            record_point_read_effect(&mut index, &effect.step, version, id, record_writes);
+        for (position, effect) in effects.into_iter().enumerate().rev() {
+            let position = u32::try_from(position).expect("a point's step log fits a u32");
+            record_point_read_effect(
+                &mut index,
+                &effect.step,
+                position,
+                version,
+                id,
+                record_writes,
+            );
         }
     }
     index
@@ -1547,6 +1558,7 @@ fn point_read_index(
 fn record_point_read_effect(
     index: &mut PointReadIndex,
     step: &Arc<MemoryDerivation>,
+    position: u32,
     version: &Weak<PointNode>,
     id: ProgramPointId,
     record_writes: bool,
@@ -1619,6 +1631,7 @@ fn record_point_read_effect(
                         end,
                         version: version.clone(),
                         source: step.clone(),
+                        step: position,
                     },
                 );
             }
@@ -1786,7 +1799,10 @@ enum ReadSelection {
     Entry,
     CallOutput,
     IndexedCell,
-    IndexedWrite(Arc<MemoryDerivation>),
+    /// Selected by the write at this position in the version point's own
+    /// step log, counted from its newest step. The tag holds no step: the
+    /// point's node holds it ([`ProgramPoint::indexed_write`]).
+    IndexedWrite(u32),
 }
 
 impl std::fmt::Debug for ProgramPoint {
@@ -2057,7 +2073,7 @@ impl ProgramPoint {
     /// view, place and selection. Two such reads can still name the same value.
     pub(in crate::kernel) fn written_read_key(&self) -> impl Eq + std::hash::Hash + '_ {
         let write = match &self.read {
-            ReadSelection::IndexedWrite(source) => Some(Arc::as_ptr(source)),
+            ReadSelection::IndexedWrite(step) => Some(*step),
             _ => None,
         };
         (
@@ -2146,15 +2162,7 @@ impl ProgramPoint {
     /// snapshot is known to hold can supply the cell's version.
     pub(crate) fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let node = self.memory_node()?;
-        // A cell reached through a pointer read is in the object that read's
-        // defining store pointed at: the store's value names the object.
-        let stored = pointer.as_loaded_value().and_then(|read| {
-            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
-            let OffsetView::Constant(bytes) = read.displacement.view() else {
-                return None;
-            };
-            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
-        });
+        let stored = Self::stored_cell(pointer);
         let version = node
             .touch_index
             .last_change(stored.as_ref().unwrap_or(pointer), bytes)
@@ -2163,6 +2171,36 @@ impl ProgramPoint {
             memory: PointMemory::OfPoint,
             path: PathLink(Some(version), IndexedView::Recorded),
             read: ReadSelection::CellVersion,
+        })
+    }
+
+    /// [`Self::unchanged_since`] for a read of `extent`. A value of an
+    /// abstract type has no fixed width, `sizeof(T)` bytes, so it is named
+    /// after the last change to any byte of its object: coarser than its own
+    /// bytes, never later than they last changed, and one lookup.
+    pub(crate) fn unchanged_since_extent(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+    ) -> Option<Self> {
+        match extent {
+            crate::kernel::AccessExtent::Bytes(bytes) => self.unchanged_since(pointer, bytes),
+            crate::kernel::AccessExtent::Object(_) => {
+                let stored = Self::stored_cell(pointer);
+                self.block_unchanged_since(&stored.as_ref().unwrap_or(pointer).base)
+            }
+        }
+    }
+
+    /// A cell reached through a pointer read is in the object that read's
+    /// defining store pointed at: the store's value names the object.
+    fn stored_cell(pointer: &Address) -> Option<Address> {
+        pointer.as_loaded_value().and_then(|read| {
+            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
+            let OffsetView::Constant(bytes) = read.displacement.view() else {
+                return None;
+            };
+            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
         })
     }
 
@@ -2741,7 +2779,7 @@ impl ProgramPoint {
             ) {
                 ReadSelection::CallOutput
             } else {
-                ReadSelection::IndexedWrite(write.source.clone())
+                ReadSelection::IndexedWrite(write.step)
             },
         })
     }
@@ -2772,7 +2810,7 @@ impl ProgramPoint {
         if written != pointer || value.byte_width() != bytes || !matches_source(source) {
             return None;
         }
-        version.read = ReadSelection::IndexedWrite(source.clone());
+        version.read = ReadSelection::IndexedWrite(0);
         Some(version)
     }
 
@@ -2828,15 +2866,21 @@ impl ProgramPoint {
         (pointer == cell).then_some(value)
     }
 
+    /// The write that selected this indexed read: the step at the tag's
+    /// position in the version point's own step log.
     fn indexed_write(&self) -> Option<&MemoryDerivation> {
-        match &self.read {
-            ReadSelection::IndexedWrite(store)
-                if self.path.matches_indexed_view(self.shared_memory()) =>
-            {
-                Some(store)
-            }
-            _ => None,
+        let ReadSelection::IndexedWrite(position) = self.read else {
+            return None;
+        };
+        if !self.path.matches_indexed_view(self.shared_memory()) {
+            return None;
         }
+        let mut log = self.path.0.as_ref()?.steps.as_deref()?;
+        for _ in 0..position {
+            crate::instrumentation::record_deterministic_work(1);
+            log = log.previous.as_deref()?;
+        }
+        Some(log.step.as_ref())
     }
 
     /// The identities of the points this one was reached from.
@@ -2972,6 +3016,45 @@ mod tests {
             joined.path_link().split().and_then(PathLink::id),
             start.program_point().id()
         );
+    }
+
+    /// A value of an abstract type is `sizeof(T)` bytes, a width Click does
+    /// not know. Its read is named after the last change to its object, so a
+    /// store to another object leaves it one read, and a store into its own
+    /// object starts a new one.
+    #[test]
+    fn an_abstract_value_read_is_named_by_its_object() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = TypeParameterName::of(&AlgebraicType::parameter("T".into()));
+        assert!(parameter.has_abstract_size());
+        let extent = AccessExtent::Object(parameter);
+        let value = Address::new("local:value".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block("local:slot", 4)
+                .with_block("local:value", 8),
+        );
+        let written = start.clone().with_memory(start.memory().clone().store(
+            value.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
+        ));
+        let named = |state: &ExecutionState| {
+            state
+                .program_point()
+                .unchanged_since_extent(&value, extent)
+                .expect("an indexed object")
+                .id()
+        };
+        let elsewhere = stored(&written, 7);
+        assert_ne!(elsewhere.program_point_id(), written.program_point_id());
+        assert_eq!(named(&elsewhere), named(&written));
+        let own = elsewhere
+            .clone()
+            .with_memory(elsewhere.memory().clone().store(
+                value.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(2)),
+            ));
+        assert_ne!(named(&own), named(&written));
     }
 
     #[test]
@@ -3464,6 +3547,34 @@ mod tests {
         let (address, value) = store(second, 9);
         let detached = start.with_memory(gap.store(address, value));
         assert!(version(&detached, &first).is_none());
+    }
+
+    #[test]
+    fn each_write_of_a_batch_names_its_own_store() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cells = [slot(), slot().offset_by_bytes(4), slot().offset_by_bytes(8)];
+        let start = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(cells[0].base.clone(), 12));
+        let mut memory = start.memory().clone();
+        for (value, cell) in (7..).zip(&cells) {
+            memory = memory.store(
+                cell.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(value)),
+            );
+        }
+        let batch = start.with_memory(memory);
+        let point = batch.program_point();
+        for (value, cell) in (7..).zip(&cells) {
+            let version = point
+                .indexed_integer_version(cell, LoadKind::Int32)
+                .expect("each write of the batch is indexed");
+            assert_eq!(version.read_version_id(), batch.program_point_id());
+            assert_eq!(
+                version.indexed_integer_store_bits(),
+                Some(&OldMachineTerm::constant(value))
+            );
+            assert!(version.indexed_stored_value_for_cell(cell).is_some());
+        }
     }
 
     #[test]
