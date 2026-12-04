@@ -5768,8 +5768,38 @@ fn synthesize_surface_resource_argument(
             | ProgramValue::Int64(value)
             | ProgramValue::UInt64(value),
         ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables),
-        _ => None,
+        _ => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                format!(
+                    "resource argument: no route for a `{}` value",
+                    debug_variant_path(argument, 2)
+                )
+            });
+            None
+        }
     }
+}
+
+/// The variant path, up to `depth` variants deep, that a value's `Debug`
+/// form opens with: `Program::Float32` for a float argument. It names the
+/// kind a raise reason has no route for.
+fn debug_variant_path(value: &impl std::fmt::Debug, depth: usize) -> String {
+    let debug = format!("{value:?}");
+    let mut path = Vec::new();
+    for segment in debug.split('(').take(depth) {
+        let name = segment
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap_or_default();
+        if name.is_empty() {
+            break;
+        }
+        path.push(name);
+        if name.len() != segment.len() {
+            break;
+        }
+    }
+    path.join("::")
 }
 
 /// A call result already carries its native pointer type. When that type
@@ -5841,7 +5871,15 @@ pub(super) fn synthesize_surface_resource_subject(
     // A theorem's resource parameter is its written name, which lowering
     // reads back to the parameter at the same position.
     if let Resource::Parameter(variable) = resource {
-        let name = bound_variables.get(variable)?.written()?.to_owned();
+        let name = bound_variables
+            .get(variable)
+            .and_then(|binder| binder.written());
+        if name.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource parameter: no written binder names it".to_string()
+            });
+        }
+        let name = name?.to_owned();
         return Some(ResourceSubject::Parameter {
             name,
             index: usize::try_from(variable.0).ok()?,
@@ -5873,13 +5911,20 @@ pub(super) fn synthesize_surface_resource_subject(
         let arguments = arguments
             .native_values()
             .iter()
-            .map(|argument| {
-                synthesize_surface_resource_argument(
+            .enumerate()
+            .map(|(index, argument)| {
+                let raised = synthesize_surface_resource_argument(
                     argument,
                     parameter_binding,
                     state,
                     bound_variables,
-                )
+                );
+                if raised.is_none() {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!("resource `{name}`: argument {index} unspelled")
+                    });
+                }
+                raised
             })
             .collect::<Option<Vec<_>>>()?;
         return Some(ResourceSubject::Declared {
@@ -5890,14 +5935,29 @@ pub(super) fn synthesize_surface_resource_subject(
         });
     }
     let Resource::Memory(range) = resource else {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            format!(
+                "resource: no Surface route for a `{}` resource",
+                debug_variant_path(resource, 1)
+            )
+        });
         return None;
+    };
+    let unspelled = |what: &str| {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            format!("memory range: {what} unspelled")
+        });
     };
     // A scalar's storage is its address, not its current value or the zero
     // offset within its block. The slot index supplies the exact local name.
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
     } else if is_materialized_address(range.base()) {
-        synthesize_materialized_result(range.base())?
+        let Some(base) = synthesize_materialized_result(range.base()) else {
+            unspelled("materialized result base");
+            return None;
+        };
+        base
     } else if let Some(name) = state.locals().name_for_slot(range.base()) {
         let object = ProgramExpression::Variable(surface_local_name(name));
         let address = if state.locals().array_object_element_type(name).is_some() {
@@ -5907,12 +5967,23 @@ pub(super) fn synthesize_surface_resource_subject(
         };
         SyntaxTerm::ProgramExpression(address)
     } else {
-        synthesize_surface_pointer_expression(
+        let Some(base) = synthesize_surface_pointer_expression(
             range.base(),
             parameter_binding,
             state,
             bound_variables,
-        )?
+        ) else {
+            unspelled("base");
+            return None;
+        };
+        base
+    };
+    let cast = |base: SyntaxTerm, to: ProgramType| {
+        let cast = synthesize_observation_operand(base, to.clone());
+        if cast.is_none() {
+            unspelled(&format!("base cast to {to:?}"));
+        }
+        cast
     };
     let surface_base =
         if let Some(saved_result) = synthesize_saved_result_range_base(&surface_base, range) {
@@ -5933,16 +6004,16 @@ pub(super) fn synthesize_surface_resource_subject(
                 && range.carrier_has_known_bounds()
                 && !abstract_object
             {
-                synthesize_observation_operand(surface_base, ProgramType::VoidPointer)?
+                cast(surface_base, ProgramType::VoidPointer)?
             } else {
                 surface_base
             };
             match range.element_width() {
                 _ if abstract_object => surface_base,
-                1 => synthesize_observation_operand(surface_base, ProgramType::UInt8Pointer)?,
-                2 => synthesize_observation_operand(surface_base, ProgramType::UInt16Pointer)?,
-                4 => synthesize_observation_operand(surface_base, ProgramType::Int32Pointer)?,
-                8 => synthesize_observation_operand(surface_base, ProgramType::UInt64Pointer)?,
+                1 => cast(surface_base, ProgramType::UInt8Pointer)?,
+                2 => cast(surface_base, ProgramType::UInt16Pointer)?,
+                4 => cast(surface_base, ProgramType::Int32Pointer)?,
+                8 => cast(surface_base, ProgramType::UInt64Pointer)?,
                 _ => surface_base,
             }
         };
@@ -5966,8 +6037,14 @@ pub(super) fn synthesize_surface_resource_subject(
         synthesize_surface_bitvector(bound, parameter_binding, state, bound_variables)
     };
     let (range_start, range_end) = range.bound_terms();
-    let surface_start = raise_bound(range_start)?;
-    let surface_end = raise_bound(range_end)?;
+    let Some(surface_start) = raise_bound(range_start) else {
+        unspelled("start bound");
+        return None;
+    };
+    let Some(surface_end) = raise_bound(range_end) else {
+        unspelled("end bound");
+        return None;
+    };
     let (Some(semantic_base), Some(start), Some(end)) = (
         contract_expression_to_program_expression(&surface_base),
         contract_expression_to_program_expression(&surface_start),
