@@ -23993,6 +23993,62 @@ fn loop_maintain_expansion_preserves_pointer_arm_binding() {
     verify_c_sources(&expanded, &sources).expect("the expanded proof checks");
 }
 
+/// A `maintain` proof that splits on a proof `if` closes the invariant
+/// bundle member by member, the planner guarding `i <= n` by the earlier
+/// `i >= 0`. The expansion writes that member as `have i <= n`, as the
+/// bundle closure publishes it: the ranking measure's proof that follows
+/// cites it, and cold replay's `close()` only checks available facts.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.8s in the parallel gate"]
+fn guarded_invariant_member_expands_to_the_member_the_measure_cites() {
+    let sources = [(
+        "count.c",
+        r#"
+            void count(int32 n) {
+                int32 i;
+                i = 0;
+                while (i < n) {
+                    i = i + 1;
+                }
+            }
+        "#,
+    )];
+    let source = r#"
+        verifying "count.c";
+        void count(int32 n) {
+            requires n >= 0;
+            ensures 1 == 1;
+        } by {
+            step();
+            step();
+            loop {
+                decreases n - i;
+                invariant i >= 0;
+                invariant i <= n;
+                initialize by close();
+                maintain by {
+                    if i < 5 {
+                        step();
+                    } else {
+                        step();
+                    }
+                }
+            }
+            step();
+            close();
+        }
+    "#;
+    let claim = "count.contract";
+    let expanded = expand_c_claim_source_by_label(source, &sources, claim).unwrap();
+    assert!(expanded.contains("have i <= n by {"), "{expanded}");
+    assert!(!expanded.contains("implies"), "{expanded}");
+    crate::surface::check_audit_claim(claim, true, || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
