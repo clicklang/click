@@ -13044,6 +13044,123 @@ fn conjunct_observations_keep_a_raised_signed_arithmetic_observation() {
     assert_eq!(lower(&spelling), original, "{spelling}");
 }
 
+/// `values[x] == values[9]` for an unsigned `x` is the equality of two
+/// unsigned 64-bit scaled offsets. It raises as the comparison of its
+/// indices, as an `int32` offset equality does, and that comparison lowers
+/// back to the same index read.
+#[test]
+fn an_unsigned_wide_offset_equality_raises_as_its_index_comparison() {
+    use crate::kernel::{
+        KernelTerm, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let binding = LocalBindingId::new(
+        LocalFunctionId::new(None, "unsigned_wide_offset".into()),
+        false,
+        0,
+        Some("x".into()),
+    );
+    binding.initialize_program_type(ProgramType::UInt32);
+    let local = Address::new(
+        AddressBase::AutomaticLocal {
+            binding,
+            instance: LocalStorageInstance::Implicit,
+        },
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let read =
+        crate::kernel::canonical_form_of_load_at(&state.program_point(), local, LoadKind::UInt32);
+    let wide = OldMachineTerm::machine_integer_cast(
+        MachineIntegerType::UInt32,
+        MachineIntegerType::UInt64,
+        read,
+    );
+    let indices = [wide, OldMachineTerm::uint64_constant(9)];
+    let offsets = indices.clone().map(|index| {
+        AddressOffset::scaled_int64_node(index, 4, true)
+            .shared()
+            .clone()
+    });
+    let proposition = Proposition::condition_is(
+        StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets)).unwrap(),
+        true,
+    );
+    let raised = synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+        .expect("an unsigned wide offset equality has a Surface form");
+    let SyntaxProposition::Comparison {
+        operator: ComparisonOperator::Equal,
+        ..
+    } = &raised
+    else {
+        panic!("expected an index comparison: {raised:?}");
+    };
+    let relowered = relower_written_proposition(&raised, &state).expect("lower the raised indices");
+    let Proposition::ConditionIs(comparison, true) = &relowered else {
+        panic!("expected an index comparison: {relowered:?}");
+    };
+    let (_, CompareRelation::Equal, lowered) = comparison.producer_view().comparison().unwrap()
+    else {
+        panic!("expected equal indices: {relowered:?}");
+    };
+    // The comparison lowers to the widened read and the literal it raised
+    // from, in either order.
+    let mut lowered = lowered.map(|index| index.written_predicate_operand().into_owned());
+    if lowered[0] != indices[0] {
+        lowered.swap(0, 1);
+    }
+    assert_eq!(lowered, indices, "{relowered:?}");
+}
+
+/// An offset equality raises as the comparison of its indices only when
+/// the two indices share one stride: `i * 1 == j * 4` is not `i == j`, and
+/// raising it so would lower back to a different fact. Equal strides still
+/// raise.
+#[test]
+fn an_offset_equality_of_two_strides_does_not_raise_as_its_index_comparison() {
+    use crate::kernel::{
+        KernelTerm, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let index = |ordinal, name: &str| {
+        let binding = LocalBindingId::new(
+            LocalFunctionId::new(None, "offset_strides".into()),
+            false,
+            ordinal,
+            Some(name.into()),
+        );
+        binding.initialize_program_type(ProgramType::Int32);
+        let local = Address::new(
+            AddressBase::AutomaticLocal {
+                binding,
+                instance: LocalStorageInstance::Implicit,
+            },
+            AddressOffset::constant(0),
+        );
+        crate::kernel::canonical_form_of_load_at(&state.program_point(), local, LoadKind::Int32)
+    };
+    let (i, j) = (index(0, "i"), index(1, "j"));
+    let raise = |left: i64, right: i64| {
+        let offsets = [(i.clone(), left), (j.clone(), right)].map(|(index, width)| {
+            AddressOffset::scaled_int32_node(index, width)
+                .shared()
+                .clone()
+        });
+        let proposition = Proposition::condition_is(
+            StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets)).unwrap(),
+            true,
+        );
+        synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+    };
+    assert!(raise(4, 4).is_some(), "equal strides raise as indices");
+    assert!(raise(1, 1).is_some(), "equal strides raise as indices");
+    assert_eq!(raise(1, 4), None, "`i * 1 == j * 4` is not `i == j`");
+    assert_eq!(raise(4, 1), None, "`i * 4 == j * 1` is not `i == j`");
+}
+
 #[test]
 fn declared_resource_raises_its_retained_pointer_argument_cold() {
     use crate::kernel::{

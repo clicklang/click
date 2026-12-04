@@ -4751,14 +4751,34 @@ fn synthesize_pointer_equality_proposition(
                 bound_variables,
             )
         }),
-        PointerEquality::Offset(pair) => operands(pair, |offset| {
-            synthesize_surface_pointer_offset(
-                AddressOffset::try_from_ref(offset).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }),
+        PointerEquality::Offset(pair) => {
+            // Each scaled offset raises as its index, so the comparison of the
+            // indices is the offsets' equality only at one common stride.
+            let stride = |offset| match AddressOffset::try_from_ref(offset).ok()?.view() {
+                OffsetView::Int32Scaled { byte_width, .. }
+                | OffsetView::Int64Scaled { byte_width, .. } => Some(byte_width),
+                _ => None,
+            };
+            if let [Some(left), Some(right)] = pair.each_ref().map(|offset| stride(offset))
+                && left != right
+            {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    format!(
+                        "offset equality: its indices have strides {left} and {right}, so \
+                         their comparison is not the offsets' equality"
+                    )
+                });
+                return None;
+            }
+            operands(pair, |offset| {
+                synthesize_surface_pointer_offset(
+                    AddressOffset::try_from_ref(offset).ok()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            })
+        }
         PointerEquality::Pointer(pair) => operands(pair, |pointer| {
             synthesize_pointer_equality_operand(
                 &pointer.export().ok()?,
@@ -7341,9 +7361,17 @@ pub(super) fn synthesize_surface_pointer_offset(
                 .or_else(|| dynamically_indexed_pointer(left, right))
                 .or_else(|| dynamically_indexed_pointer(right, left))
         }
+        // An element index names its scaled offset, as for `int32` above:
+        // `values[x]` for an unsigned `x` scales `(uint64)x`, and two such
+        // offsets are equal exactly when their indices are.
         OffsetView::Int32Scaled {
             index,
             byte_width: 1 | 4,
+        }
+        | OffsetView::Int64Scaled {
+            index,
+            byte_width: 1 | 4,
+            unsigned: true,
         } => raise_written_word(
             index.operand_view(),
             parameter_binding,
