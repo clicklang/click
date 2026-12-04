@@ -2454,4 +2454,39 @@ uint8 set_pointer(struct bytes* p, uint8 value) {
             "{resources:#?}"
         );
     }
+
+    /// A pointer parameter named like the contract result is read through
+    /// `program::result`, so the raised form lowers to the parameter, not
+    /// to the result the contract returns.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_parameter_named_result_raises_through_program() {
+        let c = "int32 *select(int32 *result, int32 *next) { return next; }\n";
+        let source = r#"verifying "select.c";
+int32 *select(int32 *result, int32 *next) {
+    views result[0..1];
+    views next[0..1];
+    requires program::result[0] == 3 and next[0] == 7;
+    ensures load<int32>(program::result) == 3;
+    ensures address(program::result) == address(program::result);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("select.c", c)]).unwrap();
+        });
+        let rows = lines
+            .iter()
+            .filter(|line| {
+                line.split('\t')
+                    .nth(6)
+                    .is_some_and(|original| original.contains("result"))
+            })
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{lines:#?}");
+        assert!(
+            rows.iter().all(|line| line.starts_with("same\t")),
+            "{rows:#?}"
+        );
+    }
 }

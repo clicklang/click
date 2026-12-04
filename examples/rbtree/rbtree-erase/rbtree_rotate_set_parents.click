@@ -42,6 +42,9 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(1));
             }
+            have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
+                preserve(memory(old->__rb_parent_color), statement(0).statement(1));
+            }
             let after = fold(ctx_at(new, root), { model: Context::Top });
             close();
         },
@@ -72,6 +75,9 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 deduce(at(before_parent_store, separate(memory(parent->rb_left), memory(old->__rb_parent_color))));
             }
             have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
+                preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
+            }
+            have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
             }
             have separate(statement(0).statement(0).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
@@ -130,6 +136,9 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
+                    have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
+                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
+                    }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
                     have identity->__rb_parent_color == at(before_link_write, identity->__rb_parent_color) by {
                         preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
@@ -171,6 +180,9 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         deduce(at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
                     have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
+                        preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
+                    }
+                    have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();

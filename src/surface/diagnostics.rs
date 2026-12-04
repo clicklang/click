@@ -5207,12 +5207,33 @@ fn describe_source_cell_of_width(
         if let Some(field) =
             describe_parameter_struct_field_pointer(pointer, parameter, base.address())
         {
-            return Some(SourceCell {
-                object: field,
-                index: CellIndex::Whole,
-                element_bytes: None,
-                index_term: None,
-            });
+            match pointer.as_loaded_value() {
+                // The field's own storage-relative encoding is the field.
+                None => {
+                    return Some(SourceCell {
+                        object: field,
+                        index: CellIndex::Whole,
+                        element_bytes: None,
+                        index_term: None,
+                    });
+                }
+                // A pointer loaded from the field is spelled as the field,
+                // but the cell it points at is one dereference further: the
+                // first element, `input->data[0]`, of a scalar pointee. A
+                // struct pointee's first field is named through the load
+                // (`diagnostic_loaded_pointer_field_cell`), never as the
+                // field the pointer was loaded from.
+                Some(read) => {
+                    if pointee_struct_at(&read.defining_address, parameter_binding).is_none() {
+                        return Some(SourceCell {
+                            object: field,
+                            index: CellIndex::Named("0".to_string()),
+                            element_bytes: None,
+                            index_term: None,
+                        });
+                    }
+                }
+            }
         }
         if let Some(member) =
             describe_parameter_struct_member(pointer, parameter, base.address(), parameter_binding)
@@ -7212,14 +7233,36 @@ pub(in crate::surface) fn diagnostic_loaded_field_load_cell(
     kind: crate::kernel::LoadKind,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
+    loaded_field_cell(pointer, parameter_binding, |field_type| {
+        crate::kernel::LoadKind::of_type(field_type.to_kernel_type())
+            .is_some_and(|read| read.reads_word_of(kind))
+    })
+}
+
+/// A pointer field of the struct a loaded pointer points at, `o->b->next`,
+/// where `o->b` is that load: the cell a pointer read at `pointer` reads.
+pub(in crate::surface) fn diagnostic_loaded_pointer_field_cell(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
+    loaded_field_cell(pointer, parameter_binding, |field_type| {
+        field_type.is_pointer()
+    })
+}
+
+/// The one field of the struct a loaded pointer points at that starts at
+/// `pointer` and whose declared type `accepts`, spelled through the load.
+fn loaded_field_cell(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    accepts: impl Fn(&crate::languages::interface::InterfaceType) -> bool,
+) -> Option<String> {
     pointer.as_loaded_value()?;
     let (address, offset) = loaded_pointer_base(pointer)?;
     let layout =
         object_fields::ambient_struct_layout(&pointee_struct_at(&address, parameter_binding)?)?;
     let mut fields = layout.fields().iter().filter(|(_, field)| {
-        field.offset().bytes().map(u64::from) == Some(offset)
-            && crate::kernel::LoadKind::of_type(field.interface_type().to_kernel_type())
-                .is_some_and(|read| read.reads_word_of(kind))
+        field.offset().bytes().map(u64::from) == Some(offset) && accepts(&field.interface_type())
     });
     let (Some((name, _)), None) = (fields.next(), fields.next()) else {
         return None;

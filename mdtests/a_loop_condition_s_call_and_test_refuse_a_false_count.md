@@ -62,7 +62,11 @@ unsigned count(int n) {
                     if at(statement(2).call(take, 0).entry, left) == 0 {
                         close();
                     } else {
-                        have statement(2).call(take, 0).result == 1 by close();
+                        have statement(2).call(take, 0).result == 1 by {
+                            rewrite(statement(2).call(take, 0).result,
+                                (if at(statement(2).call(take, 0).entry, left) == 0 { 0 } else { 1 }));
+                            close();
+                        }
                         have statement(2).call(take, 0).result != 1 by close();
                         close();
                     }
@@ -94,7 +98,11 @@ unsigned count(int n) {
                 if at(statement(2).call(take, 0).entry, left) == 0 {
                     close();
                 } else {
-                    have statement(2).call(take, 0).result == 1 by close();
+                    have statement(2).call(take, 0).result == 1 by {
+                        rewrite(statement(2).call(take, 0).result,
+                            (if at(statement(2).call(take, 0).entry, left) == 0 { 0 } else { 1 }));
+                        close();
+                    }
                     have statement(2).call(take, 0).result != 1 by close();
                     close();
                 }

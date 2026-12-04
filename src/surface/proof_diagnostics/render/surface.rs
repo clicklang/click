@@ -2464,6 +2464,11 @@ impl Printer<'_> {
             crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
                 .or_else(|| crate::surface::diagnostics::diagnostic_source_cell(address, binding))
                 .or_else(|| {
+                    crate::surface::diagnostics::diagnostic_loaded_pointer_field_cell(
+                        address, binding,
+                    )
+                })
+                .or_else(|| {
                     address.as_loaded_value()?;
                     crate::surface::diagnostics::diagnostic_load_place(address, binding)
                 })
