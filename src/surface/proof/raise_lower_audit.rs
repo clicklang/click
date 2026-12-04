@@ -1176,6 +1176,26 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// A read of a file-static struct's field raises as the field,
+    /// `"left.c"::static(0).value`, not as a typed read of the object's
+    /// storage, `load<int64>("left.c"::static(0).storage() as (uint8 *))`,
+    /// which lowers to a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.5s in the parallel gate"]
+    fn a_static_struct_field_read_round_trips_as_the_field() {
+        let lines = round_trips(
+            "private_state_mutation_reset.md",
+            include_str!("../../../mdtests/private_state_mutation_reset.md"),
+        );
+        let fact = "at(statement(0).call(bump, 0).effect, state.value) == \
+                    click::integer::uint64_wrapping_add(old(state.value), 1u64)";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
     /// A 64-bit read of an `unsigned long` field beside a `uint64` call
     /// raises as the field, `rng->state`: a signed `load<int64>(rng)` makes
     /// C convert the call's side, which lowers to a different equality.
