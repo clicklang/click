@@ -120,6 +120,9 @@ pub(in crate::surface) struct SynthesisStructOwners {
     storage_fields: BTreeMap<Address, StorageField>,
     /// Declaration spellings for kernel identifiers in retained C arguments.
     storage_source_names: BTreeMap<String, SyntaxTerm>,
+    /// The contract's named resource binders by the instance each names:
+    /// `b` for `owns b: box(child)`.
+    instance_binders: BTreeMap<crate::kernel::InstanceId, String>,
 }
 
 /// A scalar field of a global or static struct object.
@@ -290,6 +293,7 @@ impl LocalStructLayoutScope {
             })
             .collect();
         let owners = SynthesisStructOwners {
+            instance_binders: contract_instance_binders(block),
             storage_source_names,
             storage_scalars,
             storage_fields,
@@ -301,6 +305,44 @@ impl LocalStructLayoutScope {
         };
         Self(SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))))
     }
+}
+
+/// The written binders of the contract's named resource clauses, by the
+/// instance identity each binder names. An unnamed instance has no binder to
+/// spell it, so it is left out.
+fn contract_instance_binders(block: &FunctionBlock) -> BTreeMap<crate::kernel::InstanceId, String> {
+    fn collect(
+        clause: &crate::surface::ResourceClause,
+        binders: &mut BTreeMap<crate::kernel::InstanceId, String>,
+    ) {
+        use crate::surface::ResourceClause;
+        match clause {
+            ResourceClause::Named { binding, resource } => {
+                if !binding.unnamed
+                    && let Some(instance) = binding.identity.instance()
+                {
+                    binders
+                        .entry(instance)
+                        .or_insert_with(|| binding.name.clone());
+                }
+                collect(resource, binders);
+            }
+            ResourceClause::Conditional { resource, .. } => collect(resource, binders),
+            _ => {}
+        }
+    }
+    let mut binders = BTreeMap::new();
+    for requirement in &block.requires {
+        if let crate::surface::Requirement::Resource(clause) = requirement {
+            collect(clause, &mut binders);
+        }
+    }
+    for ensure in &block.ensures {
+        if let crate::surface::Ensure::Resource(clause) = &ensure.ensure {
+            collect(clause, &mut binders);
+        }
+    }
+    binders
 }
 
 /// Restore declaration names in one retained call argument. This traverses
@@ -1791,6 +1833,30 @@ fn synthesize_surface_proposition_with_bound_variables(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || {
+            format!(
+                "proposition {}",
+                super::raise_lower_census::kind(proposition)
+            )
+        },
+        || {
+            synthesize_surface_proposition_with_bound_variables_unaudited(
+                proposition,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        },
+    )
+}
+
+fn synthesize_surface_proposition_with_bound_variables_unaudited(
+    proposition: &Proposition,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
     let _frame = SurfaceSynthesisFrame::enter("proposition")?;
     match proposition {
         Proposition::And(left, right)
@@ -2878,6 +2944,18 @@ fn synthesize_bool_word(
 #[inline(never)]
 /// Spell a logical Bool by its structure, including Bool operands of calls.
 fn synthesize_surface_bool(
+    view: crate::kernel::BooleanOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("bool", &view),
+        || synthesize_surface_bool_unaudited(view, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_bool_unaudited(
     view: crate::kernel::BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -4245,6 +4323,18 @@ fn synthesize_surface_integer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("integer", &term),
+        || synthesize_surface_integer_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_integer_unaudited(
+    term: &crate::kernel::SharedIntegerTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     // Keep the carrier's bridge identity: a native clone and re-intern here
     // discards the caller's shared handoff before reaching the common renderer.
     let term = crate::kernel::KernelTermImport::default().integer(term);
@@ -4489,6 +4579,18 @@ fn raise_float_expression(
 /// children; the legacy leaf dispatch is temporary and never projects away
 /// part of a value. Fold bodies retain their typed lexical scope.
 pub(super) fn raise_kernel_term(
+    term: &crate::kernel::KernelTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("term", &term.node()),
+        || raise_kernel_term_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn raise_kernel_term_unaudited(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -6040,13 +6142,10 @@ fn synthesize_unsigned_comparison(
             .or_else(|| {
                 let expression =
                     synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?;
-                // A state-relative operand is left to the diagnostic
-                // renderer, which spells it in its state, preserving
-                // loop-ranking observations and refusal diagnostics.
-                // Division/remainder still cast within their own state
-                // when reconstructing those operations.
+                // A state-relative operand is the uint32 word itself, spelled
+                // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
-                    return None;
+                    return Some(expression);
                 }
                 synthesize_uint32_operand(expression)
             }),
@@ -6288,6 +6387,42 @@ pub(super) fn synthesize_surface_resource_subject(
             name: name.clone(),
             arguments,
             parameter_types: Vec::new(),
+        });
+    }
+    // A contract-bound instance is its binder, `b` for `owns b: box(child)`.
+    // A bare binder names the instance the state holds under that identity,
+    // so it spells this instance only while the state holds this one: a
+    // consumed, produced or remade instance is another value of the binder.
+    // Such an instance stays unraised for now; its spelling is `at(P, b)`,
+    // with `P` the point recorded where the instance was introduced.
+    if let Resource::Instance(instance) = resource {
+        let identity = instance.identity();
+        let name = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .instance_binders
+                .get(&identity)
+                .cloned()
+        });
+        let Some(name) = name else {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: no contract binder names it".to_string()
+            });
+            return None;
+        };
+        if !state
+            .resource_instance_at_path(identity, &[])
+            .is_some_and(|held| held.is_same_value(instance))
+        {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: its binder names another instance here".to_string()
+            });
+            return None;
+        }
+        return Some(ResourceSubject::Instance {
+            name,
+            identity,
+            at: None,
         });
     }
     let Resource::Memory(range) = resource else {
@@ -7526,6 +7661,18 @@ fn synthesize_surface_sequence(
 }
 
 fn synthesize_surface_bitvector(
+    term: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("machine", &term),
+        || synthesize_surface_bitvector_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_bitvector_unaudited(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -10206,6 +10353,25 @@ fn synthesize_surface_pointer_expression(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("pointer", &pointer),
+        || {
+            synthesize_surface_pointer_expression_unaudited(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        },
+    )
+}
+
+fn synthesize_surface_pointer_expression_unaudited(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     let raised = synthesize_surface_pointer_expression_routes(
         pointer,
         parameter_binding,
@@ -10922,6 +11088,18 @@ fn raise_float_read_place(
 /// `Type::Variant(fields)`. Historical fields use their recorded introduction
 /// point; a candidate is admitted only after it re-lowers exactly.
 fn synthesize_surface_algebraic(
+    term: &crate::kernel::AlgebraicTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("algebraic", &term),
+        || synthesize_surface_algebraic_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_algebraic_unaudited(
     term: &crate::kernel::AlgebraicTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,

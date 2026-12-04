@@ -60,11 +60,93 @@ pub(crate) fn note_reason(reason: impl FnOnce() -> String) {
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
+    let previous_unspelled = UNSPELLED.with(|slot| slot.take());
     let result = run();
+    UNSPELLED.with(|slot| slot.replace(previous_unspelled));
     let noted = REASONS
         .with(|reasons| reasons.replace(previous))
         .unwrap_or_default();
     (result, noted.into_iter().collect::<Vec<_>>().join("; "))
+}
+
+thread_local! {
+    /// The innermost term the raiser failed to spell on the chain that made
+    /// the fact being raised fail ([`spelling`]).
+    static UNSPELLED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `raise`, the raiser's spelling of one term, and keeps the innermost
+/// term it failed on. A spelling that succeeds discards the failures under
+/// it; one that fails keeps the failure under it, or `describe`s its own term
+/// when none was kept. A caller that fails after an operand failed keeps that
+/// operand, even if it fails for another reason after a later alternative
+/// succeeded. Only while the audit raises a fact ([`collecting_reasons`]).
+pub(crate) fn spelling<T>(
+    describe: impl FnOnce() -> String,
+    raise: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if REASONS.with(|reasons| reasons.borrow().is_none()) {
+        return raise();
+    }
+    // Set aside what the caller kept, so a failure under this spelling is
+    // told from one before it.
+    let before = UNSPELLED.with(|slot| slot.take());
+    let raised = raise();
+    UNSPELLED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if raised.is_some() {
+            // The failures under it were alternatives it did not need; what
+            // the caller kept may still be the caller's cause, such as an
+            // operand raised before this one.
+            *slot = before;
+        } else if slot.is_none() {
+            *slot = Some(describe());
+        }
+    });
+    raised
+}
+
+/// The reason for a fact the raiser produced no Surface form for: the
+/// innermost term [`spelling`] kept, or the proposition itself.
+pub(super) fn unspelled_reason() -> String {
+    let term = UNSPELLED.with(|slot| slot.take());
+    format!(
+        "unspelled: {}",
+        term.unwrap_or_else(|| "proposition".to_string())
+    )
+}
+
+/// Notes [`unspelled_reason`] for a fact the raiser produced no Surface
+/// form for, when no route noted a reason of its own: every `unraised`
+/// record then says why.
+pub(super) fn note_unspelled_reason() {
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut()
+            && reasons.is_empty()
+        {
+            reasons.insert(unspelled_reason());
+        }
+    });
+}
+
+/// `sort` and the kernel constructor `term` is built by: its `Debug` text up
+/// to the first delimiter, without formatting the rest of the term.
+pub(crate) fn term_head(sort: &str, term: &dyn std::fmt::Debug) -> String {
+    struct Head(String);
+    impl std::fmt::Write for Head {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            for character in text.chars() {
+                if matches!(character, '(' | '{' | ' ' | ',' | ')' | '}') || self.0.len() >= 48 {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push(character);
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head(String::new());
+    let _ = std::fmt::write(&mut head, format_args!("{term:?}"));
+    format!("{sort} {}", head.0)
 }
 
 /// How one round trip ended.
@@ -865,20 +947,21 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
-    fn an_unraised_resource_kind_is_named_as_the_reason() {
+    fn a_contract_resource_instance_round_trips_by_its_binder() {
         let lines = round_trip_reasons(
             "an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md",
             include_str!(
                 "../../../mdtests/an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md"
             ),
         );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), slot[0])")
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{lines:#?}");
         assert!(
-            lines.contains(&(
-                "unraised".to_string(),
-                "separate(box(child), slot[0])".to_string(),
-                "resource: no Surface route for a `Instance` resource".to_string(),
-            )),
-            "{lines:#?}"
+            separations.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{separations:#?}"
         );
     }
 
@@ -907,6 +990,106 @@ int32 short_sum(int32 seed) {
                     .any(|reason| reason.starts_with("lowering: ")
                         && reason.len() > "lowering: ".len())),
             "{unlowered:#?}"
+        );
+    }
+
+    /// A fact the raiser produces no Surface form for, and no route noted a
+    /// reason for, records the innermost term it failed on: here a returned
+    /// pointer read as an integer, `p as uint64`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
+        let lines = round_trip_reasons(
+            "a_returned_pointer_designates_its_declared_type.md",
+            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+        );
+        let unraised = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unraised")
+            .collect::<Vec<_>>();
+        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(
+            unraised.iter().all(|(_, _, reasons)| reasons
+                .split("; ")
+                .any(|reason| reason == "unspelled: machine IntegerAddress")),
+            "{unraised:#?}"
+        );
+    }
+
+    /// Spelling records a failure only while a fact is raised, keeps the
+    /// innermost one on the failing chain, and drops the failures under a
+    /// spelling that succeeded.
+    #[test]
+    fn spelling_keeps_the_innermost_failure_of_the_failing_chain() {
+        assert_eq!(
+            spelling(|| unreachable!("not collecting"), || None::<()>),
+            None
+        );
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "outer".to_string(),
+                || {
+                    // An alternative that failed, then one that succeeded.
+                    let _ = spelling(|| "abandoned".to_string(), || None::<()>);
+                    spelling(|| "spelled".to_string(), || Some(()))?;
+                    spelling(|| "innermost".to_string(), || None::<()>)
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: innermost");
+        // An operand that failed before another succeeded stays the cause of
+        // the comparison that needed both.
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "comparison".to_string(),
+                || {
+                    let left = spelling(|| "left".to_string(), || None::<()>);
+                    let right = spelling(|| "right".to_string(), || Some(()));
+                    left.zip(right)
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: left");
+        // A term whose parts all spell, but which has no spelling itself,
+        // names itself.
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "whole".to_string(),
+                || {
+                    spelling(|| "part".to_string(), || Some(()))?;
+                    None::<()>
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: whole");
+        let (reason, _) = collecting_reasons(unspelled_reason);
+        assert_eq!(reason, "unspelled: proposition");
+    }
+
+    #[test]
+    fn a_consumed_resource_instance_is_not_raised_as_its_bare_binder() {
+        let lines = round_trip_reasons(
+            "a_consumed_resource_instance_is_named_at_a_mark.md",
+            include_str!("../../../mdtests/a_consumed_resource_instance_is_named_at_a_mark.md"),
+        );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), slot[0])")
+            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .collect::<Vec<_>>();
+        // Before the call `b` is held and spells the instance; after it the
+        // binder names nothing held, so the consumed instance stays unraised.
+        assert!(separations.contains(&("same", "")), "{lines:#?}");
+        assert!(
+            separations.contains(&(
+                "unraised",
+                "resource instance: its binder names another instance here"
+            )),
+            "{lines:#?}"
         );
     }
 
@@ -1263,6 +1446,27 @@ int32 short_sum(int32 seed) {
         assert!(
             calls.iter().all(|(outcome, _)| outcome == "same"),
             "{calls:#?}"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_comparison_of_a_state_relative_read_round_trips() {
+        // A uint32 comparison whose operand reads `at(state, x)` raised to
+        // nothing: the operand was refused rather than spelled in its state.
+        let lines = round_trips(
+            "an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md",
+            include_str!(
+                "../../../mdtests/an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md"
+            ),
+        );
+        let compared = lines
+            .iter()
+            .filter(|(_, original)| original.contains("at(statement(1).statement(0).entry, x)"))
+            .collect::<Vec<_>>();
+        assert!(!compared.is_empty(), "{lines:#?}");
+        assert!(
+            compared.iter().all(|(outcome, _)| outcome == "same"),
+            "{compared:#?}"
         );
     }
 

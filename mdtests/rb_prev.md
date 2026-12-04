@@ -636,7 +636,9 @@ theorem plug_keeps_last(ctx: Context, sub: RbTree, node: struct rb_node*) {
     }
 }
 
-function ctx_node_is(ctx: Context, p: struct rb_node*) -> int32 {
+// Only pointer identity is inspected here; the tagged parent need not carry
+// an rb_node object class before the context proves it is null or a node.
+function ctx_node_is(ctx: Context, p: void*) -> int32 {
     match ctx {
         Context::Top => if p == 0 { 1 } else { 0 },
         Context::Left(identity, grandparent, color, sibling_model, up_model) =>
@@ -1147,7 +1149,7 @@ theorem plug_successor(ctx: Context, sub: RbTree,
     }
 }
 
-theorem ctx_node_is_top(p: struct rb_node*) {
+theorem ctx_node_is_top(p: void*) {
     requires ctx_node_is(Context::Top, p) == 1;
     ensures p == 0 by {
         if p == 0 {
@@ -1167,7 +1169,7 @@ theorem ctx_node_is_top(p: struct rb_node*) {
 }
 
 theorem ctx_node_is_left(identity: struct rb_node*, grandparent: struct rb_node*, color: Color,
-                         sibling_model: RbTree, up_model: Context, p: struct rb_node*) {
+                         sibling_model: RbTree, up_model: Context, p: void*) {
     requires ctx_node_is(Context::Left(identity, grandparent, color, sibling_model, up_model), p)
         == 1;
     ensures identity == p by {
@@ -1192,7 +1194,7 @@ theorem ctx_node_is_left(identity: struct rb_node*, grandparent: struct rb_node*
 }
 
 theorem ctx_node_is_right(identity: struct rb_node*, grandparent: struct rb_node*, color: Color,
-                          sibling_model: RbTree, up_model: Context, p: struct rb_node*) {
+                          sibling_model: RbTree, up_model: Context, p: void*) {
     requires ctx_node_is(Context::Right(identity, grandparent, color, sibling_model, up_model), p)
         == 1;
     ensures identity == p by {
