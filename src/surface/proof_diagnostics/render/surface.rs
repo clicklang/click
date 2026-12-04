@@ -296,6 +296,21 @@ pub(in crate::surface) fn source_application_count(
     )
 }
 
+/// The source spelling of a call to a Click function, with each argument
+/// spelled from its retained typed value.
+pub(in crate::surface) fn source_click_call(
+    name: &str,
+    arguments: &[PureFunctionArgument],
+    parameters: crate::surface::ParameterBinding<'_>,
+) -> String {
+    let mut labels = MemoryStateLabels::naming(parameters);
+    bounded(
+        printer(&mut labels, Mode::Source)
+            .call(name, arguments, 0)
+            .map_or_else(|| "…".into(), |call| call.text),
+    )
+}
+
 /// The total source spelling of one exact-arithmetic term.
 pub(super) fn integer(value: &IntegerTerm, labels: &mut MemoryStateLabels) -> String {
     bounded(

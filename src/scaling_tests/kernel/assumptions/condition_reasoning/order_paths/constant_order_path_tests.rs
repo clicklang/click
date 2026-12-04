@@ -83,3 +83,43 @@ fn constant_start_order_path_scales_linearly_in_chain_length() {
         );
     }
 }
+
+/// The evidence walk from a constant reads only the facts that can reach
+/// its end: every held resource's `0 <= x` fact is a constant-lower edge,
+/// and the checking callers (store effects, index ranges) run this walk.
+#[test]
+fn constant_start_order_evidence_scales_flat_in_unrelated_constant_bounds() {
+    for hit in [false, true] {
+        let mut samples = Vec::new();
+        for size in [16_u64, 32, 64, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let index = var(766_000);
+            let middle = var(766_001);
+            let mut context = PureFactContext::new();
+            if hit {
+                context = order(context, OldMachineTerm::constant(0), middle.clone());
+                context = order(context, middle, index.clone());
+            }
+            for id in 0..size {
+                let held = var(767_000 + id);
+                context = order(context, OldMachineTerm::constant(0), held.clone());
+                context = order(context, held, var(768_000 + id));
+            }
+            let (evidence, work) = crate::instrumentation::measure_deterministic_work(|| {
+                context.exact_signed_order_path_evidence(
+                    &OldMachineTerm::constant(0),
+                    &index,
+                    false,
+                )
+            });
+            assert_eq!(evidence.is_some(), hit);
+            samples.push((size, work));
+        }
+        for pair in samples.windows(2) {
+            assert!(
+                pair[1].1 <= pair[0].1 + 8,
+                "order evidence from a constant grew with unrelated bounds (hit: {hit}): {samples:?}"
+            );
+        }
+    }
+}

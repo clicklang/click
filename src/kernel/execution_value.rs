@@ -637,6 +637,15 @@ impl StoredMemoryValue {
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
         matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
     }
+
+    pub(in crate::kernel) fn pointer_integer(&self) -> Option<&ProgramValue> {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => Some(self.native()),
+            StoredProgramPayload::Value(value) if value.is_pointer_integer() => Some(self.native()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn byte_width(&self) -> u32 {
         self.program_type().byte_width()
     }

@@ -1106,15 +1106,16 @@ int32 short_sum(int32 seed) {
     }
 
     /// A bare binder names the instance its state holds. Once a call
-    /// consumes that instance, a fact about it is raised at the point its
-    /// mint recorded: the contract's entry for the entry instance `b`, which
-    /// the recorded states name as the first statement's entry, and the exit
-    /// of the call that returned it for the first call's `c`.
+    /// consumes that instance, a fact about it is raised where it was minted:
+    /// the function's entry for the entry instance `b`, even when the proof
+    /// holds it open across the first statement (whose recorded entry shares
+    /// the function entry's point), and the exit of the call that returned it
+    /// for the first call's `c`.
     #[test]
     fn a_consumed_instance_is_raised_at_its_introduction() {
         let c = "struct node { struct node *next; };\n\
                  void touch(struct node *child) {}\n\
-                 void caller(struct node *child, int *slot) { touch(child); touch(child); }\n";
+                 void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
         let source = r#"
 import click::separation;
 verifying "named.c";
@@ -1135,6 +1136,9 @@ void caller(struct node* child, int32* slot) {
     produces c: box(child);
 } by {
     have separate(b, memory(*slot)) by { close(); }
+    unfold(b);
+    step();
+    fold(b);
     let { c: c } = step(touch, { b: b });
     have separate(c, memory(*slot)) by { close(); }
     let { c: c } = step(touch, { b: c });
@@ -1163,12 +1167,12 @@ void caller(struct node* child, int32* slot) {
         );
         assert!(
             raised.iter().any(|(outcome, raised, _)| outcome == "same"
-                && raised.contains("at(statement(0).entry, b)")),
+                && raised.contains("at(function.entry, b)")),
             "{raised:#?}"
         );
         assert!(
             raised.iter().any(|(outcome, raised, _)| outcome == "same"
-                && raised.contains("at(statement(0).exit, c)")),
+                && raised.contains("at(statement(1).exit, c)")),
             "{raised:#?}"
         );
         assert!(
@@ -1207,6 +1211,33 @@ void caller(struct node* child, int32* slot) {
         assert!(
             !lines.iter().any(|(_, text)| text == "parent == parent"
                 || text.contains("Link::Node(entry_identity, parent)")),
+            "{lines:#?}"
+        );
+    }
+
+    /// The reverse: at the exit, the returned read sits at the binder's
+    /// address with the read's provenance, and no C local holds it. The
+    /// binder's name would lower to the binder's own pointer, so the fact
+    /// stays unraised and says why.
+    #[test]
+    fn a_read_at_a_match_binder_address_is_not_spelled_by_the_binder() {
+        let lines = round_trip_reasons(
+            "a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md",
+            include_str!(
+                "../../../mdtests/a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md"
+            ),
+        );
+        let returned = lines
+            .iter()
+            .filter(|(_, original, _)| original == "link_parent_is(t.model, entry_parent) == 1")
+            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            returned,
+            [(
+                "unraised",
+                "pointer at a proof binder's address with another provenance: no retained form spells it"
+            )],
             "{lines:#?}"
         );
     }
@@ -1624,6 +1655,7 @@ int32 keep(int32* p) {
     fn an_unsigned_comparison_of_a_state_relative_read_round_trips() {
         // A uint32 comparison whose operand reads `at(state, x)` raised to
         // nothing: the operand was refused rather than spelled in its state.
+        // The havocked `x` is named where the loop's head introduced it.
         let lines = round_trips(
             "an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md",
             include_str!(
@@ -1632,7 +1664,7 @@ int32 keep(int32* p) {
         );
         let compared = lines
             .iter()
-            .filter(|(_, original)| original.contains("at(statement(1).statement(0).entry, x)"))
+            .filter(|(_, original)| original.contains("at(loop(0).head, x)"))
             .collect::<Vec<_>>();
         assert!(!compared.is_empty(), "{lines:#?}");
         assert!(
@@ -1642,12 +1674,14 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn a_uint32_comparison_over_a_computed_word_is_unraised_with_its_reason() {
+    fn a_uint32_comparison_over_a_computed_word_round_trips_as_observations() {
         // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
         // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
-        // execution's machine comparison over that word has no spelling: it
-        // raised to `x < K`, which lowered to a different term. A comparison
-        // over leaves, such as `0u32 < at(entry, x)`, keeps its spelling.
+        // execution's machine comparison over that word does not raise
+        // through the name: it raises with observations,
+        // `to_integer(at(entry, x) - 1u32) < to_integer(K)`, as at every other
+        // format. A comparison over leaves, such as `0u32 < at(entry, x)`,
+        // keeps its spelling.
         let text = r#"
 ```c filename=drain.c
 int32 drain(uint32 x) {
@@ -1698,10 +1732,7 @@ int32 drain(uint32 x) {
             .collect::<Vec<_>>();
         assert!(!computed.is_empty(), "{uint32:#?}");
         assert!(
-            computed
-                .iter()
-                .all(|(outcome, reasons, _)| *outcome == "unraised"
-                    && reasons.contains("uint32 comparison unspelled")),
+            computed.iter().all(|(outcome, _, _)| *outcome == "same"),
             "{computed:#?}"
         );
         assert!(
@@ -1909,7 +1940,8 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "private_state_mutation_reset.md",
             include_str!("../../../mdtests/private_state_mutation_reset.md"),
         );
-        let fact = "statement(4).call(left, 0).result == at(<state A>, state[0])";
+        let fact =
+            "statement(4).call(left, 0).result == at(statement(4).call(left, 0).effect, state[0])";
         assert!(
             lines
                 .iter()
@@ -2236,6 +2268,45 @@ pass
 "#;
         let lines = round_trips("widened_conversion_comparison.md", text);
         let fact = "x as uint8 as int32 == x";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| original != fact || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A `uint32` equality over `uint32` arithmetic,
+    /// `to_integer(n + n) == to_integer(n + n)`, raises with observations as
+    /// at every other format. The arithmetic given an explicit `uint32` cast,
+    /// `((n + n) as uint32) == ((n + n) as uint32)`, lowers to an Integer
+    /// comparison instead.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s alone"]
+    fn a_uint32_arithmetic_equality_round_trips_as_observations() {
+        let text = r#"```c filename=twice.c
+unsigned int twice(unsigned int n) {
+    return n + n;
+}
+```
+```click
+verifying "twice.c";
+uint32 twice(uint32 n) {
+    requires n <= 1000u32;
+    ensures to_integer(result) == to_integer(n + n);
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("uint32_arithmetic_equality.md", text);
+        let fact = "to_integer(n + n) == to_integer(n + n)";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"

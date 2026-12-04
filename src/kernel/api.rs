@@ -1036,6 +1036,12 @@ impl LoopPreservationContext {
         &self.loop_entry_state
     }
 
+    /// The head of the arbitrary pass this preservation proof checks, with
+    /// the loop's own resources: recorded as `loop(i).head` in it.
+    pub fn head_state(&self) -> &ExecutionState {
+        &self.head.body
+    }
+
     pub(crate) fn entry_guard(&self) -> &[Proposition] {
         &self.entry_guard
     }

@@ -5176,6 +5176,18 @@ impl RecordedStates {
         })
     }
 
+    /// The declared type of the recorded call result that names `term`:
+    /// the value the call returned retains the type its callee declared.
+    pub(crate) fn call_result_type_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<ProgramType> {
+        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+            return None;
+        };
+        Some(self.call_results.get(&index)?.value().program_type())
+    }
+
     fn call_result_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
@@ -5370,8 +5382,7 @@ impl RecordedStates {
 
     /// Where a resource instance is spelled by the mint that introduced it,
     /// `at(P, b)`: a call's mint at the exit of the region entered at its
-    /// recorded point; a loop's, a join's or the contract entry's at the
-    /// recorded point itself. `None` when
+    /// recorded point; a loop's or a join's at the recorded point itself. `None` when
     /// the instance records no point, the point has no recorded name, or
     /// the named state does not hold this very instance under its identity.
     pub(in crate::surface) fn introduced_instance_point(
@@ -5395,10 +5406,12 @@ impl RecordedStates {
                     kind: ProgramPointKind::Exit,
                 })
             }
-            ModelMint::LoopHead | ModelMint::Join | ModelMint::ContractEntry { .. } => {
-                named.clone()
-            }
-            ModelMint::Refinement => return None,
+            ModelMint::LoopHead | ModelMint::Join => named.clone(),
+            // The entry's point is shared by the first statement's entry, which
+            // is recorded after any proof steps before it, such as an unfold:
+            // a contract-entry instance is spelled at the function's entry,
+            // by its kind of mint, not by its point.
+            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
         };
         self.get(&selector)?
             .resource_instance_at_path(instance.identity(), &[])
@@ -6495,7 +6508,10 @@ enum ContractSegmentSurface {
         /// bytes are padding: the value is this many bytes at its start.
         value_bytes: Option<u32>,
     },
-    Object(String),
+    /// One whole struct object, with the layout its struct declares: a
+    /// pointer's object is laid out by its pointee's declaration, however
+    /// the pointer was reached (a parameter, a field load, a cast).
+    Object(std::sync::Arc<StructRangeLayout>),
     ObjectPlace {
         name: crate::kernel::BindingName,
         layout: std::sync::Arc<StructRangeLayout>,
@@ -6677,6 +6693,8 @@ pub struct CertifiedStatementTransition {
     /// The loop head's pass count the facts state over, recorded so a proof
     /// past the loop spells it `loop(i).iterations`.
     pub(crate) loop_iterations: Option<crate::kernel::KernelTerm>,
+    /// The loop head state a loop rule's exit path left from: `loop(i).head`.
+    pub(crate) loop_head: Option<crate::kernel::ExecutionState>,
     pub(crate) prerequisite_derivations: Vec<PropositionDerivation>,
     /// Exact entry-state facts consumed while planning this
     /// transition. Kept outside the kernel theorem so collecting certificate
@@ -8205,6 +8223,9 @@ pub enum ProgramPointKind {
     /// `call(f, j).effect`. A migration measure: reads are named at it until
     /// they are named by the write that made their value.
     Effect,
+    /// The head of an arbitrary pass of a loop proved by its rule: the state
+    /// its invariants describe, before its test: `loop(i).head`.
+    Head,
 }
 
 /// A destination for forward execution. A loop back edge selects the

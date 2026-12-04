@@ -802,6 +802,10 @@ fn certified_transitions_from_execution(
                 .as_ref()
                 .and_then(|rule| rule.loop_iterations(path_index))
                 .map(|term| crate::kernel::KernelTermImport::default().integer(&term.clone().into()));
+            let loop_head = loop_rule
+                .as_ref()
+                .and_then(|rule| rule.loop_head_state(path_index))
+                .cloned();
             let mut successor_facts = pure_facts.clone();
             let statement_facts = path
                 .facts()
@@ -1130,6 +1134,7 @@ fn certified_transitions_from_execution(
                     introduced_facts,
                     loop_invariant_correspondence,
                     loop_iterations: loop_iterations.clone(),
+                    loop_head: loop_head.clone(),
                     prerequisite_derivations,
                     planning_premises: Vec::new(),
                     fact_transports: transported_facts,
@@ -1159,6 +1164,7 @@ fn certified_transitions_from_execution(
                 introduced_facts,
                 loop_invariant_correspondence,
                 loop_iterations,
+                loop_head,
                 prerequisite_derivations,
                 planning_premises: Vec::new(),
                 fact_transports: Vec::new(),

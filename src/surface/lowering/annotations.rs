@@ -9350,6 +9350,12 @@ impl AnnotationLowerer<'_> {
             (CodeRegion::Function | CodeRegion::Loop(_), ProgramPointKind::Effect) => {
                 Err("`.effect` names a point of a call's region".to_string())
             }
+            (CodeRegion::Function | CodeRegion::Statement(_), ProgramPointKind::Head) => {
+                Err("`.head` names the head of a loop: `loop(i).head`".to_string())
+            }
+            (CodeRegion::Loop(index), ProgramPointKind::Head) => Err(format!(
+                "no symbolic state was recorded for `loop({index}).head`; it is recorded where the loop is proved by its rule, after the loop and in its `maintain` proof, and a loop whose passes are stepped has no one head"
+            )),
             (CodeRegion::Function, ProgramPointKind::Entry) => {
                 Ok(ResolvedProgramPoint::FunctionEntry)
             }

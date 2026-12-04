@@ -7056,8 +7056,8 @@ fn compile_resource_body_clause(
             segment,
             body.names_plain_scalar_body_at_entry(),
         );
-        if let ContractSegmentSurface::Object(name) = &segment.surface
-            && let Some(record) = environment.struct_layouts().get(name)
+        if let ContractSegmentSurface::Object(object) = &segment.surface
+            && let Some(record) = environment.struct_layouts().get(&object.name)
             && record.symbolic_layout().is_none()
         {
             crate::surface::lowering::set_resource_record_layout(&mut layout, record);

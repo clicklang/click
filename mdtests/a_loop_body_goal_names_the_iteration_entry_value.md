@@ -1,9 +1,10 @@
 # A loop body goal names the iteration's entry value
 
 After `i = i + 1` no local holds the value `i` had when the iteration began.
-That value is the loop head's, and a proof spells it
-`at(statement(2).statement(0).entry, i)`, so a refusal inside the body names it that way
-too, rather than as a report-local `<unnamed A>`. Here the `have` cites
+That value is the loop head's, and a proof spells it `at(loop(0).head, i)`
+(or, at the body's first statement, `at(statement(2).statement(0).entry, i)`),
+so a refusal inside the body names it where the head introduced it, rather
+than as a report-local `<unnamed A>`. Here the `have` cites
 nothing, so the bound it claims stays open, and the goal reads in the
 spelling the next attempt can cite:
 `mdtests/a_loop_body_cites_the_iteration_entry_value_a_refusal_named.md`
@@ -42,5 +43,5 @@ int32 walk(int32 n) {
 ```
 
 ```expect
-fail: goal: to_integer(at(statement(2).statement(0).entry, i) + 1) <= n
+fail: goal: to_integer(at(loop(0).head, i) + 1) <= n
 ```
