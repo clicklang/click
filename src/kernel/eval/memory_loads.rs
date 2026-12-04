@@ -3751,7 +3751,7 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = read.point.shared_memory().derivation()?;
+    let derivation = read.point.seen_memory().derivation()?;
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),
