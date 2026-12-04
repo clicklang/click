@@ -3740,13 +3740,10 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
 /// their placement premises, never the querying context's facts. One indexed
 /// member lookup; it never walks older states.
 pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
-    thread_local! {
-        static PLACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-    // Placing the cell queries the kept members' own graph, which registers
-    // their reads in turn. A placement started inside another adds nothing
-    // the outer one needs and would re-enter that graph's lock.
-    if PLACING.with(std::cell::Cell::get) {
+    // A read registered while a placement is under way (in the kept
+    // members' own graph) adds nothing that placement needs and would
+    // re-enter that graph's lock.
+    if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
     let derivation = read.point.shared_memory().derivation()?;
@@ -3758,22 +3755,12 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
     else {
         return None;
     };
-    struct Placing;
-    impl Drop for Placing {
-        fn drop(&mut self) {
-            PLACING.with(|placing| placing.set(false));
-        }
-    }
-    PLACING.with(|placing| placing.set(true));
-    let placing = Placing;
-    let held = kept.range_holding(
+    kept.range_holding(
         &PureFactContext::new(),
         None,
         &read.defining_address,
         crate::kernel::C_POINTER_BYTE_WIDTH,
-    );
-    drop(placing);
-    held?;
+    )?;
     let [before] = read.point.path_link().predecessors() else {
         return None;
     };

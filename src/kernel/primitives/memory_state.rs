@@ -3158,6 +3158,33 @@ thread_local! {
     static KEPT_CALL_RANGE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    static PLACING_KEPT_RANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks this thread as placing a pointer in a call's kept ranges. Placement
+/// queries the kept members' own equality graph, which registers its reads
+/// while holding that graph's lock; a read registered there must not place
+/// again, or it re-enters the lock.
+struct PlacingKeptRange(bool);
+
+impl PlacingKeptRange {
+    fn enter() -> Self {
+        Self(PLACING_KEPT_RANGE.with(|placing| placing.replace(true)))
+    }
+}
+
+impl Drop for PlacingKeptRange {
+    fn drop(&mut self) {
+        PLACING_KEPT_RANGE.with(|placing| placing.set(self.0));
+    }
+}
+
+/// Whether this thread is placing a pointer in a call's kept ranges.
+pub(crate) fn placing_kept_range() -> bool {
+    PLACING_KEPT_RANGE.with(std::cell::Cell::get)
+}
+
 impl CallKeptRanges {
     #[cfg(test)]
     pub(crate) fn take_range_queries() -> usize {
@@ -3366,6 +3393,7 @@ impl CallKeptRanges {
     ) -> Option<MemoryRange> {
         #[cfg(test)]
         KEPT_CALL_RANGE_QUERIES.with(|queries| queries.set(queries.get() + 1));
+        let _placing = PlacingKeptRange::enter();
         let query = |ranges: &ResourceContext, include_views| {
             let context = placement.unwrap_or(assumptions);
             let place = || {
