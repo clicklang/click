@@ -2201,7 +2201,7 @@ fixed-point, work-budget, or performance failure and prints a copy-pasteable
 continuation command carrying every current limit:
 
 ```console
-click audit --session-work-limit 100000000 --expansion-work-limit 50000000 \
+click audit expansion --session-work-limit 100000000 --expansion-work-limit 50000000 \
   --verification-work-limit 50000000 --performance-slack 10000 \
   --session-time-limit 10m --expansion-time-limit 10m \
   --verification-time-limit 10m --time-limit 10m \
