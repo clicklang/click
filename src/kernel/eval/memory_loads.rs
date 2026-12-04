@@ -2589,8 +2589,11 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         logical_memory_load_address(memory, pointer.clone(), value_type, assumptions)
     };
     // Only a complete stored word supplies a representation record. Numeric
-    // equalities between loads are not a source of complete C values.
-    if let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
+    // equalities between loads are not a source of complete C values. A
+    // logical read names its version under any spelling; the equality graph
+    // relates it to the stored value, never an exact-spelling cell lookup.
+    if purpose != LoadPurpose::Logical
+        && let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
         && value_type.accepts(&value)
     {
         return Some((complete_loaded_word(value, site, &address)).into());
