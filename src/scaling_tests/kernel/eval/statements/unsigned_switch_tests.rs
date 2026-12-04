@@ -264,9 +264,9 @@ fn switch_match_reaches_case_comparison_without_export() {
 
 #[test]
 fn a_symbolic_switch_match_with_an_unrelated_premise_reaches_both_paths() {
-    assert_unresolved_switch_match_stays_retained(|| crate::kernel::KernelMatch::test_scrutinee(
-        vec![],
-    ));
+    assert_unresolved_switch_match_stays_retained(|| {
+        crate::kernel::KernelMatch::test_scrutinee(vec![])
+    });
 }
 
 #[test]
