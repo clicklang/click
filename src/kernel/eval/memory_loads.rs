@@ -217,13 +217,11 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             // The read is named by its version point, as the source place
             // lowers, so the equation states what a written read of it means.
             let read = Address::loaded_value_at(&observed.0, &observed.1);
-            path.facts.push(
-                if matches!(value.program_type(), ProgramType::FunctionPointer(_)) {
-                    ExecutionPureFact::checked_pointer_read_equation(value.clone(), read)
-                } else {
-                    ExecutionPureFact::logical_read_equation(value.clone(), read)
-                },
-            );
+            path.facts
+                .push(ExecutionPureFact::checked_pointer_read_equation(
+                    value.clone(),
+                    read,
+                ));
             let mut read_facts = ExecutionFacts::new();
             if let Some(variable) = typed_pointer_read_variable(value.address())
                 && let Some(load) =
