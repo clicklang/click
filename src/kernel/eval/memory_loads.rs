@@ -1880,11 +1880,11 @@ fn evaluate_retained_memory_load_case(
 
         let mut equal_facts = facts.clone();
         if known_equal
-            || add_address_offset_equality_execution_pure_facts(
+            || add_address_equality_case_execution_pure_facts(
                 &mut equal_facts,
                 assumptions,
-                pointer.offset.clone(),
-                stored_pointer.offset.clone(),
+                &pointer,
+                &stored_pointer,
                 true,
             )
             .is_some()
@@ -1921,11 +1921,11 @@ fn evaluate_retained_memory_load_case(
         }
 
         let mut distinct_facts = facts;
-        if add_address_offset_equality_execution_pure_facts(
+        if add_address_equality_case_execution_pure_facts(
             &mut distinct_facts,
             assumptions,
-            pointer.offset.clone(),
-            stored_pointer.offset.clone(),
+            &pointer,
+            &stored_pointer,
             false,
         )
         .is_some()

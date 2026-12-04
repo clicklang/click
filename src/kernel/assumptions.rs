@@ -12037,6 +12037,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12052,6 +12053,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12072,6 +12074,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12094,6 +12097,17 @@ impl ExecutionPureFact {
             checked_pointer_read: evidence,
             ..Self::logical_read_equation(value, observed)
         }
+    }
+
+    /// Records the two addresses this address case compared.
+    pub(in crate::kernel) fn with_compared_addresses(mut self, addresses: [Address; 2]) -> Self {
+        self.compared_addresses = Some(Box::new(addresses));
+        self
+    }
+
+    /// The two addresses an address case compared, when its producer kept them.
+    pub(crate) fn compared_addresses(&self) -> Option<&[Address; 2]> {
+        self.compared_addresses.as_deref()
     }
 
     pub(crate) fn has_checked_pointer_read(&self) -> bool {
@@ -12153,6 +12167,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12177,6 +12192,7 @@ impl ExecutionPureFact {
             self.logical_read_equation = false;
             self.generated_load_binding = None;
             self.checked_pointer_read = None;
+            self.compared_addresses = None;
             self.generated_load_source_events = Default::default();
             self.reference_observation = Default::default();
             if let Some(store) = &mut self.certified_store {
@@ -12222,6 +12238,7 @@ impl ExecutionPureFact {
             })),
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }

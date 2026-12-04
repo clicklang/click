@@ -16718,6 +16718,11 @@ pub struct ExecutionPureFact {
     /// A checked pointer read: its value, the point it was read at, and the
     /// cell it read.
     pub(super) checked_pointer_read: Option<Box<(Address, ProgramPoint, Address)>>,
+    /// The two addresses an address case compared, when the fact is a load's
+    /// alias case `AddressOffsetEqual(left.offset, right.offset)` over one
+    /// block. The condition keeps only the offsets; a raiser spells the case
+    /// as the written address comparison from these.
+    pub(super) compared_addresses: Option<Box<[Address; 2]>>,
     pub(super) generated_load_source_events: GeneratedLoadSourceEvents,
     pub(super) reference_observation: super::source_access::ReferenceObservationSource,
 }

@@ -787,7 +787,10 @@ impl ExecutionProofState {
 
     pub(super) fn retain_terminal_statement_cases(
         &mut self,
-        cases: Vec<Vec<Proposition>>,
+        cases: Vec<(
+            Vec<Proposition>,
+            Vec<(Proposition, [crate::kernel::Address; 2])>,
+        )>,
         state: ExecutionState,
         point: ProgramPointRef,
     ) {
@@ -795,10 +798,11 @@ impl ExecutionProofState {
         self.presentation.outcome_evidence = cases
             .into_iter()
             .enumerate()
-            .map(|(index, facts)| {
+            .map(|(index, (facts, compared_addresses))| {
                 let mut outcome_evidence = self.evidence_for_outcome(index);
                 outcome_evidence.terminal_statement_case = Some(Arc::new(TerminalStatementCase {
                     facts,
+                    compared_addresses,
                     state: state.clone(),
                     point: point.clone(),
                 }));
@@ -1185,11 +1189,28 @@ impl ProofExecutionView<'_> {
                     return None;
                 };
                 Some((|| {
-                    let condition = super::surface_synthesis::synthesize_surface_case_condition(
-                        condition,
-                        self.context.parameter_binding(),
-                        &case.state,
-                    )
+                    let compared = case
+                        .compared_addresses
+                        .iter()
+                        .find(|(case_fact, _)| case_fact == fact)
+                        .map(|(_, addresses)| addresses);
+                    let condition = match compared {
+                        // A load's address case is spelled as the address
+                        // comparison it decided, `&loc[0] == &loc[u]`.
+                        Some([left, right]) => {
+                            super::surface_synthesis::synthesize_surface_address_equality(
+                                left,
+                                right,
+                                self.context.parameter_binding(),
+                                &case.state,
+                            )
+                        }
+                        None => super::surface_synthesis::synthesize_surface_case_condition(
+                            condition,
+                            self.context.parameter_binding(),
+                            &case.state,
+                        ),
+                    }
                     .ok_or_else(|| "terminal statement case has no Click spelling".to_string())?;
                     let condition = super::cursor_execution::surface_frozen_at_program_point(
                         &condition,
@@ -1365,6 +1386,9 @@ pub(in crate::surface::proof) type CheckedLeafFacts =
 /// single `step()` without reconstructing guards from ambient facts.
 struct TerminalStatementCase {
     facts: Vec<Proposition>,
+    /// The two addresses each address case among `facts` compared, as its
+    /// producer kept them; its condition keeps only their offsets.
+    compared_addresses: Vec<(Proposition, [crate::kernel::Address; 2])>,
     state: Arc<ExecutionState>,
     point: ProgramPointRef,
 }
