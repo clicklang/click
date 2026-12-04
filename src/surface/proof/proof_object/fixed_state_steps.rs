@@ -409,7 +409,7 @@ fn partition_outcome_cases(
         (Some(position), _) => Some(
             outcome_evidence
                 .branch_decisions
-                .value_for_route(position, node.condition)?,
+                .value_for_route(position)?,
         ),
         (None, None) => outcome_evidence
             .branch_decisions
@@ -3079,7 +3079,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .expect("a focused outcome judgment resolves its proof data");
         if let Some(position) = execution_route {
-            return data.branch_decisions.value_for_route(position, condition);
+            return data.branch_decisions.value_for_route(position);
         }
         let mut recorded_value = None;
         for decision in data.branch_decisions.iter() {
@@ -3156,7 +3156,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .expect("a focused outcome judgment resolves its proof data");
         if let Some(position) = execution_route {
-            return data.branch_decisions.value_for_route(position, disjunction);
+            return data.branch_decisions.value_for_route(position);
         }
         let (left, right) =
             crate::surface::split_case_disjunction(disjunction).ok_or_else(|| {
@@ -3353,10 +3353,6 @@ mod outcome_case_tests {
             name: "repeated_guard".to_string(),
             arguments: Vec::new(),
         };
-        let wrong = SyntaxProposition::PredicateCall {
-            name: "other_guard".to_string(),
-            arguments: Vec::new(),
-        };
         for size in [8usize, 32, 128, 512] {
             let mut decisions = ExecutionBranchDecisions::default();
             for position in 0..size {
@@ -3366,27 +3362,18 @@ mod outcome_case_tests {
                     condition: condition.clone(),
                     value: position % 2 == 0,
                 });
-                decisions.record_route(
-                    position,
-                    Arc::new(ExecutionBranchDecision {
-                        disjunction_arm: None,
-                        fingerprint: std::sync::OnceLock::new(),
-                        condition: condition.clone(),
-                        value: position % 2 == 0,
-                    }),
-                );
+                decisions.record_route(position, position % 2 == 0);
             }
             let mut comparisons = 0;
             for position in 0..size {
                 assert_eq!(
-                    decisions.value_for_route(position, &condition).unwrap(),
+                    decisions.value_for_route(position).unwrap(),
                     position % 2 == 0
                 );
                 comparisons += decisions.by_route.lookup_comparisons(&position);
             }
             assert!(comparisons <= size * (2 * size.ilog2() as usize + 1));
-            assert!(decisions.value_for_route(size, &condition).is_err());
-            assert!(decisions.value_for_route(0, &wrong).is_err());
+            assert!(decisions.value_for_route(size).is_err());
             assert!(
                 decisions.value(&condition).is_err(),
                 "an unspecified occurrence stays ambiguous"

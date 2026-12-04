@@ -3059,6 +3059,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// introduce the kernel-issued constructor equations.
     pub(crate) fn split_frontier_match_group(
         &self,
+        presentations: [S; 2],
     ) -> Result<ProofSplit<L, ProofObligation<P, O>, ProofExecutionState<S>>, FrontierSplitError>
     {
         let branch = self
@@ -3069,10 +3070,28 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         if !matches!(branch.obligation, ProofObligation::Frontier(_)) {
             return Err(FrontierSplitError::NotFrontier);
         }
-        let (split, branches, open_branches) = self
+        let execution = branch
             .state
-            .open_branches
-            .split_at(self.focused_branch, [branch.clone(), branch.clone()]);
+            .execution
+            .as_ref()
+            .ok_or(FrontierSplitError::MissingExecution)?;
+        let arm = |presentation: S| {
+            ProofBranch::new(
+                branch.obligation.clone(),
+                ProofBranchState {
+                    facts: branch.state.facts.clone(),
+                    execution: Some(Arc::new(ProofExecutionState::new(
+                        execution.core.clone(),
+                        presentation,
+                    ))),
+                },
+            )
+        };
+        let [then_presentation, else_presentation] = presentations;
+        let (split, branches, open_branches) = self.state.open_branches.split_at(
+            self.focused_branch,
+            [arm(then_presentation), arm(else_presentation)],
+        );
         Ok(ProofSplit {
             proof: Self::new(
                 ProofState {
