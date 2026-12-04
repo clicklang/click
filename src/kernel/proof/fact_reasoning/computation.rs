@@ -278,6 +278,25 @@ pub(crate) fn trivial_condition_value(field: &StoredConditionTerm) -> Option<boo
     {
         return Some(relation.holds(0, 0));
     }
+    let choice_or_conversion = |operand: MachineOperandView<'_>| {
+        operand.cast().is_some()
+            || operand.integer_conversion_destination().is_some()
+            || operand.boolean_conversion().is_some()
+            || operand.conditional_view().is_some()
+    };
+    if operands
+        .iter()
+        .any(|operand| matches!(operand, MachineOperandView::Shared(_)))
+        && operands.into_iter().all(choice_or_conversion)
+    {
+        // These written forms can only decide this intrinsic query by
+        // reflexivity. The existing written syntax comparison preserves
+        // the guard, arms, cast spelling, and selected read descriptors.
+        let [left, right] = operands;
+        return machine_operand_syntax_cmp(left, right)
+            .is_eq()
+            .then_some(relation.holds(0, 0));
+    }
     let (_, _, operands) = field.written_comparison_operands()?;
     trivial_machine_comparison_value(format, relation, operands)
 }
@@ -1966,6 +1985,56 @@ fn integer_affine_difference(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trivial_conditional_comparison_keeps_cast_spelling_and_read_version() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let address = Address::new(
+            "conditional intrinsic read".into(),
+            AddressOffset::constant(0),
+        );
+        let memory = SymbolicMemory::new().store(address.clone(), int32(1));
+        let before = ProgramPoint::at(&intern_memory(memory.clone()));
+        let after = ProgramPoint::at(&intern_memory(memory.store(address.clone(), int32(2))));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(993010));
+        let no = KernelTerm::written_machine_literal(format, 3);
+        let choice = |point: &ProgramPoint, spelling| {
+            let read = KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                point,
+                &address,
+                LoadKind::Int32,
+            )
+            .unwrap();
+            let yes =
+                KernelTerm::machine_cast_shared(spelling, MachineIntegerType::Int32, format, read);
+            KernelTerm::machine_if_shared(format, [guard.clone(), yes, no.clone()])
+        };
+        let kept = choice(&before, MachineCastSpelling::Int64From32);
+        for (other, expected) in [
+            (
+                choice(&before, MachineCastSpelling::Int64From32),
+                Some(true),
+            ),
+            (choice(&after, MachineCastSpelling::Int64From32), None),
+            (choice(&before, MachineCastSpelling::Generic), None),
+        ] {
+            let native = KernelTermExport::machine(&other).unwrap();
+            let retained = MachineOperandView::Shared(&kept);
+            let written = MachineOperandView::Old(&native);
+            let exports = KernelTermExport::machine_export_count();
+            for operands in [[retained, written], [written, retained]] {
+                let field = StoredConditionTerm::written_machine_comparison(
+                    format,
+                    CompareRelation::Equal,
+                    operands,
+                );
+                assert_eq!(trivial_condition_value(&field), expected);
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn computes_retained_byte_promotions_at_the_selected_read_point() {
