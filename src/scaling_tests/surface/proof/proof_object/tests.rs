@@ -64,7 +64,6 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
-                Some(&anchor),
                 &missing,
             )
         });
@@ -85,7 +84,6 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
         let spelled = crate::kernel::search::ProofSearch::available_surface_fact(
             &(root),
             &surfaces,
-            Some(&anchor),
             &named,
         )
         .expect("a named current value remains available");
@@ -1706,7 +1704,6 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
-                Some(&anchor),
                 &current,
             )
         });
@@ -1723,7 +1720,6 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
         let old_surface = crate::kernel::search::ProofSearch::available_surface_fact(
             &(root),
             &surfaces,
-            Some(&anchor),
             &old,
         )
         .expect("the entry state names the older selected fact");
@@ -1823,7 +1819,6 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
-                Some(&anchor),
                 &kernel,
             )
         });
@@ -2013,7 +2008,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
-                Some(&anchor),
                 &facts[0],
             )
         });
@@ -2984,7 +2978,6 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
                 crate::kernel::search::ProofSearch::available_surface_fact(
                     &root,
                     &surfaces,
-                    Some(&anchor),
                     &fact,
                 )
             })
