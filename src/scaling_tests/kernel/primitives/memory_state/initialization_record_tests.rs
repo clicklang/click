@@ -5,6 +5,57 @@
 use super::*;
 
 #[test]
+fn indexed_integer_reads_keep_symbolic_payloads_cold() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = SymbolicMemory::local_pointer("indexed_count");
+    let format = MachineIntegerType::UInt64;
+    let mut samples = Vec::new();
+    for arity in [4, 16, 64] {
+        let application = SharedPureApplication::intern(
+            "indexed_count".into(),
+            (0..arity)
+                .map(|index| {
+                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(
+                        index,
+                    )))
+                })
+                .collect(),
+        );
+        let observation = SharedMachineIntegerTerm::from_shared(
+            format,
+            KernelTerm::application_count(&application),
+        )
+        .unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        let mut memory = SymbolicMemory::new();
+        Arc::make_mut(&mut memory.cells)
+            .insert_retained(pointer.clone(), ExecutionValue::Shared(selected).into());
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory.indexed_read_is_defined(&pointer, ProgramType::UInt64));
+            assert!(memory.indexed_read_is_defined(&pointer, ProgramType::Int64));
+            assert!(!memory.indexed_read_is_defined(&pointer, ProgramType::Int32));
+            assert_eq!(
+                memory.indexed_integer_constant(&pointer, format, false),
+                None
+            );
+            assert_eq!(
+                memory.indexed_integer_constant(&pointer, format, true),
+                None
+            );
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+        assert!(!application.has_native_call_output());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn unwritten_output_preserves_external_runs_without_expanding_their_slots() {
     let mut samples = Vec::new();
     for count in [8u32, 32, 128, 512, 65536] {

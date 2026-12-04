@@ -330,8 +330,13 @@ pub(super) struct NameTable {
     pub(super) undo: Vec<ShadowRestore>,
     pub(super) ended_fact_names: BTreeSet<String>,
     /// Resource instance names whose binding block has ended, so naming one
-    /// is refused by name rather than as an unknown instance.
-    pub(super) ended_instance_names: BTreeSet<String>,
+    /// is refused by name rather than as an unknown instance. Each keeps the
+    /// identity and resource of its last ended binding, which
+    /// `at(point, name.field)` resolves at the point
+    /// (`docs/reference/language/index.md`), or `None` when ended bindings
+    /// of the name were of different resources.
+    pub(super) ended_instance_names:
+        BTreeMap<String, Option<(crate::kernel::ResourceBinder, String)>>,
     /// Names whose `have` proof is being parsed, and names whose block has
     /// ended inside the current proof, so citing one is refused by name
     /// rather than read as an unbound variable.
@@ -557,8 +562,16 @@ impl NameTable {
                         self.resource_bindings.insert(name, binding);
                     }
                     None => {
-                        self.resource_bindings.remove(&name);
-                        self.ended_instance_names.insert(name);
+                        let ended = self.resource_bindings.remove(&name);
+                        let resource =
+                            |binding: &Option<(crate::kernel::ResourceBinder, String)>| {
+                                binding.as_ref().map(|(_, resource)| resource.clone())
+                            };
+                        let kept = match self.ended_instance_names.get(&name) {
+                            Some(earlier) if resource(earlier) != resource(&ended) => None,
+                            _ => ended,
+                        };
+                        self.ended_instance_names.insert(name, kept);
                     }
                 },
                 ShadowRestore::InstanceTarget { name, previous } => match previous {

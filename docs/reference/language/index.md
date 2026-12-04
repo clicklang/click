@@ -4147,6 +4147,18 @@ is not owned at this state"
 (`mdtests/a_consumed_resource_instance_is_named_at_a_mark.md`,
 `mdtests/a_resource_instance_is_not_named_at_a_mark_where_it_is_not_held.md`).
 
+Inside `at(point, ...)`, a resource instance name is read in the scope it had
+at `point`. A name bound inside a proof block, which ends with its block, can
+therefore still be read as `at(point, name.field)` at a point inside that
+block. Where the name was bound in several ended blocks, each point reads the
+binding it was taken under. A point taken outside the block is refused with
+"the resource instance `name` is not in scope at `point`"
+(`mdtests/at_a_point_reads_an_instance_name_whose_block_has_ended.md`,
+`mdtests/at_a_point_before_an_instance_name_s_block_is_refused.md`). A name
+still in scope where `at` is written reads its current binding. A point inside
+one arm of a two-arm join is not kept past the join unless both arms recorded
+it alike, so such a point is read inside the arm.
+
 A field read such as `at(saved, c.model)` keeps the model held at the
 selected point, including any constructor and its payloads. The proof can
 match on that saved value after unfolding the instance

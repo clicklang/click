@@ -490,7 +490,7 @@ pub fn execution_state_justifies_loadability_obligation(
             ..
         } => {
             assumptions.proves_exact(obligation)
-                || matches!(memory.load(base), ExpressionOutcome::Value(_))
+                || memory.has_cell_value_at(base)
                 || match bytes.as_const() {
                     Some(width) => {
                         memory.is_loadable_concretely(base, width)
@@ -542,10 +542,7 @@ fn symbolic_base_aliases_a_held_cell(
     let object = base.with_offset(AddressOffset::constant(0));
     assumptions.exact_pointer_aliases(&object).any(|alias| {
         crate::instrumentation::record_deterministic_work(1);
-        matches!(
-            memory.load(&alias.offset_by_bytes(offset)),
-            ExpressionOutcome::Value(_)
-        )
+        memory.has_cell_value_at(&alias.offset_by_bytes(offset))
     })
 }
 
@@ -3491,6 +3488,73 @@ fn contract_endpoints_certify_loadability(
 mod shared_contract_operand_tests {
     use super::*;
     use crate::kernel::KernelTermExport;
+
+    #[test]
+    fn loadability_checks_the_exact_cell_and_its_admitted_alias_without_export() {
+        use crate::kernel::{LoadKind, StoredConditionTerm};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(1_031_850));
+        let cell = base.offset_by_bytes(2);
+        let source = Address::symbolic(Variable(1_031_851));
+        let state = ExecutionState::new();
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::UInt16,
+            &state.program_point().for_exact_read(),
+            &source,
+            LoadKind::UInt16,
+        )
+        .unwrap();
+        let state = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store_retained(cell.clone(), root.clone().into()),
+        );
+        let memory = state.memory();
+        let alias = Address::symbolic(Variable(1_031_854));
+        let context = PureFactContext::new();
+        let aliased = context
+            .clone()
+            .assume_proposition(Proposition::condition_is(
+                StoredConditionTerm::address_equal(&alias, &base),
+                true,
+            ));
+        let goal = |base| Proposition::MemoryLoadable {
+            point: state.program_point().path_link().clone(),
+            memory: memory.clone(),
+            base,
+            bytes: crate::kernel::StoredMachineTerm::from_root(KernelTerm::machine_word(
+                MachineIntegerType::Int32,
+                2,
+            ))
+            .unwrap(),
+            wide: false,
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert!(execution_state_justifies_loadability_obligation(
+            &state,
+            &goal(cell),
+            &context,
+        ));
+        assert!(!symbolic_base_aliases_a_held_cell(
+            memory,
+            &alias.offset_by_bytes(2),
+            &context,
+        ));
+        assert!(symbolic_base_aliases_a_held_cell(
+            memory,
+            &alias.offset_by_bytes(2),
+            &aliased,
+        ));
+        assert!(!symbolic_base_aliases_a_held_cell(
+            memory,
+            &alias.offset_by_bytes(3),
+            &aliased,
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
 
     #[test]
     fn loadability_range_pointers_keep_each_wide_endpoint_read() {

@@ -4462,7 +4462,7 @@ fn claim_source_regions(
         let owner = function_name.to_string();
         let grouped_span = if function_block.grouped_proof().is_some() {
             find_grouped_proof_span(&tokens, &function).ok()
-        } else if function_block.has_refinement_claims() {
+        } else if expansion_covering_proof(function_block).is_some() {
             Some(tokens[function.body_close].span.clone())
         } else {
             None
@@ -6205,23 +6205,23 @@ pub(crate) fn claim_by_text(
         None => (text.to_string(), 0),
     };
     let mut found = click_source.match_indices(&needle);
-    let (offset, _) = found
-        .next()
-        .unwrap_or_else(|| panic!("`{needle}` does not occur in the Click source"));
+    let Some((offset, _)) = found.next() else {
+        panic!("`{needle}` does not occur in the Click source")
+    };
     assert!(
         found.next().is_none(),
         "`{needle}` occurs more than once in the Click source; point at unique text"
     );
     let position = position_at_offset(click_source, offset + point);
-    let claim = claim_at(
+    match claim_at(
         project,
         click_source,
         inputs,
         position.line,
         Some(position.column),
         ClaimLocationScope::Innermost,
-    )
-    .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
-    .label;
-    claim.as_str().to_string()
+    ) {
+        Ok(claim) => claim.label.as_str().to_string(),
+        Err(error) => panic!("`{text}`: {}", error.reason),
+    }
 }

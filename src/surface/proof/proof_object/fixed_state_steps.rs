@@ -2622,6 +2622,41 @@ impl<'a> Proof<'a> {
         }
     }
 
+    /// `rewrite` by an equality the caller holds as a checked fact: the
+    /// kernel equality is used as cited, oriented as its spelling is, and the
+    /// spelling is recorded without being lowered again.
+    pub(super) fn apply_cited_rewrite_transition(
+        &self,
+        surface_equality: &SyntaxProposition,
+        kernel_equality: &Proposition,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let goal = Box::new(
+            self.proposition_goal("`rewrite` requires a proposition goal")?
+                .clone(),
+        );
+        let equality = Box::new(kernel_equality.clone());
+        let view = match self.context.as_ref() {
+            ProofContext::FixedState(context) => Some(self.fixed_state_operation_view(context)),
+            ProofContext::Execution(_) if self.focused_outcome_data().is_some() => Some(
+                self.outcome_fixed_state_view()
+                    .expect("a focused outcome judgment resolves its fixed-state view"),
+            ),
+            _ => None,
+        };
+        match view {
+            Some(view) => self.finish_rewrite(goal, equality, surface_equality, || {
+                let (mut parameters, mut arguments) =
+                    crate::surface::diagnostics::local_naming_tables(view.fixed_state.state);
+                parameters.extend(view.parameter_binding.parameters.iter().cloned());
+                arguments.extend(view.parameter_binding.arguments.iter().cloned());
+                (parameters, arguments)
+            }),
+            None => self.finish_rewrite(goal, equality, surface_equality, || {
+                self.diagnostic_naming_tables()
+            }),
+        }
+    }
+
     // Keep lowering's large proposition temporaries out of the common rewrite
     // dispatcher frame; the expansion small-stack test pins this boundary.
     #[inline(never)]
@@ -2633,8 +2668,10 @@ impl<'a> Proof<'a> {
             self.proposition_goal("`rewrite` requires a proposition goal")?
                 .clone(),
         );
-        let equality =
-            Box::new(self.lower_surface_proposition(surface_equality, "`rewrite` equality")?);
+        // The equality's direction is the order the tactic wrote it in.
+        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
+            || self.lower_surface_proposition(surface_equality, "`rewrite` equality"),
+        )?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             self.diagnostic_naming_tables()
         })
@@ -2744,14 +2781,17 @@ impl<'a> Proof<'a> {
             .flatten();
             match recorded {
                 Some(equality) => equality,
+                // The equality's direction is the order the tactic wrote it in.
                 None => Box::new(
-                    lower_fixed_state_proposition_with_assumptions(
-                        &normalized,
-                        self.facts().assumptions(),
-                        view.parameter_binding,
-                        view.fixed_state,
-                        view.spec_definitions,
-                    )
+                    crate::kernel::KernelTerm::with_written_address_order(|| {
+                        lower_fixed_state_proposition_with_assumptions(
+                            &normalized,
+                            self.facts().assumptions(),
+                            view.parameter_binding,
+                            view.fixed_state,
+                            view.spec_definitions,
+                        )
+                    })
                     .map_err(|message| {
                         let source =
                             crate::surface::printing::source_click_proposition(surface_equality);

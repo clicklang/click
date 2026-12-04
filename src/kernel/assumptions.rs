@@ -5511,6 +5511,8 @@ impl PureFactContext {
         self.equality_graph.admitted.scalar_evidence_keys = Default::default();
         self.equality_graph.admitted.bitvector64_equality_facts =
             crate::persistent::PersistentMap::default();
+        self.equality_graph.admitted.wide_address_citations =
+            crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.wide_load_sources = Default::default();
         self.equality_graph.admitted.wide_constant_sources = Default::default();
         self.equality_graph.admitted.numeric_address_connectivity = Default::default();
@@ -5972,18 +5974,21 @@ impl PureFactContext {
             return;
         };
         let [left, right] = operands;
+        let mentions_address = operands.map(mentions_pointer_address);
         // A word whose recorded equal names a pointer address is filed by
         // class, so the integer-to-pointer cast finds the fact from an equal
         // word (`pointer_tags::form_of`). Other equalities file nothing.
-        for (endpoint, other) in [(left, right), (right, left)] {
-            if mentions_pointer_address(other) {
+        for (endpoint, other_mentions) in
+            [(left, mentions_address[1]), (right, mentions_address[0])]
+        {
+            if other_mentions {
                 self.equality_graph.record_wide_equation_endpoint(endpoint);
             }
         }
 
         self.equality_graph
             .admitted
-            .file_wide_citations(operands, source);
+            .file_wide_citations(operands, source, mentions_address);
     }
 
     /// Exact full-width equality neighbours of this term, with their checked
@@ -6054,6 +6059,17 @@ impl PureFactContext {
         term: impl Into<MachineOperandView<'a>>,
     ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
         self.equality_graph.recorded_uint64_equals(term.into())
+    }
+
+    /// [`Self::recorded_uint64_equals`] restricted to the equals that mention
+    /// a pointer address, read from their own index: the only equals whose
+    /// structure can name a tagged address (`pointer_tags::form_of`).
+    pub(in crate::kernel) fn recorded_uint64_address_equals<'a>(
+        &self,
+        term: impl Into<MachineOperandView<'a>>,
+    ) -> Vec<(MachineOperandView<'_>, &Proposition)> {
+        self.equality_graph
+            .recorded_uint64_address_equals(term.into())
     }
 
     /// File the original evidence and, for a narrow comparison, its widened

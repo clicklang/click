@@ -6644,7 +6644,7 @@ pub(in crate::kernel) fn subobject_access_refusal<'a>(
     };
     let bounds = &bounds;
     let extent = bytes.into();
-    if symbolic_field_within_bounds(pointer, bounds, extent) {
+    if symbolic_field_within_bounds(pointer, bounds.start(), bounds.width_operand(), extent) {
         return None;
     }
     // An access of a whole value of abstract size is in its bounds only by
@@ -6665,25 +6665,26 @@ pub(in crate::kernel) fn subobject_access_refusal<'a>(
 /// their object by the layout's rule, decided by lookup.
 fn symbolic_field_within_bounds(
     pointer: &Address,
-    bounds: &SubobjectBounds,
+    start: &Address,
+    width: MachineOperandView<'_>,
     extent: crate::kernel::AccessExtent,
 ) -> bool {
     // A whole value of abstract type at the start of bounds of its size.
-    if pointer == bounds.start()
+    if pointer == start
         && let crate::kernel::AccessExtent::Object(parameter) = extent
     {
-        return *bounds.width() == parameter.size_term();
+        return parameter.matches_size_operand(width);
     }
     let Some((rest, layout, field)) =
         crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)
     else {
         return false;
     };
-    pointer.base == bounds.start().base
-        && rest.map_or(bounds.start().offset.as_const() == Some(0), |rest| {
-            *rest == bounds.start().offset
+    pointer.base == start.base
+        && rest.map_or(start.offset.as_const() == Some(0), |rest| {
+            *rest == start.offset
         })
-        && *bounds.width() == layout.size_term()
+        && crate::kernel::SymbolicLayoutName::of_operand(width) == Some((layout, None))
         && layout.within_field(field, extent)
 }
 

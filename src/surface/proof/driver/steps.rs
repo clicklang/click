@@ -302,6 +302,41 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// `rewrite` by an equality the caller already holds as a checked fact.
+    /// It is observed and recorded as the written `rewrite` of its spelling,
+    /// which is not lowered again.
+    pub(in crate::surface::proof) fn apply_cited_rewrite(
+        &self,
+        premise: &crate::surface::proof::smart_closures::CitedPremise,
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::Rewrite(premise.spelling.clone());
+        self.observe_step(step, false, |step| {
+            let driver_proof = self.proof;
+            if driver_proof.focused_discharged() {
+                return Err(driver_proof.step_error(format!(
+                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
+                    proof_step_source_name(&step)
+                )));
+            }
+            let mut transition =
+                driver_proof.apply_cited_rewrite_transition(&premise.spelling, &premise.kernel)?;
+            // As for a written `rewrite`: the cited proposition's state
+            // context changed, so no source-epoch projection survives it.
+            transition.clear_existential_projection();
+            let state = driver_proof.publish_checked_transition(transition)?;
+            Ok(Proof {
+                site: driver_proof.site.clone(),
+                context: driver_proof.context.clone(),
+                state,
+                node: ProofNode::step_child(
+                    &driver_proof.node,
+                    driver_proof.focused_branch_id(),
+                    Arc::new(step),
+                ),
+            })
+        })
+    }
+
     /// Check a planner's selected step, then close its goal with the indexed closer.
     pub(in crate::surface::proof) fn apply_step_then_close(
         &self,

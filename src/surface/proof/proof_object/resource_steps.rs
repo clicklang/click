@@ -1107,6 +1107,31 @@ impl<'a> Proof<'a> {
             }
         }
         crate::kernel::model_fields::register_instance_spelling(instance.identity(), &binding.name);
+        if !unfold {
+            // A fold that builds the instance from an earlier instance's field
+            // value is where that value is introduced into this one: name it
+            // here, so it raises as this binder's field once the instance it
+            // came from is consumed.
+            for (field_index, ((field, _), value)) in instance
+                .schema()
+                .fields()
+                .iter()
+                .zip(instance.fields())
+                .enumerate()
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(variable) = crate::kernel::model_fields::algebraic_value_variable(value)
+                {
+                    crate::kernel::model_fields::register_folded_model_field(
+                        variable,
+                        instance.identity(),
+                        field,
+                        field_index,
+                        &binding.name,
+                    );
+                }
+            }
+        }
         let clause_presentations = if unfold {
             let source_bindings = rewrite.body_clauses.first().and_then(|clause| {
                 let variant = clause.arm.as_deref()?;
@@ -1152,6 +1177,22 @@ impl<'a> Proof<'a> {
                 .surface_propositions
                 .record_lowering(&clause.source, &clause.checked.proposition)?;
             execution.presentation.resource_body_clauses.push(clause);
+        }
+        // The names this step binds enter the path's proof scope: the
+        // instance it folds or unfolds, and on unfold each named child.
+        let scope = &mut execution.presentation.recorded_states;
+        if !binding.name.contains('.') {
+            scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
+        }
+        if unfold && let Some(children) = binding.child_bindings.as_ref() {
+            for (_, name, identity) in children.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(child) = after.resource_instance_at_path(*identity, &[])
+                    && !name.contains('.')
+                {
+                    scope.bind_scope_name(name, *identity, child.name());
+                }
+            }
         }
         let updated_branch = if let Some(goal) = outcome {
             execution.core.state = after.clone().into();
@@ -1383,9 +1424,9 @@ impl<'a> Proof<'a> {
                 arguments: application.arguments.clone(),
             });
         }
-        let mut referenced_names = BTreeSet::new();
+        let mut referenced = crate::surface::binders::BinderSet::new();
         for argument in &application.arguments {
-            collect_contract_expression_referenced_names(argument, &mut referenced_names);
+            collect_contract_expression_referenced_binders(argument, &mut referenced);
         }
         // Unfolding refreshes the complete retained goal, not only the call
         // selected by this step. Keep every algebraic proof local named by
@@ -1393,9 +1434,10 @@ impl<'a> Proof<'a> {
         // output-sensitive: unrelated proof locals are never scanned or
         // cloned.
         if let Some(goal) = self.surface_goal() {
-            collect_click_proposition_referenced_names(goal, &mut referenced_names);
+            collect_click_proposition_referenced_binders(goal, &mut referenced);
         }
-        let local_algebraic_values = |inherited: BTreeMap<String, SpecAlgebraicExpression>| {
+        let referenced_names = referenced.into_iter().collect::<Vec<_>>();
+        let local_algebraic_values = |inherited: PersistentBinderMap<SpecAlgebraicExpression>| {
             referenced_names
                 .iter()
                 .filter_map(|name| {
@@ -1404,7 +1446,7 @@ impl<'a> Proof<'a> {
                         .cloned()
                         .map(|value| (name.clone(), value))
                 })
-                .collect::<BTreeMap<_, _>>()
+                .collect::<PersistentBinderMap<_>>()
         };
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
@@ -1448,7 +1490,7 @@ impl<'a> Proof<'a> {
                     application,
                     values,
                     array_refs,
-                    local_algebraic_values(BTreeMap::new()),
+                    local_algebraic_values(Default::default()),
                     &self.local_integer_values(),
                     context.fixed_state,
                     context.spec_definitions,
@@ -1473,7 +1515,7 @@ impl<'a> Proof<'a> {
                     application,
                     values,
                     array_refs,
-                    local_algebraic_values(BTreeMap::new()),
+                    local_algebraic_values(Default::default()),
                     &self.local_integer_values(),
                     view.fixed_state,
                     view.spec_definitions,
@@ -1500,7 +1542,7 @@ impl<'a> Proof<'a> {
                     application,
                     values,
                     array_refs,
-                    local_algebraic_values(BTreeMap::new()),
+                    local_algebraic_values(Default::default()),
                     &self.local_integer_values(),
                     FixedStateFrame::new(
                         pre_state,
@@ -1523,7 +1565,7 @@ impl<'a> Proof<'a> {
         application: &ClickFunctionApplication,
         values: ProgramValueBindings,
         array_refs: ClickArrayRefs,
-        algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+        algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
         integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
         fixed_state: FixedStateFrame<'_>,
         spec_definitions: SpecDefinitions<'_>,
@@ -2386,7 +2428,7 @@ impl<'a> Proof<'a> {
                 self.facts().assumptions(),
                 ContractEnvironment::new(&values, &array_refs)
                     .with_parameters(context.parameter_binding()),
-                BTreeMap::new(),
+                Default::default(),
                 frame,
                 context.spec_definitions,
                 &BTreeSet::new(),

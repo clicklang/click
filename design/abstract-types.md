@@ -1,7 +1,8 @@
 # Abstract types: generic code verified once for every `T`
 
 Status: approved (2026-12-01); section 2 revised the same day to zero-byte
-allocations. Steps 1-3 (`alignof(T)`, zero-byte ranges and allocations, and
+allocations; `==` at box types revised 2026-12-04 to compare pointer and
+pointee. Steps 1-3 (`alignof(T)`, zero-byte ranges and allocations, and
 `Box<T>` at a type parameter) are implemented; step 4's groundwork is (4a
 below); the rest of step 4 and step 5 are not.
 
@@ -152,6 +153,46 @@ resource. Drop glue generic over `T`, a container's, calls it for each value
 it holds, and the bound `T: Copy` is no longer what makes a generic
 container verifiable.
 
+### Values that own memory, and `==`
+
+Click's `==` is true equality: when `a == b`, either may replace the other
+in any true statement. Rust's `==` is `PartialEq`, an ordinary call with its
+own contract; the two need not agree.
+
+A `Box<T>` value is its pointer and the `T` value it points to, read in the
+state the box value is taken in. Two box values are equal when their
+pointers are equal and their pointees are equal by `T`'s own `==`, at every
+depth: `Box<Box<u32>>` compares two pointers and a `u32`. A struct or enum
+value compares its fields this way, so a box field compares its pointee.
+
+This is true equality. In one state two boxes with one pointer point to the
+same value, so the pointee adds nothing there; it adds only across states,
+`x` at entry and `*result` at exit. Two boxes at different addresses are
+never equal, whatever they hold, because a write through one does not change
+the other. A proof that means address identity alone compares the pointers,
+`b as (uint32*)`.
+
+`Box::new`'s `ensures *result == x;` then says what Rust means by moving a
+value into a box. At `T = Box<u32>` it gives the same inner pointer and the
+same `u32`, so `fn wrap(b: Box<u32>) -> Box<Box<u32>>` proves
+`**result == old(*b)` from the contract as written. No clause is added and
+no syntax is new; `==` is lowered by the types it compares and the state
+each side is read in, so lowering stays fact-stable.
+
+At an abstract `T`, `==` on values of `T` is opaque equality; an
+instantiation substitutes the concrete type's `==`. A generic proof holds
+`T(v)` without unfolding it, so no step of it can change what `T(v)` owns,
+and a value of `T` it holds compares equal to itself in a later state. This
+is how `boxed<T>` proves `*result == x` once for every `T`.
+
+Decision (2026-12-04): this replaces comparing a box value by its pointer
+alone. With that meaning `Box::new`'s contract said nothing about the value
+behind an inner box, and a generic contract could not say it: `T(x)` is
+consumed and `T(*result)` produced, and owning memory permits writing it.
+A model function on values or a clause marking a resource passed untouched
+were considered and rejected; neither is needed once `==` on a box is its
+pointer and its value.
+
 ### 4. Any `RandomThing<T>`
 
 With 1-3 a generic struct or enum needs no model of its own:
@@ -174,7 +215,10 @@ A generic proof uses only facts true at every instantiation:
   allocation holding a byte, and an allocation not known to be nonempty is
   never taken to have an address of its own;
 - `T(v)` is opaque: generic code cannot unfold it, so it cannot rely on what
-  a particular `T` owns.
+  a particular `T` owns, and cannot change it: a value of `T` whose `T(v)`
+  it holds unopened stays equal to itself (see "Values that own memory");
+- `==` at a box type compares pointers and pointees, which is true equality
+  at every instantiation.
 
 An instantiation substitutes the concrete terms into a proof already
 checked for every value they can take. Nothing is checked again per
@@ -188,7 +232,8 @@ instance.
    allocation is zero bytes, no block is made or freed, and the box is not
    null.
 3. `Box<Box<u32>>` through the generic functions: dropping the outer box
-   frees the inner one, through `T(v)` at `T = Box<u32>`.
+   frees the inner one, through `T(v)` at `T = Box<u32>`; boxing a box and
+   moving it back out keeps the inner `u32` (`**result == old(*b)`).
 4. `struct Wrap<T> { value: T, count: u32 }` gets a derived type resource and
    drop glue; `Wrap<Box<u32>>` drops its box.
 5. A claim true only for some `T` is refused in generic code: `sizeof(T) >
@@ -225,6 +270,12 @@ Each step is one pull request.
      reads a value, and a `sizeof(T)` read is named by the last change to its
      object (`ProgramPoint::unchanged_since_extent`). Moving a box out of a
      box and acceptance case 3 remain.
+   - Moving a box out of a box (implemented; `unwrap_nested` in
+     `design/charon-trial/owned-generics`).
+   - `==` at box types compares pointer and pointee, and an unopened
+     `T(v)` keeps its value equal (section "Values that own memory"); with
+     it `wrap`, `boxed` at `Box<u32>`, and `drop_nested`'s `result == x`
+     prove from the contracts as written.
    - 4b: the abstract drop.
 5. Derived type resources and drop glue for generic structs and enums (case
    4), then a first library container with its own `type` declaration.

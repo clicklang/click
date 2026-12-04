@@ -430,6 +430,10 @@ pub struct DeclarationBody {
     /// The brace that closes the clauses.
     pub(in crate::surface) close: Option<SourcePosition>,
     pub(in crate::surface) clauses: Vec<Option<SourcePosition>>,
+    /// The first token of each written requirement clause (`requires`,
+    /// `owns`, `views`, `consumes`), in the order written: the clauses
+    /// `FunctionBlock::requirement_source_clauses` counts.
+    pub(in crate::surface) requirement_clauses: Vec<Option<SourcePosition>>,
     /// The `exceptional` token of each `exceptional ensures` clause.
     pub(in crate::surface) exceptional_clauses: Vec<Option<SourcePosition>>,
     /// The unbraced one-tactic proofs read inside the declaration.
@@ -1151,6 +1155,10 @@ struct Parser {
     tactic_names: BTreeSet<String>,
     contract_proof_bindings: BTreeMap<String, Vec<ResourceClause>>,
     next_resource_identity: u64,
+    /// How many `at(point, ..)` expressions enclose the one being parsed.
+    /// Inside one, a resource instance name whose block has ended names
+    /// the instance the point's scope binds it to.
+    at_depth: usize,
     /// Instances introduced by `let { slot: name } = unfold(parent)`. The slot's
     /// resource is declared by the parent's matched arm, which may not be
     /// parsed yet, so the recorded family is the parent's and every family
@@ -2325,6 +2333,7 @@ impl Parser {
             tactic_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
             next_resource_identity: 0,
+            at_depth: 0,
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
             declared_resource_fields: BTreeMap::new(),
@@ -4319,6 +4328,7 @@ impl Parser {
                 field: hidden_name.clone(),
                 field_index: fields.len(),
                 click_type: Some(child_field.click_type.clone()),
+                point_scoped: false,
             };
             fields.push(ResourceFieldDefinition {
                 name: hidden_name,
@@ -4333,6 +4343,7 @@ impl Parser {
                     field: child_field.name.clone(),
                     field_index: 0,
                     click_type: None,
+                    point_scoped: false,
                 }),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ResourceField(hidden.clone()),
@@ -4381,6 +4392,7 @@ impl Parser {
                             field: field.name.clone(),
                             field_index,
                             click_type: Some(field.click_type.clone()),
+                            point_scoped: false,
                         },
                     )
                 })
@@ -5323,6 +5335,7 @@ impl Parser {
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
+                requirement_clauses: Vec::new(),
                 exceptional_clauses: Vec::new(),
                 implicit_proofs: self.implicit_proof_spans[first_implicit_proof..].to_vec(),
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),
@@ -5540,6 +5553,7 @@ impl Parser {
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
+        let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut shared_object_view = None;
         let mut decreases = None;
@@ -5802,6 +5816,7 @@ impl Parser {
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(requirement, &contract_lets)
                             .map_err(|message| self.error(message))?,
@@ -5835,6 +5850,7 @@ impl Parser {
                                 ));
                             }
                             self.expect(Token::Semicolon)?;
+                            requirement_positions.push(clause_start.clone());
                             requires.push(
                                 apply_contract_lets_to_requirement(
                                     Requirement::Resource(ResourceClause::Conditional {
@@ -5976,6 +5992,7 @@ impl Parser {
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource.clone()),
@@ -6033,6 +6050,7 @@ impl Parser {
                         }
                     }
                     self.expect(Token::Semicolon)?;
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource),
@@ -6069,6 +6087,7 @@ impl Parser {
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource),
@@ -6559,6 +6578,7 @@ impl Parser {
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
+                requirement_clauses: requirement_positions,
                 exceptional_clauses: exceptional_positions,
                 implicit_proofs: self.implicit_proof_spans[first_implicit_proof..].to_vec(),
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),
@@ -11169,7 +11189,7 @@ impl Parser {
     }
 
     fn unknown_instance(&self, name: &str, kind: &str) -> ClickError {
-        if self.names.ended_instance_names.contains(name) {
+        if self.names.ended_instance_names.contains_key(name) {
             self.error(format!(
                 "the resource instance `{name}` is out of scope here: a name bound inside a block names its instance only to the end of that block; bind it before the block, or name it in the contract"
             ))
@@ -11863,6 +11883,7 @@ impl Parser {
                     field: child_field.to_string(),
                     field_index: 0,
                     click_type: None,
+                    point_scoped: false,
                 }),
             ));
         }
@@ -16196,37 +16217,21 @@ impl Parser {
         if historical && !numeric_target {
             return Err(self.error("scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"));
         }
-        let expression = contract_expression_as_program_expression(&operand)
-            .unwrap_or(crate::kernel::program_expression::int32_literal(0));
         if target_type == ProgramType::VoidPointer && !recorded_pointer_source {
+            let expression = contract_expression_as_program_expression(&operand)
+                .unwrap_or(crate::kernel::program_expression::int32_literal(0));
             crate::surface::validation::validate_void_pointer_cast_source(
                 &expression,
                 &self.names.program_parameter_types,
                 "contract expression",
             )?;
         }
-        Ok(SyntaxTerm::CUnary {
-            operand: Box::new(operand),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(expression),
-                target_type,
-                // This cast was written in the contract. Pointer targets
-                // use the specification cast rule, not the C conversion
-                // marker also used for inserted pointer coercions, so a
-                // byte pointer cast from `void *` forms the byte view as
-                // the C conversion does (C11 6.3.2.3p7).
-                integer_mode: if target_type.is_pointer() {
-                    crate::kernel::IntegerCastMode::Standard
-                } else {
-                    crate::kernel::IntegerCastMode::CConversion
-                },
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile,
-                pointee_constant,
-                explicit_qualification: false,
-            },
-        })
+        Ok(crate::surface::lowering::click_cast_term(
+            operand,
+            target_type,
+            pointee_constant,
+            pointee_volatile,
+        ))
     }
 
     fn parse_contract_unary(&mut self) -> Result<SyntaxTerm, ClickError> {
@@ -16936,16 +16941,40 @@ impl Parser {
                         crate::kernel::BindingName::Named(owner),
                     )) = &expression
                         && self.peek() == Some(&Token::Dot)
-                        && self.names.ended_instance_names.contains(owner)
+                        && self.names.ended_instance_names.contains_key(owner)
                         && !self.names.is_bound(owner)
+                        && self.at_depth == 0
                     {
                         return Err(self.unknown_instance(owner, "resource instance"));
                     }
+                    // Inside `at(point, ..)`, a name whose block has ended
+                    // names the instance it named at the point: lowering
+                    // resolves it through the point's recorded scope.
+                    let point_scoped = match &expression {
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::BindingName::Named(owner),
+                        )) if self.peek() == Some(&Token::Dot)
+                            && self.at_depth > 0
+                            && !self.names.is_bound(owner) =>
+                        {
+                            match self.names.ended_instance_names.get(owner) {
+                                Some(Some(binding)) => Some(binding.clone()),
+                                Some(None) => {
+                                    return Err(self.error(format!(
+                                        "`{owner}` named instances of different resources in blocks that have ended, so `at` cannot read its fields; give the instances different names"
+                                    )));
+                                }
+                                None => None,
+                            }
+                        }
+                        _ => None,
+                    };
                     if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         crate::kernel::BindingName::Named(owner),
                     )) = &expression
-                        && let Some((identity, resource_name)) =
-                            self.names.resource_bindings.get(owner).cloned()
+                        && let Some((identity, resource_name)) = point_scoped
+                            .clone()
+                            .or_else(|| self.names.resource_bindings.get(owner).cloned())
                     {
                         if self.peek() != Some(&Token::Dot) {
                             return Err(self.error("resource fields use `.`, not `->`"));
@@ -16968,6 +16997,7 @@ impl Parser {
                             field,
                             field_index: 0,
                             click_type: None,
+                            point_scoped: point_scoped.is_some(),
                         });
                         continue;
                     }
@@ -17991,7 +18021,10 @@ impl Parser {
             self.position += 2;
             let selector = self.parse_program_point_selector()?;
             self.expect(Token::Comma)?;
-            let expression = self.parse_contract_expression()?;
+            self.at_depth += 1;
+            let expression = self.parse_contract_expression();
+            self.at_depth -= 1;
+            let expression = expression?;
             self.expect(Token::RParen)?;
             self.refuse_result_in_program_point_expression(Some(&selector), &expression)?;
             return Ok(SyntaxTerm::At {
@@ -18096,21 +18129,10 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
-            let lowered = |pointer| ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(pointer),
-                bytes: bytes.into(),
-            };
-            return Ok(
-                match contract_expression_as_program_expression(&source_pointer) {
-                    Some(pointer) => {
-                        crate::surface::lowering::contract_c_unary(source_pointer, lowered(pointer))
-                    }
-                    None => SyntaxTerm::CUnary {
-                        operand: Box::new(source_pointer),
-                        lowered: lowered(crate::kernel::program_expression::int32_literal(0)),
-                    },
-                },
-            );
+            return Ok(crate::surface::lowering::byte_offset_term(
+                source_pointer,
+                bytes,
+            ));
         }
 
         if let Some(TypedLoadHead {
@@ -18179,6 +18201,7 @@ impl Parser {
                     field,
                     field_index: 0,
                     click_type: None,
+                    point_scoped: false,
                 }));
             }
         }
@@ -18241,6 +18264,7 @@ impl Parser {
                     field: path.join("."),
                     field_index: 0,
                     click_type: None,
+                    point_scoped: false,
                 }));
             }
             return Ok(call);

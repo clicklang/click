@@ -498,8 +498,9 @@ fn form_of_uncached(
         return Ok(direct);
     }
     // One exact recorded 64-bit equality may name the word's address form,
-    // as a resource fact `word == address(next) + tag` does.
-    for (equal, source) in assumptions.recorded_uint64_equals(term) {
+    // as a resource fact `word == address(next) + tag` does. Only an equal
+    // that mentions an address can (`structural_form_of`), so read those.
+    for (equal, source) in assumptions.recorded_uint64_address_equals(term) {
         if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
             used.cite(source.clone());
             return Ok(Some(form));
@@ -536,7 +537,7 @@ fn form_of_uncached(
         {
             continue;
         }
-        for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
+        for (equal, fact) in assumptions.recorded_uint64_address_equals(endpoint.operand_view()) {
             if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
                 used.cite(fact.clone());
                 used.complete = false;

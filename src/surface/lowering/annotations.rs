@@ -636,6 +636,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    holder: None,
                 },
             );
         }
@@ -2722,7 +2723,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     current_type_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
@@ -2752,7 +2753,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     // forming and casting its address must not read uninitialized storage.
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
     // machine values supplied as predicate arguments. This one source walk
@@ -2825,7 +2826,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
@@ -2845,7 +2846,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
         opaque_click_functions,
         pointer_element_widths,
     );
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     lowerer.capture_referenced_names =
         Some(Arc::new(contract_expression_referenced_names(expression)));
@@ -2874,7 +2875,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
         entry_values,
         current_values,
         &PersistentBinderMap::default(),
-        BTreeMap::new(),
+        Default::default(),
         result,
         retained_states,
         spec_definitions,
@@ -2896,7 +2897,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
@@ -2929,7 +2930,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
         }
     }
     context.integer_values = referenced_integer_values.clone();
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     lowerer.capture_referenced_names =
         Some(Arc::new(contract_expression_referenced_names(expression)));
 
@@ -3035,7 +3036,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
         entry_state,
         entry_values,
         current_values,
-        BTreeMap::new(),
+        Default::default(),
         result,
         retained_states,
         spec_definitions,
@@ -3051,7 +3052,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
@@ -3081,7 +3082,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     entry_state: &ExecutionState,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
@@ -3101,7 +3102,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
         opaque_click_functions,
         pointer_element_widths,
     );
-    context.algebraic_values = algebraic_values.into_iter().collect();
+    context.algebraic_values = algebraic_values;
     // Capture only bindings mentioned by this argument. Reserve their Integer
     // identities before a nested fold or function allocates fresh binders.
     let names = contract_expression_referenced_names(expression);
@@ -3817,7 +3818,7 @@ fn elaborate_loop_invariants<'a>(
                     parsed_function,
                     bindings,
                     &context.integer_values,
-                    &BTreeMap::new(),
+                    &Default::default(),
                     false,
                     None,
                     spec_definitions,
@@ -6401,6 +6402,36 @@ impl AnnotationLowerer<'_> {
     /// held, so a proof that unfolded and refolded the binder before the loop
     /// changed what `old(...)` meant, and the frontier and contract
     /// certification lowered the same invariant two ways.
+    /// The instance a point-scoped `at(point, name.field)` names: the one
+    /// `name` named in the proof scope at the point. One lookup in the
+    /// point's recorded scope; a name not in it is refused.
+    fn point_scoped_instance(
+        &self,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::InstanceId, String> {
+        let owner = &access.owner;
+        let Some(point) = environment.call_result_point.as_ref() else {
+            return Err(format!(
+                "the resource instance `{owner}` is out of scope here: `at(point, name.field)` reads a name whose block has ended only at a point the proof recorded inside that block"
+            ));
+        };
+        let point_text = crate::surface::diagnostics::describe_program_point_selector(point);
+        match self
+            .retained_states
+            .and_then(|states| states.scope_name_at(point, owner))
+        {
+            Some((identity, resource)) if *resource == access.resource_name => Ok(*identity),
+            Some((_, resource)) => Err(format!(
+                "`{owner}` names a `{resource}` instance at `{point_text}`, not the `{}` instance it named where its block ended",
+                access.resource_name
+            )),
+            None => Err(format!(
+                "the resource instance `{owner}` is not in scope at `{point_text}`: `at(point, name.field)` reads a name whose block has ended only at a point inside that block"
+            )),
+        }
+    }
+
     fn fixed_resource_field(
         &self,
         access: &ResourceFieldAccess,
@@ -6412,19 +6443,24 @@ impl AnnotationLowerer<'_> {
         // fresh field variables were registered under. One insert per access,
         // so that a refusal downstream can spell a model-field variable
         // instead of printing it (`crate::kernel::model_fields`).
-        if let Some(identity) = access.identity.instance() {
+        let identity = if access.point_scoped {
+            self.point_scoped_instance(access, environment)?.into()
+        } else {
+            access.identity
+        };
+        if let Some(identity) = identity.instance() {
             crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
         }
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
                 state
-                    .resource_witness(access.identity, &access.children, &access.field)
+                    .resource_witness(identity, &access.children, &access.field)
                     .cloned()
                     .map(AlgebraicValue::Program)
             } else {
                 state
                     .projected_resource_field(
-                        access.identity,
+                        identity,
                         &access.children,
                         access.field_index,
                         access.projected_name().as_deref(),
@@ -11223,7 +11259,7 @@ mod integer_source_quantifier_tests {
                     &state,
                     ProgramValueBindings::new(),
                     [("x".to_string(), captured.clone())].into_iter().collect(),
-                    BTreeMap::new(),
+                    Default::default(),
                     &PersistentBinderMap::default(),
                     None,
                     &RecordedStates::new(),
@@ -11288,7 +11324,7 @@ mod integer_source_quantifier_tests {
                 &state,
                 ProgramValueBindings::new(),
                 ProgramValueBindings::new(),
-                BTreeMap::new(),
+                Default::default(),
                 &integer_values,
                 None,
                 &RecordedStates::new(),

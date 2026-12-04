@@ -807,10 +807,13 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
     );
 }
 
-/// A selected cached load denotes one pointer even when its cell is
-/// reached through a loop cursor in another symbolic coordinate system.
+/// A cached prefix read through another spelling of its cell names the read of
+/// the cell it is reached through: the pointer is one load of that cell, its
+/// address and provenance alike (`design/loads.md`, "Pointers"). Relating
+/// the two spellings is the checker's work; the producer reads no facts, so
+/// its work does not grow with them.
 #[test]
-fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
+fn cached_pointer_value_is_its_own_cells_read_and_scales() {
     let _session = crate::kernel::VerificationSession::enter();
     let owner = Address::symbolic(Variable(195_100));
     let cursor = Address::symbolic(Variable(195_101));
@@ -841,7 +844,6 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
         }
         let read = |at: &Address| {
             canonicalized_pointer_value_from_int_cell(
-                &memory,
                 at,
                 &cached,
                 ProgramType::Int64Pointer,
@@ -861,12 +863,29 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
         else {
             panic!("typed pointer cache")
         };
-        assert!(context.pointers_known_equal(actual.address(), expected.address()));
-        assert!(context.pointer_provenance_match(actual, expected));
+        // The alias fact does not change the term the read produces.
+        let without_facts = canonicalized_pointer_value_from_int_cell(
+            &cursor_address,
+            &cached,
+            ProgramType::Int64Pointer,
+            &mut ExecutionFacts::new(),
+            &PureFactContext::new(),
+            None,
+            LoadPurpose::Program,
+            &site,
+        )
+        .expect("selected pointer cache");
+        assert_eq!(ProgramValue::Pointer(actual.clone()), without_facts);
+        let own = Address::loaded_value_at(&site, &cursor_address);
+        assert_eq!(actual.address(), &own);
+        assert_eq!(actual.provenance(), &own);
+        assert_eq!(
+            expected.address(),
+            &Address::loaded_value_at(&site, &address)
+        );
         samples.push((work, map_work));
         assert!(
             canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &cursor_address,
                 &ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
                 ProgramType::Int64Pointer,

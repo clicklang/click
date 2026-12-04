@@ -61,12 +61,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             &[],
         );
         let (spelled, events) = crate::instrumentation::collect(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(
-                &(root),
-                &surfaces,
-                Some(&anchor),
-                &missing,
-            )
+            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &missing)
         });
         assert!(spelled.is_none(), "no state names the missing variable");
         let walks = events
@@ -82,13 +77,9 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             walks <= 1,
             "size {size}: a completed history miss must not restart ({walks} walks)"
         );
-        let spelled = crate::kernel::search::ProofSearch::available_surface_fact(
-            &(root),
-            &surfaces,
-            Some(&anchor),
-            &named,
-        )
-        .expect("a named current value remains available");
+        let spelled =
+            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &named)
+                .expect("a named current value remains available");
         assert_eq!(
             root.lower_surface_proposition_direct(&spelled, "named control")
                 .unwrap(),
@@ -585,7 +576,6 @@ fn choose_body_indexing_scales_with_selected_body_size() {
             ExecutionProofConstants {
                 function_entry_state: Some(state.clone()),
                 execution_start_facts: Arc::new(PureFactList::from(vec![source])),
-                entry_fact_origins: entry_origins.into(),
                 caller_requirement_index: caller_requirement_index.into(),
                 caller_source_owner: Some(owner),
                 ..ExecutionProofConstants::default()
@@ -1704,12 +1694,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             &[],
         );
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(
-                &(root),
-                &surfaces,
-                Some(&anchor),
-                &current,
-            )
+            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &current)
         });
         let surface = surface.expect("the current state names this selected fact");
         assert!(!proposition_contains_at_expression(&surface));
@@ -1721,13 +1706,9 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
         );
         // The same name has another value at entry. Its older fact must keep
         // that state instead of being reinterpreted as the current value.
-        let old_surface = crate::kernel::search::ProofSearch::available_surface_fact(
-            &(root),
-            &surfaces,
-            Some(&anchor),
-            &old,
-        )
-        .expect("the entry state names the older selected fact");
+        let old_surface =
+            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &old)
+                .expect("the entry state names the older selected fact");
         assert!(
             proposition_contains_at_expression(&old_surface)
                 || proposition_contains_old_expression(&old_surface)
@@ -1821,12 +1802,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             &[],
         );
         let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::search::ProofSearch::available_surface_fact(
-                &(root),
-                &surfaces,
-                Some(&anchor),
-                &kernel,
-            )
+            crate::kernel::search::ProofSearch::available_surface_fact(&(root), &surfaces, &kernel)
         });
         let spelled = spelled.expect("entry and current states together name this fact");
         assert!(proposition_contains_old_expression(&spelled));
@@ -2014,7 +1990,6 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             crate::kernel::search::ProofSearch::available_surface_fact(
                 &(root),
                 &surfaces,
-                Some(&anchor),
                 &facts[0],
             )
         });
@@ -2982,12 +2957,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
         );
         let ((spelled, work), events) = crate::instrumentation::collect(|| {
             crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::search::ProofSearch::available_surface_fact(
-                    &root,
-                    &surfaces,
-                    Some(&anchor),
-                    &fact,
-                )
+                crate::kernel::search::ProofSearch::available_surface_fact(&root, &surfaces, &fact)
             })
         });
         let spelled = spelled.expect("the selected conditional equality has a source form");
@@ -2995,13 +2965,13 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             .lower_surface_proposition_direct(&spelled, "conditional round trip")
             .unwrap();
         assert!(
-            crate::kernel::proof::fact_reasoning::listed_equality_fact_is_available(
+            crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available(
                 &fact,
                 std::slice::from_ref(&lowered),
             )
         );
         assert!(
-            !crate::kernel::proof::fact_reasoning::listed_equality_fact_is_available(
+            !crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available(
                 &Proposition::condition_is(condition.clone(), false),
                 &[lowered],
             )

@@ -26,5 +26,5 @@ void keep(struct node* p) {
 ```
 
 ```expect
-fail: instance body fact needs an unsupported conditional proof
+fail: resource body fact 1 of 1 in resource body has an unproved prerequisite
 ```

@@ -1419,6 +1419,11 @@ impl PureFactContext {
             && self
                 .equality_graph
                 .admitted
+                .wide_address_citations
+                .shares_root_with(&other.equality_graph.admitted.wide_address_citations)
+            && self
+                .equality_graph
+                .admitted
                 .wide_constant_sources
                 .shares_root_with(&other.equality_graph.admitted.wide_constant_sources)
             && self.prop_facts.ptr_eq(&other.prop_facts)
@@ -1864,6 +1869,22 @@ impl ExecutionBudget {
     /// identities another term holds, which is safe because they are bound.
     /// One clause lowered twice this way is then one term, so a clause read
     /// in two contracts compares exactly rather than up to binder numbering.
+    /// How many match-arm binders the enclosing scopes hold.
+    ///
+    /// A match's arms number their binders from this level, and the match
+    /// gives it back once lowered: binders are de Bruijn levels, so one
+    /// written match lowers to one term wherever it occurs, and sibling
+    /// matches reuse the identities their scopes never share.
+    pub(in crate::kernel) fn match_binder_level(&self) -> u64 {
+        self.next_match_binder_variable
+    }
+
+    /// Returns binder numbering to `level`, as [`Self::match_binder_level`]
+    /// describes, once the match that read it no longer binds its arms.
+    pub(in crate::kernel) fn restore_match_binder_level(&mut self, level: u64) {
+        self.next_match_binder_variable = level;
+    }
+
     pub(in crate::kernel) fn with_match_binders_from_base<T>(
         &mut self,
         lower: impl FnOnce(&mut Self) -> T,

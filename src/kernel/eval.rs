@@ -136,6 +136,7 @@ pub(super) use memory_loads::evaluate_logical_memory_load_paths;
 pub(super) use memory_loads::evaluate_memory_load_paths;
 pub(crate) use memory_loads::is_load_variable;
 pub(crate) use memory_loads::is_load_variable_defining_fact;
+#[cfg(test)]
 pub(crate) use memory_loads::is_store_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::load_registry_entry_count;

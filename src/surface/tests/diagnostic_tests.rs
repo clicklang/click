@@ -596,6 +596,36 @@ fn solve_have_budget_failure_keeps_the_exhaustion_reason() {
     );
 }
 
+/// A smart `have` that runs out of budget on a goal reading a cell a store
+/// has since changed still says so, as its refused search does: the budget
+/// stop does not hide why the goal differs from the fact it resembles.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_06")]
+fn smart_have_budget_failure_keeps_the_history_explanation() {
+    let c = "void f(int *p) { p[0] = 9; }";
+    let source = r#"verifying "f.c"; void f(int32* p) {
+            owns p[0..1]; requires p[0] == 0;
+        } by { step(); have p[0] == 0; step_until(function.exit); }"#;
+    let error = crate::instrumentation::with_tactic_work_limits(
+        crate::instrumentation::TacticWorkLimits {
+            simple: 1_000_000,
+            smart: 200,
+            control: 1_000_000,
+        },
+        || verify_c_sources(source, &[("f.c", c)]),
+    )
+    .expect_err("the `have` must exhaust the smart budget");
+    let message = error.message();
+    assert!(
+        message.contains("exhausted its deterministic smart work budget"),
+        "{error:?}"
+    );
+    assert!(
+        message.contains("changed since the available fact was stated"),
+        "{error:?}"
+    );
+}
+
 /// A smart closer inside a nested `have` script, `have P by { close(); }`
 /// within another `have`'s proof, spends a smart tactic's search: its work
 /// is charged to the smart budget and a miss gets the smart advice. It was
@@ -2203,6 +2233,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
             field: "rank".into(),
             field_index: 0,
             click_type: Some(ClickType::Program(InterfaceType::Int32)),
+            point_scoped: false,
         }),
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
     };
@@ -2823,11 +2854,7 @@ fn wide_loop_invariant_bundle_expands_without_dropping_members() {
         &proof,
         &sources,
         &verified_for_label,
-        &crate::surface::claim_labels::claim(
-            &proof,
-            &sources,
-            "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
-        ),
+        "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
     )
     .unwrap();
     verify_c_sources(&expanded, &sources).unwrap();
@@ -3506,8 +3533,21 @@ fn failed_invariant_closure_retains_body_trace_and_focused_fact() {
             &ProgramInputs::Bundle(vec![("loop.c", CLOSURE_TRACE_C)]),
         )
         .unwrap();
+        // The error names the claim in the single-file source; the project
+        // names the same claim by its module's file.
+        let (line, column) = error.proof_claim_label().unwrap().split_once(':').unwrap();
+        let claim = crate::surface::claim_at(
+            Some(&project),
+            CLOSURE_TRACE_CLICK,
+            &ProgramInputs::Bundle(vec![("loop.c", CLOSURE_TRACE_C)]),
+            line.parse().unwrap(),
+            Some(column.parse().unwrap()),
+            crate::surface::ClaimLocationScope::Innermost,
+        )
+        .unwrap()
+        .label;
         let positions = index
-            .project_tactic_positions(&project, error.proof_claim_label().unwrap())
+            .project_tactic_positions(&project, claim.as_str())
             .unwrap();
         let locate = |path: &[usize]| {
             let outer = positions.get(*path.first()?)?;
@@ -4543,6 +4583,7 @@ test_batches! {
         a_condition_search_miss_spells_its_goal_and_premises,
         verifier_diagnostics_bound_fact_items,
         expired_project_deadline_outweighs_semantic_mismatch_diagnostic,
+        smart_have_budget_failure_keeps_the_history_explanation,
     ],
     diagnostic_batch_07: [
         exhausted_work_budget_outweighs_missing_path_goal_diagnostic,

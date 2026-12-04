@@ -319,7 +319,7 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
 fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
     for established in [false, true] {
         let mut costs = Vec::new();
-        for size in [0, 128, 512] {
+        for size in [0, 1, 2, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
             let value = OldMachineTerm::var(Variable(780_000 + size * 4));
             let mut context = PureFactContext::new();
@@ -353,8 +353,10 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
             assert_eq!(proved, established);
             costs.push(work);
         }
+        // Empty, singleton, and star-shaped alias classes use different
+        // fixed lookup paths. Growing a star must add no work to this check.
         assert!(
-            costs.iter().all(|work| *work == costs[0]),
+            costs[2..].iter().all(|work| *work == costs[2]),
             "established={established}: {costs:?}"
         );
     }

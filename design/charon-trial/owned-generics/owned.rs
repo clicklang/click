@@ -19,3 +19,7 @@ pub fn drop_nested(x: u32) -> u32 {
     let b = boxed(Box::new(x));
     **b
 }
+
+pub fn unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
+    *b
+}

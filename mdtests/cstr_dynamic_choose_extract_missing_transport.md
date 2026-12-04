@@ -45,5 +45,5 @@ uint64 read_terminator(uint8 bytes[]) {
 ```
 
 ```expect
-fail: 0 of 1 selected derivation premises have checked source spellings; 1 were omitted: at(function.entry, viewable(bytes[0..
+fail: could not establish `forall (k: uint64) { to_integer(k) < to_integer((found_len + 1u64)) implies defined(bytes[k]) }`
 ```
