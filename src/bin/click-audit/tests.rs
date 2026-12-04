@@ -346,7 +346,7 @@ fn parses_arguments_and_duration_units() {
 fn static_call_state_paths_expand_and_audit() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/c_static_function.md");
     let source = load_audit_source(&path).unwrap();
-    let claim = &claim_in(&path, &source, "let { result: r } = step();");
+    let claim = &claim_in(&path, &source, "by {\n    let { result: r } = step();");
     let expanded = expand_claim_with_source(&path, &source, claim)
         .expect("static calls have a source spelling in expanded states");
     let rewritten = rewritten_click_source(&source, &expanded).unwrap();
@@ -360,7 +360,7 @@ fn static_call_state_paths_expand_and_audit() {
     .expect("the printed call occurrences resolve to their original regions");
     let arguments = parse_arguments([
         "--claim".to_string(),
-        claim_location(&path, "let { result: r } = step();"),
+        claim_location(&path, "by {\n    let { result: r } = step();"),
         path.display().to_string(),
     ])
     .unwrap();
@@ -2295,7 +2295,7 @@ fn resource_proof_expansions_audit_every_site() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for (relative, expected_sites) in [
         ("mdtests/resource_witness_unfold_fold.md", 3),
-        ("mdtests/rb_parent_family.md", 38),
+        ("mdtests/rb_parent_family.md", 39),
         ("mdtests/population_count_states_its_transition.md", 2),
     ] {
         let path = root.join(relative);
@@ -2751,13 +2751,13 @@ fn cold_claim_scope_keeps_selected_proofs_strict_and_refuses_unknown_labels() {
     let source = load_audit_source(&path).unwrap();
     let final_exit = &claim_in(&path, &source, "final_exit:");
     let prefix_exit = format!(
-        "{} (in set_first_twice)",
+        "{} (prefix_exit in set_first_twice)",
         claim_in(&path, &source, "prefix_exit:")
     );
     let check = || verify_rewritten_with_inputs(&source, final_exit, &source.click_source);
     let error = without_implicit_solve_for_claim(final_exit, check).unwrap_err();
     assert!(
-        error.contains(&format!("{final_exit} (in set_first_twice)")),
+        error.contains(&format!("{final_exit} (final_exit in set_first_twice)")),
         "{error}"
     );
     assert!(error.contains("implicit tail is off"), "{error}");
@@ -2916,7 +2916,7 @@ fn inventory_budget_applies_to_each_source() {
         inventory
             .scoped_sites
             .iter()
-            .filter(|site| site.claim.contains("identity"))
+            .filter(|site| site.claim_shown.contains("(in identity"))
             .count(),
         paths.len()
     );
@@ -2946,7 +2946,7 @@ fn body_safety_proofs_have_one_auditable_source_site() {
         "the synthetic ensure label must not duplicate the body-safety site"
     );
     let source = load_audit_source(&path).unwrap();
-    let body_safety = &claim_in(&path, &source, "read_byte(uint8 *p) { views");
+    let body_safety = &claim_in(&path, &source, "}\ntheorem healthy");
     let healthy = claim_in(&path, &source, "ensures 0 == 0");
     assert!(
         inventory
