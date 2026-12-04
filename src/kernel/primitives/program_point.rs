@@ -193,6 +193,34 @@ fn step_preserves_external_storage(step: &MemoryDerivation, names_existing_cells
     }
 }
 
+impl std::fmt::Debug for PointNode {
+    /// The point's identity and its neighbours' ids, never their contents.
+    /// Each predecessor holds its own predecessors and memory, and a join's
+    /// two arms share their ancestors, so printing them in full repeats every
+    /// ancestor once per path to it: one memory fact's rendering in
+    /// `examples/string-get-size` reached 9 GB.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ids = |links: &[PathLink]| {
+            links
+                .iter()
+                .map(|link| link.0.as_ref().map(|node| node.id))
+                .collect::<Vec<_>>()
+        };
+        f.debug_struct("PointNode")
+            .field("id", &self.id)
+            .field("depth", &self.depth)
+            .field("predecessors", &ids(&self.predecessors))
+            .field(
+                "split",
+                &self
+                    .split
+                    .as_ref()
+                    .map(|link| ids(std::slice::from_ref(link))),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for StepLog {
     /// A count, not the steps: a log can be long and its memories large.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -265,7 +293,6 @@ impl PartialEq for PointReadWrite {
     }
 }
 
-#[derive(Debug)]
 pub(super) struct PointNode {
     id: ProgramPointId,
     /// The number of points before this one on its longest path from the
@@ -809,8 +836,19 @@ impl Drop for PointNode {
 ///
 /// It is not part of a state's equality, hashing or order: two states are
 /// equal when they hold the same things, wherever each was reached.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct PathLink(Option<Arc<PointNode>>, IndexedView);
+
+impl std::fmt::Debug for PathLink {
+    /// The linked point's id and the link's view: bounded, unlike the node
+    /// it links to ([`PointNode`]'s `Debug`).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Some(node) => write!(f, "PathLink({:?}, {:?})", node.id, self.1),
+            None => write!(f, "PathLink(None, {:?})", self.1),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointTransition {
@@ -1789,17 +1827,33 @@ enum ReadSelection {
     IndexedWrite(Arc<MemoryDerivation>),
 }
 
+impl ReadSelection {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Unselected => "Unselected",
+            Self::Exact => "Exact",
+            Self::CellVersion => "CellVersion",
+            Self::Entry => "Entry",
+            Self::CallOutput => "CallOutput",
+            Self::IndexedCell => "IndexedCell",
+            Self::IndexedWrite(_) => "IndexedWrite",
+        }
+    }
+}
+
 impl std::fmt::Debug for ProgramPoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut point = f.debug_struct("ProgramPoint");
         if let Some(version) = self.read_version_id() {
             point.field("version", &version);
         } else {
+            // The memory's arena identity, not its cells: a memory can hold
+            // every cell of a large program state.
             point
-                .field("memory", self.shared_memory())
+                .field("memory", &self.shared_memory().arena_id())
                 .field("path", &self.path);
         }
-        point.finish()
+        point.field("read", &self.read.name()).finish()
     }
 }
 
@@ -2922,6 +2976,32 @@ mod tests {
             panic!("a read term");
         };
         assert!(read_point.point().is_point_only());
+    }
+
+    /// A point's `Debug` names the point, not the path behind it: formatting
+    /// a point after many joins stays as short as formatting the first one.
+    /// A derived `Debug` walked every predecessor and memory, unshared, and
+    /// one fact's rendering grew to 9 GB in `examples/string-get-size`.
+    #[test]
+    fn a_points_debug_is_bounded_by_the_point_not_its_path() {
+        let start = ExecutionState::default().with_memory(memory_holding(0));
+        let first = format!("{:?}", start.program_point()).len();
+        let mut state = start;
+        for value in 1..=64 {
+            let left = stored(&state, value);
+            let right = stored(&state, value + 1000);
+            let mut joined = left.clone();
+            joined.join_program_points(&left, &right, state.path_link());
+            state = joined;
+        }
+        let debug = format!("{:?}", state.program_point());
+        assert!(
+            debug.len() <= first + 64,
+            "{} bytes after 64 joins, {first} at the start: {debug}",
+            debug.len()
+        );
+        let link = format!("{:?}", state.path_link());
+        assert!(link.len() < 256, "{link}");
     }
 
     /// Two paths store different values and then the same one, so they end
