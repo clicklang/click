@@ -493,6 +493,13 @@ pub(in crate::kernel) struct EqualityGraph {
     // forks; each fork still closes these definitions against its own facts.
     logical_reads: std::sync::Arc<std::sync::Mutex<LogicalPointerReads>>,
     resolve_stored_values: bool,
+    /// Whether a read definition derived while registering a term is logged
+    /// as an input. The shared definition table grows after a graph registers
+    /// a read, so a definition one graph derived may be absent from another
+    /// with the same logged inputs; logging it makes replay reproduce it.
+    /// A resource index's graph does not log: it is extended only by
+    /// appending its source's inputs, which must stay a prefix of them.
+    records_derived_inputs: bool,
 }
 
 #[derive(Clone, Default)]
@@ -597,6 +604,7 @@ impl Default for EqualityGraph {
             admitted: Default::default(),
             logical_reads: LOGICAL_POINTER_READS.with(|reads| reads.borrow().clone()),
             resolve_stored_values: true,
+            records_derived_inputs: true,
         }
     }
 }
@@ -606,6 +614,7 @@ impl Clone for EqualityGraph {
         Self {
             logical_reads: self.logical_reads.clone(),
             resolve_stored_values: self.resolve_stored_values,
+            records_derived_inputs: self.records_derived_inputs,
             admitted: self.admitted.clone(),
             state: std::sync::Mutex::new(self.state.lock().expect("equality graph").clone()),
         }
@@ -977,14 +986,31 @@ impl EqualityGraph {
         // not merely its numeric address. Keep this producer definition in
         // the graph so lowering can retain the read's structural identity.
         for (read, stored) in stored_values {
-            state
-                .terms
-                .add_pointer_equality(&Pointer::new(read, stored.program_type()), &stored);
-        }
-        for (read, stored) in stored_slices {
+            let read = Pointer::new(read, stored.program_type());
+            if self.records_derived_inputs {
+                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
+            }
             state.terms.add_pointer_equality(&read, &stored);
         }
+        for (read, stored) in stored_slices {
+            if self.records_derived_inputs {
+                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
+            }
+            state.terms.add_pointer_equality(&read, &stored);
+        }
+        if self.records_derived_inputs {
+            for (value, application) in &definitions {
+                state.remember_input(inputs::Input::Address(value.clone(), application.clone()));
+            }
+        }
         state.close(definitions);
+    }
+
+    /// This graph as a resource index's working graph, which derives read
+    /// definitions in its own state without logging them as inputs.
+    pub(in crate::kernel) fn for_resource_index(mut self) -> Self {
+        self.records_derived_inputs = false;
+        self
     }
 
     /// Merges added after `ancestor`, oldest first. `None` means the graphs
