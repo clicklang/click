@@ -239,7 +239,11 @@ fn pointer_spelling_by_provenance_skips_other_allocations_at_its_address() {
         missed_samples.push(work);
         let state = state.with_local("z_own", ProgramValue::Pointer(own.clone()));
         let (found, work) = spell(&state, &own);
-        assert_eq!(found, Some(ProgramExpression::Variable("z_own".into())), "{size}");
+        assert_eq!(
+            found,
+            Some(ProgramExpression::Variable("z_own".into())),
+            "{size}"
+        );
         let (missed, _) = spell(&state, &stranger);
         assert_eq!(missed, None, "{size}");
         found_samples.push(work);
