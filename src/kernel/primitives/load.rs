@@ -134,6 +134,9 @@ impl Load {
                             }),
                         };
                         interner.insert(slot, load.clone());
+                        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                            LOAD_INTERNER.with(|interner| interner.borrow_mut().remove(&slot));
+                        });
                         return load;
                     }
                 }
@@ -455,7 +458,7 @@ pub(crate) fn allow_cross_arena_loads() -> impl Drop {
 }
 
 /// How many loads are interned.
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn interned_load_count() -> usize {
     LOAD_INTERNER.with(|interner| interner.borrow().len())
 }
@@ -477,4 +480,27 @@ pub(crate) fn interned_load_contents() -> Vec<(u64, u64)> {
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/primitives/load.rs");
+}
+
+/// TEMP debug: the interned load `id`, expanded to its point kind, read key and cell.
+pub(crate) fn tmp_describe_load(id: u64) -> Option<(String, String)> {
+    LOAD_INTERNER.with(|interner| {
+        interner.borrow().get(&id).map(|load| {
+            let point = &load.node.point;
+            let kind = if point.is_entry_read() {
+                "Entry"
+            } else if point.is_exact_read() {
+                "Exact"
+            } else if point.is_cell_version() {
+                "Cell"
+            } else {
+                "Other"
+            };
+            let key = point
+                .read_version_id()
+                .map(|_| format!("{:?}", point.read_key()))
+                .unwrap_or_else(|| "unselected".into());
+            (format!("{kind}@{key}"), format!("{:?}", load.node.cell))
+        })
+    })
 }

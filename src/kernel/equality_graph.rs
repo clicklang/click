@@ -552,6 +552,18 @@ pub(in crate::kernel) fn restore_logical_pointer_reads(state: &LogicalPointerRea
     });
 }
 
+/// Restores the captured reads into the table every live graph shares, so
+/// definitions a fact-free shadow evaluation added are gone for all of them
+/// (`kernel::fact_stability`).
+pub(in crate::kernel) fn restore_logical_pointer_reads_in_place(state: &LogicalPointerReadsState) {
+    LOGICAL_POINTER_READS.with(|reads| {
+        *reads
+            .borrow()
+            .lock()
+            .expect("logical pointer reads are never poisoned") = state.0.clone();
+    });
+}
+
 pub(in crate::kernel) fn clear_logical_pointer_reads() {
     LOGICAL_POINTER_READS.with(|reads| *reads.borrow_mut() = Default::default());
 }
@@ -1709,6 +1721,18 @@ impl EqualityGraph {
             state.remember_input(inputs::Input::Algebraic(left.clone(), right.clone()));
         }
         changed
+    }
+
+    /// TEMP prototype: register a decided comparison's read addresses so
+    /// same-state load congruence can relate them to recorded reads.
+    pub(in crate::kernel) fn tmp_register_decision_operands(
+        &self,
+        operands: [MachineOperandView<'_>; 2],
+    ) {
+        with_selected_graph_operands(operands, |views| {
+            let mut state = self.state.lock().expect("equality graph");
+            self.register_expression_operands(&mut state, views, [], []);
+        });
     }
 
     /// Query int32 equality, addition and registered same-state load congruence.

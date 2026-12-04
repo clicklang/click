@@ -143,12 +143,28 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
     let first_case_fact = facts.len();
+    if volatile || !crate::kernel::fact_stability::enabled() {
+        let cases = evaluate_retained_memory_load_cases(
+            point,
+            pointer,
+            value_type,
+            facts,
+            obligations,
+            assumptions,
+            has_external_read_resource,
+            volatile,
+            source,
+            byte_order,
+            uses_recorded_point,
+        );
+        return admit_program_read_cases(cases, first_case_fact, assumptions);
+    }
     let cases = evaluate_retained_memory_load_cases(
         point,
-        pointer,
-        value_type,
+        pointer.clone(),
+        value_type.clone(),
         facts,
-        obligations,
+        obligations.clone(),
         assumptions,
         has_external_read_resource,
         volatile,
@@ -156,8 +172,80 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         byte_order,
         uses_recorded_point,
     );
+    let checkpoint = ShadowCheckpoint::capture();
+    crate::kernel::fact_stability::shadow(|| {
+        let fact_free = evaluate_retained_memory_load_cases(
+            point,
+            pointer,
+            value_type,
+            ExecutionFacts::new(),
+            obligations,
+            &assumptions.without_facts(),
+            has_external_read_resource,
+            volatile,
+            source,
+            byte_order,
+            uses_recorded_point,
+        );
+        crate::kernel::fact_stability::compare_program_read(
+            &cases.iter().map(|path| &path.outcome).collect::<Vec<_>>(),
+            &fact_free
+                .iter()
+                .map(|path| &path.outcome)
+                .collect::<Vec<_>>(),
+        );
+    });
+    checkpoint.restore();
     admit_program_read_cases(cases, first_case_fact, assumptions)
 }
+
+/// The session state a fact-free shadow read may extend beyond the
+/// registries that journal their own entries: the persistent read
+/// observations and the shared logical pointer-read table, both restored
+/// whole, and the registry sizes and program-point sequence, which the
+/// shadow must leave unchanged: load ids hash a point's sequence, so a
+/// point the shadow minted would move every later id.
+struct ShadowCheckpoint {
+    observations: read_observations::State,
+    logical_reads: crate::kernel::equality_graph::LogicalPointerReadsState,
+    #[cfg(debug_assertions)]
+    sizes: [usize; 6],
+}
+
+impl ShadowCheckpoint {
+    fn capture() -> Self {
+        Self {
+            observations: read_observations::capture(),
+            logical_reads: crate::kernel::equality_graph::capture_logical_pointer_reads(),
+            #[cfg(debug_assertions)]
+            sizes: load_registry_sizes(),
+        }
+    }
+
+    fn restore(self) {
+        read_observations::restore(&self.observations);
+        crate::kernel::equality_graph::restore_logical_pointer_reads_in_place(&self.logical_reads);
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            load_registry_sizes(),
+            self.sizes,
+            "a fact-free shadow read left a name it minted in a session registry"
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+fn load_registry_sizes() -> [usize; 6] {
+    [
+        LOAD_VARIABLE_REGISTRY.with(|registry| registry.borrow().len()),
+        crate::kernel::interned_load_count(),
+        POINTER_READ_OBSERVATIONS.with(|registry| registry.borrow().len()),
+        WIDE_LOAD_OBSERVATIONS.with(|registry| registry.borrow().len()),
+        POINTER_LOAD_SOURCES.with(|sources| sources.borrow().len()),
+        crate::kernel::program_point_sequence_count() as usize,
+    ]
+}
+
 
 /// The cases of a program read the facts do not refuse. Each case holds,
 /// after `first_case_fact`, the address comparisons it was split on, in
@@ -1117,6 +1205,74 @@ fn logical_memory_load_address(
             .filter(|spelling| memory.has_cell_value_at(spelling))
             .unwrap_or(pointer)
     }
+}
+
+/// TEMP prototype: the spelling whose held cell a read selects. A read
+/// through a loaded pointer selects a held cell at another spelling only
+/// where one exists; its term keeps the written address.
+fn tmp_selected_address(
+    memory: &SymbolicMemory,
+    pointer: Address,
+    value_type: ProgramType,
+    assumptions: &PureFactContext,
+) -> Address {
+    if matches!(pointer.base, AddressBase::Load(_)) && !memory.has_cell_value_at(&pointer) {
+        let spelling = assumptions
+            .composition_object_resources
+            .memory_address_spelling(&pointer, assumptions);
+        crate::kernel::fact_stability::tmp_note(match &spelling {
+            None => "loaded-base: no spelling",
+            Some(found) if memory.has_cell_value_at(found) => "loaded-base: held cell",
+            Some(_) => "loaded-base: spelling without cell",
+        });
+        return spelling
+            .filter(|spelling| memory.has_cell_value_at(spelling))
+            .unwrap_or(pointer);
+    }
+    logical_memory_load_address(memory, pointer, value_type, assumptions)
+}
+
+thread_local! {
+    /// TEMP prototype: 0 decides, 1 forces the respelled address, 2 the written one.
+    static TMP_ADDRESS_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// TEMP prototype: the certified equation between a read at its written
+/// address and the same read at the address a checked alias selected.
+fn tmp_read_equation(written: &ProgramValue, selected: &ProgramValue) -> Option<ExecutionPureFact> {
+    if written == selected {
+        return None;
+    }
+    if let (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) = (written, selected) {
+        return Some(ExecutionPureFact::logical_pointer_value_equation(left.clone(), right.clone()));
+    }
+    let (written, selected) = (&written.numeric_value(), &selected.numeric_value());
+    let format = match written {
+        ProgramValue::Int8(_) => MachineIntegerType::Int8,
+        ProgramValue::Int16(_) => MachineIntegerType::Int16,
+        ProgramValue::Int32(_) => MachineIntegerType::Int32,
+        ProgramValue::UInt8(_) => MachineIntegerType::UInt8,
+        ProgramValue::UInt16(_) => MachineIntegerType::UInt16,
+        ProgramValue::UInt32(_) => MachineIntegerType::UInt32,
+        ProgramValue::Int64(_) => MachineIntegerType::Int64,
+        ProgramValue::UInt64(_) => MachineIntegerType::UInt64,
+        _ => return None,
+    };
+    let left = crate::kernel::spec::program_value_bitvector_term(written)?;
+    let right = crate::kernel::spec::program_value_bitvector_term(selected)?;
+    let condition = if matches!(format, MachineIntegerType::Int32 | MachineIntegerType::UInt32) {
+        StoredConditionTerm::int32_equal(left, right)
+    } else {
+        StoredConditionTerm::from_written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [&left, &right],
+        )
+    };
+    Some(ExecutionPureFact {
+        logical_read_equation: true,
+        ..ExecutionPureFact::certified(Proposition::condition_is(condition, true))
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2830,8 +2986,34 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     // still selects footprint coordinates through a checked opaque address
     // alias; only the symbolic value's coordinates change, and C access
     // validity still checks the original pointer and its provenance.
-    let address = if purpose == LoadPurpose::Logical {
+    let written_mode = std::env::var_os("CLICK_TMP_WRITTEN_ADDRESS").is_some();
+    let forced = TMP_ADDRESS_MODE.with(std::cell::Cell::get);
+    if written_mode && forced == 0 && purpose != LoadPurpose::Logical {
+        let respelled = tmp_selected_address(memory, pointer.clone(), value_type, assumptions);
+        if respelled != *pointer {
+            let with_mode = |mode: u8, facts: &mut ExecutionFacts| {
+                TMP_ADDRESS_MODE.with(|cell| cell.set(mode));
+                let value = canonicalized_retained_symbolic_load_value_with_identity(
+                    memory, read, pointer, value_type, facts, assumptions, source, purpose,
+                );
+                TMP_ADDRESS_MODE.with(|cell| cell.set(0));
+                value
+            };
+            let selected = with_mode(1, facts);
+            let written = with_mode(2, facts)?;
+            if let Some(selected) = selected {
+                match tmp_read_equation(&written.clone().into_native(), &selected.into_native()) {
+                    Some(fact) => facts.push(fact),
+                    None => crate::kernel::fact_stability::tmp_note("respelled-no-equation"),
+                }
+            }
+            return Some(written);
+        }
+    }
+    let address = if purpose == LoadPurpose::Logical || forced == 2 {
         pointer.clone()
+    } else if forced == 1 {
+        tmp_selected_address(memory, pointer.clone(), value_type, assumptions)
     } else {
         logical_memory_load_address(memory, pointer.clone(), value_type, assumptions)
     };
@@ -4647,10 +4829,14 @@ pub(crate) fn record_pointer_load_source(load: &Load, read: &OldMachineTerm) {
     };
     if let Some(observation) = read_observations::existing_at(memory, address, *kind) {
         POINTER_LOAD_SOURCES.with(|sources| {
-            sources
-                .borrow_mut()
-                .entry(load.clone())
-                .or_insert(observation);
+            let mut sources = sources.borrow_mut();
+            if !sources.contains_key(load) {
+                sources.insert(load.clone(), observation);
+                let load = load.clone();
+                crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                    POINTER_LOAD_SOURCES.with(|sources| sources.borrow_mut().remove(&load));
+                });
+            }
         });
     }
 }
@@ -6396,6 +6582,10 @@ pub(in crate::kernel) fn mint_load_variable_at(
                             },
                         },
                     );
+                    crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                        LOAD_VARIABLE_REGISTRY
+                            .with(|registry| registry.borrow_mut().remove(&variable));
+                    });
                     return variable;
                 }
             }
@@ -6441,7 +6631,16 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        registry.insert(key, (point, pointer.as_ref().clone()));
+        let previous = registry.insert(key.clone(), (point, pointer.as_ref().clone()));
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            WIDE_LOAD_OBSERVATIONS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                match previous {
+                    Some(previous) => registry.insert(key, previous),
+                    None => registry.remove(&key),
+                };
+            });
+        });
     });
 }
 
@@ -6462,7 +6661,16 @@ fn record_pointer_read_observation(value: &Address, memory: &SymbolicMemory, add
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        registry.insert(key, (memory, address.clone()));
+        let previous = registry.insert(key.clone(), (memory, address.clone()));
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            POINTER_READ_OBSERVATIONS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                match previous {
+                    Some(previous) => registry.insert(key, previous),
+                    None => registry.remove(&key),
+                };
+            });
+        });
     });
 }
 
@@ -6591,13 +6799,17 @@ pub(crate) fn load_variable_for_term(bits: &OldMachineTerm) -> Option<(Variable,
     } else {
         crate::instrumentation::record_deterministic_work(1);
         let (variable, _) = load_variable_for_term_uncached(bits)?;
-        LOAD_VARIABLE_CACHE.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            if cache.len() >= 100_000 {
-                cache.clear();
-            }
-            cache.insert(key, variable);
-        });
+        // A shadow evaluation's names are removed when it ends, so it must
+        // not leave them in this cache (`kernel::fact_stability`).
+        if !crate::kernel::fact_stability::shadowing() {
+            LOAD_VARIABLE_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= 100_000 {
+                    cache.clear();
+                }
+                cache.insert(key, variable);
+            });
+        }
         variable
     };
     // The registry owns the defining read. The live observation retains this

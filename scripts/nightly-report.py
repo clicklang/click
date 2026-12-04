@@ -20,7 +20,8 @@ last night's `report.json`) each failure is marked new or persisting, and
 failures that ran clean tonight are listed as fixed.
 
 A fact-stability `differs` or `paths` line is a failure: it breaks a rule
-lowering enforces. The raise/lower round trip is tracked, not enforced: its
+lowering enforces. A C program read whose outcomes facts changed is a
+`differs` line too (site `program read: <cause>`). The raise/lower round trip is tracked, not enforced: its
 counts are listed beside the previous night's, and a rise in an outcome that
 is not `same` is flagged.
 """

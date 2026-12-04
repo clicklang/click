@@ -437,11 +437,23 @@ fn headline(audit: LoweringAudit, counts: &Counts, records: &Path) -> String {
             records.display()
         ),
         LoweringAudit::FactStability => format!(
-            "fact-stability audit: {} failing of {} lowerings checked ({}); {} refused without facts (tracked); records: {}",
+            "fact-stability audit: {} failing of {} lowerings and reads checked ({}); {} refused without facts (tracked); program reads: {}; records: {}",
             counts.failing,
             counts.checked,
             percent(counts.failing, counts.checked),
             counts.tracked,
+            PROGRAM_READ_CAUSES
+                .iter()
+                .map(|cause| format!(
+                    "{} {cause}",
+                    counts
+                        .outcomes
+                        .get(&format!("read {cause}"))
+                        .copied()
+                        .unwrap_or(0)
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
             records.display()
         ),
     }
@@ -550,17 +562,34 @@ fn raise_lower_counts(lines: &str) -> Counts {
     }
 }
 
+/// The causes a program read's `differs` line names, in headline order.
+const PROGRAM_READ_CAUSES: [&str; 5] = [
+    "prune",
+    "definedness",
+    "version-alias",
+    "value-fold",
+    "id-only",
+];
+
 /// A lowering fails when facts changed its term or chose among its paths.
+/// A program read fails as `differs`, and also counts under its cause.
 fn fact_stability_counts(lines: &str, checked: usize) -> Counts {
     let mut outcomes = BTreeMap::<String, usize>::new();
     for line in lines.lines() {
-        let outcome = line.split('\t').next().unwrap_or("");
+        let mut fields = line.split('\t');
+        let outcome = fields.next().unwrap_or("");
         let outcome = if outcome.starts_with("paths:") {
             "paths"
         } else {
             outcome
         };
         *outcomes.entry(outcome.to_string()).or_default() += 1;
+        if let Some(cause) = fields
+            .next()
+            .and_then(|site| site.strip_prefix("program read: "))
+        {
+            *outcomes.entry(format!("read {cause}")).or_default() += 1;
+        }
     }
     let count = |outcome: &str| outcomes.get(outcome).copied().unwrap_or(0);
     Counts {
@@ -810,17 +839,24 @@ mod tests {
     /// A fact-dependent term or path choice fails; a refusal is tracked.
     #[test]
     fn the_fact_stability_headline_counts_failing_lowerings() {
-        let lines = "differs\ts\ta\tb\tt\npaths:2\ts\ta\t\tt\nrefused\ts\ta\t\tt\n";
-        let headline = headline(
-            LoweringAudit::FactStability,
-            &fact_stability_counts(lines, 40),
-            Path::new("f.tsv"),
-        );
+        let lines = "differs\ts\ta\tb\tt\npaths:2\ts\ta\t\tt\nrefused\ts\ta\t\tt\n\
+                     differs\tprogram read: prune\ta\tb\tt\n\
+                     differs\tprogram read: version-alias\ta\tb\tt\n\
+                     differs\tprogram read: version-alias\tc\td\tt\n";
+        let counts = fact_stability_counts(lines, 40);
+        let headline = headline(LoweringAudit::FactStability, &counts, Path::new("f.tsv"));
         assert!(
             headline.starts_with(
-                "fact-stability audit: 2 failing of 40 lowerings checked (5.0%); 1 refused"
+                "fact-stability audit: 5 failing of 40 lowerings and reads checked (12.5%); 1 refused"
             ),
             "{headline}"
         );
+        assert!(
+            headline.contains(
+                "program reads: 1 prune, 0 definedness, 2 version-alias, 0 value-fold, 0 id-only;"
+            ),
+            "{headline}"
+        );
+        assert_eq!(counts.outcomes["read version-alias"], 2);
     }
 }
