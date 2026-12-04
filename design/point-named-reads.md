@@ -220,7 +220,9 @@ split further.
    path-graph context.
 
    Done: the accessor is `ProgramPoint::seen_memory`, the memory this point
-   sees. `shared_memory`, `memory` and `into_shared_memory` are gone, and
+   sees, returned by value (an `Arc` clone) so the memory need not live in the
+   point; no caller borrows memory from a point beyond the accessor call.
+   `shared_memory`, `memory` and `into_shared_memory` are gone, and
    `ReadPoint` reaches it through `Deref`. `PathLink::memory` is test-only.
    Production callers, by why they need the memory (function names; files
    under `src/`):

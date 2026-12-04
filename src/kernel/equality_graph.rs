@@ -2989,7 +2989,7 @@ impl EqualityGraphState {
                 }
                 continue;
             }
-            let memory = point.seen_memory().clone();
+            let memory = point.seen_memory();
             let Some(address_offset) = AffineOffset::of(&address.offset) else {
                 continue;
             };

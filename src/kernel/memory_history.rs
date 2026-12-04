@@ -737,7 +737,7 @@ fn origin_load_width(term: &OldMachineTerm) -> Option<u32> {
 }
 
 impl OriginLoadEndpoint {
-    fn memory(&self) -> &SharedMemory {
+    fn memory(&self) -> SharedMemory {
         self.point.seen_memory()
     }
 
@@ -977,7 +977,7 @@ fn call_havoc_version(
         version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::CallHavoc { .. })
     )
-    .then(|| version.seen_memory().clone())
+    .then(|| version.seen_memory())
 }
 
 fn checked_call_load_equality_evidence(
@@ -1133,7 +1133,11 @@ impl CheckedLoadEquality {
                     && left.kind == right.kind
                     && left.pointer.base == right.pointer.base
                     && offset.checks(&left.pointer.offset, &right.pointer.offset, assumptions)
-                    && memories_match_for_pointer_load(left.memory(), right.memory(), &left.pointer)
+                    && memories_match_for_pointer_load(
+                        &left.memory(),
+                        &right.memory(),
+                        &left.pointer,
+                    )
             }
             CheckedLoadEqualityEvidence::OriginMemoryDag {
                 left,
@@ -1178,7 +1182,7 @@ impl CheckedLoadEquality {
                                     || pointer.as_ref() == &right.pointer)
                                 && equality.right
                                     == OldMachineTerm::read_named(
-                                        ProgramPoint::unplaced(right.memory()),
+                                        ProgramPoint::unplaced(&right.memory()),
                                         pointer.clone(),
                                         right.kind,
                                     )
@@ -1398,8 +1402,8 @@ pub(crate) fn checked_origin_load_equality(
         )
         .filter(|_| {
             memories_match_for_pointer_load(
-                left_endpoint.memory(),
-                right_endpoint.memory(),
+                &left_endpoint.memory(),
+                &right_endpoint.memory(),
                 &left_endpoint.pointer,
             )
         })
@@ -2620,7 +2624,7 @@ fn pointer_reads_share_recorded_cell(
         let address = address.written().ok()?;
         (crate::kernel::load_term_access_width_at(&point, address, LoadKind::Int32)
             == crate::kernel::C_POINTER_BYTE_WIDTH)
-            .then(|| (point.seen_memory().clone(), address.clone()))
+            .then(|| (point.seen_memory(), address.clone()))
     };
     let (Some((left_memory, left_address)), Some((right_memory, right_address))) =
         (read(left), read(right))
@@ -3940,8 +3944,8 @@ fn wide_read_observations_have_value(
                 let reason = touch_version_reason(version.as_ref(), 8);
                 diagnostics.push(ReadResolutionDiagnostic {
                     read: read.unwrap().clone(),
-                    producer: memory.seen_memory().clone(),
-                    version: version.map(|version| version.seen_memory().clone()),
+                    producer: memory.seen_memory(),
+                    version: version.map(|version| version.seen_memory()),
                     reason,
                     recovered: value,
                     expected: other.clone(),
@@ -7675,7 +7679,7 @@ mod retained_boolean_dependency_tests {
         let memories = |points: &[ProgramPoint]| {
             points
                 .iter()
-                .map(|point| point.seen_memory().clone())
+                .map(|point| point.seen_memory())
                 .collect::<Vec<_>>()
         };
         assert_eq!(memories(&native), vec![first, second]);
@@ -8028,7 +8032,7 @@ mod common_boolean_read_tests {
         assert_eq!(
             actual
                 .iter()
-                .map(|point| point.seen_memory().clone())
+                .map(|point| point.seen_memory())
                 .collect::<Vec<_>>(),
             vec![new]
         );

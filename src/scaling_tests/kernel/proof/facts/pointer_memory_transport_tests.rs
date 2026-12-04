@@ -17,7 +17,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         Pointer::from_read(
             Address::loaded_value_at(point, &cell),
             ProgramType::Int32Pointer,
-            point.seen_memory(),
+            &point.seen_memory(),
             &cell,
         )
     };

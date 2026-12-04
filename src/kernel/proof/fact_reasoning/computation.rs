@@ -365,19 +365,19 @@ pub(in crate::kernel) fn is_literal_value_if_guard_root(guard: &KernelTerm) -> b
 
 /// A by-value copy can hold the source member as its exact typed view.
 /// Read that immutable entry without resolving aliases or earlier writes.
-fn stored_int32_union_member(read: &OldMachineTerm) -> Option<&OldMachineTerm> {
+fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
     let OldMachineTerm::MemoryLoad(point, pointer, LoadKind::Int32) = read else {
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::Int32(value) = point
-        .seen_memory()
+    let seen_memory = point.seen_memory();
+    let ProgramValue::Int32(value) = seen_memory
         .memory()
         .indexed_union_value(pointer, ProgramType::Int32)?
     else {
         return None;
     };
-    Some(value)
+    Some(value.clone())
 }
 
 /// A native comparison can read a literal already stored at its exact
@@ -387,8 +387,8 @@ fn stored_int32_literal(term: &OldMachineTerm) -> Option<MachineIntegerConstant>
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::Int32(stored) = point.seen_memory().memory().indexed_scalar_value(pointer)?
-    else {
+    let seen_memory = point.seen_memory();
+    let ProgramValue::Int32(stored) = seen_memory.memory().indexed_scalar_value(pointer)? else {
         return None;
     };
     MachineIntegerType::Int32.constant_from_term(stored)
@@ -420,8 +420,8 @@ fn stored_uint8_literal(
         return None;
     };
     crate::instrumentation::record_deterministic_work(1);
-    let ProgramValue::UInt8(stored) = point.seen_memory().memory().indexed_stored_value(pointer)?
-    else {
+    let seen_memory = point.seen_memory();
+    let ProgramValue::UInt8(stored) = seen_memory.memory().indexed_stored_value(pointer)? else {
         return None;
     };
     let value = MachineIntegerType::UInt8.constant_from_term(stored)?;
@@ -614,8 +614,8 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         if format == MachineIntegerType::Int32
             && relation == CompareRelation::Equal
             && (unchanged_machine_folds_equal(left, right)
-                || stored_int32_union_member(left) == Some(right)
-                || stored_int32_union_member(right) == Some(left))
+                || stored_int32_union_member(left).as_ref() == Some(right)
+                || stored_int32_union_member(right).as_ref() == Some(left))
         {
             return Some(true);
         }

@@ -10800,7 +10800,7 @@ mod integer_range_fold_substitution_tests {
         );
         // A new address retains the producer's live memory, rather than
         // reusing the original address's empty version point.
-        assert_eq!(retained_state, &memory);
+        assert_eq!(&retained_state, &memory);
         assert_eq!(pointer.offset, AddressOffset::constant(0));
     }
 
@@ -10847,7 +10847,7 @@ mod integer_range_fold_substitution_tests {
         );
         // A new address retains the producer's live memory, rather than
         // reusing the original address's empty version point.
-        assert_eq!(retained_state, &memory);
+        assert_eq!(&retained_state, &memory);
         assert_eq!(pointer.offset, AddressOffset::constant(4));
     }
 

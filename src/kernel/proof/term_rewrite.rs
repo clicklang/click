@@ -8484,7 +8484,7 @@ impl<'a> TermRewrite<'a> {
         // lookup, independent of facts and memory-history length.
         if !use_origin
             && crate::kernel::prelude::canonical_load_projection_source(
-                memory.seen_memory(),
+                &memory.seen_memory(),
                 pointer,
             )
             .is_some()
@@ -8501,7 +8501,7 @@ impl<'a> TermRewrite<'a> {
             .filter(|_| use_origin)
             .and_then(|read| read.origin)
             .unwrap_or_else(|| memory.clone());
-        let memory = source_point.seen_memory().clone();
+        let memory = source_point.seen_memory();
         if self.resolve_registered_loads
             && let Some(value) = memory
                 .memory()
@@ -9779,7 +9779,8 @@ mod tests {
             };
             assert_eq!(pointer.address(), &expected_pointer);
             assert_eq!(*element_type, ProgramType::UInt8);
-            let memory = point.as_ref().unwrap().seen_memory().memory();
+            let seen_memory = point.as_ref().unwrap().seen_memory();
+            let memory = seen_memory.memory();
             assert!(std::sync::Arc::ptr_eq(
                 &memory.blocks,
                 &original_memory.blocks

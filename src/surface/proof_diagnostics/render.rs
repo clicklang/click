@@ -1269,7 +1269,8 @@ pub(crate) fn render_memory_history_check(
     let written_bytes = history.written_bytes?;
     let written = render_cell_address(written, labels);
     let read = render_cell_address(read, labels);
-    let memory = at.seen_memory().memory();
+    let seen_memory = at.seen_memory();
+    let memory = seen_memory.memory();
     let retained_state = if typed_notation() {
         labels.memory_state_name(memory)
     } else {

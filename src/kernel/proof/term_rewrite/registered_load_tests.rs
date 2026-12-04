@@ -205,7 +205,7 @@ fn checked_registered_load_rewrite_remints_nested_direct_offset() {
             .unwrap()
             .1
     );
-    assert_eq!(outer_memory, &memory);
+    assert_eq!(&outer_memory, &memory);
     let crate::kernel::OffsetView::Variable(rewritten_inner) = outer_pointer.offset.clone().view()
     else {
         panic!("direct nested offset was not retained")
@@ -260,7 +260,10 @@ fn checked_integer_binding_rewrites_registered_load_at_exact_state() {
     let (rewritten_memory, rewritten_pointer, kind) =
         machine.operand_view().read().expect("structural read");
     assert_eq!(kind, crate::kernel::LoadKind::Int32);
-    assert_eq!(rewritten_memory, &memory, "the proof state must stay exact");
+    assert_eq!(
+        &rewritten_memory, &memory,
+        "the proof state must stay exact"
+    );
     assert_eq!(
         rewritten_pointer.offset,
         AddressOffset::constant(36),
