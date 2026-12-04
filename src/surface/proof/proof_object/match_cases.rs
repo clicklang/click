@@ -1168,8 +1168,8 @@ impl<'a> Proof<'a> {
         let view = self.execution_view()?;
         let state = self
             .state
-            .finish_refuted_frontier_match(
-                plan.partition.clone(),
+            .finish_refuted_frontier(
+                Some(&plan.partition),
                 view.context.function,
                 view.context.arguments,
             )

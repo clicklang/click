@@ -335,6 +335,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 | IntegerCastMode::Standard
                 | IntegerCastMode::CConversion
                 | IntegerCastMode::ResultConversion
+                | IntegerCastMode::UInt64BitsToInt64
         )
     {
         budget.consume_expression_step()?;
@@ -3966,6 +3967,62 @@ mod tests {
             assert!(
                 matches!(result.node(), KernelTermNode::BoolCast { destination: T::Int16, operand } if operand == &guard)
             );
+        }
+    }
+
+    #[test]
+    fn cpp_signed_word_cast_retains_the_selected_read_and_written_reinterpretation() {
+        use crate::kernel::{KernelTermImport, MachineCastSpelling as S, intern_memory};
+        use MachineIntegerType as T;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_009_146));
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::at(&intern_memory(memory));
+        let word = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
+        let read = KernelTermImport::for_exact_field_inputs().machine(T::UInt64, &word);
+        let signed_read = read.with_machine_observation_type(T::Int64);
+        let signed =
+            KernelTerm::machine_cast_shared(S::UInt64FromInt64, T::Int64, T::UInt64, signed_read);
+        let literal = KernelTerm::written_machine_literal(T::UInt64, u64::MAX as u128);
+        let choice = KernelTerm::machine_if_shared(
+            T::UInt64,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1_009_147)),
+                read.clone(),
+                literal.clone(),
+            ],
+        );
+        for input in [read, signed, literal, choice] {
+            let written = KernelTermExport::machine(&input).unwrap();
+            let expected =
+                crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(written);
+            let expression = crate::kernel::program_expression::uint64_bits_to_int64(
+                ProgramExpression::value(ExecutionValue::Shared(input)),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let mut paths = evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            let path = paths.pop().unwrap();
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(result)) = path.outcome else {
+                panic!("expected retained signed word");
+            };
+            assert_eq!(result.ty(), &KernelType::Program(ProgramType::Int64));
+            assert!(
+                crate::kernel::machine_operand_syntax_cmp(
+                    MachineOperandView::Shared(&result),
+                    MachineOperandView::Old(&expected),
+                )
+                .is_eq()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

@@ -573,6 +573,11 @@ impl ProofStep {
                             .is_some_and(Self::ends_refuted_path)
                     })
             }
+            Self::Open {
+                proof,
+                deferred_tail: None,
+                ..
+            } => proof.steps().last().is_some_and(Self::ends_refuted_path),
             _ => false,
         }
     }

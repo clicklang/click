@@ -931,3 +931,52 @@ fn observations_fold_into_the_point_they_observe() {
         "{samples:?}"
     );
 }
+
+/// A read's interned key, and a point's `Eq`, `Ord` and `Hash`, come from the
+/// point alone (step 4f): comparing two equal reads, or two points, reads no
+/// node, so the cost is the same however many points the session built.
+#[test]
+fn interned_reads_compare_without_reading_the_node_table() {
+    use std::hash::{Hash, Hasher};
+    let import = |read: &OldMachineTerm| {
+        KernelTermImport::default().machine(MachineIntegerType::Int32, read)
+    };
+    let hash = |point: &ProgramPoint| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        point.hash(&mut hasher);
+        hasher.finish()
+    };
+    let mut samples = Vec::new();
+    for count in [16_u32, 256, 4096] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut state =
+            ExecutionState::new().with_memory(SymbolicMemory::new().with_block("local:slot", 4));
+        for value in 0..count {
+            state = super::stored(&state, value);
+        }
+        assert!(super::super::session_nodes::len() >= count as usize);
+        let point = state.program_point();
+        let read_point = point.clone().for_exact_read();
+        let read = OldMachineTerm::read_named(read_point.clone(), super::slot(), LoadKind::Int32);
+        let interned = import(&read);
+        let (work, lookups) = super::super::session_nodes::lookups_in(|| {
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(import(&read), interned);
+            });
+            work
+        });
+        let ((), compare_lookups) = super::super::session_nodes::lookups_in(|| {
+            for (left, right) in [(&point, &point.clone()), (&read_point, &read_point.clone())] {
+                assert_eq!(left, right);
+                assert_eq!(left.cmp(right), std::cmp::Ordering::Equal);
+                assert_eq!(hash(left), hash(right));
+            }
+        });
+        assert_eq!(compare_lookups, 0, "Eq, Ord or Hash read the node table");
+        samples.push((work, lookups));
+    }
+    assert!(
+        samples.iter().all(|&sample| sample == samples[0]),
+        "{samples:?}"
+    );
+}

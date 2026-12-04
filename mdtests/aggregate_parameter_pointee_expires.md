@@ -21,5 +21,5 @@ void dispose(struct packet input) {
 ```
 
 ```expect
-fail: `input->data` may have changed since function entry
+fail: `input->data[0]` may have changed since function entry
 ```

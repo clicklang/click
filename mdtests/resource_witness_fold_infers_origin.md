@@ -1,9 +1,9 @@
 # Folding infers the witness from the stored word
 
 After storing a tail's address into the word, folding the resource binds the
-witness to that tail without any explicit witness syntax: the `where` fact
-names the word, and the word's recorded origin is the witness. The kernel's
-condition decision settles the body fact's low bits from the alignment fact.
+witness to that tail without an explicit witness argument to `fold`: the proof
+names the word's stored origin and shows its low bit is zero from alignment.
+The `where` fact then binds the inferred witness when the resource folds.
 
 ```c filename=resource_witness_fold_infers_origin.c
 struct node {
@@ -29,6 +29,21 @@ void link(struct node* node, struct node* tail) {
     requires aligned(tail, 8);
     consumes *node;
     produces packed(node);
+} by {
+    step();
+    have node->word == address(tail);
+    have (node->word & 1) == 0 by {
+        rewrite(node->word, address(tail));
+        deduce(aligned(tail, 8));
+    }
+    have node->word == address(tail) + (node->word & 1) by {
+        rewrite((node->word & 1), 0);
+        rewrite(node->word, address(tail));
+        close();
+    }
+    fold(packed(node));
+    step_until(function.exit);
+    close();
 }
 ```
 

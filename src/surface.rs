@@ -5368,6 +5368,45 @@ impl RecordedStates {
         .then_some(exit)
     }
 
+    /// Where a resource instance is spelled by the mint that introduced it,
+    /// `at(P, b)`: a call's mint at the exit of the region entered at its
+    /// recorded point; a loop's or a join's at the recorded point itself. `None` when
+    /// the instance records no point, the point has no recorded name, or
+    /// the named state does not hold this very instance under its identity.
+    pub(in crate::surface) fn introduced_instance_point(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+    ) -> Option<ProgramPointSelector> {
+        use crate::kernel::model_fields::ModelMint;
+        let introduced = instance.introduction()?;
+        let named = self.point_names.get(&introduced.point)?;
+        let selector = match &introduced.minted_by {
+            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => {
+                let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region,
+                    kind: ProgramPointKind::Entry,
+                }) = named
+                else {
+                    return None;
+                };
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: region.clone(),
+                    kind: ProgramPointKind::Exit,
+                })
+            }
+            ModelMint::LoopHead | ModelMint::Join => named.clone(),
+            // The entry's point is shared by the first statement's entry, which
+            // is recorded after any proof steps before it, such as an unfold:
+            // a contract-entry instance is spelled at the function's entry,
+            // by its kind of mint, not by its point.
+            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
+        };
+        self.get(&selector)?
+            .resource_instance_at_path(instance.identity(), &[])
+            .is_some_and(|held| held.is_same_value(instance))
+            .then_some(selector)
+    }
+
     /// The name of the recorded point a path reached, by that point's
     /// identity.
     #[cfg_attr(not(test), allow(dead_code))]

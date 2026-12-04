@@ -206,9 +206,9 @@ impl PartialOrd for Load {
 /// iteration order, and an id is a probe slot that depends on what the
 /// session interned before. Two loads compare first by their content hash,
 /// an O(1) key. The cell's terms hash by their stored content fingerprints,
-/// never by allocation ids, so the cell's part of the hash does not depend
-/// on what the process interned before. The point's part still hashes its
-/// program point id, an allocation counter.
+/// and the point by its sequence within the session
+/// ([`super::program_point::ProgramPointId`]), never by an allocation id or
+/// arena token, so the hash does not depend on what ran before.
 ///
 /// The point (`ProgramPoint`'s order, by memory content for a legacy point)
 /// and then the cell break ties, so they run only when two content hashes
@@ -458,6 +458,20 @@ pub(crate) fn allow_cross_arena_loads() -> impl Drop {
 #[cfg(test)]
 pub(crate) fn interned_load_count() -> usize {
     LOAD_INTERNER.with(|interner| interner.borrow().len())
+}
+
+/// The content hashes and ids of the interned loads, in id order.
+#[cfg(test)]
+pub(crate) fn interned_load_contents() -> Vec<(u64, u64)> {
+    LOAD_INTERNER.with(|interner| {
+        let mut loads: Vec<_> = interner
+            .borrow()
+            .values()
+            .map(|load| (load.node.id, load.node.content))
+            .collect();
+        loads.sort_unstable();
+        loads
+    })
 }
 
 #[cfg(test)]

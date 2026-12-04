@@ -8,7 +8,6 @@
 //! Surface records the name of each point it records a state at
 //! (`RecordedStates::point_name`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use crate::kernel::MachineIntegerType;
@@ -27,21 +26,58 @@ use crate::kernel::{OffsetTree, OffsetView};
 
 /// The identity of one point an execution path reached.
 ///
-/// Identities are unique within a process and carry no order: no decision
-/// may depend on comparing two of them other than for equality. Ordering is
-/// provided solely for exact fact keys.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+/// The high word is the memory arena's token and the low word the point's
+/// sequence in that arena, counting from one: a fresh arena starts a new
+/// count and a restored capture continues the count it shares, so an id is
+/// unique within the process and never zero (an optional id is one word).
+///
+/// The token is an allocation counter that depends on how many sessions
+/// ran before; the sequence depends only on this session's own work.
+/// Hashing writes the sequence alone and ordering compares it first, so
+/// every hash and order over points (a load's content key among them) is
+/// the same in every run that reaches the point. Equality compares the
+/// whole id. No decision may depend on comparing two ids other than for
+/// equality; ordering is provided solely for exact fact keys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProgramPointId(std::num::NonZeroU64);
-
-static NEXT_PROGRAM_POINT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl ProgramPointId {
     fn fresh() -> Self {
-        // Ids start at one, so an optional id is one word.
+        let (token, sequence) = super::next_program_point_sequence();
         Self(
-            std::num::NonZeroU64::new(NEXT_PROGRAM_POINT_ID.fetch_add(1, Ordering::Relaxed))
-                .expect("program point identity exhausted"),
+            std::num::NonZeroU64::new(u64::from(token) << 32 | u64::from(sequence))
+                .expect("a point sequence counts from one"),
         )
+    }
+
+    /// The point's sequence within its arena.
+    fn sequence(self) -> u32 {
+        self.0.get() as u32
+    }
+
+    /// The arena token the point was made under.
+    fn token(self) -> u32 {
+        (self.0.get() >> 32) as u32
+    }
+}
+
+impl std::hash::Hash for ProgramPointId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(self.sequence());
+    }
+}
+
+impl PartialOrd for ProgramPointId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ProgramPointId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.sequence()
+            .cmp(&other.sequence())
+            .then_with(|| self.token().cmp(&other.token()))
     }
 }
 
@@ -787,6 +823,8 @@ pub(in crate::kernel) mod session_nodes {
     /// The node `id` names in this session: one indexed lookup. `None` for an
     /// id this session did not build, or built after a restored capture.
     pub(in crate::kernel::primitives) fn node(id: ProgramPointId) -> Option<Arc<PointNode>> {
+        #[cfg(test)]
+        LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         NODES.with(|nodes| {
             let nodes = nodes.borrow();
             nodes.1.get(&id).map(|&position| nodes.0[position].clone())
@@ -814,6 +852,20 @@ pub(in crate::kernel) mod session_nodes {
     #[cfg(test)]
     pub(in crate::kernel) fn len() -> usize {
         NODES.with(|nodes| nodes.borrow().0.len())
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many lookups `operation` made on this thread: a test's count of
+    /// table reads, which deterministic work does not charge.
+    #[cfg(test)]
+    pub(in crate::kernel) fn lookups_in<R>(operation: impl FnOnce() -> R) -> (R, usize) {
+        let before = LOOKUPS.with(std::cell::Cell::get);
+        let result = operation();
+        (result, LOOKUPS.with(std::cell::Cell::get) - before)
     }
 }
 
@@ -1168,7 +1220,7 @@ impl PathLink {
             // carries the predecessor's certified view, the join adds no
             // effect that could change the version of caller storage.
             let [predecessor] = points else { return None };
-            if predecessor.seen_memory().arena_id() != memory.arena_id()
+            if predecessor.seen_memory_arena_id() != memory.arena_id()
                 || !predecessor.has_certified_read_view()
             {
                 return None;
@@ -1824,16 +1876,13 @@ enum PointMemory {
     /// A memory the point carries: a view of its node's state, or the
     /// memory of a test point with no node.
     Snapshot(SharedMemory),
-    /// The state the point's node recorded, carried beside the node's id.
-    ///
-    /// Interim, deleted with `PointMemory` in step 4f: a kernel term's
-    /// interned key can outlive the session and thread whose node table
-    /// holds its point's node (the interner is process-global and keeps a
-    /// dead term's key until its cleanup reaches it), and comparing keys
-    /// reads this memory. Until keys compare by point id and selection tag,
-    /// the point carries the memory itself. It holds memory only, never a
-    /// node, so a state holding reads named at its own node makes no cycle.
-    OfPoint(SharedMemory),
+    /// The state the point's node recorded, read through the session's node
+    /// table. The point holds only that memory's arena identity, so its key
+    /// ([`ProgramPoint::read_key`]) and its `Eq`, `Ord` and `Hash` need no
+    /// lookup: a kernel term's interned key can outlive the session and
+    /// thread whose table holds its node (the interner is process-global).
+    /// It holds no memory, so a state can hold reads named at its own node.
+    OfPoint((u32, u32)),
 }
 
 #[derive(Clone)]
@@ -1883,7 +1932,7 @@ impl std::fmt::Debug for ProgramPoint {
             // The memory's arena identity, not its cells: a memory can hold
             // every cell of a large program state.
             point
-                .field("memory", &self.seen_memory().arena_id())
+                .field("memory", &self.seen_memory_arena_id())
                 .field("path", &self.path);
         }
         point.field("read", &self.read.name()).finish()
@@ -1891,7 +1940,7 @@ impl std::fmt::Debug for ProgramPoint {
 }
 
 /// Identity of a read, separate from the memory view retained for checking.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::kernel) enum ReadKey {
     Point(ProgramPointId),
     /// A rewritten or unverified view has no evidence it still names the
@@ -1899,10 +1948,35 @@ pub(in crate::kernel) enum ReadKey {
     View(ProgramPointId, (u32, u32)),
 }
 
+/// A view's arena id is its arena token, an allocation counter, and its
+/// dense id within the arena. Hashing omits the token, as
+/// [`ProgramPointId`]'s does, so the hash is the same in every run.
+impl std::hash::Hash for ReadKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Point(id) => id.hash(state),
+            Self::View(id, (_, view)) => {
+                id.hash(state);
+                view.hash(state);
+            }
+        }
+    }
+}
+
+/// Identity of a point that selects no version: where it is on its path and
+/// which view of that place's state it sees, as a read's key says (step 4f).
+/// Only a test point with no path is identified by the memory it holds.
+#[derive(Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum UnselectedKey<'a> {
+    At(ReadKey),
+    Detached(&'a SharedMemory),
+}
+
 impl PartialEq for ProgramPoint {
     fn eq(&self, other: &Self) -> bool {
         match (self.read_version_id(), other.read_version_id()) {
-            (None, None) => self.seen_memory() == other.seen_memory(),
+            (None, None) => self.unselected_key() == other.unselected_key(),
             (Some(_), Some(_)) => self.read_key() == other.read_key(),
             // A point that names a read is never a state's unselected point.
             _ => false,
@@ -1917,7 +1991,7 @@ impl std::hash::Hash for ProgramPoint {
         if self.read_version_id().is_some() {
             self.read_key().hash(state);
         } else {
-            self.seen_memory().hash(state);
+            self.unselected_key().hash(state);
         }
     }
 }
@@ -1931,7 +2005,7 @@ impl PartialOrd for ProgramPoint {
 impl Ord for ProgramPoint {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         match (self.read_version_id(), other.read_version_id()) {
-            (None, None) => self.seen_memory().cmp(&other.seen_memory()),
+            (None, None) => self.unselected_key().cmp(&other.unselected_key()),
             (None, Some(_)) => std::cmp::Ordering::Less,
             (Some(_), None) => std::cmp::Ordering::Greater,
             (Some(_), Some(_)) => self.read_key().cmp(&other.read_key()),
@@ -1943,7 +2017,7 @@ impl ProgramPoint {
     /// The point `node` recorded, read with `read`.
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
-            memory: PointMemory::OfPoint(node.memory.clone()),
+            memory: PointMemory::OfPoint(node.memory.arena_id()),
             path: PathLink(Some(node.id), IndexedView::Recorded),
             read,
         }
@@ -2064,7 +2138,21 @@ impl ProgramPoint {
     pub(crate) fn seen_memory(&self) -> SharedMemory {
         match &self.memory {
             PointMemory::Snapshot(memory) => memory.clone(),
-            PointMemory::OfPoint(memory) => memory.clone(),
+            PointMemory::OfPoint(_) => self
+                .path
+                .node()
+                .expect("a recorded point's node is in this session's table")
+                .memory
+                .clone(),
+        }
+    }
+
+    /// The arena identity of the memory this point sees, held on the point:
+    /// no lookup, so keys and comparisons can use it outside the session.
+    fn seen_memory_arena_id(&self) -> (u32, u32) {
+        match &self.memory {
+            PointMemory::Snapshot(memory) => memory.arena_id(),
+            PointMemory::OfPoint(arena_id) => *arena_id,
         }
     }
 
@@ -2083,7 +2171,7 @@ impl ProgramPoint {
             && let Some(node) = self.path.node()
             && node.memory.arena_id() == memory.arena_id()
         {
-            self.memory = PointMemory::OfPoint(node.memory.clone());
+            self.memory = PointMemory::OfPoint(node.memory.arena_id());
         }
         self
     }
@@ -2129,6 +2217,18 @@ impl ProgramPoint {
         )
     }
 
+    /// The identity `Eq`, `Ord` and `Hash` give a point that selects no
+    /// version. No table lookup.
+    fn unselected_key(&self) -> UnselectedKey<'_> {
+        match (self.path.id(), &self.memory) {
+            (Some(id), _) => UnselectedKey::At(self.read_key_at(id)),
+            (None, PointMemory::Snapshot(memory)) => UnselectedKey::Detached(memory),
+            (None, PointMemory::OfPoint(_)) => {
+                unreachable!("a recorded point has a path")
+            }
+        }
+    }
+
     /// The key of the read this point names, or none for a point that
     /// selects no version.
     pub(in crate::kernel) fn selected_read_key(&self) -> Option<ReadKey> {
@@ -2143,7 +2243,7 @@ impl ProgramPoint {
             _ => None,
         };
         (
-            self.seen_memory().arena_id(),
+            self.seen_memory_arena_id(),
             self.path.id(),
             &self.path.1,
             std::mem::discriminant(&self.read),
@@ -2185,7 +2285,7 @@ impl ProgramPoint {
     pub(crate) fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
         let node = self.path.node()?;
         let at = Self {
-            memory: PointMemory::OfPoint(node.memory.clone()),
+            memory: PointMemory::OfPoint(node.memory.arena_id()),
             path: self.path.clone(),
             read: ReadSelection::Unselected,
         };
@@ -2212,7 +2312,7 @@ impl ProgramPoint {
             return self.clone();
         };
         let at = Self {
-            memory: PointMemory::OfPoint(node.memory.clone()),
+            memory: PointMemory::OfPoint(node.memory.arena_id()),
             path: site,
             read: ReadSelection::Unselected,
         };
@@ -2278,17 +2378,22 @@ impl ProgramPoint {
     }
 
     fn read_key_at(&self, id: ProgramPointId) -> ReadKey {
-        // A point carrying its node's memory with the recorded view reads
-        // that node's state by construction: no table lookup, so a key held
-        // past its node's session still compares ([`PointMemory::OfPoint`]).
+        // From the point alone, with no table lookup, so a key held past its
+        // node's session still compares ([`PointMemory::OfPoint`]). A
+        // snapshot with the recorded view is not its node's state: every
+        // point is built through [`Self::settled`], which makes a snapshot
+        // of that state `OfPoint`.
+        let seen = self.seen_memory_arena_id();
         let recorded = match (&self.memory, &self.path.1) {
             (PointMemory::OfPoint(_), IndexedView::Recorded) => true,
-            _ => self.path.matches_indexed_view(&self.seen_memory()),
+            (PointMemory::Snapshot(_), IndexedView::Recorded) => false,
+            (_, IndexedView::Materialized(view)) => *view == seen,
+            (_, IndexedView::Unverified) => false,
         };
         if recorded {
             ReadKey::Point(id)
         } else {
-            ReadKey::View(id, self.seen_memory().arena_id())
+            ReadKey::View(id, seen)
         }
     }
 
@@ -2305,8 +2410,7 @@ impl ProgramPoint {
             self.names_exact_read(read)
         } else {
             read.id().is_some_and(|id| {
-                self.id() == Some(id)
-                    && self.seen_memory().arena_id() == read.seen_memory().arena_id()
+                self.id() == Some(id) && self.seen_memory_arena_id() == read.seen_memory_arena_id()
             })
         }
     }
@@ -2958,7 +3062,7 @@ impl ProgramPoint {
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         detached.id().is_none()
-            && detached.seen_memory().arena_id() == self.seen_memory().arena_id()
+            && detached.seen_memory_arena_id() == self.seen_memory_arena_id()
             && self.indexed_write().is_some_and(|write| {
                 matches!(write.as_ref(), MemoryDerivation::Store { pointer, .. } if pointer == address)
                     && integer_store_bits(&write).is_some_and(|(stored, _)| stored == kind)
@@ -3012,8 +3116,8 @@ impl ProgramPoint {
     /// SymbolicMemory state ids strictly increase along derivation edges, so comparing
     /// them orders two points of one arena without walking.
     pub(crate) fn is_later_than(&self, other: &Self) -> bool {
-        let (arena, id) = self.seen_memory().arena_id();
-        let (other_arena, other_id) = other.seen_memory().arena_id();
+        let (arena, id) = self.seen_memory_arena_id();
+        let (other_arena, other_id) = other.seen_memory_arena_id();
         arena == other_arena && id > other_id
     }
 }
@@ -3069,8 +3173,8 @@ mod tests {
     /// whose node table holds its point's node: the kernel term interner is
     /// process-global and keeps a dead term's key until its cleanup reaches
     /// it. Comparing a key with an equal fingerprint after that session
-    /// ended, or on another thread, must not need the node. It reads the
-    /// memory the point carries ([`PointMemory::OfPoint`]).
+    /// ended, or on another thread, must not need the node: the key comes
+    /// from the point alone ([`PointMemory::OfPoint`]).
     #[test]
     fn an_interned_read_compares_after_its_session_ends() {
         let import = |read: &OldMachineTerm| {
@@ -3135,7 +3239,11 @@ mod tests {
         let right_mid = stored(&start, 2);
         let left = stored(&left_mid, 3);
         let right = stored(&right_mid, 3);
-        assert_eq!(left.program_point(), right.program_point());
+        assert_eq!(
+            left.program_point().seen_memory(),
+            right.program_point().seen_memory()
+        );
+        assert_ne!(left.program_point(), right.program_point());
 
         let base_of_only_step = |state: &ExecutionState| {
             let steps = state.path_link().steps().expect("a store is a step");
@@ -3966,7 +4074,12 @@ mod tests {
         let right = right_mid.clone().with_memory(memory_holding(3));
 
         assert_eq!(left, right);
-        assert_eq!(left.program_point(), right.program_point());
+        // Equal memory, two places: points compare by where they are.
+        assert_eq!(
+            left.program_point().seen_memory(),
+            right.program_point().seen_memory()
+        );
+        assert_ne!(left.program_point(), right.program_point());
         assert_ne!(left.program_point().id(), right.program_point().id());
         assert_eq!(
             left.program_point().predecessor_ids(),
@@ -4000,5 +4113,50 @@ mod size_tests {
     fn a_placed_point_is_no_larger_than_an_unplaced_one() {
         assert!(std::mem::size_of::<super::ReadSelection>() <= 16);
         assert!(std::mem::size_of::<super::ProgramPoint>() <= 64);
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::ProgramPointId;
+
+    fn hash_of(id: ProgramPointId) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// A point's hash and order depend only on its session's own points,
+    /// however many sessions and points came before: load content hashes,
+    /// and so proof search order, are built from them.
+    #[test]
+    fn point_hashes_do_not_depend_on_earlier_sessions() {
+        let session_points = |earlier: usize| {
+            super::super::start_fresh_memory_arena();
+            for _ in 0..earlier {
+                ProgramPointId::fresh();
+            }
+            super::super::start_fresh_memory_arena();
+            [ProgramPointId::fresh(), ProgramPointId::fresh()]
+        };
+        let first = session_points(0);
+        let second = session_points(5);
+        assert_ne!(first, second);
+        assert_eq!(first.map(hash_of), second.map(hash_of));
+        assert_eq!(first[0].cmp(&first[1]), second[0].cmp(&second[1]));
+    }
+
+    /// Restoring a captured arena continues its count: an id handed out
+    /// after the capture is never handed out again.
+    #[test]
+    fn restoring_an_arena_never_reuses_a_point_id() {
+        super::super::start_fresh_memory_arena();
+        let captured = super::super::capture_memory_arena();
+        let before = ProgramPointId::fresh();
+        super::super::restore_memory_arena(&captured);
+        let after = ProgramPointId::fresh();
+        assert_ne!(before, after);
+        assert_eq!(before.token(), after.token());
     }
 }

@@ -6144,7 +6144,7 @@ pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
     use crate::kernel::proof::CheckedExecutionEvent;
 
     events.into_iter().find_map(|event| match event {
-        CheckedExecutionEvent::RefutedMatch(partition) => partition.witness_state(),
+        CheckedExecutionEvent::RefutedFrontier(refutation) => Some(refutation.state()),
         CheckedExecutionEvent::ProofCase(_)
         | CheckedExecutionEvent::ReturnProposition(_)
         | CheckedExecutionEvent::Context(_)
@@ -6221,7 +6221,7 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
                     }
                 }
                 CheckedExecutionEvent::Statement(_)
-                | CheckedExecutionEvent::RefutedMatch(_)
+                | CheckedExecutionEvent::RefutedFrontier(_)
                 | CheckedExecutionEvent::LoopEntry { .. }
                 | CheckedExecutionEvent::Call(_)
                 | CheckedExecutionEvent::Condition(_)

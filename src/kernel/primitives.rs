@@ -221,12 +221,12 @@ mod load;
 mod memory_construction_tests;
 #[cfg(test)]
 pub(crate) use load::allow_cross_arena_loads;
-#[cfg(test)]
-pub(crate) use load::interned_load_count;
 pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
+#[cfg(test)]
+pub(crate) use load::{interned_load_contents, interned_load_count};
 pub(crate) use load::{legacy_pointer_word_read, read_operands};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
@@ -9033,6 +9033,13 @@ pub struct LocalEnvironment {
         AddressBase,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// Pointer-valued objects by their held pointer's exact address, then
+    /// name: naming a pointer selects the objects holding the address it
+    /// was derived from, never every object in its block.
+    pub(super) pointer_objects_by_address: crate::persistent::PersistentMap<
+        Address,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 
@@ -10770,6 +10777,10 @@ struct MemoryArena {
     static_block_versions: Vec<Option<StaticBlockVersions>>,
     /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
+    /// The last program point sequence this arena handed out
+    /// ([`program_point::ProgramPointId`]). Shared by every capture of the
+    /// arena, so restoring a capture never hands out a sequence again.
+    point_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl MemoryArena {
@@ -11092,6 +11103,25 @@ pub(super) fn restore_memory_arena(state: &MemoryArenaState) {
 /// contents of states owned by different verification sessions.
 fn memory_arena_token() -> u32 {
     C_MEMORY_ARENA.with(|arena| arena.borrow().0)
+}
+
+/// This thread's arena token and the next program point sequence in it,
+/// counting from one. A fresh arena starts its own count; a restored capture
+/// continues the count it shares.
+fn next_program_point_sequence() -> (u32, u32) {
+    C_MEMORY_ARENA.with(|arena| {
+        let arena = arena.borrow();
+        let previous = arena
+            .1
+            .point_sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (
+            arena.0,
+            previous
+                .checked_add(1)
+                .expect("program point sequence exhausted"),
+        )
+    })
 }
 
 pub(super) fn start_fresh_memory_arena() {
@@ -13309,6 +13339,68 @@ pub struct ResourceInstance {
     pub(super) schema: ResourceFieldSchema,
     pub(super) fields: ResourceFieldValues,
     pub(super) resource_arguments: Arc<[super::ResourceReference]>,
+    /// Where this instance's model was minted. Provenance, not value: it
+    /// takes no part in equality, hashing or order.
+    pub(super) introduction: InstanceIntroduction,
+}
+
+/// Where a resource instance's model was minted, and by which kind of mint,
+/// recorded where the mint allocates it. A fact can name an instance that its
+/// binder no longer holds; the surface names it as it was at this point.
+/// Provenance only: two instances compare, hash and order alike whatever
+/// their introductions.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InstanceIntroduction(Option<Arc<IntroducedAt>>);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct IntroducedAt {
+    /// The point the mint starts from: a call's entry for a call mint, the
+    /// loop head for a loop-head mint. Its meaning for the instance's
+    /// spelling depends on `minted_by`.
+    pub(crate) point: crate::kernel::program_point::ProgramPointId,
+    pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+}
+
+impl InstanceIntroduction {
+    pub(crate) fn at(
+        point: Option<crate::kernel::program_point::ProgramPointId>,
+        minted_by: &crate::kernel::model_fields::ModelMint,
+    ) -> Self {
+        Self(point.map(|point| {
+            Arc::new(IntroducedAt {
+                point,
+                minted_by: minted_by.clone(),
+            })
+        }))
+    }
+
+    pub(crate) fn get(&self) -> Option<&IntroducedAt> {
+        self.0.as_deref()
+    }
+}
+
+impl PartialEq for InstanceIntroduction {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for InstanceIntroduction {}
+
+impl Hash for InstanceIntroduction {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+impl PartialOrd for InstanceIntroduction {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for InstanceIntroduction {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 impl ResourceInstance {
@@ -13363,7 +13455,18 @@ impl ResourceInstance {
             schema,
             fields,
             resource_arguments: resource_arguments.into(),
+            introduction: InstanceIntroduction::default(),
         })
+    }
+
+    /// This instance, recorded as minted at `introduction`.
+    pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+        self.introduction = introduction;
+        self
+    }
+
+    pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
+        self.introduction.get()
     }
 
     pub fn identity(&self) -> InstanceId {

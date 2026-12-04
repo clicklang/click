@@ -1823,7 +1823,9 @@ fn bind_hosted_startup(
     function: &FunctionBlock,
     parsed: &crate::languages::interface::ImportedFunction,
 ) -> Result<ExecutionState, ClickError> {
-    use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, ResourceFieldType, ResourceInstance};
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, ResourceFieldType, ResourceInstance, StoredResourceField,
+    };
     let invalid = || {
         ClickError::new(
             "program-entry main currently requires no parameters or preconditions; ownership comes from startup",
@@ -1863,11 +1865,19 @@ fn bind_hosted_startup(
     if instance.name() != "stream" || !instance.resource_arguments().is_empty() {
         return Err(invalid_resource());
     }
-    let arguments = instance.arguments().native_values();
-    let [AlgebraicValue::Program(ProgramValue::Pointer(file))] = arguments.as_ref() else {
+    let arguments = instance.arguments();
+    if arguments.len() != 1 {
         return Err(invalid_resource());
-    };
-    if file.address() != stdout.address() {
+    }
+    let file = match arguments.stored_field(0) {
+        Some(StoredResourceField::Program(value)) => value.pointer_address(),
+        Some(StoredResourceField::Input(AlgebraicValue::Program(ProgramValue::Pointer(value)))) => {
+            Some(value.address().clone())
+        }
+        _ => None,
+    }
+    .ok_or_else(invalid_resource)?;
+    if &file != stdout.address() {
         return Err(ClickError::new(
             "program-entry stream ownership requires the hosted stdout handle",
         )

@@ -3,6 +3,14 @@ use crate::kernel::constant_u64;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 
+/// The largest constants with an order path to an endpoint: through any
+/// path, and through a path with a strict step.
+#[derive(Clone, Copy, Debug, Default)]
+struct ConstantsBelow {
+    any: Option<i64>,
+    strict: Option<i64>,
+}
+
 impl PureFactContext {
     #[cfg(test)]
     /// Whether one recorded strict order fact separates `left` from `right`
@@ -1453,16 +1461,16 @@ impl PureFactContext {
         use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
         let format = MachineIntegerType::Int32;
         let bridging = crate::kernel::api::extended_dag_bridging_active();
-        let terms_match = |current: V<'_>, other: V<'_>| {
-            Key::for_format(format, current) == Key::for_format(format, other)
-                || (bridging
-                    && current.read_source().zip(other.read_source()).is_some_and(
-                        |(current, other)| {
-                            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                                &current, &other,
-                            )
-                        },
-                    ))
+        let loads_match = |current: V<'_>, other: V<'_>| {
+            bridging
+                && current
+                    .read_source()
+                    .zip(other.read_source())
+                    .is_some_and(|(current, other)| {
+                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                            &current, &other,
+                        )
+                    })
         };
         let constant = |operand: V<'_>| {
             operand
@@ -1474,28 +1482,125 @@ impl PureFactContext {
                 .zip(constant(other))
                 .and_then(|(current, other)| (current <= other).then_some(current < other))
         };
+        // Each node is the key its index stored. Keys are built only for the
+        // two query operands and for edges read from condition facts; an
+        // endpoint-index edge is followed by its stored key.
+        let right_key = Key::for_format(format, right);
+        // The constants below `right`, found once by walking its lower
+        // bounds backward: a constant node reaches `right` when one of them
+        // is at least as large, so it reads no facts unrelated to `right`.
+        let mut constants_below = None;
         let mut stack = vec![(Key::for_format(format, left), false)];
         let mut seen = BTreeSet::new();
-        while let Some((current, strict_so_far)) = stack.pop() {
-            if !seen.insert((current.clone(), strict_so_far)) {
+        while let Some((current_key, strict_so_far)) = stack.pop() {
+            if !seen.insert((current_key.clone(), strict_so_far)) {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let current = current.operand_view();
+            let current = current_key.operand_view();
             let constant_connection = connection(current, right);
-            if (terms_match(current, right) || constant_connection.is_some())
+            if (current_key == right_key
+                || loads_match(current, right)
+                || constant_connection.is_some())
                 && (!require_strict || strict_so_far || constant_connection == Some(true))
             {
                 return true;
             }
-            let bridged_load = bridging && current.read().is_some();
-            if bridged_load || constant(current).is_some() {
-                let index = &self.order_facts_by_lower;
-                let candidates = match (current.read(), constant(current)) {
-                    (_, Some(constant)) => index.constant_at_least(constant).collect::<Vec<_>>(),
-                    (Some((_, pointer, kind)), None) => index.loads_of(pointer, kind).collect(),
-                    _ => Vec::new(),
-                };
+            if let Some(value) = constant(current) {
+                let ConstantsBelow { any, strict } = *constants_below
+                    .get_or_insert_with(|| self.constants_below_views(right_key.clone()));
+                if strict.is_some_and(|bound| value <= bound)
+                    || any.is_some_and(|bound| {
+                        value < bound || (value == bound && (!require_strict || strict_so_far))
+                    })
+                {
+                    return true;
+                }
+                continue;
+            }
+            if bridging && let Some((_, pointer, kind)) = current.read() {
+                for condition in self.order_facts_by_lower.loads_of(pointer, kind) {
+                    let Some(view) = self
+                        .condition_facts
+                        .stored_value(condition)
+                        .and_then(|value| comparison_field_view(condition.producer_view(), value))
+                        .filter(|view| {
+                            view.format == format
+                                && matches!(view.relation, Relation::Less | Relation::LessEqual)
+                        })
+                    else {
+                        continue;
+                    };
+                    let [edge_left, edge_right] = view
+                        .operands
+                        .each_ref()
+                        .map(|operand| operand.operand_view());
+                    if Key::for_format(format, edge_left) == current_key
+                        || loads_match(current, edge_left)
+                    {
+                        stack.push((
+                            Key::for_format(format, edge_right),
+                            strict_so_far || view.relation == Relation::Less,
+                        ));
+                    }
+                }
+                continue;
+            }
+            let Some(bounds) = self.signed_order_bounds.get_key(format, &current_key) else {
+                continue;
+            };
+            for (lower, upper, edge_strict, outgoing) in bounds.stored_keys() {
+                crate::instrumentation::record_deterministic_work(1);
+                // Canonical aliases are indexed, but an exact walk still
+                // requires the written endpoint to match.
+                if outgoing && *lower == current_key {
+                    stack.push((upper.clone(), strict_so_far || edge_strict));
+                }
+            }
+        }
+        false
+    }
+
+    /// The largest constants with an `int32` order path to `right`, any and
+    /// strict, found by walking `right`'s lower bounds backward from its
+    /// stored key. A constant node follows the facts whose upper end is a
+    /// constant no larger, and a bridged load the facts whose upper end
+    /// loads the same pointer and kind, mirroring the forward walk's
+    /// `constant_at_least` and `loads_of`. The work grows with the facts
+    /// below `right`, not with the facts from a constant.
+    fn constants_below_views(
+        &self,
+        right: super::super::checked_scalar_facts::ScalarOperandKey,
+    ) -> ConstantsBelow {
+        use super::super::checked_scalar_facts::ScalarOperandKey as Key;
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        let format = MachineIntegerType::Int32;
+        let bridging = crate::kernel::api::extended_dag_bridging_active();
+        let mut below = ConstantsBelow::default();
+        let mut stack = vec![(right, false)];
+        let mut seen = BTreeSet::new();
+        while let Some((current_key, strict_so_far)) = stack.pop() {
+            if !seen.insert((current_key.clone(), strict_so_far)) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            let current = current_key.operand_view();
+            let value = current.word32_constant().map(|bits| i64::from(bits as i32));
+            if let Some(value) = value {
+                below.any = below.any.max(Some(value));
+                if strict_so_far {
+                    below.strict = below.strict.max(Some(value));
+                }
+            }
+            let index = &self.order_facts_by_lower;
+            let candidates = match (value, current.read()) {
+                (Some(value), _) => Some(index.constant_at_most(value).collect::<Vec<_>>()),
+                (None, Some((_, pointer, kind))) if bridging => {
+                    Some(index.loads_below(pointer, kind).collect())
+                }
+                _ => None,
+            };
+            if let Some(candidates) = candidates {
                 for condition in candidates {
                     let Some(view) = self
                         .condition_facts
@@ -1512,31 +1617,44 @@ impl PureFactContext {
                         .operands
                         .each_ref()
                         .map(|operand| operand.operand_view());
-                    let constant_connection = connection(current, edge_left);
-                    if terms_match(current, edge_left) || constant_connection.is_some() {
+                    // A constant joins a constant upper end no larger by an
+                    // intrinsic comparison, strict when the two differ.
+                    let constant_join = value
+                        .zip(edge_right.word32_constant())
+                        .map(|(value, upper)| i64::from(upper as i32) < value);
+                    let matches = constant_join.is_some()
+                        || Key::for_format(format, edge_right) == current_key
+                        || current
+                            .read_source()
+                            .zip(edge_right.read_source())
+                            .is_some_and(|(current, other)| {
+                                crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                                    &current, &other,
+                                )
+                            });
+                    if matches {
                         stack.push((
-                            Key::for_format(format, edge_right),
+                            Key::for_format(format, edge_left),
                             strict_so_far
                                 || view.relation == Relation::Less
-                                || constant_connection == Some(true),
+                                || constant_join == Some(true),
                         ));
                     }
                 }
                 continue;
             }
-            let Some(bounds) = self.signed_order_bounds.get_operand(current) else {
+            let Some(bounds) = self.signed_order_bounds.get_key(format, &current_key) else {
                 continue;
             };
-            for (lower, upper, edge_strict, outgoing) in bounds.operand_keys() {
+            for (upper, lower, edge_strict, forward) in bounds.stored_keys() {
                 crate::instrumentation::record_deterministic_work(1);
-                // Canonical aliases are indexed, but an exact walk still
-                // requires the written endpoint to match.
-                if outgoing && Key::for_format(format, lower) == Key::for_format(format, current) {
-                    stack.push((Key::for_format(format, upper), strict_so_far || edge_strict));
+                // A backward entry is filed under the upper end it bounds.
+                if !forward && *upper == current_key {
+                    stack.push((lower.clone(), strict_so_far || edge_strict));
                 }
             }
         }
-        false
+        below
     }
 
     pub(in crate::kernel) fn proves_stored_order_condition_for_memory_resolution(
@@ -4527,6 +4645,32 @@ mod unsigned_signed_range_tests {
         use super::*;
         include!(
             "../../../scaling_tests/kernel/assumptions/condition_reasoning/order_paths/unsigned_signed_range_tests.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+mod order_path_stored_key_tests {
+    use super::*;
+
+    #[cfg(test)]
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../../scaling_tests/kernel/assumptions/condition_reasoning/order_paths/order_path_stored_key_tests.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+mod constant_order_path_tests {
+    use super::*;
+
+    #[cfg(test)]
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../../scaling_tests/kernel/assumptions/condition_reasoning/order_paths/constant_order_path_tests.rs"
         );
     }
 }

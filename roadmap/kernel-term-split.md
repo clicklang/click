@@ -1235,6 +1235,10 @@ Floating argument keys retain the program carrier and written payload.
 Quantified replay keeps the selected witness.
 [PR 5034](https://github.com/clicklang/click/pull/5034)
 
+Local-name and recorded-cell indexes fingerprint retained read, address,
+and fold shapes directly. Recorded slice counts keep their application
+payload, and a scaled count's havoc key reads the application's identity.
+
 Raw nested arguments use retained call slots. Selecting a child borrows its
 producer without opening another child’s output. Imported machine observations
 prepare their lookup keys from these slots.
