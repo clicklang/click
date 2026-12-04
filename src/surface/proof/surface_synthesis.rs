@@ -1526,8 +1526,16 @@ pub(in crate::surface) fn synthesize_surface_machine_expression(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
+    synthesize_surface_machine_operand_expression(term.into(), parameter_binding, state)
+}
+
+pub(super) fn synthesize_surface_machine_operand_expression(
+    operand: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
     let _scope = SurfaceSynthesisScope::enter();
-    synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
+    raise_written_word(operand, parameter_binding, state, &BTreeMap::new())
 }
 
 thread_local! {
