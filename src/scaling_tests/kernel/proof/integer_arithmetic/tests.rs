@@ -65,17 +65,14 @@ fn nonlinear_integer_atoms_do_not_traverse_their_operand_dags() {
             IntegerTerm::truncating_remainder(child.clone(), divisor.clone()),
         ] {
             let atom: crate::kernel::SharedIntegerTerm = atom.into();
-            let id = atom.id();
+            let expected = IntegerAffineAtom::nonlinear(&atom);
             let goal = proposition(
                 IntegerComparisonOperator::LessEqual
                     .written(atom, IntegerTerm::constant_i64(0).into()),
             );
             let (result, work) =
                 crate::instrumentation::measure_deterministic_work(|| claim(&goal));
-            assert_eq!(
-                result.terms,
-                BTreeMap::from([(IntegerAffineAtom::Nonlinear(id), BigInt::one())])
-            );
+            assert_eq!(result.terms, BTreeMap::from([(expected, BigInt::one())]));
             shared_work.push(work);
         }
     }

@@ -1587,6 +1587,16 @@ impl KernelTerm {
         Some(self.mixed_integer_identity().id)
     }
 
+    pub(super) fn retained_integer_fingerprint(&self) -> Option<u64> {
+        if self.is_mathematical_integer() {
+            return Some(self.fingerprint());
+        }
+        if self.ty() != &KernelType::Integer {
+            return None;
+        }
+        Some(self.mixed_integer_identity().fingerprint)
+    }
+
     pub(super) fn remember_integer_identity(&self, term: &IntegerTerm) {
         if self.is_mathematical_integer() {
             return;
@@ -1596,7 +1606,9 @@ impl KernelTerm {
                 IntegerTerm::Machine(observation) => Some(observation.clone()),
                 _ => None,
             };
-            IntegerIdentity::retained(term.shallow_key(), observation)
+            let key = term.shallow_key();
+            let content = key.content_fingerprint(&term.slot_fingerprints());
+            IntegerIdentity::retained(key, content, observation)
         });
     }
 
@@ -1606,6 +1618,8 @@ impl KernelTerm {
         }
         let child_id =
             |child: &KernelTerm| child.retained_integer_exact_id().expect("Integer child");
+        let child_fingerprint =
+            |child: &KernelTerm| child.retained_integer_fingerprint().expect("Integer child");
         let mut pending = vec![(self, false)];
         while let Some((root, expanded)) = pending.pop() {
             if root.ty() != &KernelType::Integer
@@ -1630,13 +1644,14 @@ impl KernelTerm {
                     continue;
                 }
             }
-            let (key, observation) = match root.node() {
+            let (key, slots, observation) = match root.node() {
                 KernelTermNode::MachineObservation { .. } => {
                     let observation = root
                         .exact_shared_integer_observation()
                         .expect("retained Integer observation");
                     (
                         IntegerShallowKey::Machine(observation.id()),
+                        vec![observation.fingerprint()],
                         Some(observation),
                     )
                 }
@@ -1649,6 +1664,7 @@ impl KernelTerm {
                         child_id(&arguments[0]),
                         arguments.get(1).map(child_id),
                     ),
+                    arguments.iter().map(child_fingerprint).collect(),
                     None,
                 ),
                 KernelTermNode::IntegerIf {
@@ -1659,6 +1675,7 @@ impl KernelTerm {
                             .expect("Integer guard");
                     (
                         IntegerShallowKey::If(condition, child_id(yes), child_id(no)),
+                        vec![child_fingerprint(yes), child_fingerprint(no)],
                         None,
                     )
                 }
@@ -1672,19 +1689,22 @@ impl KernelTerm {
                             fold.item,
                             child_id(body),
                         ),
+                        [start, end, initial, body]
+                            .into_iter()
+                            .map(child_fingerprint)
+                            .collect(),
                         None,
                     )
                 }
-                _ => (
-                    root.integer_native_compat()
-                        .expect("Integer identity")
-                        .shallow_key(),
-                    None,
-                ),
+                _ => {
+                    let term = root.integer_native_compat().expect("Integer identity");
+                    (term.shallow_key(), term.slot_fingerprints(), None)
+                }
             };
+            let content = key.content_fingerprint(&slots);
             root.0
                 .integer_identity
-                .get_or_init(|| IntegerIdentity::retained(key, observation));
+                .get_or_init(|| IntegerIdentity::retained(key, content, observation));
         }
         self.0
             .integer_identity

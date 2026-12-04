@@ -1532,7 +1532,7 @@ fn identical_load_renders_name_distinct_state_loads() {
         "{message}"
     );
     assert!(
-        message.contains("`result` reads the memory recorded at `statement(1).exit`"),
+        message.contains("`result` reads the outcome memory"),
         "{message}"
     );
     assert!(
@@ -2233,6 +2233,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
             field: "rank".into(),
             field_index: 0,
             click_type: Some(ClickType::Program(InterfaceType::Int32)),
+            point_scoped: false,
         }),
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
     };

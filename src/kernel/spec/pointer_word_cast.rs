@@ -97,6 +97,9 @@ pub(in crate::kernel) fn checked_value(
             let alias =
                 Proposition::condition_is(StoredConditionTerm::address_equal(pointer, &cell), true);
             assumptions.consult_pointer_equality_premise(&alias)?;
+            crate::kernel::fact_stability::chosen_by_facts(
+                "pointer word from the store a pointer equality places at the read",
+            );
             Some(value.value().clone())
         })?;
     let ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) = stored else {

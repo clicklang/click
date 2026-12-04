@@ -32757,3 +32757,31 @@ fn live_sessions_on_two_threads_verify_the_same_proof() {
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// `at(point, name.field)` with a name whose block has ended expands and
+/// replays: the expansion keeps the written name, which lowers again through
+/// the point's recorded scope.
+#[test]
+fn an_ended_instance_name_at_its_point_replays_after_expansion() {
+    let markdown =
+        include_str!("../../../mdtests/at_a_point_reads_an_instance_name_whose_block_has_ended.md");
+    let mdtest = crate::cli::parse_mdtest(std::path::Path::new("ended.md"), markdown).unwrap();
+    let source = mdtest.click_source.as_deref().unwrap();
+    let c_sources = mdtest
+        .c_sources
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect::<Vec<_>>();
+    verify_c_sources(source, &c_sources).expect("the written proof verifies");
+    for point in ["first", "second"] {
+        let have = source
+            .find(&format!("have at({point}, kk.v)"))
+            .expect("the proof reads the point");
+        let close = have + source[have..].find("close()").unwrap();
+        let at = expansion::position_at_offset(source, close);
+        let expanded = expand_c_tactic_source_at(source, &c_sources, at.line, at.column).unwrap();
+        if let Err(error) = verify_c_sources(&expanded, &c_sources) {
+            panic!("{point}: {}\n{expanded}", error.message());
+        }
+    }
+}

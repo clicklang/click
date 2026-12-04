@@ -363,6 +363,10 @@ impl CheckedReturnContext {
         candidate: &crate::kernel::FunctionExecutionCandidate,
     ) -> Self {
         let mut facts = candidate.facts().clone();
+        // The context is read in order, never by membership. Keeping an
+        // index the path's facts already built would index its effects from
+        // scratch, once per path.
+        facts.forget_indexes();
         facts.extend_shared(candidate.effect_facts());
         Self {
             origin,

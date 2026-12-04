@@ -3714,6 +3714,7 @@ fn lower_checked_proof_proposition(
 > {
     let lowering_assumptions = proof_lowering_assumptions(assumptions, proposition);
     let mut budget = ExecutionBudget::beside_live_state();
+    let choices = crate::kernel::fact_stability::ChoiceScope::enter();
     let lower = if assumed_interface {
         crate::kernel::spec::lower_assumed_interface_proposition
     } else {
@@ -3775,7 +3776,7 @@ fn lower_checked_proof_proposition(
                 Err(_) => crate::kernel::fact_stability::FactFree::Refused,
             }
         });
-        crate::kernel::fact_stability::compare(
+        crate::kernel::fact_stability::compare_with_choices(
             if assumed_interface {
                 "assumed interface proposition"
             } else {
@@ -3783,6 +3784,7 @@ fn lower_checked_proof_proposition(
             },
             &lowered_proposition,
             &fact_free,
+            &choices.routes(),
         );
     }
     let facts = path

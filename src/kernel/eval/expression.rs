@@ -1090,13 +1090,19 @@ fn cast_program_value_to_type_with_integer_origin(
                 if !matches!(target_type, ProgramType::FunctionPointer(_)) =>
             {
                 if term.uint64_as_const() == Some(0)
-                    || assumptions.decide_boolean_operand(
+                    || (assumptions.decide_boolean_operand(
                         StoredConditionTerm::uint64_equal(
                             term.clone(),
                             OldMachineTerm::uint64_constant(0),
                         )
                         .producer_view(),
                     ) == Some(true)
+                        && {
+                            crate::kernel::fact_stability::chosen_by_facts(
+                                "null pointer from a fact that the word is zero",
+                            );
+                            true
+                        })
                 {
                     return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
                 }
@@ -2179,13 +2185,19 @@ pub(super) fn evaluate_cast_value_paths(
                         if target_type.is_pointer() =>
                     {
                         bits.uint64_as_const() != Some(0)
-                            && effective_assumptions.decide_boolean_operand(
+                            && (effective_assumptions.decide_boolean_operand(
                                 StoredConditionTerm::uint64_equal(
                                     bits.clone(),
                                     OldMachineTerm::uint64_constant(0),
                                 )
                                 .producer_view(),
                             ) != Some(true)
+                                || {
+                                    crate::kernel::fact_stability::chosen_by_facts(
+                                        "no integer origin, by a fact that the word is zero",
+                                    );
+                                    false
+                                })
                     }
                     _ => false,
                 };
@@ -2358,6 +2370,9 @@ pub(super) fn evaluate_cast_value_paths(
                         .producer_view(),
                     ) == Some(true)
                     {
+                        crate::kernel::fact_stability::chosen_by_facts(
+                            "null pointer from a fact that the word is zero",
+                        );
                         return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
                     }
                     // Conversion retains the pointer's structural domain. Checks

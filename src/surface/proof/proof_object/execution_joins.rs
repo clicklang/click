@@ -642,6 +642,15 @@ impl<'a> Proof<'a> {
         execution.presentation.branch_path = parent_execution.presentation.branch_path.clone();
         execution.presentation.case_assumptions =
             parent_execution.presentation.case_assumptions.clone();
+        // The arm's names end with it; the interface's own names follow.
+        execution.presentation.recorded_states.restore_scope_names(
+            parent_execution
+                .presentation
+                .recorded_states
+                .scope_names()
+                .clone(),
+        );
+        bind_interface_scope_names(&mut execution, &assertions);
 
         let mut added_facts = arm.introduced_facts.clone();
         for assertion in &assertions {
@@ -1237,6 +1246,7 @@ impl<'a> Proof<'a> {
         execution.core.state = abstract_state.clone().into();
         execution.core.borrow_evidence = joined_borrow_evidence;
         execution.presentation.recorded_states = common_states;
+        bind_interface_scope_names(&mut execution, &assertions);
         execution.core.frontier.execution_start_state = Some(execution_start_state);
         match join_continuation {
             _ if rejoins_cases => {
@@ -4542,6 +4552,24 @@ fn merge_branch_store_separation_misses(
                 return;
             }
             execution.presentation.store_separation_misses.push(miss);
+        }
+    }
+}
+
+/// Puts the instances a checked join interface names, `ensuring { owns
+/// name: r(..) }`, in the joined path's proof scope.
+fn bind_interface_scope_names(execution: &mut ExecutionProofState, assertions: &[ProofAssertion]) {
+    for assertion in assertions {
+        crate::instrumentation::record_deterministic_work(1);
+        if let ProofAssertion::Resource(ResourceClause::Named { binding, resource }) = assertion
+            && let ResourceClause::Declared { name, .. } = resource.as_ref()
+            && let Some(identity) = binding.identity.instance()
+            && !binding.unnamed
+        {
+            execution
+                .presentation
+                .recorded_states
+                .bind_scope_name(&binding.name, identity, name);
         }
     }
 }

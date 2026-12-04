@@ -790,6 +790,26 @@ fn a_path_version_is_the_point_after_the_last_store_to_the_cell() {
     );
 }
 
+/// Setting a state's memory to the memory it already stands at writes
+/// nothing, so the state keeps its point and a later read is named where the
+/// last write left it. A store still reaches a new point.
+#[test]
+fn setting_unchanged_memory_keeps_the_point() {
+    let start = start_with(&["slot"]);
+    let stored = path_of_stores(&start, &[("slot", 1)]);
+    let mut unchanged = stored[0].clone();
+    unchanged.set_memory(unchanged.memory().clone());
+    assert_eq!(
+        unchanged.program_point().id(),
+        stored[0].program_point().id()
+    );
+    let rewritten = path_of_stores(&unchanged, &[("slot", 2)]);
+    assert_ne!(
+        rewritten[0].program_point().id(),
+        stored[0].program_point().id()
+    );
+}
+
 /// Two paths that end in one interned memory are each named on their own
 /// path, where the arena keeps only the first path's history.
 #[test]

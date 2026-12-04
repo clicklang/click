@@ -578,7 +578,10 @@ impl PureFactContext {
                 if let Some(value) =
                     crate::kernel::spec::pointer_word_cast::checked_value(cast, self)
                     && self.pointer_provenance_match(&value, other)
-                    && self.pointers_known_equal(value.address(), other.address())
+                    && (self.pointers_known_equal(value.address(), other.address())
+                        || self
+                            .equality_graph
+                            .numeric_pointer_words_equal(value.address(), other.address()))
                 {
                     return Some(true);
                 }
@@ -4742,4 +4745,109 @@ fn float_conversion_checker_rebuild_matches_constant_evaluation() {
         facts.simplify_bitvector_under_assumptions(&term),
         OldMachineTerm::constant(0x3f800000)
     );
+}
+
+#[cfg(test)]
+mod recovered_word_cast_tests {
+    use super::*;
+    use crate::kernel::{PointerIntegerKind, PointerIntegerValue};
+
+    fn word(id: u64) -> OldMachineTerm {
+        OldMachineTerm::var(Variable(994_000 + id))
+    }
+
+    fn words_equal(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
+        Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
+    }
+
+    /// A cast of a stored word whose complete pointer the memory still holds,
+    /// beside a pointer to `other` with the given provenance: the stored
+    /// pointer is `$integer-address(stored_word)` into `object`. Each pointer
+    /// takes its object as both provenance and bounds owner.
+    fn recovered_cast_and(
+        stored_word: &OldMachineTerm,
+        object: &Address,
+        other: &OldMachineTerm,
+        other_object: &Address,
+    ) -> (Pointer, Pointer) {
+        let cell = Address::symbolic(Variable(994_900));
+        let pointee = ProgramType::UInt64Pointer;
+        let stored = Pointer::new(Address::from_integer_address(stored_word.clone()), pointee)
+            .with_provenance(object.clone())
+            .with_bounds_owner(Some(object.clone()));
+        let complete = ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
+                stored.address().clone(),
+            ))),
+            pointer: Box::new(stored),
+            kind: PointerIntegerKind::Exact,
+        });
+        let memory = SymbolicMemory::new().store(cell.clone(), complete);
+        let point = ProgramPoint::of_memory(&memory);
+        let bits = OldMachineTerm::read_named(
+            point.clone(),
+            cell.clone(),
+            LoadKind::of_type(ProgramType::UInt64).unwrap(),
+        );
+        let cast =
+            Pointer::from_read_at(Address::from_integer_address(bits), pointee, &point, &cell);
+        let other = Pointer::new(Address::from_integer_address(other.clone()), pointee)
+            .with_provenance(other_object.clone())
+            .with_bounds_owner(Some(other_object.clone()));
+        (cast, other)
+    }
+
+    #[test]
+    fn a_recovered_cast_equals_a_same_provenance_pointer_with_an_equal_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = Address::symbolic(Variable(994_800));
+        let (a, b) = (word(1), word(2));
+        let (cast, other) = recovered_cast_and(&a, &object, &b, &object);
+        let base = PureFactContext::new();
+        assert!(
+            crate::kernel::spec::pointer_word_cast::checked_value(&cast, &base).is_some(),
+            "the stored complete pointer must be recovered"
+        );
+        let equal = StoredConditionTerm::written_pointer_equal(&cast, &other);
+        assert_eq!(base.decide_boolean_operand(equal.producer_view()), None);
+        // A fresh context: queries against `base` register terms that
+        // another rule would then decide from, hiding this one.
+        let known = PureFactContext::new().assume_proposition(words_equal(a, b));
+        // The words are one class, but `$integer-address(a)` and
+        // `$integer-address(b)` stay distinct address terms; with matching
+        // provenance their equal words decide the pointers equal.
+        assert!(
+            !known
+                .equality_graph
+                .are_equal(cast.address(), other.address())
+        );
+        assert_eq!(
+            known.decide_boolean_operand(equal.producer_view()),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn an_equal_word_does_not_decide_pointers_of_different_provenance() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (object, elsewhere) = (
+            Address::symbolic(Variable(994_801)),
+            Address::symbolic(Variable(994_802)),
+        );
+        let (a, b) = (word(3), word(4));
+        let (cast, other) = recovered_cast_and(&a, &object, &b, &elsewhere);
+        let known = PureFactContext::new().assume_proposition(words_equal(a, b));
+        let equal = StoredConditionTerm::written_pointer_equal(&cast, &other);
+        assert_ne!(
+            known.decide_boolean_operand(equal.producer_view()),
+            Some(true)
+        );
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../../scaling_tests/kernel/assumptions/condition_reasoning/decision/recovered_word_cast_tests.rs"
+        );
+    }
 }
