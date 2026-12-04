@@ -1995,13 +1995,27 @@ fn synthesize_surface_quantified_proposition(
                 Some(ProgramType::SlicePointer(element)) => Some(element),
                 _ => None,
             };
-            let binder_type = match slice_element {
-                Some(element) => ProgramType::SlicePointer(element),
-                None => sort.machine_integer_type()?.program_type(),
+            // An Integer or algebraic binder raises at its own type and is
+            // named in its own carrier's namespace.
+            let (click_type, carrier) = match sort {
+                Sort::Integer => (ClickType::Integer, folds::BinderCarrier::Integer),
+                Sort::Algebraic(algebraic_type) => (
+                    ClickType::Algebraic(surface_algebraic_type(algebraic_type)?),
+                    folds::BinderCarrier::Algebraic,
+                ),
+                _ => {
+                    let binder_type = match slice_element {
+                        Some(element) => ProgramType::SlicePointer(element),
+                        None => sort.machine_integer_type()?.program_type(),
+                    };
+                    (
+                        ClickType::Program(
+                            crate::surface::generics::interface_type_from_program_type(binder_type),
+                        ),
+                        folds::BinderCarrier::Program,
+                    )
+                }
             };
-            let click_type = ClickType::Program(
-                crate::surface::generics::interface_type_from_program_type(binder_type),
-            );
             // The binder keeps the name it was written with when nothing the
             // body can name is spelled the same; otherwise a generated
             // binder, which never captures a source name.
@@ -2016,8 +2030,7 @@ fn synthesize_surface_quantified_proposition(
             let name = written
                 .map(|name| SurfaceBinder::Written(name.to_string()))
                 .unwrap_or_else(SurfaceBinder::fresh);
-            let _binder =
-                folds::Binding::enter((folds::BinderCarrier::Program, **var), name.clone());
+            let _binder = folds::Binding::enter((carrier, **var), name.clone());
             let _slice_binder =
                 slice_element.map(|element| folds::SliceBinding::enter(**var, element));
             let body = Box::new(synthesize_surface_proposition_with_bound_variables(
