@@ -1704,10 +1704,12 @@ impl<'a> MachineOperandView<'a> {
             if ty.format().bits() == 128 {
                 return None;
             }
-            return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
-                ty,
-                term.with_machine_observation_type(ty),
-            )?));
+            return Some(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::observe_call_root(
+                    ty,
+                    term.with_machine_observation_type(ty),
+                )?,
+            ));
         }
         if let Self::Shared(term) = self
             && let Some(value) = term.machine_conversion_leaf()

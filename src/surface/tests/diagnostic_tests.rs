@@ -672,6 +672,23 @@ theorem planned(bytes: uint8[], n: int32, x: Integer) {
     assert!(report.contains("planned step: apply("), "{report}");
 }
 
+/// `defined(f(c) - 1)` bounds the `to_integer(f(c))` a goal spells, in
+/// either orientation, as it does for a variable operand. The bound's call
+/// operand once observed a different identity from the call written alone,
+/// so the mirrored lower bound and the operation identity missed, and in a
+/// large context the identity's search ran to its budget.
+#[test]
+fn a_definedness_bound_over_a_call_operand_names_the_written_call() {
+    let source = r#"
+function idc(c: int32) -> int32 { c }
+theorem identity(c: int32) {
+ requires defined(idc(c) - 1);
+ ensures to_integer(idc(c) - 1) == to_integer(idc(c)) - to_integer(1) by { close(); }
+}
+"#;
+    verify_click_theorems(source).expect("the identity closes from the definedness bounds");
+}
+
 /// A tiny budget stops `deduce` on a wide arithmetic goal before it
 /// finishes. Report one bounded diagnostic, with at most one stage, rather
 /// than panicking while wrapping the nested refusal.
