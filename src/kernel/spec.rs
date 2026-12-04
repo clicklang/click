@@ -11813,10 +11813,7 @@ fn native_narrow_comparison_operands(
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
                 &literal_word.written_literal_bits() =>
         {
-            let value = i128::from(constant_u32(*bits) as i32);
-            let (low, high) = format.format().bounds();
-            (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)
-                .then(|| OldMachineTerm::narrow_constant(format, value as u128))
+            narrow_comparison_literal(format, *bits)
         }
         _ => None,
     };
@@ -11826,6 +11823,13 @@ fn native_narrow_comparison_operands(
         (None, Some((format, b))) => Some((format, literal(format, left)?, b)),
         (None, None) => None,
     }
+}
+
+fn narrow_comparison_literal(format: MachineIntegerType, bits: u128) -> Option<OldMachineTerm> {
+    let value = i128::from(constant_u32(bits) as i32);
+    let (low, high) = format.format().bounds();
+    (num_bigint::BigInt::from(value) >= low && num_bigint::BigInt::from(value) <= high)
+        .then(|| OldMachineTerm::narrow_constant(format, value as u128))
 }
 
 /// The term an integer operand of at most 32 bits has at the comparison's

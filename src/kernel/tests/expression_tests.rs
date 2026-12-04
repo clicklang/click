@@ -2333,6 +2333,55 @@ fn void_pointer_dereferences_report_indeterminate_pointee_type() {
 }
 
 #[test]
+fn dereferences_refuse_a_scalar_match_without_exporting_its_arms() {
+    use crate::kernel::execution_value::ExecutionValue;
+    use crate::kernel::program_expression::{load, typed_load};
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(989_901)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let child = ProgramExpression::value(ExecutionValue::Shared(matched));
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    for (expression, expected) in [
+        (load(child.clone()), RuntimeError::IndeterminatePointeeType),
+        (
+            typed_load(child, ProgramType::Int32),
+            RuntimeError::TypeMismatch,
+        ),
+    ] {
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            paths.as_slice(),
+            [path] if path.outcome == ExpressionOutcome::RuntimeError(expected)
+        ));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
 fn captured_typed_pointer_load_requires_read_authority() {
     let pointer = Address::new("array".into(), AddressOffset::constant(0));
     let state = ExecutionState::new();

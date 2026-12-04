@@ -10042,7 +10042,7 @@ pub struct SharedMemory {
 /// session's node table owns every node, so the earlier point still exists.
 pub(in crate::kernel::primitives) fn record_memory_occurrence(
     memory: &SharedMemory,
-    node: &std::sync::Arc<program_point::PointNode>,
+    node: program_point::ProgramPointId,
 ) {
     C_MEMORY_ARENA.with(|arena| {
         let mut arena = arena.borrow_mut();
@@ -10053,7 +10053,7 @@ pub(in crate::kernel::primitives) fn record_memory_occurrence(
         if let Some(slot) = arena.occurrences.get_mut(memory.id as usize)
             && slot.is_none()
         {
-            *slot = Some(node.id());
+            *slot = Some(node);
         }
     });
 }
@@ -13355,6 +13355,16 @@ impl ResourceInstance {
 
     pub fn identity(&self) -> InstanceId {
         self.identity
+    }
+    /// Whether `other` is this same instance value, held under the same
+    /// identity with the same argument, field and reference storage. Constant
+    /// time: a remade instance builds new storage even where its values
+    /// compare equal, and is not this one.
+    pub(crate) fn is_same_value(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.arguments.shares_storage_with(&other.arguments)
+            && self.fields.shares_storage_with(&other.fields)
+            && std::sync::Arc::ptr_eq(&self.resource_arguments, &other.resource_arguments)
     }
     /// Attach proof-only references. This constructs an opaque atom, not
     /// evidence that the resource or any referenced resource is owned.

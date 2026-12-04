@@ -4180,10 +4180,12 @@ fn collect_written_call_bound_variables(
                             collect_algebraic_bound_variables(scrutinee.old_form(), variables);
                             for declaration in declarations {
                                 for binding in &declaration.bindings {
-                                    collect_algebraic_value_bound_variables(
-                                        &binding.written(),
-                                        variables,
-                                    );
+                                    if binding.machine_variable().is_none() {
+                                        collect_algebraic_value_bound_variables(
+                                            &binding.written(),
+                                            variables,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -9583,6 +9585,78 @@ mod integer_match_substitution_scope_tests {
             assert_eq!(actual, expected);
             assert_eq!(outputs(), before);
         }
+    }
+
+    #[test]
+    fn unsized_match_arguments_keep_wide_declarations_retained_during_scope_walks() {
+        use crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector;
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelMatch, KernelTermExport,
+            VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let formats = [MachineIntegerType::Int128, MachineIntegerType::UInt128];
+        let scrutinee = KernelMatch::test_scrutinee(
+            formats
+                .map(|format| AlgebraicValueType::Program(format.program_type()))
+                .to_vec(),
+        );
+        let AlgebraicTermNode::Variable(selector) = scrutinee.node else {
+            panic!("symbolic scrutinee");
+        };
+        let signed = Variable(996_478);
+        let unsigned = Variable(996_479);
+        let bindings = formats
+            .into_iter()
+            .zip([signed, unsigned])
+            .map(|(format, variable)| AlgebraicValue::Program(format.symbolic_value(variable)))
+            .collect();
+        let matched = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings,
+                body: OldMachineTerm::var(unsigned),
+                binding_names: BindingNames::written(&["signed".into(), "unsigned".into()]),
+            }],
+        };
+        let format = MachineIntegerType::Int32;
+        let root =
+            KernelTerm::written_word_call(format, "selected".into(), [matched.clone().into()]);
+        let literal = KernelTerm::int32_literal(0);
+        let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [&root, &literal].map(MachineOperandView::Shared),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut binders = BTreeSet::new();
+        collect_shared_bound_variables(&root, &mut binders);
+        assert_eq!(binders, BTreeSet::from([selector]));
+        let mut collector = IntegerSubstitutionVariableCollector::checked();
+        collector.collect(&Proposition::condition_is(comparison, true));
+        let mut carriers = BTreeSet::new();
+        collector.extend_into(&mut carriers);
+        assert_eq!(carriers, BTreeSet::from([selector, signed, unsigned]));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.node().written_call_has_native_output());
+        let written = KernelTermExport::machine(&root).unwrap();
+        let OldMachineTerm::PureFunctionApplication { arguments, .. } = &written else {
+            panic!("written outer call");
+        };
+        let [OldMachineTerm::AlgebraicMatch { arms, .. }] = arguments.as_slice() else {
+            panic!("written match argument");
+        };
+        assert_eq!(arms[0].binding_names.get(0), Some("signed"));
+        assert_eq!(arms[0].binding_names.get(1), Some("unsigned"));
+        assert_eq!(
+            written,
+            OldMachineTerm::PureFunctionApplication {
+                name: "selected".into(),
+                arguments: vec![matched],
+            }
+        );
     }
 
     #[test]

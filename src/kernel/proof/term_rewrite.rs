@@ -1101,7 +1101,14 @@ fn collect_written_compound_carriers(
                     return;
                 }
                 for binding in &arm.bindings {
-                    collect_algebraic_value_carriers(&binding.written(), variables, &mut seen);
+                    if let Some(variable) = binding.machine_variable() {
+                        if !variables.visit() {
+                            return;
+                        }
+                        collect_machine_variable_carriers(variable, variables);
+                    } else {
+                        collect_algebraic_value_carriers(&binding.written(), variables, &mut seen);
+                    }
                     if variables.exhausted() {
                         return;
                     }
@@ -1409,6 +1416,15 @@ fn collect_algebraic_operand_carriers(operands: &[KernelTerm], variables: &mut C
             }
             _ if term.is_mathematical_integer() => {
                 collect_mathematical_integer_carriers(term, variables)
+            }
+            (_, KernelTermNode::MachineWordCall { .. }) => {
+                collect_numeric_program_carriers(term, variables);
+            }
+            (_, KernelTermNode::Call { arguments, .. })
+                if term.is_shared_machine_operand()
+                    && term.captured_machine_application().is_none() =>
+            {
+                pending.push(arguments.iter());
             }
             _ if is_numeric_carrier_root(term) => collect_numeric_program_carriers(term, variables),
             _ => {
@@ -10383,6 +10399,75 @@ mod tests {
         assert!(reads.contains(&read_a));
         assert!(reads.contains(&OldMachineTerm::read_named(point, b, LoadKind::Int32)));
         assert!(!read_b.has_cached_native_argument());
+    }
+
+    #[test]
+    fn mixed_machine_call_carriers_collect_nested_words_without_export() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt16;
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let cell = Address::symbolic(Variable(9_915_201));
+        let variable = Variable(9_915_202);
+        let integer = Variable(9_915_203);
+        let reads = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ]
+        .map(|point| {
+            KernelTerm::shared_scalar_read_descriptor(
+                format,
+                &point,
+                cell.shared(),
+                LoadKind::UInt16,
+            )
+        });
+        let ty = KernelType::Program(format.program_type());
+        let nested = KernelTerm::machine_word_call(
+            format,
+            "word".into(),
+            vec![
+                KernelTerm::variable(ty.clone(), variable),
+                reads[0].clone(),
+                reads[1].clone(),
+            ],
+        );
+        let call = KernelTerm::checked_call(
+            ty.clone(),
+            "mixed".into(),
+            vec![
+                nested.clone(),
+                KernelTerm::variable(KernelType::Integer, integer),
+            ],
+        );
+        let outer = KernelTerm::checked_call(ty, "outer_mixed".into(), vec![call.clone()]);
+        let mut carriers = CarrierVariables {
+            read_terms: Some(BTreeMap::new()),
+            ..CarrierVariables::default()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        collect_numeric_carriers(std::slice::from_ref(&outer), &mut carriers);
+        assert!(carriers.program_values.contains(&variable));
+        assert_eq!(carriers.integer, BTreeSet::from([integer]));
+        let mut selected = carriers.read_terms.unwrap().into_iter();
+        let ((_, address, kind), read) = selected.next().expect("retained read");
+        assert!(selected.next().is_none());
+        assert_eq!(address, cell);
+        assert_eq!(kind, LoadKind::UInt16);
+        assert!(read.parts().0.is_exact_read());
+        assert_eq!(read.parts().1, cell.shared());
+
+        let mut carriers = CarrierVariables {
+            pointer_terms: Some(Vec::new()),
+            ..CarrierVariables::default()
+        };
+        collect_numeric_carriers(std::slice::from_ref(&outer), &mut carriers);
+        assert_eq!(carriers.pointer_terms.unwrap(), [cell.clone(), cell]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!call.has_cached_native_argument());
+        assert!(!nested.has_cached_native_argument());
+        assert!(reads.iter().all(|read| !read.has_cached_machine_leaf()));
     }
 
     #[test]

@@ -139,6 +139,14 @@ struct Words<'p, 'a> {
     aliases: Vec<(E, E)>,
     active_aliases: std::collections::HashSet<usize>,
 }
+/// The program value of `e`, or `None` when `e` is not a program value, as
+/// for a mathematical `to_integer(..)` observation. Address words only
+/// rewrite machine words, so such a term stays an opaque atom and the closer
+/// misses on it instead of failing the search.
+fn program_value(input: &Proof<'_>, e: &E) -> Option<crate::kernel::StoredProgramValue> {
+    input.capture_program_argument(e).ok()
+}
+
 impl Words<'_, '_> {
     fn charge(&self, depth: usize) -> Result<(), ClickError> {
         if depth > 128
@@ -152,11 +160,10 @@ impl Words<'_, '_> {
         Ok(())
     }
     fn constant(&self, e: &E) -> Result<Option<u64>, ClickError> {
-        let value = self
-            .input
-            .capture_program_argument(e)?
-            .retained()
-            .numeric_value();
+        let Some(value) = program_value(self.input, e) else {
+            return Ok(None);
+        };
+        let value = value.retained().numeric_value();
         let Some((ty, word)) = value.value().written_machine() else {
             return Ok(None);
         };
@@ -245,7 +252,9 @@ impl Words<'_, '_> {
         let Some((base, index)) = sum_operands(&pointer) else {
             return Ok(None);
         };
-        let captured = self.input.capture_program_argument(&base)?;
+        let Some(captured) = program_value(self.input, &base) else {
+            return Ok(None);
+        };
         let Some(p) = captured.pointer() else {
             return Ok(None);
         };
@@ -272,11 +281,9 @@ impl Words<'_, '_> {
         }) {
             return Ok(None);
         }
-        let index_type = match self
-            .input
-            .capture_program_argument(&index)?
-            .value()
-            .written_machine()
+        let index_type = match program_value(self.input, &index)
+            .as_ref()
+            .and_then(|index| index.value().written_machine())
         {
             Some((MachineIntegerType::Int32, _)) => "int32",
             Some((MachineIntegerType::Int64, _)) => "int64",
@@ -300,7 +307,9 @@ impl Words<'_, '_> {
         let Some(source) = address_pointer(e) else {
             return Ok(None);
         };
-        let captured = self.input.capture_program_argument(&source)?;
+        let Some(captured) = program_value(self.input, &source) else {
+            return Ok(None);
+        };
         let Some(target) = captured.pointer() else {
             return Ok(None);
         };
@@ -311,7 +320,9 @@ impl Words<'_, '_> {
             let Some(pointer) = address_pointer(&base) else {
                 continue;
             };
-            let captured = self.input.capture_program_argument(&pointer)?;
+            let Some(captured) = program_value(self.input, &pointer) else {
+                continue;
+            };
             let Some(p) = captured.pointer() else {
                 continue;
             };
@@ -448,14 +459,10 @@ impl Words<'_, '_> {
         if let Some(c) = self.constant(e)? {
             return Ok(number(c));
         }
-        let captured = self
-            .input
-            .capture_program_argument(e)?
-            .retained()
-            .numeric_value();
+        let captured = program_value(self.input, e).map(|value| value.retained().numeric_value());
         let unsigned = captured
-            .value()
-            .written_machine()
+            .as_ref()
+            .and_then(|captured| captured.value().written_machine())
             .and_then(|(format, word)| {
                 (format == MachineIntegerType::UInt64).then(|| word.written_input_view())
             });
@@ -480,11 +487,10 @@ impl Words<'_, '_> {
                 .chain(self.aliases.iter().map(|(e, _)| e))
             {
                 self.charge(0)?;
-                let captured = self
-                    .input
-                    .capture_program_argument(source)?
-                    .retained()
-                    .numeric_value();
+                let Some(captured) = program_value(self.input, source) else {
+                    continue;
+                };
+                let captured = captured.retained().numeric_value();
                 if let Some((MachineIntegerType::UInt64, value)) =
                     captured.value().written_machine()
                 {
@@ -904,26 +910,43 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let observe_word = |e: &E| -> Result<E, ClickError> {
-            if let E::Call { name, arguments } = e
-                && name == "to_integer"
-                && let [operand] = arguments.as_slice()
-                && matches!(
-                    input
-                        .capture_program_argument(operand)?
-                        .retained()
-                        .numeric_value()
-                        .value()
-                        .written_machine(),
-                    Some((MachineIntegerType::UInt64, _))
-                )
-            {
-                Ok(operand.clone())
-            } else {
-                Ok(e.clone())
-            }
+        // A side may observe a word as `to_integer(w)`, also at a selected
+        // point, `at(p, to_integer(w))`. The 64-bit comparison reads the word
+        // itself, `w` or `at(p, w)`.
+        let observe_word = |e: &E| -> E {
+            let word = match e {
+                E::Call { name, arguments } if name == "to_integer" => match arguments.as_slice() {
+                    [operand] => Some(operand.clone()),
+                    _ => None,
+                },
+                E::At {
+                    selector,
+                    expression,
+                } => match expression.as_ref() {
+                    E::Call { name, arguments } if name == "to_integer" => {
+                        match arguments.as_slice() {
+                            [operand] => Some(E::At {
+                                selector: selector.clone(),
+                                expression: Box::new(operand.clone()),
+                            }),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            word.filter(|word| {
+                program_value(input, word).is_some_and(|value| {
+                    matches!(
+                        value.retained().numeric_value().value().written_machine(),
+                        Some((MachineIntegerType::UInt64, _))
+                    )
+                })
+            })
+            .unwrap_or_else(|| e.clone())
         };
-        let (left, right) = (observe_word(left)?, observe_word(right)?);
+        let (left, right) = (observe_word(left), observe_word(right));
         let (left, right) = (&left, &right);
         let mut words = Words {
             input,
@@ -1193,6 +1216,38 @@ mod tests {
                 }
             }
             assert!(applicable > 0, "vacuous word-law oracle: {name}");
+        }
+    }
+
+    /// The implicit tail of a tag round trip can reach address words with a
+    /// side observed at a point, `at(function.entry, to_integer(w))`. That
+    /// side is not a program value: the closer reads its word or misses, and
+    /// the search never fails with an evaluation error.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.1 s, verifies a whole tag round trip contract"]
+    fn a_point_observed_word_never_fails_the_search_evaluation() {
+        let c = "struct node { int32 value; unsigned long word; };
+int32 tag_round_trip(struct node* node, struct node* next) {
+    unsigned long word = (unsigned long)next + 1;
+    struct node* back = (struct node*)(word & ~3);
+    node->word = word | 2;
+    if ((word & 3) == 1) { return back->value; }
+    return 0;
+}";
+        let click = r#"verifying "t.c";
+int32 tag_round_trip(struct node* node, struct node* next) {
+    requires node != 0;
+    requires next != 0;
+    requires aligned(next, 8);
+    owns node->word;
+    views next->value;
+    ensures result == next->value;
+    ensures node->word == address(next) + 3;
+}"#;
+        if let Err(error) = crate::surface::verify_c_sources(click, &[("t.c", c)]) {
+            let error = format!("{error:?}");
+            assert!(!error.contains("could not evaluate"), "{error}");
         }
     }
 }

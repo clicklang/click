@@ -15,6 +15,7 @@ int run(struct holder *holder, int *out, int *value) {
 ```
 
 ```click
+import click::separation;
 target "x86_64-unknown-linux-gnu";
 runtime "modeled-pthread";
 verifying "mutex_use_mixed.c";
@@ -50,6 +51,23 @@ int32 run(struct holder *holder, int32 *out, int32 *value) {
     step();
     step();
     step() by { close(); }
+    have contains(memory(((&holder->mu) as (uint8 *))[0..40]),
+                  statement(3).footprint) by close();
+    have contains(memory(holder->mu),
+                  memory(((&holder->mu) as (uint8 *))[0..40])) by close();
+    have contains(memory(holder->mu), statement(3).footprint) by {
+        apply(separation::contains_trans(memory(holder->mu),
+                                          memory(((&holder->mu) as (uint8 *))[0..40]),
+                                          statement(3).footprint));
+    }
+    have separate(memory(out[0..1]), statement(3).footprint) by {
+        apply(separation::contains_refl(memory(out[0..1])));
+        apply(separation::separate_restrict(memory(out[0..1]), memory(holder->mu),
+                                            memory(out[0..1]), statement(3).footprint));
+    }
+    have *out == at(statement(3).entry, *out) by {
+        preserve(memory(out[0..1]), statement(3));
+    }
     step();
 }
 ```

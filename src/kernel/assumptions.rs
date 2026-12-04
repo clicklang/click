@@ -5148,7 +5148,7 @@ impl PureFactContext {
                         self,
                     )
                     .is_some();
-                let [before] = site.path_link().predecessors() else {
+                let [before] = &*site.path_link().predecessors() else {
                     return None;
                 };
                 // The store's base is the predecessor's state, or a view of
