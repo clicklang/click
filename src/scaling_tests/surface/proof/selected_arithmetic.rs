@@ -539,3 +539,60 @@ fn connected_rewrite_chain_still_closes_a_goal_one_rewrite_away() {
         result.expect("rewriting y5 by x and x by p | 1u64 proves the low bit");
     }
 }
+
+/// Verifies the undecided `ensures x <= u;` beside `related` aliases
+/// `a == x` and `b == u` of each side, with the seen-goal skip on or off.
+/// Rewriting the two sides commutes, so the chain reaches each goal by
+/// more than one order. Returns the goals the chain explored, in order, the
+/// checked rewrite steps it applied, the steps whose goal the applicability
+/// scan mispredicted, and the work.
+#[cfg(not(feature = "fast-gate"))]
+fn explored_rewrite_chain(
+    related: usize,
+    skip: bool,
+) -> (Vec<(search::RewriteGoalKey, usize)>, usize, usize, usize) {
+    let parameters = (0..related)
+        .map(|index| format!(", a{index}: int32, b{index}: int32"))
+        .collect::<String>();
+    let requirements = (0..related)
+        .map(|index| format!("requires a{index} == x; requires b{index} == u; "))
+        .collect::<String>();
+    let source = format!(
+        "theorem commuting(x: int32, u: int32{parameters}) {{ {requirements}ensures x <= u; }}"
+    );
+    CHAIN_SEEN_SKIP_DISABLED.with(|disabled| disabled.set(!skip));
+    CHAIN_EXPLORED.with(|explored| explored.borrow_mut().clear());
+    let steps = CHAIN_REWRITE_STEPS.with(std::cell::Cell::get);
+    let misses = CHAIN_PREDICTION_MISSES.with(std::cell::Cell::get);
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        crate::surface::verify_c_sources(&source, &[])
+    });
+    CHAIN_SEEN_SKIP_DISABLED.with(|disabled| disabled.set(false));
+    result.expect_err("x <= u does not follow");
+    (
+        CHAIN_EXPLORED.with(|explored| explored.take()),
+        CHAIN_REWRITE_STEPS.with(std::cell::Cell::get) - steps,
+        CHAIN_PREDICTION_MISSES.with(std::cell::Cell::get) - misses,
+        work,
+    )
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: four undecided rewrite-chain claims take 3s"]
+fn connected_rewrite_chain_skips_explored_goals_without_changing_them() {
+    undecided_rewrite_chain(0, 0, "x == x").0.unwrap();
+    for related in [2, 4] {
+        let (explored, steps, misses, work) = explored_rewrite_chain(related, true);
+        let (unskipped, all_steps, all_misses, all_work) = explored_rewrite_chain(related, false);
+        assert!(!explored.is_empty());
+        assert_eq!(misses + all_misses, 0, "the scan predicts each step's goal");
+        assert_eq!(explored, unskipped, "the skip changed the explored goals");
+        assert!(
+            steps < all_steps,
+            "explored goals were rewritten again: {steps} of {all_steps} steps"
+        );
+        assert!(work < all_work, "{work} of {all_work} units");
+        eprintln!("related {related}: {steps} of {all_steps} steps, {work} of {all_work} units");
+    }
+}
