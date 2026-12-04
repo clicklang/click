@@ -8580,7 +8580,7 @@ fn pointer_read_address_in_state(pointer: &Address, state: &ExecutionState) -> O
             let read = pointer.as_loaded_value()?;
             // A retained read always names its exact defining state,
             // including a post-store read whose canonical value is now known.
-            (memory == read.defining_memory
+            (memory == *read.point.shared_memory()
                 || Address::canonical_loaded_value(&state.program_point(), &read.defining_address)
                     == *pointer)
                 .then_some(read.defining_address)
@@ -9164,95 +9164,20 @@ fn synthesize_pointer_equality_operand(
         .filter(|read| matches!(read.displacement.view(), OffsetView::Constant(0)));
     // An address can survive a later store while the complete pointer's
     // provenance still names the earlier read. Spell that value at the
-    // state that introduced its domain.
-    let read_source = value.complete_read_source();
-    if let Some((source, address)) = read_source {
-        let at_state = |state: &ExecutionState| {
-            if let Some(field) = synthesize_struct_field_load(
-                &address,
-                value.program_type(),
-                parameter_binding,
-                state,
-            ) {
-                return Some(field);
-            }
-            let operand = synthesize_surface_pointer_expression(
-                &address,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
-            Some(synthesize_memory_load(operand, value.program_type()))
-        };
-        use crate::surface::proof::raise_lower_audit::note_reason;
-        let unspelled = |place: &str| {
-            note_reason(|| format!("snapshot pointer load: no place spells its cell at {place}"));
-        };
-        if crate::kernel::intern_memory_ref(state.memory()).unchanged_bytes_source()
-            == source.unchanged_bytes_source()
-        {
-            let spelled = at_state(state);
-            if spelled.is_none() {
-                unspelled("the current state");
-            }
-            return spelled;
-        }
-        if let Some((reference, selector)) =
-            SYNTHESIS_REFERENCE_STATE.with(|slot| slot.borrow().clone())
-            && crate::kernel::intern_memory_ref(reference.memory()).unchanged_bytes_source()
-                == source.unchanged_bytes_source()
-        {
-            let Some(expression) = at_state(&reference) else {
-                unspelled("the reference state");
-                return None;
-            };
-            return Some(SyntaxTerm::At {
-                selector,
-                expression: Box::new(expression),
-            });
-        }
-        if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
-            && crate::kernel::intern_memory_ref(entry.memory()).unchanged_bytes_source()
-                == source.unchanged_bytes_source()
-        {
-            let Some(expression) = at_state(&entry) else {
-                unspelled("function entry");
-                return None;
-            };
-            return Some(SyntaxTerm::Old(Box::new(expression)));
-        }
-        return SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            let slot = slot.borrow();
-            let Some((selector, recorded)) = slot.as_ref()?.point_reading_memory(&source) else {
-                let site = address_read
-                    .as_ref()
-                    .is_some_and(|read| read.point.read_site().is_some());
-                note_reason(|| {
-                    format!(
-                        "snapshot pointer load: its memory matches no recorded point (read site: {})",
-                        if site { "yes" } else { "no" }
-                    )
-                });
-                return None;
-            };
-            let Some(expression) = at_state(recorded) else {
-                note_reason(|| {
-                    "snapshot pointer load: no place spells its cell at its recorded point"
-                        .to_string()
-                });
-                return None;
-            };
-            Some(SyntaxTerm::At {
-                selector: selector.clone(),
-                expression: Box::new(expression),
-            })
-        });
+    // version point of the read that introduced its domain.
+    if let Some(origin) = value.complete_read_source() {
+        return synthesize_point_read(
+            &origin.point,
+            &origin.defining_address,
+            value.program_type(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
     }
-    // A point-named load is one load at every pointer type; the value
-    // being raised is this decoding of it, at the type it was decoded at.
-    if let Some(read) = address_read
-        && read.identity.is_point_named()
-    {
+    // A load is one load at every pointer type; the value being raised is
+    // this decoding of it, at the type it was decoded at.
+    if let Some(read) = address_read {
         return synthesize_point_read(
             &read.point,
             &read.defining_address,
@@ -9723,11 +9648,11 @@ fn synthesize_copied_parameter_pointer(
             offset_bytes: field.offset(),
         };
         if crate::kernel::interned_storage_of(state.memory())?.read_identity()
-            == read.defining_memory.read_identity()
+            == read.point.shared_memory().read_identity()
         {
             return Some((term, value_type));
         }
-        let (selector, _) = points.point_reading_memory(&read.defining_memory)?;
+        let (selector, _) = points.point_naming_read(&read.point)?;
         Some((
             SyntaxTerm::At {
                 selector: selector.clone(),
@@ -9835,9 +9760,15 @@ fn recorded_point_of_pointer_read(
     if !matches!(pointer.offset.view(), OffsetView::Constant(0)) {
         return None;
     }
-    let memory = match &pointer.base {
-        AddressBase::Symbolic(variable) => crate::kernel::registered_load_for_variable(variable)?.0,
-        AddressBase::Load(_) => pointer.as_loaded_value()?.defining_memory,
+    enum Origin {
+        Memory(crate::kernel::SharedMemory),
+        Point(crate::kernel::ProgramPoint),
+    }
+    let origin = match &pointer.base {
+        AddressBase::Symbolic(variable) => {
+            Origin::Memory(crate::kernel::registered_load_for_variable(variable)?.0)
+        }
+        AddressBase::Load(_) => Origin::Point(pointer.as_loaded_value()?.point),
         _ => return None,
     };
     use crate::surface::proof::raise_lower_audit::note_reason;
@@ -9848,10 +9779,14 @@ fn recorded_point_of_pointer_read(
         });
         return None;
     }
-    // Read where the memory is recorded.
+    // Read at the recorded point that names it.
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.point_reading_memory(&memory)?;
+        let points = slot.as_ref()?;
+        let (selector, recorded) = match &origin {
+            Origin::Memory(memory) => points.point_reading_memory(memory)?,
+            Origin::Point(point) => points.point_naming_read(point)?,
+        };
         if pointer_read_address_in_state(pointer, recorded).is_none() {
             note_reason(|| {
                 "pointer load at a snapshot: the recorded point with its memory does not read it"
