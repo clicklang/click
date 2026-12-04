@@ -1640,9 +1640,11 @@ int32 check(struct link* node) {
                 "requires owning authority",
             ),
             (
+                // The cast is an integer address without the pointer's
+                // provenance, so the claim fails rather than the cast.
                 "an_unbounded_variable_tag_does_not_preserve_a_pointer_relationship.md",
-                "incomplete proof",
-                "integer-to-pointer cast requires",
+                "unsuccessful search",
+                "`ensures ((slot->word & ~3) as (int32 *)) == p` failed",
             ),
             (
                 "loop_decreases_rejects_a_state_measure.md",
