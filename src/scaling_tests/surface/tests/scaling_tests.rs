@@ -10680,6 +10680,7 @@ fn recorded_algebraic_field_names_use_changed_instances_and_direct_lookups() {
                         callee: "update".into(),
                     },
                     minted_at: None,
+                    holder: None,
                 },
             );
             let instance = crate::kernel::ResourceInstance::new(

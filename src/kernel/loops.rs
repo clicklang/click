@@ -3378,6 +3378,7 @@ fn abstract_loop_exit_binders(
                         field_index,
                         minted_by: crate::kernel::model_fields::ModelMint::Join,
                         minted_at: joined_at,
+                        holder: None,
                     },
                 );
             }

@@ -98,14 +98,43 @@ pub(crate) struct ModelFieldOrigin {
     /// The point the mint starts from, as its instance records it
     /// (`crate::kernel::IntroducedAt::point`).
     pub(crate) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+    /// The instance that holds the value now, where a step other than the
+    /// mint moved it: a `fold` that built a new instance from it. The fields
+    /// above stay the minted holder, which the states up to the move hold
+    /// it in; this is the holder the current state holds it in.
+    pub(crate) holder: Option<ModelFieldHolder>,
+}
+
+/// One instance field that holds a model-field value, with the binder that
+/// spells the instance.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ModelFieldHolder {
+    pub(crate) identity: InstanceId,
+    pub(crate) field: Arc<str>,
+    pub(crate) field_index: usize,
+    /// An instance identity can be reused by a different binder, so a moved
+    /// value keeps the spelling of the binder that received it.
+    pub(crate) owner: Option<Arc<str>>,
 }
 
 impl ModelFieldOrigin {
-    pub(crate) fn owner_spelling(&self) -> Option<Arc<str>> {
-        match &self.minted_by {
-            ModelMint::ContractEntry { owner } => Some(owner.clone()),
-            _ => registered_instance_spelling(self.identity),
+    /// The instance field the mint placed the value in.
+    pub(crate) fn minted_holder(&self) -> ModelFieldHolder {
+        ModelFieldHolder {
+            identity: self.identity,
+            field: self.field.clone(),
+            field_index: self.field_index,
+            owner: match &self.minted_by {
+                ModelMint::ContractEntry { owner } => Some(owner.clone()),
+                _ => registered_instance_spelling(self.identity),
+            },
         }
+    }
+
+    /// The instance field that holds the value in the current state: the
+    /// one a recorded move placed it in, else the minted one.
+    pub(crate) fn current_holder(&self) -> ModelFieldHolder {
+        self.holder.clone().unwrap_or_else(|| self.minted_holder())
     }
 }
 
@@ -183,6 +212,42 @@ pub(crate) fn register_model_field_variable(variable: Variable, origin: ModelFie
     });
 }
 
+/// Records that a fold placed a registered field variable in another
+/// instance, `owner`'s field `field_index`. The value keeps its mint's reason;
+/// its spelling now names the instance that holds it, so a goal about the
+/// folded instance raises as `owner.field` rather than through an instance
+/// the fold consumed. One insert per moved field, at the fold.
+pub(crate) fn register_folded_model_field(
+    variable: Variable,
+    identity: InstanceId,
+    field: &str,
+    field_index: usize,
+    owner: &str,
+) {
+    let Some(origin) = registered_model_field_origin(variable) else {
+        return;
+    };
+    // A contract's entry model is always `old(owner.field)`, wherever it is
+    // held; nothing new names it.
+    if matches!(origin.minted_by, ModelMint::ContractEntry { .. }) {
+        return;
+    }
+    let holder = ModelFieldHolder {
+        identity,
+        field: Arc::from(field),
+        field_index,
+        owner: Some(Arc::from(owner)),
+    };
+    if origin.current_holder() == holder {
+        return;
+    }
+    MODEL_FIELD_VARIABLES.with(|registry| {
+        if let Some(origin) = registry.borrow_mut().get_mut(&variable) {
+            origin.holder = Some(holder);
+        }
+    });
+}
+
 /// The reader's own spelling of one field of one instance, `c.rank`, from the
 /// tracker's key rather than from a term.
 pub(crate) fn instance_field_surface(identity: InstanceId, field_index: usize) -> Option<String> {
@@ -226,8 +291,8 @@ pub(crate) fn registered_instance_spelling(identity: InstanceId) -> Option<Arc<s
 /// reader could search for.
 pub(crate) fn model_field_surface(variable: Variable) -> Option<String> {
     let origin = registered_model_field_origin(variable)?;
-    let owner = origin.owner_spelling()?;
-    let field = format!("{owner}.{}", origin.field);
+    let holder = origin.current_holder();
+    let field = format!("{}.{}", holder.owner?, holder.field);
     Some(match origin.minted_by {
         ModelMint::ContractEntry { .. } => format!("old({field})"),
         _ => field,

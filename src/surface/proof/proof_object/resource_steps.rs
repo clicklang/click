@@ -1107,6 +1107,31 @@ impl<'a> Proof<'a> {
             }
         }
         crate::kernel::model_fields::register_instance_spelling(instance.identity(), &binding.name);
+        if !unfold {
+            // A fold that builds the instance from an earlier instance's field
+            // value is where that value is introduced into this one: name it
+            // here, so it raises as this binder's field once the instance it
+            // came from is consumed.
+            for (field_index, ((field, _), value)) in instance
+                .schema()
+                .fields()
+                .iter()
+                .zip(instance.fields())
+                .enumerate()
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(variable) = crate::kernel::model_fields::algebraic_value_variable(value)
+                {
+                    crate::kernel::model_fields::register_folded_model_field(
+                        variable,
+                        instance.identity(),
+                        field,
+                        field_index,
+                        &binding.name,
+                    );
+                }
+            }
+        }
         let clause_presentations = if unfold {
             let source_bindings = rewrite.body_clauses.first().and_then(|clause| {
                 let variant = clause.arm.as_deref()?;
