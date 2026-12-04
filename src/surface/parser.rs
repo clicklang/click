@@ -14687,7 +14687,10 @@ impl Parser {
             base,
             start: crate::kernel::program_expression::int32_literal(0),
             end: crate::kernel::program_expression::int32_literal(layout.size_bytes() / 4),
-            surface: ContractSegmentSurface::Object(struct_name),
+            surface: ContractSegmentSurface::Object(std::sync::Arc::new(StructRangeLayout {
+                name: struct_name,
+                layout: layout.clone(),
+            })),
         })
     }
 
@@ -20088,10 +20091,8 @@ fn object_alignment_fact(
         return None;
     }
     let alignment = match &segment.surface {
-        ContractSegmentSurface::Object(struct_name) => {
-            struct_layouts.get(struct_name)?.alignment_bytes()
-        }
-        ContractSegmentSurface::ObjectPlace { layout, .. } => layout.layout.alignment_bytes(),
+        ContractSegmentSurface::Object(layout)
+        | ContractSegmentSurface::ObjectPlace { layout, .. } => layout.layout.alignment_bytes(),
         _ => return None,
     };
     let alignment = u64::from(alignment);

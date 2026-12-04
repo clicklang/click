@@ -6495,7 +6495,10 @@ enum ContractSegmentSurface {
         /// bytes are padding: the value is this many bytes at its start.
         value_bytes: Option<u32>,
     },
-    Object(String),
+    /// One whole struct object, with the layout its struct declares: a
+    /// pointer's object is laid out by its pointee's declaration, however
+    /// the pointer was reached (a parameter, a field load, a cast).
+    Object(std::sync::Arc<StructRangeLayout>),
     ObjectPlace {
         name: crate::kernel::BindingName,
         layout: std::sync::Arc<StructRangeLayout>,

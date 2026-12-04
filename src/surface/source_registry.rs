@@ -605,6 +605,23 @@ impl FunctionSourceRegistry {
 
 #[cfg(test)]
 mod tests {
+    fn object_surface() -> ContractSegmentSurface {
+        ContractSegmentSurface::Object(std::sync::Arc::new(crate::surface::StructRangeLayout {
+            name: "p".to_string(),
+            layout: crate::languages::interface::RecordLayout::from_explicit_fields(
+                vec![(
+                    "value".to_string(),
+                    crate::languages::interface::InterfaceType::Int32,
+                    0,
+                    4,
+                )],
+                4,
+                4,
+            )
+            .unwrap(),
+        }))
+    }
+
     use super::*;
 
     fn function(name: &str, requires: Vec<Requirement>) -> FunctionBlock {
@@ -727,7 +744,7 @@ mod tests {
                 base: ProgramExpression::Variable(("p".to_string()).into()),
                 start: ProgramExpression::value(int32(0)),
                 end: ProgramExpression::value(int32(1)),
-                surface: ContractSegmentSurface::Object("p".to_string()),
+                surface: object_surface(),
             })),
             proposition("q"),
         ];
@@ -804,7 +821,7 @@ mod tests {
                     base: ProgramExpression::Variable(("p".to_string()).into()),
                     start: ProgramExpression::value(int32(0)),
                     end: ProgramExpression::value(int32(1)),
-                    surface: ContractSegmentSurface::Object("p".to_string()),
+                    surface: object_surface(),
                 })),
                 direct_predicate("readable", "p"),
             ],
@@ -1059,7 +1076,7 @@ mod tests {
                     base: ProgramExpression::Variable(("p".to_string()).into()),
                     start: ProgramExpression::value(int32(0)),
                     end: ProgramExpression::value(int32(1)),
-                    surface: ContractSegmentSurface::Object("p".to_string()),
+                    surface: object_surface(),
                 })),
             ],
             &["p"],
