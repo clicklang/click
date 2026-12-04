@@ -10124,6 +10124,9 @@ impl SharedMemory {
         })
     }
 
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     /// Choose the old block walk's endpoint for static storage, or the
     /// first edge that the index leaves to that walk.
     pub(in crate::kernel) fn indexed_static_block_version(
@@ -10159,6 +10162,9 @@ impl SharedMemory {
         })
     }
 
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     /// Skip the recorded store and checked call suffix for a static cell.
     /// An intersecting call is selected for the ordinary edge check.
     pub(in crate::kernel) fn indexed_static_cell_version(
@@ -10221,6 +10227,9 @@ impl SharedMemory {
         })
     }
 
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     /// The producer-retained source of unchanged physical bytes. This is
     /// read congruence only: callers must retain the current state for
     /// initialization, lifetime and permission checks.
@@ -10764,6 +10773,9 @@ struct MemoryArena {
 }
 
 impl MemoryArena {
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     fn memory_handle(&self, arena: u32, id: u32) -> SharedMemory {
         let memory = self.memories[id as usize].clone();
         let (_, content_hash) = self.shallow_identities[&MemoryShallowIdentity::of(&memory)];
@@ -10822,6 +10834,9 @@ impl MemoryArena {
 
 #[derive(Clone)]
 struct StaticCellVersions {
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     boundary: u32,
     changed: PersistentMap<AddressBase, StaticCellWrites>,
 }
@@ -10851,6 +10866,9 @@ struct StaticCallWrites {
 }
 
 impl StaticCallWrites {
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     fn latest_candidate(&self, span: &std::ops::Range<i64>) -> Option<u32> {
         if span.end > i64::from(i32::MAX) {
             return self.by_alignment.iter().copied().max().flatten();
@@ -10866,6 +10884,9 @@ impl StaticCallWrites {
     }
 }
 
+// Static-storage index query, unused since the memory-keyed walk went;
+// the PointMemory step removes or reuses it with the index recording.
+#[allow(dead_code)]
 pub(in crate::kernel) enum StaticCellVersion {
     Written(SharedMemory),
     Boundary(SharedMemory),
@@ -10923,6 +10944,9 @@ impl LocalDefinednessVersions {
     }
 }
 
+// Static-storage index query, unused since the memory-keyed walk went;
+// the PointMemory step removes or reuses it with the index recording.
+#[allow(dead_code)]
 #[derive(Clone)]
 enum StaticBlockVersionAnchor {
     Root(SharedMemory),
