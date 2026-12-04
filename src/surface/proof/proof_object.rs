@@ -4257,6 +4257,7 @@ pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
 mod fact_index;
 mod fixed_state_steps;
+pub(in crate::surface::proof) use fixed_state_steps::frontier_returned_value;
 mod lineage;
 mod outcomes_and_focus;
 pub(in crate::surface::proof) use lineage::ProofCheckpoint;
