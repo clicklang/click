@@ -146,7 +146,7 @@ fn held_constructor_domains_are_scoped_and_require_compatible_evidence() {
     let _session = VerificationSession::enter();
     let source = constructor_clause(value(945_011));
     let parent = PureFactContext::new();
-    assert!(lower(&source, &parent, false).is_empty());
+    assert!(owes_call_domain(&lower(&source, &parent, false)));
     let paths = lower(&source, &parent, true);
     assert_eq!(paths.len(), 1);
     let receipts: Vec<_> = paths[0]
@@ -162,9 +162,15 @@ fn held_constructor_domains_are_scoped_and_require_compatible_evidence() {
     for receipt in &receipts {
         opened = opened.assume_proposition(receipt.clone());
     }
-    assert_eq!(lower(&source, &opened, false).len(), 1);
-    assert!(lower(&source, &parent, false).is_empty());
-    assert!(lower(&constructor_clause(value(945_012)), &opened, false).is_empty());
+    let discharged = lower(&source, &opened, false);
+    assert_eq!(discharged.len(), 1);
+    assert!(discharged[0].obligations.is_empty());
+    assert!(owes_call_domain(&lower(&source, &parent, false)));
+    assert!(owes_call_domain(&lower(
+        &constructor_clause(value(945_012)),
+        &opened,
+        false
+    )));
     let wrong = value(945_011)
         .with_pointer_object_class(Some(CAccessClass::Struct(CStructClass::opaque("other"))));
     assert!(lower(&constructor_clause(wrong), &parent, true).is_empty());

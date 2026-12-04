@@ -4395,17 +4395,33 @@ fn evaluate_spec_algebraic_non_call_in(
                                 scope.state.memory(),
                                 &context,
                             ) {
-                                if !budget.recover_resource_call_types
-                                    || !matches!(&value, ProgramValue::Pointer(pointer)
-                                        if pointer.object_type_evidence().is_none())
+                                // Existing incompatible evidence is never
+                                // retyped, and a C cast never selects this domain.
+                                if !matches!(&value, ProgramValue::Pointer(pointer)
+                                    if pointer.object_type_evidence().is_none())
                                 {
                                     continue;
                                 }
-                                // A held body asserts the constructor's nominal
-                                // field domain, just as it asserts a call's domain.
-                                // Never replace incompatible positive evidence.
                                 value =
                                     value.clone().with_pointer_object_class(Some(class.clone()));
+                                // A held body asserts the constructor's nominal
+                                // field domain below, just as it asserts a call's
+                                // domain. Anywhere else the field owes it: the
+                                // facts discharge `is_a<T>(p)` or leave it to
+                                // checking, but never decide whether the value
+                                // exists.
+                                if !budget.recover_resource_call_types
+                                    && add_proof_obligation(
+                                        &mut field_path.obligations,
+                                        &context,
+                                        crate::kernel::object_types::checked_call_type_fact(
+                                            &value, class,
+                                        ),
+                                    )
+                                    .is_none()
+                                {
+                                    continue;
+                                }
                             }
                             if budget.recover_resource_call_types {
                                 field_path.facts.push(ExecutionPureFact::certified(
