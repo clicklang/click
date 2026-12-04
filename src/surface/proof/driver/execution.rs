@@ -97,12 +97,14 @@ fn if_ensuring_arm_did_not_end() -> ClickError {
     ).with_failed_tactic("if").with_proof_refusal(ProofRefusal::Tactic)
 }
 
-/// The refusal for a proof `if` after execution whose condition is open on
-/// some outcome path while tactics follow it: its arms do not rejoin, so
-/// what follows would be checked once per arm.
 /// A post-execution split whose written condition does not lower at the
 /// function exit, reported at that split rather than at the step before it.
-fn unlowered_condition(proof: &Proof<'_>, source_index: usize, tactic: &'static str, reason: &str) -> ClickError {
+fn unlowered_condition(
+    proof: &Proof<'_>,
+    source_index: usize,
+    tactic: &'static str,
+    reason: &str,
+) -> ClickError {
     proof.at_source_tactic(source_index).attach_step_diagnostic(
         ClickError::new(format!(
             "post-execution case split could not lower its condition: {reason}"
@@ -112,6 +114,9 @@ fn unlowered_condition(proof: &Proof<'_>, source_index: usize, tactic: &'static 
     )
 }
 
+/// The refusal for a proof `if` after execution whose condition is open on
+/// some outcome path while tactics follow it: its arms do not rejoin, so
+/// what follows would be checked once per arm.
 fn post_execution_if_forks_the_proof() -> ClickError {
     ClickError::new(
         "the arms of this proof `if` after execution do not rejoin: its condition is not decided on every outcome path, so the tactics written after the `if` would be checked once per arm. Move those tactics into the arms",
@@ -623,9 +628,9 @@ fn defer_post_execution_case_split<'a>(
     let needs_join = deferred.reads_deferred_binding
         || match &split {
             Some(Ok(split)) => outcome_path_count(split) > before,
-            Some(Err(
-                OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_),
-            )) => !disjunction,
+            Some(Err(OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_))) => {
+                !disjunction
+            }
             _ => false,
         };
     if needs_join
