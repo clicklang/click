@@ -160,11 +160,11 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
 }
 
 /// The cases of a program read the facts do not refuse. Each case holds,
-/// after `first_case_fact`, the address comparisons it was split on, in
-/// order; a case is refused when the facts with the comparisons before it
-/// decide one of them the other way. Cases split off one chain share their
-/// earlier comparisons, so each comparison is decided once: the context it
-/// is decided in is kept for the cases after it.
+/// after `first_case_fact`, the facts of the address cases it was split on,
+/// in order; a case is refused when the facts with the case facts before it
+/// decide one of its address comparisons the other way. Cases split off one
+/// chain share their earlier facts, so each is assumed once: the context
+/// after it is kept for the cases after it.
 pub(in crate::kernel) fn admit_program_read_cases(
     cases: Vec<ExecutionValuePath>,
     first_case_fact: usize,
@@ -173,25 +173,20 @@ pub(in crate::kernel) fn admit_program_read_cases(
     if cases.len() < 2 && cases.iter().all(|case| case.facts.len() <= first_case_fact) {
         return cases;
     }
-    // The comparisons decided so far along the current chain: each with the
-    // context after it, or `None` when the facts refuse it.
+    // The case facts assumed so far along the current chain: each with the
+    // context after it, or `None` once the facts refuse a comparison.
     let mut chain: Vec<(Proposition, Option<PureFactContext>)> = Vec::new();
     cases
         .into_iter()
         .filter(|case| {
-            let comparisons = case
-                .facts
-                .facts_from(first_case_fact)
-                .into_iter()
-                .filter(|fact| fact.compared_addresses().is_some())
-                .collect::<Vec<_>>();
+            let case_facts = case.facts.facts_from(first_case_fact);
             let shared = chain
                 .iter()
-                .zip(&comparisons)
-                .take_while(|((decided, _), fact)| decided == fact.proposition())
+                .zip(&case_facts)
+                .take_while(|((assumed, _), fact)| assumed == fact.proposition())
                 .count();
             chain.truncate(shared);
-            for fact in &comparisons[shared..] {
+            for fact in &case_facts[shared..] {
                 crate::instrumentation::record_deterministic_work(1);
                 let Some(context) = (match chain.last() {
                     Some((_, context)) => context.as_ref(),
@@ -203,7 +198,7 @@ pub(in crate::kernel) fn admit_program_read_cases(
                     .then(|| context.clone().assume_execution_pure_fact(fact));
                 chain.push((fact.proposition().clone(), admitted));
             }
-            comparisons.is_empty() || chain.last().is_some_and(|(_, context)| context.is_some())
+            chain.last().is_none_or(|(_, context)| context.is_some())
         })
         .collect()
 }
@@ -1289,19 +1284,45 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
 
 /// `facts` with the address case `left == right` (or its negation) added,
 /// unless `split`, the fact-free set the read's cases are decided under,
-/// refutes it. The path's own facts are not asked: they refuse a case only
-/// once it is formed (`admit_program_read_cases`).
+/// refutes it. The facts do not refuse a case here: they refuse it only once
+/// it is formed (`admit_program_read_cases`). They only leave out a case
+/// condition they already hold, as adding a path fact does.
 fn with_address_case_facts(
     facts: &ExecutionFacts,
     split: &PureFactContext,
+    assumptions: &PureFactContext,
     left: &Address,
     right: &Address,
     value: bool,
 ) -> Option<ExecutionFacts> {
     let mut case = ExecutionFacts::new();
     add_address_equality_case_execution_pure_facts(&mut case, split, left, right, value)?;
+    // A case the path facts already decide this way adds no condition.
+    let decided = if value {
+        pointers_proven_equal_for_memory_resolution(left, right, assumptions)
+            || (!assumptions.should_defer_non_exact_condition_reasoning()
+                && pointers_proven_equal_by_reasoning(left, right, assumptions))
+    } else {
+        pointers_proven_distinct_for_memory_resolution(left, right, assumptions)
+    };
+    if decided {
+        return Some(facts.clone());
+    }
+    // Under the path facts the same case adds only what they do not already
+    // hold. When they refute it, the case keeps its fact-free conditions and
+    // `admit_program_read_cases` refuses it.
+    let mut known = ExecutionFacts::new();
+    if add_address_equality_case_execution_pure_facts(&mut known, assumptions, left, right, value)
+        .is_some()
+    {
+        case = known;
+    }
     let mut facts = facts.clone();
-    facts.append(&mut case);
+    for fact in case.iter() {
+        if !facts.contains_proposition(fact.proposition()) {
+            facts.push(fact.clone());
+        }
+    }
     Some(facts)
 }
 
@@ -1748,13 +1769,6 @@ fn evaluate_retained_memory_load_case(
         "memory load",
         "memory load: equal-cell scan",
         || {
-            // A later case of a split program read adds only disequalities
-            // to the fact-free set its first case scanned under, which make
-            // no cell newly equal: scanning again would visit every remaining
-            // candidate once per case.
-            if continues_split {
-                return None;
-            }
             // A cell in a block proven distinct from the load's is never
             // resolution-equal to it, so only the candidates can match, and
             // they are visited in the whole map's order.
@@ -1766,30 +1780,64 @@ fn evaluate_retained_memory_load_case(
             .then(|| {
                 let normalized = normalized.get_or_init(|| {
                     crate::kernel::reasoning::memory_resolution::pointer_with_exact_index_constants(
-                        &pointer, split,
+                        &pointer,
+                        assumptions,
                     )
                 });
-                (&pointer, normalized, split)
+                (&pointer, normalized, assumptions)
             });
+            // A cell is equal to the read only when it is without the facts:
+            // one the facts equate is an alias case of the split below. A
+            // run's slot at an index the facts decide is still read here
+            // under them: a run is never split by slot, and that fold moves
+            // to checking separately. The scan visits every cell before the
+            // first run.
+            //
+            // A later case of a split program read adds one disequality to
+            // the fact-free set its earlier case scanned under. Over a
+            // bounded index that can make a cell newly equal: `t + 8 * (u &
+            // 1)` is `t + 8` once it is not `t`. Such a cell comes before the
+            // first cell still undecided, where the unresolved-cell scan below
+            // stops, so the case walks that same prefix and scans the cells
+            // again only when it meets one; otherwise it scans only the runs,
+            // and a read with many undecided cells costs one visit per case.
+            let runs_only = continues_split && {
+                let mut visited = 0;
+                let newly_equal = memory
+                    .cells
+                    .retained_iter()
+                    .find_map(|(stored_pointer, _)| {
+                        visited += 1;
+                        (!alias_cache.resolution_distinct(&pointer, stored_pointer, split))
+                            .then(|| alias_cache.resolution_equal(&pointer, stored_pointer, split))
+                    })
+                    .unwrap_or(false);
+                crate::instrumentation::record_deterministic_work(visited);
+                !newly_equal
+            };
+            let in_runs = std::cell::Cell::new(false);
             let (found, visited) = memory.cells.find_retained_candidate_by(
                 &candidates,
                 point,
+                runs_only,
                 |stored_pointer, _| {
-                    let equal = alias_cache.resolution_equal(&pointer, stored_pointer, split);
+                    let context = if in_runs.get() { assumptions } else { split };
+                    let equal = alias_cache.resolution_equal(&pointer, stored_pointer, context);
                     // A bounded equality query can retain an alias guard before its
                     // nested separation search reaches a compact resource composition.
                     // Recheck separation at the top-level query before treating that
                     // materialized cell as authoritative. If both hold, the alias guard
                     // describes an unreachable branch and must not manufacture a typed
                     // load from the disjoint cell.
-                    equal && !alias_cache.resolution_distinct(&pointer, stored_pointer, split)
+                    equal && !alias_cache.resolution_distinct(&pointer, stored_pointer, context)
                 },
                 |run| {
+                    in_runs.set(true);
                     crate::kernel::reasoning::memory_resolution::run_slots_equal_to_load(
                         run,
                         &pointer,
                         &normalized,
-                        split,
+                        assumptions,
                     )
                 },
             );
@@ -2127,7 +2175,7 @@ fn evaluate_retained_memory_load_case(
         let equal_facts = if known_equal {
             Some(facts.clone())
         } else {
-            with_address_case_facts(&facts, split, &pointer, &stored_pointer, true)
+            with_address_case_facts(&facts, split, assumptions, &pointer, &stored_pointer, true)
         };
         if let Some(equal_facts) = equal_facts {
             let equal_outcome = if let Some(value) = canonicalized_pointer_value_from_int_cell(
@@ -2162,7 +2210,7 @@ fn evaluate_retained_memory_load_case(
         }
 
         if let Some(mut distinct_facts) =
-            with_address_case_facts(&facts, split, &pointer, &stored_pointer, false)
+            with_address_case_facts(&facts, split, assumptions, &pointer, &stored_pointer, false)
         {
             // Two different addresses clear each other's bytes only when the
             // gap the inequality establishes is wide enough for both
@@ -7712,6 +7760,53 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_program_read_through_an_alias_keeps_its_name_beside_a_materialized_cell() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = |variable| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+            )
+        };
+        let (slot, alias) = (parameter(95_020), parameter(95_021));
+        let empty = PureFactContext::new()
+            .allow_symbolic_contract_loads()
+            .prefer_symbolic_external_loads();
+        let read = |memory: &SymbolicMemory, pointer: &Address, context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                memory,
+                pointer.clone(),
+                ProgramType::Int64,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one program read: {paths:?}");
+            };
+            path.outcome.clone()
+        };
+        let memory = SymbolicMemory::new();
+        let ExpressionOutcome::Value(own_read) = read(&memory, &slot, &empty) else {
+            panic!("the slot's own read");
+        };
+        // The cell holds its own read: a materialization.
+        let memory = memory.store(slot.clone(), own_read.clone());
+        let aliased = empty
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&slot, &alias), true);
+        // The alias equals the slot only under the fact, so its read keeps
+        // its own name with or without it.
+        let fact_free = read(&memory, &alias, &empty);
+        assert_eq!(read(&memory, &alias, &aliased), fact_free);
+        assert_ne!(fact_free, ExpressionOutcome::Value(own_read));
+    }
 
     #[test]
     fn forced_logical_pointer_read_reuses_a_materialized_reads_definition() {
