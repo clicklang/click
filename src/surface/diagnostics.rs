@@ -2323,6 +2323,7 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
         }
         ResourceSubject::SavedMemory { base, start, end } => {
             if end.is_none()
+                && let Some(referent) = reference_referent_place(base)
                 && match start {
                     SyntaxTerm::IntegerLiteral(zero) => zero == "0",
                     SyntaxTerm::ProgramExpression(ProgramExpression::Value(zero)) => {
@@ -2330,7 +2331,6 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
                     }
                     _ => false,
                 }
-                && let Some(referent) = reference_referent_place(base)
             {
                 return format!("memory({referent})");
             }
@@ -6635,9 +6635,9 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
             base,
             start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(start)),
             end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(end)),
-        } if *start == int32(0)
-            && *end == int32(1)
-            && let Some(referent) = reference_referent_place(base) =>
+        } if let Some(referent) = reference_referent_place(base)
+            && *start == int32(0)
+            && *end == int32(1) =>
         {
             referent
         }
