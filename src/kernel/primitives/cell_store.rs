@@ -2529,6 +2529,15 @@ impl CellStore {
             .map(|slot| slot.run.value(slot.index).into())
     }
 
+    pub(super) fn pointer_integer_at(&self, pointer: &Address) -> Option<ProgramValue> {
+        if let Some(value) = self.concrete.get(pointer) {
+            return value.pointer_integer().cloned();
+        }
+        let slot = self.live_run_slot(pointer)?;
+        let value = slot.run.value(slot.index);
+        matches!(value, ProgramValue::PointerInteger(_)).then_some(value)
+    }
+
     pub(crate) fn contains_key(&self, pointer: &Address) -> bool {
         self.concrete.contains_key(pointer) || self.live_run_slot(pointer).is_some()
     }

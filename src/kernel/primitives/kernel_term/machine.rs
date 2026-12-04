@@ -305,10 +305,8 @@ impl KernelTerm {
         retained_machine_input(self.node())
     }
 
-    /// Inspect an operand whose shape cannot be a retained call. Call readers
-    /// borrow the application or its written slots separately.
-    pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
-        if self.node().written_word_slots().is_some()
+    pub(crate) fn has_retained_machine_call_input(&self) -> bool {
+        self.node().written_word_slots().is_some()
             || matches!(
                 self.node().written_word_slot(),
                 Some(WrittenWordSlot::MixedCall(_))
@@ -316,7 +314,12 @@ impl KernelTerm {
             || matches!(self.node(), KernelTermNode::MachineObservationInput { observation, .. }
                 if observation.captured_machine_application().is_some()
                     || observation.written_call_parts().is_some())
-        {
+    }
+
+    /// Inspect an operand whose shape cannot be a retained call. Call readers
+    /// borrow the application or its written slots separately.
+    pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
+        if self.has_retained_machine_call_input() {
             return None;
         }
         self.retained_machine_input()

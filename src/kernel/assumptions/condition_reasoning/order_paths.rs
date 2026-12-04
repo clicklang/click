@@ -1243,11 +1243,20 @@ impl PureFactContext {
                         crate::kernel::api::atomic_loads_equal_along_memory_derivations(&a, &b)
                     }))
         };
+        // A constant node reads only the facts from a constant whose upper
+        // end can still reach `right`, found once by walking back from
+        // `right`. The others lead only to nodes the walk would leave
+        // without reaching `right`, so the path found is the same.
+        let live_constant_facts = std::cell::OnceCell::new();
         let edges_from = |current: V<'_>| {
             let index = &self.order_facts_by_lower;
-            let mut conditions = index.written_from_view(current).collect::<BTreeSet<_>>();
+            let mut conditions = BTreeSet::new();
             if let Some(c) = constant(current) {
-                conditions.extend(index.constant_at_least(c));
+                let live: &std::collections::BTreeMap<i64, BTreeSet<&StoredConditionTerm>> =
+                    live_constant_facts.get_or_init(|| self.live_constant_order_facts(right));
+                conditions.extend(live.range(c..).flat_map(|(_, facts)| facts.iter().copied()));
+            } else {
+                conditions.extend(index.written_from_view(current));
             }
             if bridging && let Some((_, pointer, kind)) = current.read() {
                 conditions.extend(index.loads_of(pointer, kind));
@@ -1319,6 +1328,71 @@ impl PureFactContext {
             }
         }
         None
+    }
+
+    /// The `int32` order facts with a constant lower end, by that constant,
+    /// whose upper end may reach `right` in the evidence walk: its key is
+    /// `right`'s or a live lower end's; it loads a pointer and kind a live
+    /// load does; or it is a constant no larger than a live constant. This
+    /// is a superset of the edges a constant node can take to `right`, read
+    /// by walking back from `right` through the facts filed under their
+    /// upper end, so its work grows with the facts below `right`.
+    fn live_constant_order_facts<'a>(
+        &'a self,
+        right: MachineOperandView<'_>,
+    ) -> std::collections::BTreeMap<i64, BTreeSet<&'a StoredConditionTerm>> {
+        use super::super::checked_scalar_facts::ScalarOperandKey as Key;
+        let format = MachineIntegerType::Int32;
+        let bridging = crate::kernel::api::extended_dag_bridging_active();
+        let index = &self.order_facts_by_lower;
+        let constant = |v: MachineOperandView<'_>| v.word32_constant().map(|n| i64::from(n as i32));
+        let mut live = std::collections::BTreeMap::<i64, BTreeSet<&'a StoredConditionTerm>>::new();
+        let mut live_keys = BTreeSet::new();
+        let mut live_loads = BTreeSet::new();
+        let mut largest_constant: Option<i64> = None;
+        let mut seen_facts = BTreeSet::new();
+        let mut pending = Vec::<&'a StoredConditionTerm>::new();
+        let mut mark = |end: MachineOperandView<'_>, pending: &mut Vec<&'a StoredConditionTerm>| {
+            crate::instrumentation::record_deterministic_work(1);
+            let key = Key::for_format(format, end);
+            if live_keys.insert(key.clone()) {
+                pending.extend(index.written_to(&key));
+            }
+            if let Some(value) = constant(end)
+                && largest_constant.is_none_or(|largest| value > largest)
+            {
+                match largest_constant {
+                    Some(largest) => pending.extend(index.constant_upper_in(largest + 1..=value)),
+                    None => pending.extend(index.constant_upper_in(..=value)),
+                }
+                largest_constant = Some(value);
+            }
+            if bridging
+                && let Some((_, pointer, kind)) = end.read()
+                && live_loads.insert((pointer.clone(), kind))
+            {
+                pending.extend(index.loads_below(pointer, kind));
+            }
+        };
+        mark(right, &mut pending);
+        while let Some(condition) = pending.pop() {
+            if !seen_facts.insert(condition) {
+                continue;
+            }
+            let Some(view) = self
+                .condition_facts
+                .stored_value(condition)
+                .and_then(|value| order_view_at_format(condition.producer_view(), value, format))
+            else {
+                continue;
+            };
+            let lower = view.operands[0].operand_view();
+            if let Some(value) = constant(lower) {
+                live.entry(value).or_default().insert(condition);
+            }
+            mark(lower, &mut pending);
+        }
+        live
     }
 
     /// Check a chain already supplied in order. The caller establishes each

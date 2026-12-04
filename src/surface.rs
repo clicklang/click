@@ -5176,6 +5176,18 @@ impl RecordedStates {
         })
     }
 
+    /// The declared type of the recorded call result that names `term`:
+    /// the value the call returned retains the type its callee declared.
+    pub(crate) fn call_result_type_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<ProgramType> {
+        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+            return None;
+        };
+        Some(self.call_results.get(&index)?.value().program_type())
+    }
+
     fn call_result_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
@@ -6496,7 +6508,10 @@ enum ContractSegmentSurface {
         /// bytes are padding: the value is this many bytes at its start.
         value_bytes: Option<u32>,
     },
-    Object(String),
+    /// One whole struct object, with the layout its struct declares: a
+    /// pointer's object is laid out by its pointee's declaration, however
+    /// the pointer was reached (a parameter, a field load, a cast).
+    Object(std::sync::Arc<StructRangeLayout>),
     ObjectPlace {
         name: crate::kernel::BindingName,
         layout: std::sync::Arc<StructRangeLayout>,

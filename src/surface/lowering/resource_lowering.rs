@@ -1407,7 +1407,7 @@ fn materialize_access_segment_cells(
     // A complete object (`*p`) is one struct at the base: its cells
     // take the field types of the layout, so a `uint64` or pointer field
     // reads back with its own type rather than as int32 words.
-    if let Some(layout) = object_segment_layout(parameter_binding.parameters, source_segment) {
+    if let Some(layout) = object_segment_layout(source_segment) {
         for field in layout.fields().values() {
             memory = visit_struct_field_cells(
                 field,
@@ -3466,9 +3466,7 @@ pub(in crate::surface) fn concrete_loadable_block(
             let Some((0, end)) = segment.written_seed_bounds() else {
                 return Ok(None);
             };
-            if let Some(layout) =
-                object_segment_layout(parameter_binding.parameters, source_segment)
-            {
+            if let Some(layout) = object_segment_layout(source_segment) {
                 return Ok(Some((
                     format!("{:?}", segment.source),
                     object_range_seed(segment.range.base().clone(), layout),
@@ -3544,7 +3542,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
                 "resource segment has an end before its start: {start}..{end}"
             )));
         }
-        if let Some(layout) = object_segment_layout(parameter_binding.parameters, source_segment)
+        if let Some(layout) = object_segment_layout(source_segment)
             && start == 0
         {
             result.push((
@@ -3647,7 +3645,7 @@ pub(in crate::surface) fn contract_segment_value_runs(
                 .word32_constant()?;
             (&layout.layout, end.checked_sub(start)?)
         }
-        _ => (object_segment_layout(parameters, segment)?, 1),
+        _ => (object_segment_layout(segment)?, 1),
     };
     if count > OBJECT_LIMIT {
         return None;
@@ -3665,36 +3663,16 @@ pub(in crate::surface) fn contract_segment_value_runs(
     )
 }
 
-pub(in crate::surface) fn object_segment_layout<'a>(
-    parameters: &'a [crate::languages::interface::ImportedParameter],
-    segment: &'a ContractSegment,
-) -> Option<&'a crate::languages::interface::RecordLayout> {
-    if let ContractSegmentSurface::ObjectPlace { layout, .. } = &segment.surface {
-        return Some(&layout.layout);
+pub(in crate::surface) fn object_segment_layout(
+    segment: &ContractSegment,
+) -> Option<&crate::languages::interface::RecordLayout> {
+    // A whole object carries the layout its struct declares, whatever
+    // reached the pointer to it.
+    match &segment.surface {
+        ContractSegmentSurface::Object(layout)
+        | ContractSegmentSurface::ObjectPlace { layout, .. } => Some(&layout.layout),
+        _ => None,
     }
-    let ContractSegmentSurface::Object(struct_name) = &segment.surface else {
-        return None;
-    };
-    // The base is the named parameter while the clause is written against
-    // it, and a pointer value once a body has been instantiated for a held
-    // resource; in both cases the surface names the struct, whose layout
-    // any parameter of that struct type carries.
-    if let ProgramExpression::Variable(name) = &segment.base
-        && let Some(layout) = parameters
-            .iter()
-            .find(|parameter| parameter.matches_binding(name))
-            .and_then(crate::languages::interface::ImportedParameter::pointee_struct_layout)
-    {
-        return Some(layout);
-    }
-    parameters
-        .iter()
-        .find(|parameter| parameter.struct_name() == Some(struct_name.as_str()))
-        .and_then(|parameter| {
-            parameter
-                .pointee_struct_layout()
-                .or_else(|| parameter.struct_layout())
-        })
 }
 
 /// One complete struct object as a memory range seed: a single element of
@@ -3889,7 +3867,7 @@ pub(in crate::surface) fn resource_cell_layout(
             && contract_expression_element_type(parameters, &segment.base)
                 == Some(ProgramType::Int32),
     };
-    if let Some(record) = object_segment_layout(parameters, segment)
+    if let Some(record) = object_segment_layout(segment)
         && record.symbolic_layout().is_none()
     {
         set_resource_record_layout(&mut layout, record);

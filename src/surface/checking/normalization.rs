@@ -134,7 +134,10 @@ fn normalized_word_constant(term: &StoredMachineTerm) -> Option<u32> {
 }
 
 fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> {
-    if normalized.root().is_some_and(machine::opaque_word) {
+    if normalized
+        .root()
+        .is_some_and(|root| machine::opaque_word(root) || root.has_retained_machine_call_input())
+    {
         return None;
     }
     let operand = normalized.operand_view();
@@ -340,6 +343,10 @@ fn evaluate_bitvector_constant(operand: MachineOperandView<'_>) -> Option<u32> {
         match work {
             Work::Read(mut view) => {
                 if let MachineOperandView::Shared(root) = view {
+                    if root.has_retained_machine_call_input() {
+                        crate::instrumentation::record_deterministic_work(1);
+                        return None;
+                    }
                     if let Some(bits) = cache.get(&root.id()) {
                         values.push(*bits);
                         continue;
@@ -1090,6 +1097,58 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!read.has_cached_native_argument());
         assert!(!read.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn a_symbolic_word_constant_leaves_both_call_inputs_cold() {
+        use crate::kernel::{
+            IntegerTerm, KernelTermExport, KernelTermImport, MachineBinaryOp, PureFunctionArgument,
+            SharedMachineIntegerTerm, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let pure = OldMachineTerm::PureFunctionApplication {
+            name: "word_constant_query".into(),
+            arguments: vec![OldMachineTerm::var(Variable(985_701))],
+        };
+        let pure = KernelTermImport::default().machine(format, &pure);
+        let mixed = SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "mixed_constant_query".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    PureFunctionArgument::Value(ProgramValue::bool_constant(true)),
+                ],
+            },
+        );
+        let cast = mixed.cast_operand(MachineIntegerType::Int64);
+        let (_, _, _, MachineOperandView::Shared(mixed_root)) =
+            cast.operand_view().cast().expect("retained cast")
+        else {
+            panic!("expected a captured mixed call");
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for argument in [&pure, mixed_root] {
+            let term = StoredMachineTerm::from_root(argument.clone()).expect("retained call");
+            assert_eq!(read_normalized_word_constant(&term), None);
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [KernelTerm::int32_literal(1), argument.clone()],
+            );
+            let term = StoredMachineTerm::from_root(sum).expect("retained binary term");
+            assert_eq!(read_normalized_word_constant(&term), None);
+        }
+        assert!(!pure.node().written_call_has_native_output());
+        assert!(
+            !mixed
+                .captured_machine_application()
+                .unwrap()
+                .has_native_call_output()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

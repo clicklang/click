@@ -3000,10 +3000,10 @@ fn parses_struct_object_segments_without_exposing_layout_cells() {
     );
     assert_eq!(segment.start, ProgramExpression::value(int32(0)));
     assert_eq!(segment.end, ProgramExpression::value(int32(4)));
-    assert_eq!(
-        segment.surface,
-        ContractSegmentSurface::Object("vector".to_string())
-    );
+    assert!(matches!(
+        &segment.surface,
+        ContractSegmentSurface::Object(object) if object.name == "vector"
+    ));
 }
 
 #[test]

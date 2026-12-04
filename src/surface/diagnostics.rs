@@ -3919,6 +3919,17 @@ pub(super) fn describe_read_memory(
     recorded: Option<&crate::surface::RecordedStates>,
 ) -> Option<ReadMemoryName> {
     let (read, _) = unresolved_load(value)?;
+    describe_point_memory(&read.point, entry, outcome, recorded)
+}
+
+/// The memory a read at `point` reads, named as [`describe_read_memory`]
+/// names it.
+fn describe_point_memory(
+    point: &crate::kernel::ProgramPoint,
+    entry: Option<crate::kernel::program_point::ProgramPointId>,
+    outcome: Option<crate::kernel::program_point::ProgramPointId>,
+    recorded: Option<&crate::surface::RecordedStates>,
+) -> Option<ReadMemoryName> {
     let named = |id: Option<crate::kernel::program_point::ProgramPointId>| {
         if id.is_some() && id == entry {
             Some(ReadMemoryName {
@@ -3935,11 +3946,10 @@ pub(super) fn describe_read_memory(
         }
     };
     // A read names its version point.
-    if let Some(name) = named(read.point.read_version_id()) {
+    if let Some(name) = named(point.read_version_id()) {
         return Some(name);
     }
-    let (selector, state) =
-        recorded.and_then(|recorded| recorded.point_naming_read(&read.point))?;
+    let (selector, state) = recorded.and_then(|recorded| recorded.point_naming_read(point))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }
@@ -3954,6 +3964,38 @@ pub(super) fn describe_read_memory(
         memory,
         since: format!("`{spelled}`"),
     })
+}
+
+/// Two pointers at one address that differ only in provenance print alike,
+/// so say where each side's provenance comes from. A pointer converted from
+/// an integer keeps the provenance of the word it was read from; a preserve
+/// of that word as an integer carries its value but not that provenance.
+pub(super) fn describe_pointer_provenance_mismatch(
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
+    entry: Option<crate::kernel::program_point::ProgramPointId>,
+    outcome: Option<crate::kernel::program_point::ProgramPointId>,
+    recorded: Option<&crate::surface::RecordedStates>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
+    let (left, right) = (left.pointer()?, right.pointer()?);
+    if left.address() != right.address() || left.provenance() == right.provenance() {
+        return None;
+    }
+    let source = |pointer: &crate::kernel::Pointer| {
+        let origin = pointer.provenance().as_loaded_value()?;
+        let cell = describe_source_cell(&origin.defining_address, parameter_binding)?.text();
+        let memory = describe_point_memory(&origin.point, entry, outcome, recorded)?;
+        Some((cell, memory.memory))
+    };
+    let ((left_cell, left_memory), (right_cell, right_memory)) = (source(left)?, source(right)?);
+    Some(format!(
+        "the two sides are the same address with different provenance: the left side's \
+         pointer takes its provenance from `{left_cell}` in {left_memory}, the right side's \
+         from `{right_cell}` in {right_memory}. A pointer keeps the provenance of the word it \
+         was converted from, and preserving that word as an integer does not carry it; \
+         preserve the word as a complete pointer read, such as `load<uint64 *>(...)`, as well"
+    ))
 }
 
 /// The function a recorded call-exit point (`statement(0).call(f, 0).exit`)
@@ -9151,8 +9193,12 @@ fn describe_machine_operand(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        OldMachineTerm::ClickFunctionApplication { name, .. } => {
-            format!("{name}(<typed Click arguments>)")
+        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+            crate::surface::proof_diagnostics::render::source_click_call(
+                name,
+                arguments,
+                parameter_binding,
+            )
         }
         OldMachineTerm::PureApplicationCount(application) => {
             crate::surface::proof_diagnostics::render::source_application_count(
@@ -9387,7 +9433,7 @@ fn describe_condition_with_context(
     view: BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    if let Some(logical) = describe_logical_condition(view) {
+    if let Some(logical) = describe_logical_condition(view, parameter_binding) {
         return logical;
     }
     if let Some((format, relation, operands)) = view.comparison() {
@@ -9461,15 +9507,24 @@ fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> O
     ))
 }
 
-fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+fn describe_logical_condition(
+    view: crate::kernel::BooleanOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
     if let Some(literal) = view.constant() {
         return Some(literal.to_string());
     }
     if let Some(variable) = view.variable() {
         return Some(lowering_only_variable("cond", variable.0));
     }
-    if let Some(name) = view.call_name() {
-        return Some(format!("{name}(<typed Click arguments>)"));
+    if let Some(call) = view.written_call() {
+        return Some(
+            crate::surface::proof_diagnostics::render::source_click_call(
+                call.name(),
+                call.arguments(),
+                parameter_binding,
+            ),
+        );
     }
     if let Some(comparison) = describe_integer_comparison(view) {
         return Some(comparison);
@@ -9599,9 +9654,19 @@ fn describe_float_diagnostic_operand(
         return read;
     }
     if let FloatOperandView::Shared(root) = operand {
-        if let crate::kernel::KernelTermNode::FloatCall(call) = root.node() {
-            // This diagnostic names the call without spelling its arguments.
-            return format!("{}(<typed Click arguments>)", call.name);
+        if let Some((name, arguments)) = operand.call() {
+            // Each argument is spelled from its retained term, as the
+            // call's other operands are.
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(argument.clone()),
+                        binding,
+                    )
+                })
+                .collect::<Vec<_>>();
+            return format!("{name}({})", arguments.join(", "));
         }
         if let Some((carrier, bits)) = operand.literal() {
             return describe_written_machine_literal(carrier, bits);
@@ -9807,6 +9872,25 @@ mod float_diagnostic_tests {
         KernelTermImport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
 
+    /// A Click call inside a machine word spells each argument from its
+    /// retained typed value, not a placeholder.
+    #[test]
+    fn a_click_call_in_a_word_spells_its_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "scale".into(),
+            arguments: vec![
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(3),
+                )),
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(4),
+                )),
+            ],
+        };
+        assert_eq!(describe_bitvector(&call), "scale(3, 4)");
+    }
+
     #[test]
     fn float_predicate_operands_keep_their_written_diagnostics_and_cold_cache() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -9896,7 +9980,17 @@ mod float_diagnostic_tests {
                     &crate::kernel::ExecutionValue::Shared(call.clone()),
                     names,
                 ),
-                "selected_float(<typed Click arguments>)"
+                format!(
+                    "selected_float({}, {})",
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(read.clone()),
+                        names,
+                    ),
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(variable.clone()),
+                        names,
+                    )
+                )
             );
             assert_eq!(KernelTermExport::float_export_count(), exports);
             for root in [read, literal, variable, negate, sum, call] {

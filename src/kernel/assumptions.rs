@@ -14720,8 +14720,8 @@ mod bool_sort_tests;
 /// one range read; and when `lower` is a load also under its pointer and
 /// kind, the only loads memory-derivation bridging relates to it. When
 /// `upper` is a constant or a load the fact is also filed under its value,
-/// or under that load's pointer and kind, which the backward walk to a
-/// constant follows. A 64-bit
+/// or under that load's pointer and kind, and every fact under its written
+/// `upper`: the backward walks from a path's end follow these. A 64-bit
 /// or `uint32` fact is filed under its canonical lower end, per format
 /// (`WIDE_ORDER_FORMATS`), as the format-indexed walk matches.
 #[derive(Clone, Debug, Default)]
@@ -14736,6 +14736,10 @@ pub(crate) struct OrderFactsByLower {
     >,
     constant: imbl::OrdMap<i64, imbl::OrdSet<StoredConditionTerm>>,
     constant_upper: imbl::OrdMap<i64, imbl::OrdSet<StoredConditionTerm>>,
+    written_upper: crate::persistent::PersistentMap<
+        checked_scalar_facts::ScalarOperandKey,
+        crate::persistent::PersistentSet<StoredConditionTerm>,
+    >,
     load: crate::persistent::PersistentMap<
         (Address, LoadKind),
         crate::persistent::PersistentSet<StoredConditionTerm>,
@@ -14800,6 +14804,11 @@ impl OrderFactsByLower {
             if let Some((_, pointer, kind)) = upper.read() {
                 file(&mut self.upper_load, (pointer.clone(), kind), condition);
             }
+            file(
+                &mut self.written_upper,
+                Key::for_format(view.format, upper),
+                condition,
+            );
             file(
                 &mut self.canonical,
                 Key::canonical(view.format, lower),
@@ -14876,6 +14885,29 @@ impl OrderFactsByLower {
             .get(&(pointer.clone(), kind))
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// The `int32` order facts written with upper end `upper`.
+    pub(in crate::kernel) fn written_to<'a>(
+        &'a self,
+        upper: &checked_scalar_facts::ScalarOperandKey,
+    ) -> impl Iterator<Item = &'a StoredConditionTerm> + use<'a> {
+        self.written_upper
+            .get(upper)
+            .into_iter()
+            .flat_map(crate::persistent::PersistentSet::iter)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// The `int32` order facts whose upper end is a constant in `range`.
+    pub(crate) fn constant_upper_in(
+        &self,
+        range: impl std::ops::RangeBounds<i64>,
+    ) -> impl Iterator<Item = &StoredConditionTerm> {
+        self.constant_upper
+            .range(range)
+            .flat_map(|(_, filed)| filed.iter())
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 

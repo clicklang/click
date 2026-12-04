@@ -7541,6 +7541,13 @@ impl SymbolicMemory {
         self.cells.get(pointer)
     }
 
+    pub(in crate::kernel) fn known_pointer_integer(
+        &self,
+        pointer: &Address,
+    ) -> Option<ProgramValue> {
+        self.cells.pointer_integer_at(pointer)
+    }
+
     /// Borrow an explicit cell without deriving a value for an array run slot.
     pub(in crate::kernel) fn indexed_scalar_value(
         &self,
@@ -7634,7 +7641,12 @@ impl SymbolicMemory {
     }
 
     pub(in crate::kernel) fn has_known_cell_at(&self, pointer: &Address) -> bool {
-        self.cells.contains_key(pointer) || self.has_union_overlay_at(pointer)
+        self.has_cell_value_at(pointer) || self.has_union_overlay_at(pointer)
+    }
+
+    /// A concrete cell or a live slot exists at this exact address.
+    pub(in crate::kernel) fn has_cell_value_at(&self, pointer: &Address) -> bool {
+        self.cells.contains_key(pointer)
     }
 
     pub(in crate::kernel) fn join_cell_width(&self, pointer: &Address) -> u32 {

@@ -3897,12 +3897,14 @@ fn synthesize_surface_atomic_proposition(
             spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
-        // Give the generated uint32 word expression an explicit machine context.
+        // Give the generated uint32 word of `int32` arithmetic an explicit
+        // machine context. Arithmetic at `uint32` itself raises with
+        // observations below.
         if unsigned_word_equality
             && matches!(
                 term,
                 OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    format: MachineIntegerType::Int32,
                     op: MachineBinaryOp::Add
                         | MachineBinaryOp::Subtract
                         | MachineBinaryOp::Multiply,
@@ -3938,7 +3940,11 @@ fn synthesize_surface_atomic_proposition(
                 relation,
                 CompareRelation::GreaterThan | CompareRelation::GreaterEqual
             )
-            && !bitvector_spells_uint32(term, parameter_binding, state, bound_variables)
+            // The `uint32` spelling test serves `int32` orders, where such an
+            // operand is written converted; at `uint32` it is the operand's
+            // own format.
+            && (format == MachineIntegerType::UInt32
+                || !bitvector_spells_uint32(term, parameter_binding, state, bound_variables))
         {
             observed.set(true);
             Some(SyntaxTerm::Call {
@@ -5068,6 +5074,11 @@ enum BinderAddressed {
     /// binder's own pointer, so it is spelled from its retained form or not
     /// at all.
     Foreign,
+    /// An algebraic binder's own value with no live name, such as a binder
+    /// whose only binding now holds a read at its address. No other name's
+    /// address route spells it, since that name can carry another
+    /// provenance.
+    UnnamedOwn,
 }
 
 fn binder_addressed_pointer(
@@ -5081,11 +5092,13 @@ fn binder_addressed_pointer(
     };
     let name = folds::binder_name(false, *variable)
         .or_else(|| bound_variables.get(variable).cloned())
-        .or_else(|| proof_binder_name(*variable))?;
-    Some(if pointer.provenance() == &**pointer {
-        BinderAddressed::Own(ProgramExpression::Variable(name.into()))
-    } else {
-        BinderAddressed::Foreign
+        .or_else(|| proof_binder_name(*variable));
+    let own = pointer.provenance() == &**pointer;
+    Some(match name {
+        Some(name) if own => BinderAddressed::Own(ProgramExpression::Variable(name.into())),
+        Some(_) => BinderAddressed::Foreign,
+        None if own && variable.algebraic_binder_index().is_some() => BinderAddressed::UnnamedOwn,
+        None => return None,
     })
 }
 
@@ -5100,7 +5113,7 @@ fn raise_whole_pointer(
 ) -> Option<SyntaxTerm> {
     match binder_addressed_pointer(pointer, bound_variables) {
         Some(BinderAddressed::Own(binder)) => Some(SyntaxTerm::ProgramExpression(binder)),
-        Some(BinderAddressed::Foreign) => {
+        Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
             synthesize_pointer_equality_operand(pointer, parameter_binding, state, bound_variables)
         }
         None => synthesize_surface_pointer_expression(
@@ -6105,6 +6118,9 @@ fn wide_operand_sign(
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
+        term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
+            WideOperandSign::Unsigned
+        }
         term if matches!(
             crate::kernel::KernelTermImport::default()
                 .machine(MachineIntegerType::Int64, term)
@@ -6116,6 +6132,31 @@ fn wide_operand_sign(
         }
         _ => WideOperandSign::Signed,
     }
+}
+
+/// The type a call declared for the result `term` names: one of the
+/// running statement's call steps, or a call result the path recorded. The
+/// returned value retains its callee's declared type, so `result` of an
+/// `unsigned long` function is unsigned wherever it is compared. Only a
+/// call's own result variable names it: an expression a callee's contract
+/// fixed its result to is spelled from the expression, not the call.
+fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<ProgramType> {
+    if !matches!(term, OldMachineTerm::RetainedVariable(_)) {
+        return None;
+    }
+    if let Some((_, value)) = state.step_results.as_ref().and_then(|results| {
+        results.iter().find(|(_, value)| {
+            crate::instrumentation::record_deterministic_work(1);
+            value.matches_written_integer(term)
+        })
+    }) {
+        return Some(value.program_type());
+    }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .call_result_type_naming_integer(crate::kernel::MachineOperandView::Old(term))
+    })
 }
 
 /// Whether a 64-bit equality is the unsigned comparison the source wrote:
@@ -6150,6 +6191,11 @@ fn synthesize_unsigned_wide_operand(
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
         )),
+        // A call's `uint64` result is spelled as the call result it is,
+        // already at the equality's unsigned format.
+        term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
+            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
         term => {
             let root =
                 crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
@@ -6292,6 +6338,53 @@ fn synthesize_unsigned_comparison(
                 Some((synthesize_uint32_operand(expression)?, None))
             }),
     };
+    // A `uint32` order over C arithmetic or a conversion at `uint32` lowers
+    // as an Integer comparison of observations, as at every other format, so
+    // it raises as one: `to_integer(x - 1u32) < to_integer(x)`. `>` and `>=`
+    // keep their spelling, whose Integer form lowers with its operands
+    // swapped.
+    if !matches!(
+        relation,
+        CompareRelation::GreaterThan | CompareRelation::GreaterEqual
+    ) && words.iter().any(|word| {
+        matches!(
+            word,
+            OldMachineTerm::RetainedBinary {
+                format: MachineIntegerType::UInt32,
+                op: MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::Divide,
+                ..
+            } | OldMachineTerm::Cast {
+                to: MachineIntegerType::UInt32,
+                ..
+            }
+        )
+    }) {
+        let observe = |term: &OldMachineTerm| -> Option<SyntaxTerm> {
+            let expression = if term.as_const().is_some() {
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
+                    term.clone(),
+                )))
+            } else {
+                synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
+            };
+            Some(if is_integer_observation(&expression) {
+                expression
+            } else {
+                SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![expression],
+                }
+            })
+        };
+        return Some(SyntaxProposition::Comparison {
+            left: observe(left)?,
+            operator,
+            right: observe(right)?,
+        });
+    }
     let (left, left_held) = operand(left)?;
     let (right, right_held) = operand(right)?;
     // A written comparison of a local holding computed arithmetic lowers to
@@ -10525,7 +10618,7 @@ fn synthesize_pointer_equality_operand(
         Some(BinderAddressed::Own(binder)) => return Some(SyntaxTerm::ProgramExpression(binder)),
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
-        Some(BinderAddressed::Foreign) => {
+        Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
             if let Some(local) = state
                 .locals()
                 .pointer_objects_in_block(&value.base)
@@ -10646,12 +10739,21 @@ fn synthesize_pointer_equality_operand(
     }
     // The address routes would name the binder, whose name lowers to the
     // binder's own pointer.
-    if let Some(BinderAddressed::Foreign) = binder_addressed {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "pointer at a proof binder's address with another provenance: no retained form spells it"
-                .into()
-        });
-        return None;
+    match binder_addressed {
+        Some(BinderAddressed::Foreign) => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "pointer at a proof binder's address with another provenance: no retained form spells it"
+                    .into()
+            });
+            return None;
+        }
+        Some(BinderAddressed::UnnamedOwn) => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "proof binder's own pointer: no live name holds it".into()
+            });
+            return None;
+        }
+        _ => {}
     }
     let mut expression = synthesize_pointer_equality_address(
         value.address(),

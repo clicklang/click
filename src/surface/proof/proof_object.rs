@@ -1572,10 +1572,13 @@ impl Proof<'_> {
                 crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
                     Some(*variable.variable())
                 }
+                // Only the variable's own pointer: a read at its address keeps
+                // the read's provenance, and the binding's name lowers to it.
                 ProgramValue::Pointer(pointer) => {
                     match (&pointer.address().base, &pointer.address().offset) {
                         (crate::kernel::AddressBase::Symbolic(variable), offset)
-                            if matches!(offset.view(), OffsetView::Constant(0)) =>
+                            if matches!(offset.view(), OffsetView::Constant(0))
+                                && pointer.provenance() == pointer.address() =>
                         {
                             Some(*variable)
                         }
