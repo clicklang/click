@@ -844,8 +844,9 @@ but not on facts about it. The observed read runs first, and the fact-free
 one runs uncharged and removes every name it minted when it ends (load-variable
 registry, load interner, read observations, logical pointer reads), so the
 audit changes neither the verdict nor the work of the proof it observes;
-`the_program_read_audit_keeps_the_verdict_and_the_work` checks both, and
-debug builds assert the registry sizes after each read. Validity reads are
+`a_program_read_facts_prune_is_reported_without_changing_the_proof` (nightly) checks both, and
+debug builds assert the registry sizes and the program-point sequence after
+each read. Validity reads are
 not shadowed: a validity query's answer is whether facts permit the read,
 which facts may decide, and a specification read inside a proposition is
 already re-lowered with the proposition. Volatile reads are events, not
