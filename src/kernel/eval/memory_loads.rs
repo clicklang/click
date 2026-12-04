@@ -3824,7 +3824,11 @@ pub(crate) fn call_kept_scalar_read_source(
     bytes: u32,
 ) -> Option<OldMachineTerm> {
     let before = call_kept_read_source_point(point, cell, bytes)?;
-    Some(scalar_read_for_exact_cell_at(&before, cell, kind, bytes))
+    // Named at its version there, as an ordinary read at that point is.
+    let version = before
+        .unchanged_since(cell, bytes)
+        .unwrap_or_else(|| before.for_exact_read());
+    Some(scalar_read_for_exact_cell_at(&version, cell, kind, bytes))
 }
 
 /// [`pointer_read_over_write_program_value`] for the decoding of the load at
