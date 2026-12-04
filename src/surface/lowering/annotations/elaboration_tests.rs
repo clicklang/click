@@ -1027,6 +1027,38 @@ fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
     assert!(!typed.refines(&comparison(x, ComparisonKind::Integer)));
 }
 
+#[test]
+fn generated_let_binders_refine_up_to_a_consistent_renaming() {
+    // Each elaboration draws generated binders from a process-wide counter,
+    // so one `let` elaborated twice binds different identities. Its body's
+    // references follow the pairing its binder makes.
+    use crate::kernel::{BindingName, GeneratedBinderId};
+    use crate::surface::SurfaceBinder;
+    let ids = [GeneratedBinderId::fresh(), GeneratedBinderId::fresh()];
+    let reference = |id: GeneratedBinderId| SurfaceTerm::Program {
+        expression: ProgramExpression::Variable(BindingName::Generated(id)),
+    };
+    let let_of = |bound: GeneratedBinderId, read: GeneratedBinderId| SurfaceTerm::NativeLet {
+        name: SurfaceBinder::Generated(bound),
+        click_type: None,
+        value: Box::new(crate::surface::typed_surface::SurfaceLetValue::Native {
+            term: program_literal("3", ProgramType::Int32),
+            click_type: None,
+        }),
+        body: Box::new(reference(read)),
+    };
+    let comparison = |left: SurfaceTerm| SurfaceProposition::Comparison {
+        kind: ComparisonKind::Native,
+        left,
+        operator: ComparisonOperator::Equal,
+        right: program_literal("3", ProgramType::Int32),
+    };
+    let stored = comparison(let_of(ids[0], ids[0]));
+    assert!(stored.refines(&comparison(let_of(ids[1], ids[1]))));
+    // A body that reads another binder than the one its `let` paired.
+    assert!(!stored.refines(&comparison(let_of(ids[1], ids[0]))));
+}
+
 /// `program::iterations` names the C binding even where the clause's
 /// context binds a Click Integer of that spelling, such as a loop's pass
 /// count: it is typed by the C declaration, as the lowering context types it

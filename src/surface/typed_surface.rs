@@ -1100,9 +1100,10 @@ impl<'s> SurfaceProposition<'s> {
     pub(crate) fn refines(&self, lowering_context: &SurfaceProposition<'_>) -> bool {
         let mut pending = vec![(self, lowering_context)];
         let mut terms: Vec<(&SurfaceTerm, &SurfaceTerm)> = Vec::new();
+        let mut renaming = BinderRenaming::default();
         loop {
             if let Some((stored, context)) = terms.pop() {
-                if !refines_term(stored, context, &mut terms, &mut pending) {
+                if !refines_term(stored, context, &mut renaming, &mut terms, &mut pending) {
                     return false;
                 }
                 continue;
@@ -1162,7 +1163,7 @@ impl<'s> SurfaceProposition<'s> {
                         ..
                     },
                 ) if quantifier == context_quantifier
-                    && name == context_name
+                    && renaming.binders(name, context_name)
                     && click_type == context_click_type =>
                 {
                     pending.push((body, context_body));
@@ -1187,7 +1188,7 @@ impl<'s> SurfaceProposition<'s> {
                         ..
                     },
                 ) if quantifier == context_quantifier
-                    && item == context_item
+                    && renaming.binders(item, context_item)
                     && item_type == context_item_type =>
                 {
                     terms.push((start, context_start));
@@ -1336,7 +1337,7 @@ impl<'s> SurfaceProposition<'s> {
                         value: context_value,
                         body: context_body,
                     },
-                ) if name == context_name => {
+                ) if renaming.binders(name, context_name) => {
                     if !let_value_refines(value, context_value, &mut terms) {
                         return false;
                     }
@@ -1731,6 +1732,71 @@ fn resource_refines<'a>(
     true
 }
 
+/// Debug builds: the pairing between the generated binders of two
+/// elaborations of one clause. Generated binders are drawn from a
+/// process-wide counter, so the same declaration elaborated twice can carry
+/// different identities. The first binder or reference that meets a pair of
+/// identities pairs them; every later occurrence must follow that pairing in
+/// both directions. Written names compare as written.
+#[derive(Default)]
+struct BinderRenaming {
+    forward: std::collections::BTreeMap<
+        crate::kernel::GeneratedBinderId,
+        crate::kernel::GeneratedBinderId,
+    >,
+    backward: std::collections::BTreeMap<
+        crate::kernel::GeneratedBinderId,
+        crate::kernel::GeneratedBinderId,
+    >,
+    /// Whether some pair renames. Until one does, equal terms are equal up
+    /// to the pairing: a binder's references are inside its body, which is
+    /// compared after the binder pairs them.
+    renames: bool,
+}
+
+impl BinderRenaming {
+    fn ids(
+        &mut self,
+        stored: crate::kernel::GeneratedBinderId,
+        context: crate::kernel::GeneratedBinderId,
+    ) -> bool {
+        match (self.forward.get(&stored), self.backward.get(&context)) {
+            (Some(paired), _) => *paired == context,
+            (None, Some(_)) => false,
+            (None, None) => {
+                self.forward.insert(stored, context);
+                self.backward.insert(context, stored);
+                self.renames |= stored != context;
+                true
+            }
+        }
+    }
+
+    fn binders(
+        &mut self,
+        stored: &super::binders::SurfaceBinder,
+        context: &super::binders::SurfaceBinder,
+    ) -> bool {
+        use super::binders::SurfaceBinder as B;
+        match (stored, context) {
+            (B::Generated(stored), B::Generated(context)) => self.ids(*stored, *context),
+            (stored, context) => stored == context,
+        }
+    }
+
+    fn binder_lists(
+        &mut self,
+        stored: &[super::binders::SurfaceBinder],
+        context: &[super::binders::SurfaceBinder],
+    ) -> bool {
+        stored.len() == context.len()
+            && stored
+                .iter()
+                .zip(context)
+                .all(|(stored, context)| self.binders(stored, context))
+    }
+}
+
 /// Whether a let's stored value refines the lowering context's: the same
 /// kind, its terms queued on `terms`.
 fn let_value_refines<'a>(
@@ -1765,6 +1831,7 @@ fn let_value_refines<'a>(
 fn refines_term<'a, 'c>(
     stored: &'a SurfaceTerm,
     context: &'a SurfaceTerm,
+    renaming: &mut BinderRenaming,
     terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
     propositions: &mut Vec<(&'a SurfaceProposition<'a>, &'a SurfaceProposition<'c>)>,
 ) -> bool
@@ -1772,12 +1839,44 @@ where
     'a: 'c,
 {
     use SurfaceTerm as T;
-    if matches!(context, T::Untyped(_)) || stored == context {
+    if matches!(context, T::Untyped(_)) || (!renaming.renames && stored == context) {
         return true;
     }
     let mut pair =
         |stored: &'a SurfaceTerm, context: &'a SurfaceTerm| terms.push((stored, context));
     match (stored, context) {
+        // A reference to a generated binder follows the binders' pairing.
+        (
+            T::Program {
+                expression:
+                    super::ProgramExpression::Variable(crate::kernel::BindingName::Generated(binder)),
+            },
+            T::Program {
+                expression:
+                    super::ProgramExpression::Variable(crate::kernel::BindingName::Generated(
+                        context_binder,
+                    )),
+            },
+        )
+        | (
+            T::GeneratedInteger { binder },
+            T::GeneratedInteger {
+                binder: context_binder,
+            },
+        ) => return renaming.ids(*binder, *context_binder),
+        (
+            T::GeneratedAlgebraic {
+                binder,
+                algebraic_type,
+            },
+            T::GeneratedAlgebraic {
+                binder: context_binder,
+                algebraic_type: context_algebraic_type,
+            },
+        ) => {
+            return algebraic_type == context_algebraic_type
+                && renaming.ids(*binder, *context_binder);
+        }
         (
             T::Binary {
                 op,
@@ -2097,8 +2196,8 @@ where
                 body: context_body,
             },
         ) if index == context_index
-            && accumulator == context_accumulator
-            && item == context_item =>
+            && renaming.binders(accumulator, context_accumulator)
+            && renaming.binders(item, context_item) =>
         {
             terms.push((start, context_start));
             terms.push((end, context_end));
@@ -2122,7 +2221,9 @@ where
                 item: context_item,
                 body: context_body,
             },
-        ) if accumulator == context_accumulator && item == context_item => {
+        ) if renaming.binders(accumulator, context_accumulator)
+            && renaming.binders(item, context_item) =>
+        {
             terms.push((start, context_start));
             terms.push((end, context_end));
             terms.push((initial, context_initial));
@@ -2225,7 +2326,7 @@ where
                 value: context_value,
                 body: context_body,
             },
-        ) if name == context_name => {
+        ) if renaming.binders(name, context_name) => {
             if !let_value_refines(value, context_value, terms) {
                 return false;
             }
@@ -2244,7 +2345,7 @@ where
                 value: context_value,
                 body: context_body,
             },
-        ) if name == context_name && click_type == context_click_type => {
+        ) if renaming.binders(name, context_name) && click_type == context_click_type => {
             if !let_value_refines(value, context_value, terms) {
                 return false;
             }
@@ -2263,7 +2364,9 @@ where
             },
         ) if arms.len() == context_arms.len() && leaf_arms == context_leaf_arms => {
             for (arm, context_arm) in arms.iter().zip(context_arms) {
-                if arm.variant != context_arm.variant || arm.bindings != context_arm.bindings {
+                if arm.variant != context_arm.variant
+                    || !renaming.binder_lists(&arm.bindings, &context_arm.bindings)
+                {
                     return false;
                 }
                 pair(&arm.body, &context_arm.body);
@@ -2285,7 +2388,9 @@ where
             },
         ) if arms.len() == context_arms.len() => {
             for (arm, context_arm) in arms.iter().zip(context_arms) {
-                if arm.variant != context_arm.variant || arm.bindings != context_arm.bindings {
+                if arm.variant != context_arm.variant
+                    || !renaming.binder_lists(&arm.bindings, &context_arm.bindings)
+                {
                     return false;
                 }
                 pair(&arm.body, &context_arm.body);
@@ -2332,7 +2437,8 @@ where
             pair(else_branch, context_else);
             propositions.push((condition, context_condition));
         }
-        _ => return false,
+        // A leaf, or forms whose non-term parts differ.
+        _ => return stored == context,
     }
     true
 }
