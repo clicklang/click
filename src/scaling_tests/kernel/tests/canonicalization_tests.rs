@@ -38,7 +38,10 @@ fn variable_collection_stops_at_a_shared_state_dag() {
         "collection should not depend on the DAG depth: {samples:?}"
     );
     for (depth, _, ceiling_work) in samples {
-        assert!(ceiling_work >= depth, "counting a state is charged: {samples:?}");
+        assert!(
+            ceiling_work >= depth,
+            "counting a state is charged: {samples:?}"
+        );
     }
     for pair in samples.windows(2) {
         let ((_, _, work), (_, _, next_work)) = (pair[0], pair[1]);
