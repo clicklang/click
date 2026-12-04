@@ -808,8 +808,10 @@ Design check
   makes none during setup and adds no walk.
 - Fast: `entry_setup_view` reads the link's flag; `with_entry_view` looks
   up the entry node once. Scaling test:
-  `entry_setup_work_per_by_value_argument_is_constant` (nightly; 1/8/64
-  by-value arguments, whole verification).
+  `entry_setup_work_per_by_value_argument_is_constant` (nightly; the
+  "function entry setup" operation's work at 1/8/64 by-value arguments:
+  803, 1260, 5165, linear). The whole verification of such a function grows
+  faster per argument, on master as on F2; that cost is outside setup.
 - Fact-stable: no lowering change; no facts read.
 - Failure: none new.
 

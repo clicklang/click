@@ -1950,13 +1950,20 @@ pub(super) fn initial_claim_context_with_caller_owner(
             .to_kernel_function()
             .with_contract(requires, ensures, mutable, claims, supported)
             .with_exceptional_ensures(exceptional);
-        initial_call_state(
-            function_block.requires(),
-            parsed_function.parameters(),
-            &parsed_function.global_declarations(),
-            &declared,
-            &authority_definitions,
-            spec_definitions,
+        crate::instrumentation::measure_operation(
+            parsed_function.name(),
+            claim_label,
+            "function entry setup",
+            || {
+                initial_call_state(
+                    function_block.requires(),
+                    parsed_function.parameters(),
+                    &parsed_function.global_declarations(),
+                    &declared,
+                    &authority_definitions,
+                    spec_definitions,
+                )
+            },
         )?
     };
     // The entry lowers its requirements one at a time; the index lets each
