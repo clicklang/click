@@ -1582,8 +1582,8 @@ fn signature_mismatch_reports_direct_error() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by execution_batch_11")]
 fn pointer_constness_signature_mismatch_displays_both_qualifiers() {
     for (pointer_type, rendered_type) in [
-        ("struct Value*", "struct Value*"),
-        ("int32*", "Int32Pointer"),
+        ("struct Value*", "struct Value *"),
+        ("int32*", "int *"),
     ] {
         for (click_const, c_const) in [("", "const "), ("const ", "")] {
             let c_source = format!(
@@ -1597,7 +1597,7 @@ fn pointer_constness_signature_mismatch_displays_both_qualifiers() {
             assert_eq!(error.kind(), ClickErrorKind::Type);
             assert!(
                 error.message().contains(&format!(
-                    ".click has {click_const}{rendered_type} self, C has {c_const}{rendered_type} self"
+                    ".click has `{click_const}{rendered_type}self`, C has `{c_const}{rendered_type}self`"
                 )),
                 "{}",
                 error.message()
@@ -1646,7 +1646,7 @@ fn struct_name_signature_mismatch_reports_direct_error() {
 
     assert!(
         error.message().contains(
-            "signature mismatch for `get_value` parameter 1 in `get_value.c`: .click has struct expected* p, C has struct actual* p"
+            "signature mismatch for `get_value` parameter 1 in `get_value.c`: .click has `struct expected *p`, C has `struct actual *p`"
         ),
         "{}",
         error.message()

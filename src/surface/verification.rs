@@ -7729,8 +7729,8 @@ pub(in crate::surface) fn check_signature(
         return Err(ClickError::new(format!(
             "signature mismatch for `{}` in `{source_path}`: .click return type is `{}`, C return type is `{}`",
             signature.name(),
-            signature.return_type().ranked_diagnostic_name(),
-            parsed_function.return_type().ranked_diagnostic_name()
+            signature.return_type().c_spelling(),
+            parsed_function.return_type().c_spelling()
         ))
         .with_kind(ClickErrorKind::Type));
     }
@@ -7784,29 +7784,43 @@ pub(in crate::surface) fn check_signature(
             || expected.function_pointer_signature() != actual.function_pointer_signature()
         {
             return Err(ClickError::new(format!(
-                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has {} {}, C has {} {}",
+                "signature mismatch for `{}` parameter {} in `{source_path}`: .click has `{}`, C has `{}`",
                 signature.name(),
                 index + 1,
-                describe_parameter_type(
-                    expected.interface_type(),
-                    expected.struct_name(),
-                    expected.pointee_is_constant(),
-                    expected.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        expected.interface_type(),
+                        expected.struct_name(),
+                        expected.pointee_is_constant(),
+                        expected.is_reference(),
+                    ),
+                    written_parameter_name(expected.name(), expected.is_reference()),
                 ),
-                written_parameter_name(expected.name(), expected.is_reference()),
-                describe_parameter_type(
-                    actual.interface_type(),
-                    actual.struct_name(),
-                    actual.pointee_is_constant(),
-                    actual.is_reference(),
+                declaration_spelling(
+                    &describe_parameter_type(
+                        actual.interface_type(),
+                        actual.struct_name(),
+                        actual.pointee_is_constant(),
+                        actual.is_reference(),
+                    ),
+                    written_parameter_name(actual.name(), actual.is_reference()),
                 ),
-                written_parameter_name(actual.name(), actual.is_reference())
             ))
             .with_kind(ClickErrorKind::Type));
         }
     }
 
     Ok(())
+}
+
+/// A parameter declared as C writes it: a pointer's `*` binds to the name,
+/// `int *p`, and any other type is followed by a space, `int n`, `int& r`.
+fn declaration_spelling(parameter_type: &str, name: &str) -> String {
+    if parameter_type.ends_with('*') {
+        format!("{parameter_type}{name}")
+    } else {
+        format!("{parameter_type} {name}")
+    }
 }
 
 /// A parameter's name as a signature writes it: a reference is written by
@@ -7827,13 +7841,13 @@ pub(in crate::surface) fn describe_parameter_type(
             format!("struct {name}")
         }
         Some(name) if reference => format!("struct {name}&"),
-        Some(name) => format!("struct {name}*"),
+        Some(name) => format!("struct {name} *"),
         None if matches!(interface_type, InterfaceType::FunctionPointer(_)) => {
             describe_interface_type(interface_type)
         }
         None => match interface_type.pointee_type().filter(|_| reference) {
-            Some(referent) => format!("{}&", referent.ranked_diagnostic_name()),
-            None => interface_type.ranked_diagnostic_name(),
+            Some(referent) => format!("{}&", referent.c_spelling()),
+            None => interface_type.c_spelling(),
         },
     };
     if pointee_constant {

@@ -3972,7 +3972,7 @@ fn a_reference_parameter_does_not_match_a_c_pointer() {
     assert!(
         error
             .message
-            .contains(".click has Int32& p, C has Int32Pointer p"),
+            .contains(".click has `int& p`, C has `int *p`"),
         "{error:?}"
     );
 }

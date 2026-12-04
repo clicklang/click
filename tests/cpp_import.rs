@@ -6641,7 +6641,7 @@ fn cpp_reference_parameters_are_declared_and_named_as_their_referents() {
 
     let as_pointer = refusal(&SIDECAR.replace("int32& value", "int32* value"));
     assert!(
-        as_pointer.contains(".click has Int32Pointer value, C has Int32& value"),
+        as_pointer.contains(".click has `int *value`, C has `int& value`"),
         "{as_pointer}"
     );
     let indexed = refusal(&SIDECAR.replace("requires value <", "requires value[0] <"));
