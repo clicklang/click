@@ -255,12 +255,7 @@ fn written_literal(surface: &SyntaxTerm) -> Option<BigInt> {
 /// Only the difference form splits a side (`split`): a native plan renders
 /// each premise side from its form, so a split `x - 1` there would read
 /// `x + -1`, which is not the written fact.
-fn operand(
-    term: &SharedIntegerTerm,
-    surface: SyntaxTerm,
-    split: bool,
-    atoms: &mut Atoms,
-) -> Form {
+fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, split: bool, atoms: &mut Atoms) -> Form {
     if let Some(constant) = term.as_const() {
         return Form {
             constant: constant.clone(),
@@ -318,18 +313,11 @@ fn operand(
 
 /// Whether a goal operand is written exactly as the plan spells it: its
 /// constant's literal, or its atom's spelling with no Integer `let` on it.
-fn spelled_as_plan_atom(
-    term: &SharedIntegerTerm,
-    surface: &SyntaxTerm,
-    atoms: &Atoms,
-) -> bool {
+fn spelled_as_plan_atom(term: &SharedIntegerTerm, surface: &SyntaxTerm, atoms: &Atoms) -> bool {
     if let Some(constant) = term.as_const() {
         return literal(constant) == *surface;
     }
-    !integer_let_spine(surface)
-        && atoms
-            .of(term)
-            .is_some_and(|atom| atom.surface == *surface)
+    !integer_let_spine(surface) && atoms.of(term).is_some_and(|atom| atom.surface == *surface)
 }
 
 /// Whether an Integer `let` occurs on a term's arithmetic spine.
@@ -2817,11 +2805,9 @@ mod tests {
         let holder = std::thread::Builder::new()
             .stack_size(64 << 20)
             .spawn(move || {
-                let session = crate::surface::ProgramVerificationSession::new(
-                    OTHER,
-                    &[("add.c", OTHER_C)],
-                )
-                .unwrap_or_else(|error| panic!("{}", error.report()));
+                let session =
+                    crate::surface::ProgramVerificationSession::new(OTHER, &[("add.c", OTHER_C)])
+                        .unwrap_or_else(|error| panic!("{}", error.report()));
                 held.send(()).unwrap();
                 released.recv().unwrap();
                 drop(session);
