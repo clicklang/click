@@ -1077,6 +1077,74 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A constant count of elements added to a pointer that already has an
+    /// index raises as written, `(bytes + prefix) + 3`.
+    #[test]
+    fn a_constant_count_after_an_index_raises_as_written() {
+        let lines = raised_round_trips(
+            "constant_count_after_an_index.md",
+            "```click\n\
+             theorem suffix(bytes: uint8[], prefix: uint64) {\n\
+             requires (bytes + prefix)[3] == 7;\n\
+             ensures (bytes + prefix)[3] + 0 == 7 by {\n\
+             have (bytes + prefix)[3] == 7;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("((bytes + prefix) + 3)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A C++ class template's member sits at its layout's symbolic offset,
+    /// `this + offsetof(L, second)`, which has no number. It raises as the
+    /// member's address, `&this->second`, which the parser lowers back to
+    /// that offset.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_template_member_raises_as_its_address() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/cpp_class_template_size_depends_on_its_arguments.md");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let lines = capture(|| {
+            // `Pair<T>::swap`, by its exported name.
+            let _ = crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X7_506169723c543e_I4_swap".to_string()],
+            );
+        });
+        let lines = lines
+            .iter()
+            .map(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                (fields[0].to_string(), fields[7].to_string())
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("load<T>(&this->second)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// A pure theorem's array names an index added to a pointer that
     /// already has one, `(bytes + prefix) + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
