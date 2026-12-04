@@ -4436,20 +4436,6 @@ impl Elaborator<'_> {
                     .byte_width(),
             );
         }
-        if let ProgramExpression::Variable(name) = &segment.base
-            && let Some(width) =
-                name.metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
-        {
-            return Some(*width);
-        }
-        let element = match &segment.base {
-            ProgramExpression::Value(value) => value.value().pointer().map(PointerElement::of),
-            ProgramExpression::Variable(name) => typing.bound_pointer_element(name),
-            _ => None,
-        };
-        if let Some(element) = element {
-            return self.definitions.element_width(&element).ok();
-        }
         self.program_expression_array_element_width(&segment.base, typing)
             .or_else(|| {
                 Some(

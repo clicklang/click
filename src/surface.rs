@@ -8720,6 +8720,33 @@ impl PointerElement {
             _ => Self::Pointee(pointer.program_type().pointee_type()),
         }
     }
+
+    /// What a pointer read through `name` steps by, decided by the kind of
+    /// name it is. C pointer arithmetic uses the static type, so a C
+    /// declaration (a local, parameter or static) steps by its declared
+    /// type, its struct included, whatever its value was made from, such as
+    /// an integer cast to the pointer type. `declared_type` gives that type
+    /// where the name does not carry it. A Click binder or an instantiated
+    /// value has no C declaration and steps by what its value, which
+    /// `value` reads, steps by.
+    /// `None` for a declaration that is not a pointer, such as an array.
+    fn of_name(
+        name: &crate::kernel::BindingName,
+        declared_type: impl FnOnce() -> Option<ProgramType>,
+        value: impl FnOnce() -> Option<Self>,
+    ) -> Option<Self> {
+        if name.local_id().is_none() && name.static_id().is_none() {
+            return value();
+        }
+        let ty = name
+            .program_type()
+            .or_else(declared_type)
+            .filter(|ty| ty.is_pointer())?;
+        Some(match name.struct_name() {
+            Some(tag) => Self::Struct(tag.to_owned()),
+            None => Self::Pointee(ty.pointee_type()),
+        })
+    }
 }
 
 /// The pure definitions a specification is lowered against: its predicates
