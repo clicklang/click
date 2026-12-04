@@ -24130,26 +24130,30 @@ fn a_written_loop_phase_expands_alone_by_label_and_by_line() {
         .unwrap()
     };
     let selected = at(written, ClaimLocationScope::Innermost);
-    assert_eq!(selected.label, label);
+    assert_eq!(selected.label.as_str(), label);
     assert_eq!(selected.owner, function);
     assert_eq!(
-        at("initialize by {", ClaimLocationScope::Innermost).label,
+        at("initialize by {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // A line of the phase inside the loop tactic, past its first line.
     assert_eq!(
-        at("intro() {", ClaimLocationScope::Innermost).label,
+        at("intro() {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // The proof unit that checks the phase is the contract proof writing it,
     // which is what audit and proof tracing select, without verifying.
     assert_eq!(
-        at(written, ClaimLocationScope::ProofUnit).label,
+        at(written, ClaimLocationScope::ProofUnit).label.as_str(),
         format!("{function}.contract")
     );
     // The `loop` keyword's own line belongs to the contract proof.
     assert_eq!(
-        at("loop {", ClaimLocationScope::Innermost).label,
+        at("loop {", ClaimLocationScope::Innermost).label.as_str(),
         format!("{function}.contract")
     );
     let by_line = expand_claim_by_label(
