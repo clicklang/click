@@ -3503,6 +3503,7 @@ impl PointerIntegerKind {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn is_unchanged_word(&self) -> bool {
         matches!(self, Self::Word { changed_bits: 0, unchecked } if unchecked.is_empty())
     }
