@@ -638,7 +638,7 @@ construct.
      slice type, lowers to the complete pointer equality, so
      `add_pointer_equality` joins both components with the body's slice.
      Raising the count refuses with an internal error naming 2b-iii-c; a
-     diagnostic describes it as `f(<typed Click arguments>).len()`. No front
+     diagnostic describes it as `f(...).len()`, with `f`'s arguments spelled. No front
      end produces a slice-valued application until 2b-iii-c. Tests:
      `kernel::spec::slice_application_tests`,
      `kernel::equality_graph::slice_application_tests`,

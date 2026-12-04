@@ -9193,8 +9193,12 @@ fn describe_machine_operand(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        OldMachineTerm::ClickFunctionApplication { name, .. } => {
-            format!("{name}(<typed Click arguments>)")
+        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+            crate::surface::proof_diagnostics::render::source_click_call(
+                name,
+                arguments,
+                parameter_binding,
+            )
         }
         OldMachineTerm::PureApplicationCount(application) => {
             crate::surface::proof_diagnostics::render::source_application_count(
@@ -9429,7 +9433,7 @@ fn describe_condition_with_context(
     view: BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    if let Some(logical) = describe_logical_condition(view) {
+    if let Some(logical) = describe_logical_condition(view, parameter_binding) {
         return logical;
     }
     if let Some((format, relation, operands)) = view.comparison() {
@@ -9503,15 +9507,24 @@ fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> O
     ))
 }
 
-fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+fn describe_logical_condition(
+    view: crate::kernel::BooleanOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
     if let Some(literal) = view.constant() {
         return Some(literal.to_string());
     }
     if let Some(variable) = view.variable() {
         return Some(lowering_only_variable("cond", variable.0));
     }
-    if let Some(name) = view.call_name() {
-        return Some(format!("{name}(<typed Click arguments>)"));
+    if let Some(call) = view.written_call() {
+        return Some(
+            crate::surface::proof_diagnostics::render::source_click_call(
+                call.name(),
+                call.arguments(),
+                parameter_binding,
+            ),
+        );
     }
     if let Some(comparison) = describe_integer_comparison(view) {
         return Some(comparison);
@@ -9641,9 +9654,19 @@ fn describe_float_diagnostic_operand(
         return read;
     }
     if let FloatOperandView::Shared(root) = operand {
-        if let crate::kernel::KernelTermNode::FloatCall(call) = root.node() {
-            // This diagnostic names the call without spelling its arguments.
-            return format!("{}(<typed Click arguments>)", call.name);
+        if let Some((name, arguments)) = operand.call() {
+            // Each argument is spelled from its retained term, as the
+            // call's other operands are.
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(argument.clone()),
+                        binding,
+                    )
+                })
+                .collect::<Vec<_>>();
+            return format!("{name}({})", arguments.join(", "));
         }
         if let Some((carrier, bits)) = operand.literal() {
             return describe_written_machine_literal(carrier, bits);
@@ -9849,6 +9872,25 @@ mod float_diagnostic_tests {
         KernelTermImport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
 
+    /// A Click call inside a machine word spells each argument from its
+    /// retained typed value, not a placeholder.
+    #[test]
+    fn a_click_call_in_a_word_spells_its_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "scale".into(),
+            arguments: vec![
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(3),
+                )),
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(4),
+                )),
+            ],
+        };
+        assert_eq!(describe_bitvector(&call), "scale(3, 4)");
+    }
+
     #[test]
     fn float_predicate_operands_keep_their_written_diagnostics_and_cold_cache() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -9938,7 +9980,17 @@ mod float_diagnostic_tests {
                     &crate::kernel::ExecutionValue::Shared(call.clone()),
                     names,
                 ),
-                "selected_float(<typed Click arguments>)"
+                format!(
+                    "selected_float({}, {})",
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(read.clone()),
+                        names,
+                    ),
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(variable.clone()),
+                        names,
+                    )
+                )
             );
             assert_eq!(KernelTermExport::float_export_count(), exports);
             for root in [read, literal, variable, negate, sum, call] {
