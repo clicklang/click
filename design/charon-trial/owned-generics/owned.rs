@@ -6,3 +6,11 @@ pub fn boxed_word(x: u32) -> u32 {
     let b = boxed(x);
     *b
 }
+
+pub fn unboxed<T>(b: Box<T>) -> T {
+    *b
+}
+
+pub fn unboxed_word(x: u32) -> u32 {
+    unboxed(boxed(x))
+}

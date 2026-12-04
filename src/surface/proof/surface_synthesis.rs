@@ -560,6 +560,7 @@ fn field_pointer_bases(
                     pointee_struct: None,
                     base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
                     field: field_name.clone(),
+                    field_type: Some(field.interface_type()),
                     lowered: lowered.clone(),
                     offset_bytes: field.offset_bytes().into(),
                 },
@@ -5761,11 +5762,14 @@ pub(super) fn synthesize_surface_resource_subject(
     // entry and exit it runs between; lowering reads that region's footprint
     // back from the same records.
     if let Resource::Footprint(footprint) = resource {
-        return SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            Some(ResourceSubject::Footprint(
-                slot.borrow().as_ref()?.footprint_region(footprint)?,
-            ))
-        });
+        let region = SYNTHESIS_RECORDED_POINTS
+            .with(|slot| slot.borrow().as_ref()?.footprint_region(footprint));
+        if region.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "footprint: no recorded region runs between its points".to_string()
+            });
+        }
+        return Some(ResourceSubject::Footprint(region?));
     }
     // A declared composite or token is its name applied to its arguments,
     // `list(node)` or `slot(&pool, p)`, which lowering reads back to the
@@ -6068,6 +6072,7 @@ fn synthesize_parameter_field_pointer_value(
                 pointee_struct: None,
                 base: Box::new(program_operand(base_expression)),
                 field: field_name.clone(),
+                field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(lowered_pointer),
                     value_type,
@@ -6105,6 +6110,7 @@ fn synthesize_parameter_field_pointer_value(
                 pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
                 field: field_name.clone(),
+                field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
                     value_type,
@@ -7953,6 +7959,7 @@ fn synthesize_local_struct_pointer_field(
                 pointee_struct: None,
                 base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
                 field: field_name.clone(),
+                field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
                     value_type,
@@ -8034,6 +8041,7 @@ fn synthesize_local_aggregate_field(
                         pointee_struct: None,
                         base: Box::new(SyntaxTerm::ProgramExpression(base)),
                         field: field.name().to_string(),
+                        field_type: None,
                         lowered: ProgramExpression::TypedLoad {
                             pointer: Box::new(lowered_pointer),
                             value_type: field.program_type(),
@@ -8271,6 +8279,7 @@ fn synthesize_parameter_field_load_matching(
             pointee_struct: None,
             base: Box::new(program_operand(base)),
             field: field_name.clone(),
+            field_type: Some(field.interface_type()),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(field_pointer),
                 value_type,
@@ -8326,6 +8335,7 @@ fn synthesize_local_field_load_matching(
             pointee_struct: None,
             base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
             field: field_name.clone(),
+            field_type: Some(field.interface_type()),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
                 value_type,
@@ -8479,6 +8489,7 @@ fn synthesize_owned_field_at_address(
         pointee_struct: None,
         base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
         field: field.name().to_string(),
+        field_type: None,
         lowered: ProgramExpression::TypedLoad {
             pointer: Box::new(owner_field_pointer(&base, field.offset())),
             value_type,
@@ -8541,6 +8552,7 @@ fn synthesize_owned_pointer_field(pointer: &Address, state: &ExecutionState) -> 
         pointee_struct: None,
         base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
         field: field.name().to_string(),
+        field_type: None,
         lowered: ProgramExpression::TypedLoad {
             pointer: Box::new(owner_field_pointer(&base, field.offset_bytes())),
             value_type: field.program_type(),
@@ -9643,6 +9655,7 @@ fn synthesize_copied_parameter_pointer(
                 name: parameter,
             }),
             field: field.name().to_owned(),
+            field_type: None,
             lowered: typed_load_expression(
                 owner_field_pointer(&ProgramExpression::Variable(name.clone()), field.offset()),
                 value_type,

@@ -1953,12 +1953,13 @@ unbounded type parameter it is an opaque resource named by the parameter,
 clause written. Click names a type parameter by its name, so a name is `Copy`
 in every function of a sidecar or in none.
 [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
-verifies `fn boxed<T>(x: T) -> Box<T>` for an unbounded `T`, the box holding
-`T(x)`, and refuses a contract that also keeps `T(x)` for the caller. A box of
-a box, `Box<Box<u32>>`, is a `uint32**`, and `Box::new` of one moves the inner
-box's resource into the outer box; moving it back out of the outer box and
-`unboxed<T>` for an unbounded `T` need reads of one pointer cell at different
-points to name one pointer, which the read-naming work brings.
+verifies `fn boxed<T>(x: T) -> Box<T>` and `fn unboxed<T>(b: Box<T>) -> T`
+for an unbounded `T`, the box holding `T(x)` and `unboxed` returning `*b` with
+what it owns, and `unboxed(boxed(x)) == x` at `u32`. It refuses a contract
+that also keeps `T(x)` for the caller, and an `unboxed` that does not consume
+the box it frees. A box of a box, `Box<Box<u32>>`, is a `uint32**`, and
+`Box::new` of one moves the inner box's resource into the outer box; moving it
+back out of the outer box is later work.
 
 A function contract may also state clauses under a condition, `if c {
 produces ...; allocates(result, n); consumes ...; }`. A condition that

@@ -989,9 +989,13 @@ impl<'a> MachineOperandView<'a> {
         let written = match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
-                _ => root
-                    .written_machine_input()
-                    .or_else(|| root.retained_non_call_input())?,
+                node => {
+                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
+                        return Some(application);
+                    }
+                    root.written_machine_input()
+                        .or_else(|| root.retained_non_call_input())?
+                }
             },
             Self::Old(written) => written,
         };

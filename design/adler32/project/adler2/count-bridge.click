@@ -112,7 +112,12 @@ theorem adler_count_byte_pointer(base: const uint8*, count: uint64) {
  requires count <= 22208u64;
  ensures base + count == base + count as uint32 as int32 by {
   apply(adler_count_observation(count));
-  deduce(to_integer(count as uint32 as int32) == to_integer(count));
+  have count <= 2147483647u64 by deduce(count <= 22208u64);
+  have to_integer(count as int32) == to_integer(count) by close();
+  have (count as int32) == count as uint32 as int32 by deduce(to_integer(count as int32) == to_integer(count), to_integer(count as uint32 as int32) == to_integer(count));
+  have base + count == base + (count as int32) by close();
+  rewrite(count as int32, count as uint32 as int32);
+  close();
  }
 }
 

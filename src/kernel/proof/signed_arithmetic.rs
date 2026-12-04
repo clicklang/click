@@ -890,14 +890,16 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
             },
         });
     }
-    let (format, relation, operands) = condition.written_comparison_operands()?;
-    let (relation, [left, right]) = directed_machine_comparison(relation, operands, value);
+    let (format, relation, _) = condition.producer_view().comparison()?;
+    let (relation, order) = directed_machine_comparison(relation, [0, 1], value);
     if format != MachineIntegerType::Int32
         && !(format == MachineIntegerType::UInt32
             && matches!(relation, Relation::Equal | Relation::NotEqual))
     {
         return None;
     }
+    let (_, _, operands) = condition.written_comparison_operands()?;
+    let [left, right] = order.map(|index| operands[index]);
     let (terms, mut constant) = affine_difference(left, right)?;
     if relation == Relation::Less {
         if !charge_bigint_binary_work(&constant, &BigInt::one()) {
@@ -1011,6 +1013,49 @@ mod tests {
             assert_eq!(Some(equal), claim(unsigned, R::Equal, [a, b], truth));
             assert!(claim(unsigned, R::LessThan, [a, b], truth).is_none());
         }
+    }
+
+    #[test]
+    fn affine_claim_admission_declines_unsigned_order_before_export() {
+        use crate::kernel::{
+            CompareRelation, ExecutionState, KernelTerm, KernelTermExport, MachineBinaryOp,
+            StoredConditionTerm, StoredMachineTerm,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let cell = Address::symbolic(Variable(249_904));
+        let format = MachineIntegerType::UInt32;
+        let exports = KernelTermExport::machine_export_count();
+        let stored = StoredMachineTerm::read_at(&first, &cell, format);
+        let read = stored.root().unwrap();
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [read.clone(), KernelTerm::written_machine_literal(format, 4)],
+        );
+        for relation in [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+        ] {
+            let guard = KernelTerm::boolean_comparison_raw(
+                format,
+                relation,
+                [sum.clone(), KernelTerm::written_machine_literal(format, 9)],
+            );
+            let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+            for truth in [true, false] {
+                assert!(
+                    affine_claim(&Proposition::condition_is(condition.clone(), truth)).is_none()
+                );
+            }
+            assert!(!guard.has_cached_machine_leaf());
+        }
+        assert!(!sum.has_cached_machine_leaf());
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
