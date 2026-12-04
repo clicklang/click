@@ -655,13 +655,21 @@ struct NodeKeyData {
     machine_folds: bool,
     machine_matches: bool,
     machine_constant: OnceLock<Option<KernelMachineLiteral>>,
+    /// The memory arena an address observation belongs to. A machine
+    /// observation of an address is interned per arena
+    /// (`MachineIntegerKey::address`), and the observation nodes above an
+    /// `IntegerAddress` cache it; sharing the address node with another
+    /// live session would hand that session the first arena's observation
+    /// identity instead of its own.
+    arena: Option<u32>,
 }
 #[derive(Clone)]
 struct NodeKey(Arc<NodeKeyData>);
 impl PartialEq for NodeKey {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-            || (self.0.ty == other.0.ty
+            || (self.0.arena == other.0.arena
+                && self.0.ty == other.0.ty
                 // Logical type identity omits the schemas used for constructor checks
                 // and declared field classes. A stored root must reproduce both.
                 && match (&self.0.ty, &other.0.ty) {
@@ -743,6 +751,9 @@ impl NodeKey {
     fn new(ty: KernelType, node: KernelTermNode) -> Self {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         ty.hash(&mut hash);
+        let arena =
+            matches!(node, KernelTermNode::IntegerAddress { .. }).then(super::memory_arena_token);
+        arena.hash(&mut hash);
         if let KernelTermNode::MemoryLoad { point, .. }
         | KernelTermNode::PointerRead { point, .. } = &node
         {
@@ -1100,6 +1111,7 @@ impl NodeKey {
         };
         Self(Arc::new(NodeKeyData {
             machine_constant,
+            arena,
             mathematical_integer,
             integer_observation_arithmetic,
             literal_integer_arithmetic,
