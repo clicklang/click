@@ -30,5 +30,5 @@ void release_other(struct holder *holder, int32 *data) {
 ```
 
 ```expect
-fail: Requires separate(data[0], *holder)
+fail: Requires separate(memory(data[0]), memory(*holder))
 ```

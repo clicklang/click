@@ -754,7 +754,7 @@ int32 short_sum(int32 seed) {
         assert!(
             lines.contains(&(
                 "same".to_string(),
-                "contains(p[0], region(0).footprint)".to_string()
+                "contains(memory(p[0]), region(0).footprint)".to_string()
             )),
             "{lines:#?}"
         );
@@ -772,7 +772,7 @@ int32 short_sum(int32 seed) {
         assert!(
             lines.contains(&(
                 "same".to_string(),
-                "separate(region(2).footprint, link[0])".to_string()
+                "separate(region(2).footprint, memory(link[0]))".to_string()
             )),
             "{lines:#?}"
         );
@@ -956,7 +956,7 @@ int32 short_sum(int32 seed) {
         );
         let separations = lines
             .iter()
-            .filter(|(_, original, _)| original == "separate(box(child), slot[0])")
+            .filter(|(_, original, _)| original == "separate(box(child), memory(slot[0]))")
             .collect::<Vec<_>>();
         assert!(!separations.is_empty(), "{lines:#?}");
         assert!(
@@ -1078,7 +1078,7 @@ int32 short_sum(int32 seed) {
         );
         let separations = lines
             .iter()
-            .filter(|(_, original, _)| original == "separate(box(child), slot[0])")
+            .filter(|(_, original, _)| original == "separate(box(child), memory(slot[0]))")
             .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
             .collect::<Vec<_>>();
         // Before the call `b` is held and spells the instance; after it the

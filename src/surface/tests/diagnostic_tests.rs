@@ -94,6 +94,36 @@ fn full_and_concise_reports_keep_named_pointer_prerequisites() {
     }
 }
 
+/// A cell behind the second pointer parameter is spelled from that parameter,
+/// whose base its address retains, not as a difference from the first
+/// (`dst[((… + k) - …)]`), and a separation goal keeps its `memory(...)`
+/// subjects, so the goal can be written back as Click.
+#[test]
+fn separation_goal_spells_a_cell_from_the_parameter_it_is_formed_from() {
+    let c = "void put(int32 dst[], int32 src[], int32 k) { dst[0] = 1; }";
+    let source = r#"
+        verifying "put.c";
+        void put(int32 dst[], int32 src[], int32 k) {
+            requires 0 <= k and k < 4;
+            consumes dst[0..1];
+            views src[0..4];
+        } by {
+            step();
+            have separate(statement(0).footprint, memory(src[k])) by {
+                close();
+            }
+        }
+    "#;
+    let error = verify_c_sources(source, &[("put.c", c)]).unwrap_err();
+    for report in [error.concise_report(), error.report()] {
+        assert!(
+            report.contains("goal: separate(region(0).footprint, memory(src[k]))"),
+            "{report}"
+        );
+        assert!(!report.contains("dst[(("), "{report}");
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]

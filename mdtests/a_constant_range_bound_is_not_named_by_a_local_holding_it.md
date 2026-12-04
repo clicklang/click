@@ -39,5 +39,5 @@ uint64 mark(parse_buffer * const b, uint8* out) {
 ```
 
 ```expect
-fail: goal: separate(out[0..2], b->content[0u64..b->length])
+fail: goal: separate(memory(out[0..2]), memory(b->content[0u64..b->length]))
 ```

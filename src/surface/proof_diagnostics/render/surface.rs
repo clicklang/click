@@ -731,8 +731,8 @@ impl Printer<'_> {
             }
             Proposition::ResourceSeparate { left, right } => Some(atom(format!(
                 "separate({}, {})",
-                self.resource(left),
-                self.resource(right)
+                self.resource_subject(left),
+                self.resource_subject(right)
             ))),
             Proposition::ResourceViewable {
                 memory, resource, ..
@@ -742,8 +742,8 @@ impl Printer<'_> {
             }
             Proposition::ResourceContains { parent, child } => Some(atom(format!(
                 "contains({}, {})",
-                self.resource(parent),
-                self.resource(child)
+                self.resource_subject(parent),
+                self.resource_subject(child)
             ))),
             Proposition::ResourceComposition(context) => {
                 const LIMIT: usize = 8;
@@ -2814,6 +2814,26 @@ impl Printer<'_> {
                 .unwrap_or_else(|| self.unnamed_variable(*v)),
             Resource::Memory(range) => {
                 let text = crate::surface::diagnostics::describe_memory_range(range, binding);
+                // The tables name parameters but not proof binders, so an
+                // index such as an introduced `k` elides there. One element
+                // is the cell at its base, spelled as the printer spells any
+                // read of it: `src[k]`.
+                if text.contains('…')
+                    && range.constant_start() == Some(0)
+                    && range.constant_end() == Some(1)
+                {
+                    // Only where the table chose the same base and element
+                    // type: a byte view `((char *)p)[…]` is no `p[k]`.
+                    let cell = self.place_at(range.base(), 0);
+                    let base_of =
+                        |spelling: &str| spelling.split_once('[').map(|(base, _)| base.to_owned());
+                    if !cell.contains('…')
+                        && base_of(&cell).is_some()
+                        && base_of(&cell) == base_of(&text)
+                    {
+                        return cell;
+                    }
+                }
                 if !text.starts_with('…') {
                     return text;
                 }
