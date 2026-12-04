@@ -987,7 +987,7 @@ fn logical_memory_load_address(
     // Preserve an existing exact cell before choosing coordinates through
     // a proved alias. An unfold may have named this cell at a model pointer
     // before its body introduced the equality to the C parameter.
-    if memory.known_value(&pointer).is_some() {
+    if memory.has_cell_value_at(&pointer) {
         return pointer;
     }
     let coordinate = assumptions
@@ -999,7 +999,7 @@ fn logical_memory_load_address(
         coordinate.unwrap_or(pointer)
     } else {
         coordinate
-            .filter(|spelling| memory.known_value(spelling).is_some())
+            .filter(|spelling| memory.has_cell_value_at(spelling))
             .unwrap_or(pointer)
     }
 }
@@ -2629,10 +2629,10 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     // logical read names its version under any spelling; the equality graph
     // relates it to the stored value, never an exact-spelling cell lookup.
     if purpose != LoadPurpose::Logical
-        && let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
+        && let Some(value) = memory.known_pointer_integer(&address)
         && value_type.accepts(&value)
     {
-        return Some((complete_loaded_word(value, site, &address)).into());
+        return Some(complete_loaded_word(value, site, &address).into());
     }
     if WordRepresentationScope::keeps_representation()
         && (purpose != LoadPurpose::Logical
@@ -2653,6 +2653,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     // the original spelling did not name. Reuse its complete stored value;
     // manufacturing another read here would discard the selected provenance.
     if !names_version
+        && value_type.is_pointer()
         && let Some(value) = memory.known_retained_value(&address)
         && value.pointer().is_some()
         && value_type.accepts(&value.native())
@@ -2667,7 +2668,8 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         }
     }
     // A stored abstract value is the value the memory holds there.
-    if let Some(value @ ProgramValue::Parameter(_)) = memory.known_value(&address)
+    if matches!(value_type, ProgramType::Parameter(_))
+        && let Some(value @ ProgramValue::Parameter(_)) = memory.known_value(&address)
         && value_type.accepts(&value)
     {
         return Some(value.into());
@@ -6777,6 +6779,99 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn symbolic_read_selects_a_scalar_match_cell_without_exporting_its_contents() {
+        use crate::kernel::{KernelMatch, KernelMatchArm};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_043_201));
+        let format = MachineIntegerType::Int32;
+        let ty = format.program_type();
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::new(
+            KernelType::Program(ty),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::variable(KernelType::Program(ty), Variable(1_043_202)),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let memory = SymbolicMemory::new().store_retained(cell.clone(), matched.clone().into());
+        let site = ProgramPoint::starting_at(&memory);
+        let assumptions = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+
+        for purpose in [LoadPurpose::Program, LoadPurpose::Logical] {
+            let value = canonicalized_retained_symbolic_load_value_with_identity(
+                &memory,
+                ReadContext::at(&site),
+                &cell,
+                ty,
+                &mut ExecutionFacts::new(),
+                &assumptions,
+                None,
+                purpose,
+            )
+            .expect("symbolic scalar read");
+            let (result_format, operand) = value.machine().expect("machine read");
+            assert_eq!(result_format, format);
+            let (point, selected, kind) = operand.written_read_point().expect("selected read");
+            assert_eq!(selected, cell);
+            assert_eq!(kind, LoadKind::Int32);
+            let expected = site
+                .point_for_read(&cell, kind)
+                .unwrap_or_else(|| site.clone().for_exact_read());
+            assert!(point.written_read_key() == expected.written_read_key());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        assert!(!matched.has_cached_native_argument());
+    }
+
+    #[test]
+    fn symbolic_program_read_keeps_a_complete_pointer_word_descriptor() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _keep_word = WordRepresentationScope::enter(true);
+        let cell = Address::new(
+            "global:pointer-word-read".into(),
+            AddressOffset::constant(0),
+        );
+        let target = Address::symbolic(Variable(1_043_203));
+        let written = ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
+                target.clone(),
+            ))),
+            pointer: Box::new(Pointer::new(target, ProgramType::Int32Pointer)),
+            kind: PointerIntegerKind::Exact,
+        });
+        let descriptor = KernelTermImport::for_exact_field_inputs()
+            .argument(&PureFunctionArgument::Value(written.clone()));
+        let ty = ProgramType::UInt64;
+        for value in [written.clone().into(), ExecutionValue::Shared(descriptor)] {
+            let memory = SymbolicMemory::new().store_retained(cell.clone(), value);
+            let site = ProgramPoint::starting_at(&memory);
+            let read = canonicalized_retained_symbolic_load_value_with_identity(
+                &memory,
+                ReadContext::at(&site),
+                &cell,
+                ty,
+                &mut ExecutionFacts::new(),
+                &PureFactContext::new(),
+                None,
+                LoadPurpose::Program,
+            )
+            .expect("complete pointer word");
+            assert_eq!(read.into_native(), written);
+        }
+    }
 
     #[test]
     fn a_pointer_read_is_named_by_its_version_point() {
