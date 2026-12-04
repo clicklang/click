@@ -934,6 +934,20 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         {
             None
         }
+        KernelTermNode::MachineObservationInput { observation, .. }
+            if observation.written_root().is_some_and(|producer| {
+                matches!(
+                    producer.retained_observation_producer().node(),
+                    KernelTermNode::Fold(_)
+                        | KernelTermNode::ApplicationCount(_)
+                        | KernelTermNode::MemoryLoad { .. }
+                )
+            }) =>
+        {
+            // These written forms never have a literal reading. A range fold
+            // may reduce explicitly, but its unreduced spelling stays symbolic.
+            None
+        }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
             // Read the selected native leaf once, on introduction. Shared
             // parents reuse this metadata, including a literal-conditioned

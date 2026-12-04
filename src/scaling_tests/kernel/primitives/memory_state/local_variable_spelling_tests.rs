@@ -92,15 +92,16 @@ fn local_name_index_borrows_the_shape_of_an_observed_fold() {
         )
         .unwrap()
         .into_term();
+        let exports = KernelTermExport::machine_export_count();
         let observation = SharedMachineIntegerTerm::from_shared(format, fold.clone()).unwrap();
         let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        assert!(!observation.has_boxed_operand());
         let state = (0..size).fold(ExecutionState::new(), |state, index| {
             state.with_local(
                 format!("unrelated_{index}"),
                 ProgramValue::Int32(OldMachineTerm::constant(index)),
             )
         });
-        let exports = KernelTermExport::machine_export_count();
         let (fingerprint, work) = crate::instrumentation::measure_deterministic_work(|| {
             held_kernel_term_fingerprint(&selected)
         });

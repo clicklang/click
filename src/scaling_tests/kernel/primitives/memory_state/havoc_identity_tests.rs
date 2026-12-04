@@ -20,11 +20,12 @@ fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
         );
         let format = MachineIntegerType::UInt64;
         let root = KernelTerm::application_count(&application);
+        let exports = KernelTermExport::machine_export_count();
         let observation = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
         let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        assert!(!observation.has_boxed_operand());
         let index = SharedMachineIntegerTerm::from_shared(format, selected).unwrap();
         let offset = AddressOffset::int64_scaled(index.clone(), 4, true);
-        let exports = KernelTermExport::machine_export_count();
         let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
             write_havoc_identity(
                 String::new(),
