@@ -5370,8 +5370,7 @@ impl RecordedStates {
 
     /// Where a resource instance is spelled by the mint that introduced it,
     /// `at(P, b)`: a call's mint at the exit of the region entered at its
-    /// recorded point; a loop's, a join's or the contract entry's at the
-    /// recorded point itself. `None` when
+    /// recorded point; a loop's or a join's at the recorded point itself. `None` when
     /// the instance records no point, the point has no recorded name, or
     /// the named state does not hold this very instance under its identity.
     pub(in crate::surface) fn introduced_instance_point(
@@ -5395,10 +5394,12 @@ impl RecordedStates {
                     kind: ProgramPointKind::Exit,
                 })
             }
-            ModelMint::LoopHead | ModelMint::Join | ModelMint::ContractEntry { .. } => {
-                named.clone()
-            }
-            ModelMint::Refinement => return None,
+            ModelMint::LoopHead | ModelMint::Join => named.clone(),
+            // The entry's point is shared by the first statement's entry, which
+            // is recorded after any proof steps before it, such as an unfold:
+            // a contract-entry instance is spelled at the function's entry,
+            // by its kind of mint, not by its point.
+            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
         };
         self.get(&selector)?
             .resource_instance_at_path(instance.identity(), &[])
