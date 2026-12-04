@@ -10137,17 +10137,8 @@ fn recorded_point_of_pointer_read(
 /// where the state state's does, and `old(o.size)` where the entry
 /// state's does. One registry lookup and one instance lookup per state.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let debug = std::env::var("CLICK_RAISE_DEBUG").is_ok();
-    let origin = crate::kernel::model_fields::registered_model_field_origin(variable);
-    if debug {
-        eprintln!("MODEL FIELD {variable:?}: origin {:?}", origin.as_ref().map(|o| (o.identity, o.field.clone(), o.owner_spelling())));
-    }
-    let origin = origin?;
+    let origin = crate::kernel::model_fields::registered_model_field_origin(variable)?;
     let owner = origin.owner_spelling()?;
-    if debug {
-        let instance = state.resource_instance_at_path(origin.identity, &[]);
-        eprintln!("  instance present: {} fields {:?}", instance.is_some(), instance.map(|i| i.fields().get(origin.field_index).map(|f| format!("{f:?}"))));
-    }
     let field_at = |state: &ExecutionState| {
         let instance = state.resource_instance_at_path(origin.identity, &[])?;
         matches!(

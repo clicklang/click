@@ -22,14 +22,6 @@ impl Drop for PredicateSearchGuard {
     }
 }
 
-/// Premise citations must already be evaluable; a proposed `have` may
-/// carry evaluation requirements that its ordinary driver still must prove.
-#[derive(Clone, Copy)]
-enum SurfaceRaisingPurpose {
-    AvailablePremise,
-    ProposedGoal,
-}
-
 /// The region that last wrote the memory the goal comparison's one memory
 /// read is named in. The read's own point selects the newest recorded point
 /// with that memory by one index lookup (`RecordedStates::point_naming_read`);
@@ -10652,18 +10644,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn available_surface_fact_raw(
         search_input: &Proof<'a>,
         surface_facts: &SurfacePropositionMap,
-        premise_anchor: Option<&ProgramPointRef>,
+        _premise_anchor: Option<&ProgramPointRef>,
         kernel: &Proposition,
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("available_surface_fact_raw");
-        Self::surface_fact_raw_for_purpose(
-            search_input,
-            surface_facts,
-            premise_anchor,
-            kernel,
-            SurfaceRaisingPurpose::AvailablePremise,
-        )
+        Self::raise_fact(search_input, surface_facts, kernel)
     }
 
     pub(in crate::surface::proof) fn proposed_surface_goal(
@@ -10673,41 +10659,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("proposed_surface_goal");
-        Self::surface_fact_raw_for_purpose(
-            search_input,
-            surface_facts,
-            None,
-            kernel,
-            SurfaceRaisingPurpose::ProposedGoal,
-        )
+        Self::raise_fact(search_input, surface_facts, kernel)
     }
 
-    fn surface_fact_raw_for_purpose(
+    /// A fact's Surface spelling, raised recursively by the canonical raiser:
+    /// every name comes from a value the proof's states or binders name,
+    /// never from a candidate form checked by lowering it again.
+    fn raise_fact(
         search_input: &Proof<'a>,
         surface_facts: &SurfacePropositionMap,
-        _premise_anchor: Option<&ProgramPointRef>,
         kernel: &Proposition,
-        _purpose: SurfaceRaisingPurpose,
     ) -> Option<SyntaxProposition> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("surface_fact_raw_for_purpose");
+        crate::kernel::search::record_discovery("raise_fact");
         if crate::instrumentation::deadline_exceeded() {
             return None;
         }
         let _qualified_sources =
             super::surface_synthesis::QualifiedSynthesisScope::enter(surface_facts);
-        // Raise the fact recursively by the canonical raiser: names come
-        // only from the values the proof's states and binders name.
-        let (raised, reasons) = crate::surface::proof::raise_lower_audit::collecting_reasons(|| {
-            search_input.structural_proposition_candidate(kernel)
-        });
-        if std::env::var("CLICK_RAISE_DEBUG").is_ok() {
-            eprintln!("RAISED: {:?}", raised.as_ref().map(crate::surface::printing::source_click_proposition));
-        }
-        if raised.is_none() && std::env::var("CLICK_RAISE_DEBUG").is_ok() {
-            eprintln!("RAISE MISS: {kernel:?}\n  reasons: {reasons}");
-        }
-        raised
+        search_input.structural_proposition_candidate(kernel)
     }
 
     /// A cheap indexed rewrite can close a goal without exploring its

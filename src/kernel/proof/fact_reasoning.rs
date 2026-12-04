@@ -1320,23 +1320,6 @@ pub(crate) fn listed_comparison_fact_is_available(
     false
 }
 
-/// Match an explicitly selected fact across an equality representation boundary.
-pub(crate) fn listed_equality_fact_is_available(
-    required: &Proposition,
-    available: &[Proposition],
-) -> bool {
-    let Some((crate::kernel::spec::SingleCondition::Stored(field), _)) =
-        crate::kernel::spec::single_condition(required)
-    else {
-        return false;
-    };
-    crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
-        field.producer_view(),
-    )
-    .is_some_and(|view| view.relation == CompareRelation::Equal)
-        && listed_comparison_fact_is_available(required, available)
-}
-
 /// Structural proposition equality whose condition leaves are decided by the
 /// kernel's state bridge: two forms of one compound fact whose load
 /// atoms carry different certified states. Structure must match exactly,

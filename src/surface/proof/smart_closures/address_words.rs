@@ -115,6 +115,16 @@ fn named_word(e: &E) -> bool {
 fn alignment_mask(expression: &E) -> Option<(E, &E)> {
     match expression {
         E::BitwiseAnd(base, mask) => Some((base.as_ref().clone(), mask)),
+        // A raised Integer observation of the masked word reads it through a
+        // `uint64` cast; the low bits the mask keeps are the word's own.
+        E::CUnary {
+            operand,
+            lowered:
+                ProgramExpression::Cast {
+                    target_type: ProgramType::UInt64,
+                    ..
+                },
+        } => alignment_mask(operand),
         E::At {
             selector,
             expression,

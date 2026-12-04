@@ -295,11 +295,11 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_rewrite_equality	available_surface_fact	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact	available_surface_fact_raw	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact	named_returned_pointer_surface_fact	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact_raw	surface_fact_raw_for_purpose	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::available_surface_fact_raw	raise_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::check_typed_atomic_solve_candidate	driver	8
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::extract_special_conjunct_premises	available_surface_fact	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::increment_headroom_premises	available_surface_fact	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::proposed_surface_goal	surface_fact_raw_for_purpose	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::proposed_surface_goal	raise_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::prove_operation_identities	driver	12
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::prove_operation_identities	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::prove_operation_identities	prove_product_bound_from_ranges	1

@@ -585,7 +585,6 @@ fn choose_body_indexing_scales_with_selected_body_size() {
             ExecutionProofConstants {
                 function_entry_state: Some(state.clone()),
                 execution_start_facts: Arc::new(PureFactList::from(vec![source])),
-                entry_fact_origins: entry_origins.into(),
                 caller_requirement_index: caller_requirement_index.into(),
                 caller_source_owner: Some(owner),
                 ..ExecutionProofConstants::default()
@@ -2901,13 +2900,13 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             .lower_surface_proposition_direct(&spelled, "conditional round trip")
             .unwrap();
         assert!(
-            crate::kernel::proof::fact_reasoning::listed_equality_fact_is_available(
+            crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available(
                 &fact,
                 std::slice::from_ref(&lowered),
             )
         );
         assert!(
-            !crate::kernel::proof::fact_reasoning::listed_equality_fact_is_available(
+            !crate::kernel::proof::fact_reasoning::listed_comparison_fact_is_available(
                 &Proposition::condition_is(condition.clone(), false),
                 &[lowered],
             )

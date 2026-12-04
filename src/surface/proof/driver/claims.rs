@@ -1138,7 +1138,6 @@ fn prove_claims_by_checked_tactics(
         proof_site,
         source_layout,
         execution_start_facts: Arc::new(pure_facts.clone()),
-        entry_fact_origins: Arc::new(entry_fact_origins),
         caller_requirement_index: Arc::new(caller_requirement_index),
         caller_source_owner: Some(caller_source_owner),
         function_entry_state: Some(function_entry_state),

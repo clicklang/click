@@ -14743,6 +14743,7 @@ impl Term {
             _ => None,
         }
     }
+    #[cfg(test)]
     pub(crate) fn algebraic_native(&self) -> Option<&AlgebraicTerm> {
         match self {
             Self::Algebraic(value) => Some(value.old_form()),

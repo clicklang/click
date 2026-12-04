@@ -9877,7 +9877,6 @@ fn choose_body_leaves_support_have_and_reject_other_binders_and_epochs() {
         ExecutionProofConstants {
             function_entry_state: Some(state.clone()),
             execution_start_facts: Arc::new(PureFactList::from(vec![source])),
-            entry_fact_origins: entry_origins.into(),
             caller_requirement_index: caller_requirement_index.into(),
             caller_source_owner: Some(owner),
             ..ExecutionProofConstants::default()
