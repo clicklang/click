@@ -3,7 +3,17 @@
 use super::*;
 use crate::kernel::GeneratedBinderId;
 
-pub(super) fn same_interface(contract: &FunctionContract, function: &ProgramFunction) -> bool {
+#[cfg(test)]
+fn same_interface(contract: &FunctionContract, function: &ProgramFunction) -> bool {
+    interface_difference(contract, function).is_none()
+}
+
+/// Where `function`'s interface first differs from `contract`'s; `None`
+/// exactly when the two are the same interface.
+pub(super) fn interface_difference(
+    contract: &FunctionContract,
+    function: &ProgramFunction,
+) -> Option<crate::kernel::primitives::InterfaceDifference> {
     // Proof binders are introduced by the named contract's explicit
     // application syntax and are checked by the binder judgment.  The
     // ordinary one-call refinement relation compares the shared behavioral
@@ -15,7 +25,7 @@ pub(super) fn same_interface(contract: &FunctionContract, function: &ProgramFunc
     let mut normalized_contract = normalize(contract.interface(), &mut canonical_binders);
     normalized_contract.proof_parameters = Default::default();
     let normalized_function = normalize(function.contract_interface(), &mut canonical_binders);
-    normalized_contract.exactly_matches(&normalized_function)
+    normalized_contract.first_difference(&normalized_function)
 }
 
 fn normalize(
@@ -651,7 +661,13 @@ mod tests {
     fn lexical_identity_preserves_shadowing_and_free_names() {
         let target = FunctionContract::new("Target", interface("x", "x", "x")).unwrap();
         assert!(same_interface(&target, &interface("p", "q", "q")));
-        assert!(!same_interface(&target, &interface("p", "q", "p")));
+        assert_eq!(
+            interface_difference(&target, &interface("p", "q", "p")),
+            Some(crate::kernel::primitives::InterfaceDifference {
+                part: crate::kernel::primitives::InterfacePart::Ensures,
+                clause: Some(0),
+            })
+        );
         assert!(!same_interface(&target, &interface("p", "q", "bound:1")));
         let free = FunctionContract::new("Free", interface("p", "q", "global")).unwrap();
         assert!(same_interface(&free, &interface("x", "y", "global")));

@@ -749,16 +749,23 @@ fn evaluate_structural_program_expression(
     expression: &ProgramExpression,
     assumptions: &mut PureFactContext,
     budget: &mut ExecutionBudget,
-) -> Option<ProgramValue> {
-    let paths = evaluate_program_expression_paths(state, expression, assumptions, budget).ok()?;
-    let [path] = paths.as_slice() else {
+) -> Option<ExecutionValue> {
+    let mut paths = crate::kernel::eval::evaluate_expression_value_paths(
+        state,
+        expression,
+        assumptions,
+        budget,
+    )
+    .ok()?;
+    if paths.len() != 1 {
         return None;
-    };
-    let ExpressionOutcome::Value(value) = &path.outcome else {
+    }
+    let path = paths.pop()?;
+    let ExpressionOutcome::Value(value) = path.outcome else {
         return None;
     };
     assume_structural_path(assumptions, &path.facts, &path.obligations)?;
-    Some(value.clone())
+    Some(value)
 }
 
 /// Whether a recursive call's measure arguments name a witness child of the
@@ -822,10 +829,14 @@ fn call_passes_witness_child(
             if value.program_type() != parameter.program_type() {
                 continue 'children;
             }
-            body_state.locals.set_typed(
+            body_state.locals.set_retained_typed_with_all_qualifiers(
                 parameter.binding_name().clone(),
                 value,
                 parameter.program_type(),
+                false,
+                false,
+                false,
+                false,
             );
         }
         for (index, witness) in definition.witnesses().iter().enumerate() {
@@ -874,9 +885,7 @@ fn call_passes_witness_child(
             ) else {
                 continue 'children;
             };
-            let (ProgramValue::Pointer(expected), ProgramValue::Pointer(actual)) =
-                (expected, actual)
-            else {
+            let (Some(expected), Some(actual)) = (expected.pointer(), actual.pointer()) else {
                 continue 'children;
             };
             let expected = expected.address();
@@ -5471,6 +5480,46 @@ mod address_escape_tests {
 #[cfg(test)]
 mod ranking_member_tests {
     use super::*;
+
+    #[test]
+    fn structural_measure_argument_keeps_the_retained_match() {
+        use crate::kernel::{KernelMatch, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let term = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::constant(5),
+            }],
+        };
+        let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&term).into());
+        let mut state = ExecutionState::new();
+        state.locals.set_retained_typed_with_all_qualifiers(
+            "rank",
+            ExecutionValue::Shared(root.clone()),
+            ProgramType::Int32,
+            false,
+            false,
+            false,
+            false,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        let value = evaluate_structural_program_expression(
+            &state,
+            &ProgramExpression::Variable("rank".into()),
+            &mut PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(value.shared().unwrap().id(), root.id());
+        assert!(value.pointer().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
 
     fn scalar_state(bindings: &[(&str, OldMachineTerm)]) -> ExecutionState {
         let mut state = ExecutionState::new();

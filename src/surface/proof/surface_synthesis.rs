@@ -2417,6 +2417,46 @@ fn synthesize_wide_zero_based_loadable_segment(
     })
 }
 
+fn synthesize_loaded_base_viewable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let read = base.as_loaded_value()?;
+    if !read.identity.is_point_named()
+        || !matches!(read.displacement.view(), OffsetView::Constant(0))
+    {
+        return None;
+    }
+    let byte_count = bytes.word32_constant()?;
+    let (element_count, element_pointer_type) = if byte_count.is_multiple_of(4) {
+        (byte_count / 4, ProgramType::Int32Pointer)
+    } else {
+        (byte_count, ProgramType::UInt8Pointer)
+    };
+    let (pointer, _) = synthesize_spelled_point_read(
+        &read.point,
+        &read.defining_address,
+        ProgramType::Pointer,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    // The saved-memory spelling keeps the pointer read's selector inside
+    // the range base. An outer selector names the loadability state.
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
+            base: synthesize_observation_operand(pointer, element_pointer_type)?,
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+            end: Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(element_count),
+            ))),
+        },
+    })
+}
+
 /// `loadable(bytes[0..n])` for one exact external byte-pointer parameter.
 ///
 /// External argument pointers may carry a symbolic allocation offset, so the
@@ -3683,6 +3723,15 @@ fn synthesize_surface_atomic_proposition(
                 return None;
             }
             synthesize_named_range_loadable_segment(
+                base,
+                bytes.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            synthesize_loaded_base_viewable_segment(
                 base,
                 bytes.operand_view(),
                 parameter_binding,

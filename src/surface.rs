@@ -10739,6 +10739,20 @@ impl FunctionBlock {
         )
     }
 
+    /// Where requirement `index` was written: the first token of its clause.
+    /// Members of a flattened aggregate clause share it.
+    pub(in crate::surface) fn requirement_position(
+        &self,
+        index: usize,
+    ) -> Option<&crate::source::SourcePosition> {
+        let clause = self
+            .requirement_source_clauses
+            .get(index)
+            .copied()
+            .unwrap_or(index);
+        self.body.requirement_clauses.get(clause)?.as_ref()
+    }
+
     /// The written clause, counted among the function's `ensures`, `owns`
     /// and `produces` clauses, that ensure `index` came from. An aggregate
     /// resource clause is flattened into one ensure per member, so several

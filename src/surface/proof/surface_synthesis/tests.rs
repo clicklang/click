@@ -324,6 +324,79 @@ fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
 }
 
 #[test]
+fn a_viewable_range_keeps_its_pointer_reads_selected_exit() {
+    use crate::kernel::{KernelTerm, Load, StoredMachineTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let function =
+        syntax::parse_function("struct Cursor { int32* data; }; void read(struct Cursor* c) {}")
+            .unwrap();
+    let cell = Address::symbolic(Variable(997_107));
+    let cursor = ProgramValue::pointer(cell.clone());
+    let arguments = [ProgramExpression::value(cursor.clone())];
+    let bindings = ParameterBinding::new(function.parameters(), &arguments);
+    let before = ExecutionState::new()
+        .with_local("c", cursor)
+        .begin_function_entry_memory();
+    let selected = before
+        .program_point()
+        .place_read_version(&cell, ProgramType::Int32Pointer)
+        .expect("the earlier read of the declared pointer field");
+    let saved_base = Load::at(selected.clone(), &cell).address();
+    let after = before.clone().with_memory(before.memory().clone().store(
+        cell.clone(),
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(997_108)),
+            ProgramType::Int32Pointer,
+        ),
+    ));
+    assert_ne!(
+        after
+            .program_point()
+            .place_read_version(&cell, ProgramType::Int32Pointer),
+        Some(selected),
+    );
+    let selector = ProgramPointSelector::Mark("before_store".into());
+    let mut recorded = RecordedStates::new();
+    recorded.insert(selector, before.clone());
+    let _recorded = SynthesisRecordedPointsScope::enter(&recorded);
+    for count in [4, 3] {
+        let bytes = KernelTerm::int32_literal(count);
+        let expected = Proposition::MemoryLoadable {
+            memory: after.memory().clone(),
+            point: after.program_point().path_link().clone(),
+            base: saved_base.clone(),
+            bytes: StoredMachineTerm::from_root(bytes.clone()).unwrap(),
+            wide: false,
+        };
+        let raised = synthesize_surface_proposition(&expected, bindings, &after)
+            .expect("the saved pointer and zero-based extent have source spellings");
+        let text = crate::surface::printing::source_click_proposition(&raised);
+        assert!(
+            matches!(
+                &raised,
+                SyntaxProposition::ResourceViewable {
+                    resource: ResourceSubject::SavedMemory {
+                        base: SyntaxTerm::At { selector: ProgramPointSelector::Mark(name), .. },
+                        ..
+                    },
+                } if name == "before_store"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("c->data"), "{text}");
+        assert!(
+            text.contains(if count == 4 { "[0..1]" } else { "[0..3]" }),
+            "{text}"
+        );
+        let lowered = relower_written_proposition_with_states(&raised, &before, &after, &recorded)
+            .expect("the saved pointer read lowers at its selected point");
+        assert_eq!(lowered, expected, "{text}");
+        assert!(!bytes.has_cached_native_argument());
+    }
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {
