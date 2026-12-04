@@ -940,7 +940,7 @@ fn execute_modeled_pthread_mutex_paths(
                             1,
                         )
                         .with_typed_carrier()
-                        .with_carrier_array(ArrayObject::allocation());
+                        .with_bounds_owner(None, true);
                         next.memory().clone().with_bounded_storage_memory_havoc(
                             identity,
                             &[storage_range],
