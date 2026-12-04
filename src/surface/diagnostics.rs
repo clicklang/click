@@ -3047,11 +3047,11 @@ fn range_end_is_next_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bo
 /// The parameter a range is spelled against, with the element index of the
 /// range's base from that parameter's base.
 ///
-/// Every external pointer parameter shares one block, so any of them can name
-/// a range as a symbolic offset from its own base: `b[0..1]` is also
-/// `a[(b - a)..(b - a) + 1]`. Prefer the parameter the range sits at a
-/// constant offset from, and fall back to the first symbolic one only when no
-/// parameter does.
+/// Every external pointer parameter shares one block, so the block alone does
+/// not say which parameter an address was formed from. The address's offset
+/// does: `src + k * 4` retains `src`'s offset summand and not `dst`'s. The
+/// range is spelled against the parameter whose base it retains; an address
+/// that retains no parameter's base is not spelled as a difference from one.
 fn parameter_relative_base<'a>(
     range: &MemoryRange,
     parameter_binding: ParameterBinding<'a>,
@@ -3059,31 +3059,24 @@ fn parameter_relative_base<'a>(
     &'a crate::languages::interface::ImportedParameter,
     OldMachineTerm,
 )> {
-    let mut symbolic = None;
-    for (parameter, argument) in parameter_binding
+    // A pointer a load read is no offset from a parameter.
+    if loaded_pointer_split(range.base()).is_some() {
+        return None;
+    }
+    parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-    {
-        let Some(base) = argument.pointer_literal() else {
-            continue;
-        };
-        let Some(base_index) = diagnostic_pointer_element_index_from_base(
-            range.base(),
-            base,
-            i64::from(range.element_width()),
-        ) else {
-            continue;
-        };
-        if base_index.as_const().is_some() {
-            return Some((parameter, base_index));
-        }
-        // A pointer a load read is no symbolic offset from a parameter.
-        if loaded_pointer_split(range.base()).is_none() {
-            symbolic.get_or_insert((parameter, base_index));
-        }
-    }
-    symbolic
+        .find_map(|(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            range.base().offset_from_base(base)?;
+            let base_index = diagnostic_pointer_element_index_from_base(
+                range.base(),
+                base,
+                i64::from(range.element_width()),
+            )?;
+            Some((parameter, base_index))
+        })
 }
 
 fn rescale_range_index(index: &OldMachineTerm, from: u32, to: u32) -> Option<OldMachineTerm> {
