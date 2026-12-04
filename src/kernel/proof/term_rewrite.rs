@@ -108,6 +108,14 @@ fn collect_machine_operand_carriers(
                 KernelTermNode::FloatConvert { operand, .. } => {
                     collect_numeric_carriers(std::slice::from_ref(operand), variables);
                 }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some((_, slots)) = observation.written_call_parts() =>
+                {
+                    collect_written_call_carriers(slots, variables);
+                }
+                node if let Some((_, slots)) = node.written_word_slots() => {
+                    collect_written_call_carriers(slots, variables);
+                }
                 _ => collect_bitvector_carriers(
                     leaf.machine_conversion_leaf().expect("conversion leaf"),
                     variables,
@@ -1035,18 +1043,27 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                 }
             }
         }
-        WrittenWordSlot::Call(call) => {
-            if !variables.visit() {
-                return;
-            }
-            for slot in call.parts().1 {
-                collect_written_word_carriers(slot, variables);
-                if variables.exhausted() {
-                    return;
-                }
+        WrittenWordSlot::Call(call) => collect_written_call_carriers(call.parts().1, variables),
+        WrittenWordSlot::Read(read, _) => {
+            if variables.visit() {
+                let (point, cell, kind) = read.written_read_parts();
+                variables.record_read(point, cell, kind);
+                collect_pointer_carriers(cell, variables);
             }
         }
         _ => collect_bitvector_carriers(slot.written(), variables),
+    }
+}
+
+fn collect_written_call_carriers(slots: &[WrittenWordSlot], variables: &mut CarrierVariables) {
+    if !variables.visit() {
+        return;
+    }
+    for slot in slots {
+        collect_written_word_carriers(slot, variables);
+        if variables.exhausted() {
+            return;
+        }
     }
 }
 
@@ -8916,6 +8933,66 @@ mod tests {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
+
+    #[test]
+    fn scoped_call_carriers_keep_the_exact_nested_read_without_written_output() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(120_481);
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(120_482));
+        let kind = LoadKind::UInt16;
+        let written = OldMachineTerm::PureFunctionApplication {
+            name: "outer_scope".into(),
+            arguments: vec![OldMachineTerm::PureFunctionApplication {
+                name: "inner_scope".into(),
+                arguments: vec![
+                    OldMachineTerm::var(variable),
+                    OldMachineTerm::read_named(point.clone(), cell.clone(), kind),
+                ],
+            }],
+        };
+        let collector = || CarrierVariables {
+            read_terms: Some(BTreeMap::new()),
+            ..Default::default()
+        };
+        let mut native = collector();
+        collect_bitvector_carriers(&written, &mut native);
+        let expected = KernelMemoryRead::at(point, &cell);
+        assert!(native.program_values.contains(&variable));
+        assert_eq!(
+            native
+                .read_terms
+                .as_ref()
+                .unwrap()
+                .values()
+                .collect::<Vec<_>>(),
+            vec![&expected],
+        );
+        for root in [
+            KernelTerm::owned_written_machine_operand(format, written.clone()),
+            KernelTerm::machine_observation_leaf(
+                format,
+                SharedMachineIntegerTerm::intern(format, written),
+            ),
+        ] {
+            let Some((_, MachineCallWords::Written([WrittenWordSlot::Call(nested)]))) =
+                MachineOperandView::Shared(&root).word_call()
+            else {
+                panic!("expected one raw nested call");
+            };
+            let (_, [_, WrittenWordSlot::Read(_, read_output)]) = nested.parts() else {
+                panic!("expected the exact read as the second raw argument");
+            };
+            let mut retained = collector();
+            collect_machine_operand_carriers(MachineOperandView::Shared(&root), &mut retained);
+            assert_eq!(retained.program_values, native.program_values);
+            assert_eq!(retained.read_terms, native.read_terms);
+            assert!(!root.node().written_call_has_native_output());
+            assert!(!nested.has_native_output());
+            assert!(read_output.get().is_none());
+        }
+    }
 
     #[test]
     fn a_slice_count_reserves_machine_and_integer_arguments_for_rewrite() {

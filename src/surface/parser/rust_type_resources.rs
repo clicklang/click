@@ -40,18 +40,27 @@ fn resource_name(record: &str, optional: bool) -> String {
     }
 }
 
-/// The type parameters the sidecar's functions bound by `Copy`, whose values
-/// own nothing. Click names a type parameter by its name alone, so a name is
-/// `Copy` in every function or in none. A written library instance's head,
-/// `extern fn Box::new<T>`, bounds nothing and is not read.
-fn copy_type_parameters(source: &[Spanned]) -> Result<BTreeSet<String>, ClickError> {
+/// The sidecar's type parameters.
+struct TypeParameters {
+    /// Every name a function or `impl` head declares as a type parameter.
+    declared: BTreeSet<String>,
+    /// Those its functions bound by `Copy`, whose values own nothing.
+    copy: BTreeSet<String>,
+}
+
+/// The type parameters the sidecar's function and `impl` heads declare, and
+/// those bound by `Copy`. Click names a type parameter by its name alone, so
+/// a name is `Copy` in every function or in none. A written library
+/// instance's head, `extern fn Box::new<T>`, declares its parameters but
+/// bounds nothing and is not read for `Copy`.
+fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
     let mut copy = BTreeMap::<String, SourcePosition>::new();
     let mut owning = BTreeMap::<String, SourcePosition>::new();
+    let mut declared = BTreeSet::<String>::new();
     for index in 0..source.len() {
-        let open = if is_ident(source.get(index), "fn")
-            && !(index > 0 && is_ident(source.get(index - 1), "extern"))
-        {
+        let external = index > 0 && is_ident(source.get(index - 1), "extern");
+        let open = if is_ident(source.get(index), "fn") {
             // `fn path::name<...>(`: the list after the path.
             let mut at = index + 1;
             while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
@@ -75,6 +84,7 @@ fn copy_type_parameters(source: &[Spanned]) -> Result<BTreeSet<String>, ClickErr
                 at += 1;
                 continue;
             };
+            declared.insert(name.clone());
             let mut bounded_copy = false;
             at += 1;
             if token(at) == Some(&Token::Colon) {
@@ -84,7 +94,9 @@ fn copy_type_parameters(source: &[Spanned]) -> Result<BTreeSet<String>, ClickErr
                     at += 1;
                 }
             }
-            if bounded_copy {
+            if external {
+                // Read for its declared names only.
+            } else if bounded_copy {
                 copy.insert(name.clone(), position.clone());
             } else {
                 owning.insert(name.clone(), position.clone());
@@ -103,7 +115,10 @@ fn copy_type_parameters(source: &[Spanned]) -> Result<BTreeSet<String>, ClickErr
             ),
         ));
     }
-    Ok(copy.into_keys().collect())
+    Ok(TypeParameters {
+        declared,
+        copy: copy.into_keys().collect(),
+    })
 }
 
 /// What a value of a type owns, as a clause names it.
@@ -122,7 +137,7 @@ fn type_applied_clause(
     index: usize,
     struct_layouts: &BTreeMap<String, RecordLayout>,
     declared: &BTreeSet<String>,
-    copy_parameters: &BTreeSet<String>,
+    parameters: &TypeParameters,
 ) -> Option<(TypeOwner, usize, usize)> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
     let Some(Token::Ident(access)) = token(index) else {
@@ -169,12 +184,12 @@ fn type_applied_clause(
     let owner = if super::rust_syntax::rust_scalar_type(&name).is_some()
         || struct_layouts.contains_key(&name)
         || (generic && path.len() > 1)
-        || copy_parameters.contains(&name)
+        || parameters.copy.contains(&name)
     {
         TypeOwner::Nothing
     } else if !generic
         && path.len() == 1
-        && abstract_box_argument(&name, struct_layouts)
+        && abstract_box_argument(&name, struct_layouts, parameters)
         && !declared.contains(&name)
     {
         // A bare name, `T(x)`: a name with type arguments, `Option<...>(o)`,
@@ -187,38 +202,47 @@ fn type_applied_clause(
     (token(close + 1) == Some(&Token::Semicolon)).then_some((owner, at, close + 1))
 }
 
-/// Whether a boxed type's name is a type parameter, `T`: one segment, not a
-/// crate struct or scalar, written as Rust writes type parameters.
-fn abstract_box_argument(name: &str, struct_layouts: &BTreeMap<String, RecordLayout>) -> bool {
-    !name.contains("::")
+/// Whether a boxed type's name is a type parameter, `T`: one a function or
+/// `impl` head of the sidecar declares, not a crate struct or scalar.
+fn abstract_box_argument(
+    name: &str,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
+    parameters: &TypeParameters,
+) -> bool {
+    parameters.declared.contains(name)
         && !struct_layouts.contains_key(name)
         && super::rust_syntax::rust_scalar_type(name).is_none()
-        && name
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_ascii_uppercase())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// A written type resource at the cursor, `Box<R>(` or `Option<Box<R>>(`:
-/// the struct `R`, whether it is an option, and the index of its `(`.
+/// A written type resource at the cursor, `Box<R>(`, `Box<Box<R>>(` or
+/// `Option<Box<R>>(`: the boxed type `R`, a box's own name for a box of a
+/// box, whether it is an option, and the index of its `(`. A boxed type that
+/// is none of these is an error.
 fn written_type_resource(
     source: &[Spanned],
     index: usize,
     struct_layouts: &BTreeMap<String, RecordLayout>,
-) -> Option<(String, bool, usize)> {
+    parameters: &TypeParameters,
+) -> Result<Option<(String, bool, usize)>, ClickError> {
     let token = |at: usize| source.get(at).map(|(token, _)| token);
+    let box_at =
+        |at: usize| is_ident(source.get(at), "Box") && token(at + 1) == Some(&Token::LessThan);
     let (optional, mut at) = if is_ident(source.get(index), "Option")
         && token(index + 1) == Some(&Token::LessThan)
-        && is_ident(source.get(index + 2), "Box")
-        && token(index + 3) == Some(&Token::LessThan)
+        && box_at(index + 2)
     {
         (true, index + 4)
-    } else if is_ident(source.get(index), "Box") && token(index + 1) == Some(&Token::LessThan) {
+    } else if box_at(index) {
         (false, index + 2)
     } else {
-        return None;
+        return Ok(None);
     };
+    // A box of a box, `Box<Box<u32>>`: each further `Box<` nests one more.
+    let mut boxes = 1usize;
+    while !optional && box_at(at) {
+        boxes += 1;
+        at += 2;
+    }
     let start = at;
     while matches!(token(at), Some(Token::Ident(_) | Token::ColonColon)) {
         at += 1;
@@ -227,21 +251,45 @@ fn written_type_resource(
         .iter()
         .map(|(token, _)| token.clone())
         .collect::<Vec<_>>();
+    let Some(innermost) = path_type_name(&path) else {
+        return Ok(None);
+    };
+    // The outer box holds each inner box, named as its resource is.
+    let record = (1..boxes).fold(innermost.clone(), |inner, _| resource_name(&inner, false));
+    // One `>` for each box and one for an option, a `>>` closing two.
+    let mut open = boxes + usize::from(optional);
+    while open > 0 {
+        match token(at) {
+            Some(Token::GreaterThan) => open -= 1,
+            Some(Token::ShiftRight) if open >= 2 => open -= 2,
+            _ => return Ok(None),
+        }
+        at += 1;
+    }
+    if token(at) != Some(&Token::LParen) {
+        return Ok(None);
+    }
     // A box of a crate struct, of a scalar, `Box<u64>`, or of a type
     // parameter, `Box<T>`.
-    let record = path_type_name(&path).filter(|name| {
-        struct_layouts.contains_key(name)
-            || super::rust_syntax::rust_scalar_type(name).is_some()
-            || (!optional && abstract_box_argument(name, struct_layouts))
-    })?;
-    // `>` once for a box, twice (or one `>>`) for an option of one.
-    match (optional, token(at)) {
-        (false, Some(Token::GreaterThan)) => at += 1,
-        (true, Some(Token::ShiftRight)) => at += 1,
-        (true, Some(Token::GreaterThan)) if token(at + 1) == Some(&Token::GreaterThan) => at += 2,
-        _ => return None,
+    if !(struct_layouts.contains_key(&innermost)
+        || super::rust_syntax::rust_scalar_type(&innermost).is_some()
+        || (!optional && abstract_box_argument(&innermost, struct_layouts, parameters)))
+    {
+        let written = crate::languages::rust::names::display_rust_names(&innermost);
+        let option = if optional {
+            "; an option of a box holds no type parameter"
+        } else {
+            ""
+        };
+        return Err(ClickError::new(format!(
+            "{}: `{written}` is not a type a box can hold here: a box holds a struct of the \
+             crate, a Rust scalar such as u32, another box, or a type parameter a \
+             function of this file declares{option}",
+            source[start].1
+        ))
+        .with_kind(ClickErrorKind::Type));
     }
-    (token(at) == Some(&Token::LParen)).then_some((record, optional, at))
+    Ok(Some((record, optional, at)))
 }
 
 /// `Option<Box<R>>::None` or `Option<Box<R>>::Some` at the cursor: whether
@@ -370,7 +418,7 @@ pub(super) fn write_type_resources(
             _ => None,
         })
         .collect::<BTreeSet<_>>();
-    let copy_parameters = copy_type_parameters(&source)?;
+    let parameters = type_parameters(&source)?;
     // The type parameters whose abstract type resource, `T(v)`, is named.
     let mut abstract_owners = BTreeSet::<String>::new();
     // The receiver of the inherent `impl` block the cursor is in, until its
@@ -387,7 +435,7 @@ pub(super) fn write_type_resources(
         // holds no box, whose clause is not written, and for a type parameter
         // its abstract type resource, the resource `T`.
         if let Some((owner, open, semicolon)) =
-            type_applied_clause(&source, index, struct_layouts, &declared, &copy_parameters)
+            type_applied_clause(&source, index, struct_layouts, &declared, &parameters)
         {
             match owner {
                 TypeOwner::Nothing => {
@@ -424,7 +472,7 @@ pub(super) fn write_type_resources(
             continue;
         }
         if let Some((record, optional, open)) =
-            written_type_resource(&source, index, struct_layouts)
+            written_type_resource(&source, index, struct_layouts, &parameters)?
         {
             note(&record, optional);
             let position = source[index].1.clone();
@@ -508,7 +556,7 @@ pub(super) fn write_type_resources(
         let mut definition = vec![Token::Ident("resource".into()), Token::Ident(boxed.clone())];
         // A resource names its type parameters; a box of a type parameter's
         // resource binds it, `resource Box<T><T>(p: *mut T)`.
-        if abstract_box_argument(&record, struct_layouts) {
+        if abstract_box_argument(&record, struct_layouts, &parameters) {
             definition.extend([
                 Token::LessThan,
                 Token::Ident(record.clone()),
@@ -527,7 +575,7 @@ pub(super) fn write_type_resources(
             }
             // What the box's value owns, `owns T(*self);`, at the boxed type.
             if let Some((owner, open, _)) =
-                type_applied_clause(&clause, 0, struct_layouts, &declared, &copy_parameters)
+                type_applied_clause(&clause, 0, struct_layouts, &declared, &parameters)
             {
                 match owner {
                     TypeOwner::Nothing => continue,
@@ -540,7 +588,7 @@ pub(super) fn write_type_resources(
                     }
                 }
             } else if let Some((inner, inner_optional, open)) =
-                written_type_resource(&clause, 1, struct_layouts)
+                written_type_resource(&clause, 1, struct_layouts, &parameters)?
             {
                 clause.splice(
                     1..open,
@@ -587,4 +635,36 @@ pub(super) fn write_type_resources(
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/surface/parser/rust_type_resources/tests.rs");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(source: &str) -> Result<Vec<Token>, ClickError> {
+        let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
+        write_type_resources(tokens, positions, BTreeSet::new(), &BTreeMap::new())
+            .map(|(tokens, _, _)| tokens)
+    }
+
+    // A box holds a struct of the crate, a scalar, another box, or a type
+    // parameter some function declares. Any other name, such as Click's
+    // `Integer`, is a type error where the box is written, not a type
+    // parameter for lowering to refuse.
+    #[test]
+    fn a_box_of_a_name_no_function_declares_is_a_type_error() {
+        let declared = "fn f<T>(b: Box<T>) -> T { consumes Box<T>(b); }\n";
+        assert!(written(declared).is_ok());
+        let error = written(&format!(
+            "{declared}fn g(b: Box<u64>) -> u64 {{\n    consumes Box<Integer>(b);\n}}\n"
+        ))
+        .unwrap_err();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{error:?}");
+        let message = error.to_string();
+        assert!(
+            message.contains("line 3")
+                && message.contains("`Integer` is not a type a box can hold"),
+            "{message}"
+        );
+    }
 }

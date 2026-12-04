@@ -14,3 +14,8 @@ pub fn unboxed<T>(b: Box<T>) -> T {
 pub fn unboxed_word(x: u32) -> u32 {
     unboxed(boxed(x))
 }
+
+pub fn drop_nested(x: u32) -> u32 {
+    let b = boxed(Box::new(x));
+    **b
+}

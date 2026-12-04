@@ -394,7 +394,17 @@ impl<'a> Proof<'a> {
                 let raised = crate::surface::printing::source_click_proposition(&surface);
                 let lowered = self.lower_proposition_spelling(&surface);
                 match lowered {
-                    Err(_) => (RoundTrip::Unlowered, raised, String::new()),
+                    Err(error) => {
+                        // The lowering error's first line, the step and its
+                        // cause, says which part of the raised form does not
+                        // lower; the lines after it place the step.
+                        audit::note_reason(|| {
+                            let message = error.message();
+                            let cause = message.lines().next().unwrap_or(message);
+                            format!("lowering: {cause}")
+                        });
+                        (RoundTrip::Unlowered, raised, String::new())
+                    }
                     Ok(lowered) => match audit::classify(original, &lowered) {
                         RoundTrip::Differs => (
                             RoundTrip::Differs,
