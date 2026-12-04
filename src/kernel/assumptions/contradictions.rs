@@ -144,7 +144,9 @@ impl Contradictions {
             || view
                 .comparison()
                 .is_some_and(|(format, relation, operands)| {
-                    super::is_unsigned_match_lower_bound(format, relation, operands, value)
+                    super::is_unsigned_match_bound_without_signed_range(
+                        format, relation, operands, value,
+                    )
                 })
         {
             self.adjust_polarity(condition.clone(), value);
