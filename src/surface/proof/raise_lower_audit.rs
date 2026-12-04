@@ -805,6 +805,69 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// The records `fixture` keeps, as `(outcome, original, reasons)`.
+    fn round_trip_reasons(name: &str, text: &str) -> Vec<(String, String, String)> {
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (
+                fields[0].to_string(),
+                fields[6].to_string(),
+                fields[10].trim_end().to_string(),
+            )
+        })
+        .collect()
+    }
+
+    #[test]
+    fn an_unraised_resource_kind_is_named_as_the_reason() {
+        let lines = round_trip_reasons(
+            "an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md",
+            include_str!(
+                "../../../mdtests/an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md"
+            ),
+        );
+        assert!(
+            lines.contains(&(
+                "unraised".to_string(),
+                "separate(box(child), slot[0])".to_string(),
+                "resource: no Surface route for a `Instance` resource".to_string(),
+            )),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn an_unspelled_memory_range_base_is_named_as_the_reason() {
+        let lines = round_trip_reasons(
+            "by_value_parameter_entry_range_separation.md",
+            include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
+        );
+        let unraised = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unraised")
+            .collect::<Vec<_>>();
+        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(
+            unraised.iter().all(|(_, _, reasons)| reasons
+                .split("; ")
+                .any(|reason| reason == "memory range: base unspelled")),
+            "{unraised:#?}"
+        );
+    }
+
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
