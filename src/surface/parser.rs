@@ -16208,37 +16208,21 @@ impl Parser {
         if historical && !numeric_target {
             return Err(self.error("scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"));
         }
-        let expression = contract_expression_as_program_expression(&operand)
-            .unwrap_or(crate::kernel::program_expression::int32_literal(0));
         if target_type == ProgramType::VoidPointer && !recorded_pointer_source {
+            let expression = contract_expression_as_program_expression(&operand)
+                .unwrap_or(crate::kernel::program_expression::int32_literal(0));
             crate::surface::validation::validate_void_pointer_cast_source(
                 &expression,
                 &self.names.program_parameter_types,
                 "contract expression",
             )?;
         }
-        Ok(SyntaxTerm::CUnary {
-            operand: Box::new(operand),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(expression),
-                target_type,
-                // This cast was written in the contract. Pointer targets
-                // use the specification cast rule, not the C conversion
-                // marker also used for inserted pointer coercions, so a
-                // byte pointer cast from `void *` forms the byte view as
-                // the C conversion does (C11 6.3.2.3p7).
-                integer_mode: if target_type.is_pointer() {
-                    crate::kernel::IntegerCastMode::Standard
-                } else {
-                    crate::kernel::IntegerCastMode::CConversion
-                },
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile,
-                pointee_constant,
-                explicit_qualification: false,
-            },
-        })
+        Ok(crate::surface::lowering::click_cast_term(
+            operand,
+            target_type,
+            pointee_constant,
+            pointee_volatile,
+        ))
     }
 
     fn parse_contract_unary(&mut self) -> Result<SyntaxTerm, ClickError> {
@@ -18108,21 +18092,10 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
-            let lowered = |pointer| ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(pointer),
-                bytes: bytes.into(),
-            };
-            return Ok(
-                match contract_expression_as_program_expression(&source_pointer) {
-                    Some(pointer) => {
-                        crate::surface::lowering::contract_c_unary(source_pointer, lowered(pointer))
-                    }
-                    None => SyntaxTerm::CUnary {
-                        operand: Box::new(source_pointer),
-                        lowered: lowered(crate::kernel::program_expression::int32_literal(0)),
-                    },
-                },
-            );
+            return Ok(crate::surface::lowering::byte_offset_term(
+                source_pointer,
+                bytes,
+            ));
         }
 
         if let Some(TypedLoadHead {

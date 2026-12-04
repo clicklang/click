@@ -6441,21 +6441,9 @@ fn synthesize_observation_operand(
             *expression,
             format,
         )?)),
-        expression => SyntaxTerm::CUnary {
-            operand: Box::new(expression),
-            // CUnary's Surface operand is authoritative. A C fragment
-            // would discard resource fields and scoped binding information.
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::value(int32(0))),
-                target_type: format,
-                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
-        },
+        // The node the cast's printed text parses to. Its Surface operand is
+        // authoritative: it keeps resource fields and scoped bindings.
+        expression => crate::surface::lowering::click_cast_term(expression, format, false, false),
     })
 }
 
@@ -8549,19 +8537,12 @@ fn synthesize_surface_bitvector_unaudited(
         } => {
             let operand =
                 synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?;
-            Some(SyntaxTerm::CUnary {
-                operand: Box::new(operand),
-                lowered: ProgramExpression::Cast {
-                    expression: Box::new(ProgramExpression::value(int32(0))),
-                    target_type: destination.program_type(),
-                    integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                    pointee_struct: None,
-                    pointee_struct_size: None,
-                    pointee_volatile: false,
-                    pointee_constant: false,
-                    explicit_qualification: false,
-                },
-            })
+            Some(crate::surface::lowering::click_cast_term(
+                operand,
+                destination.program_type(),
+                false,
+                false,
+            ))
         }
         OldMachineTerm::BoolCast { to, value } => {
             // synthesize_surface_bool uses the uint8 carrier to name an
@@ -9097,26 +9078,19 @@ fn synthesize_surface_bitvector_unaudited(
                     operand = synthesize_int32_operand(operand)?;
                 }
             }
-            Some(SyntaxTerm::CUnary {
-                operand: Box::new(operand),
-                lowered: ProgramExpression::Cast {
-                    expression: Box::new(ProgramExpression::value(int32(0))),
-                    target_type: if matches!(
-                        term,
-                        cast_term!(Int64From32, _) | cast_term!(Int64FromUInt32, _)
-                    ) {
-                        ProgramType::Int64
-                    } else {
-                        ProgramType::UInt64
-                    },
-                    integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                    pointee_struct: None,
-                    pointee_struct_size: None,
-                    pointee_volatile: false,
-                    pointee_constant: false,
-                    explicit_qualification: false,
+            Some(crate::surface::lowering::click_cast_term(
+                operand,
+                if matches!(
+                    term,
+                    cast_term!(Int64From32, _) | cast_term!(Int64FromUInt32, _)
+                ) {
+                    ProgramType::Int64
+                } else {
+                    ProgramType::UInt64
                 },
-            })
+                false,
+                false,
+            ))
         }
         cast_term!(UInt32From64, value) => Some(SyntaxTerm::CUnary {
             operand: Box::new(synthesize_surface_bitvector(
@@ -11143,13 +11117,7 @@ fn synthesize_byte_offset(expression: SyntaxTerm, bytes: u32) -> Option<SyntaxTe
         SyntaxTerm::Old(expression) => {
             SyntaxTerm::Old(Box::new(synthesize_byte_offset(*expression, bytes)?))
         }
-        expression => SyntaxTerm::CUnary {
-            operand: Box::new(expression),
-            lowered: ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(ProgramExpression::value(int32(0))),
-                bytes: bytes.into(),
-            },
-        },
+        expression => crate::surface::lowering::byte_offset_term(expression, bytes),
     })
 }
 

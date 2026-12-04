@@ -5687,13 +5687,10 @@ impl RecordedStates {
             return name_base(pointer);
         }
         let base = pointer.with_offset(AddressOffset::constant(0));
-        Some(SyntaxTerm::CUnary {
-            operand: Box::new(name_base(&base)?),
-            lowered: ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
-                bytes: bytes.into(),
-            },
-        })
+        Some(crate::surface::lowering::byte_offset_term(
+            name_base(&base)?,
+            bytes,
+        ))
     }
 
     /// The recorded points at which some local held a pointer into `block`,
