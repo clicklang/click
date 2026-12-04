@@ -636,6 +636,45 @@ struct TermData {
     argument_leaf: std::sync::OnceLock<Box<PureFunctionArgument>>,
 }
 
+thread_local! {
+    // Keys of dropped terms whose release an outer drop on this thread will
+    // perform. `None` outside any term drop.
+    static RELEASED_KEYS: std::cell::RefCell<Option<Vec<NodeKey>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Dropping a term releases its key, and with it the key's children, in a
+/// loop: a dropped child queues its own key instead of recursing, so freeing
+/// a deep term needs a bounded stack.
+impl Drop for TermData {
+    fn drop(&mut self) {
+        let key = std::mem::replace(&mut self.key, NodeKey::released());
+        let outermost = RELEASED_KEYS.try_with(|released| {
+            let mut released = released.borrow_mut();
+            match released.as_mut() {
+                Some(queue) => {
+                    queue.push(key);
+                    None
+                }
+                None => {
+                    *released = Some(Vec::new());
+                    Some(key)
+                }
+            }
+        });
+        let Ok(Some(key)) = outermost else {
+            return;
+        };
+        drop(key);
+        while let Some(key) =
+            RELEASED_KEYS.with(|released| released.borrow_mut().as_mut().and_then(Vec::pop))
+        {
+            drop(key);
+        }
+        RELEASED_KEYS.with(|released| *released.borrow_mut() = None);
+    }
+}
+
 struct NodeKeyData {
     fingerprint: u64,
     ty: KernelType,
@@ -748,6 +787,13 @@ impl Hash for NodeKey {
     }
 }
 impl NodeKey {
+    /// The childless key a dropped term holds once its own key is released.
+    fn released() -> Self {
+        static RELEASED: std::sync::OnceLock<NodeKey> = std::sync::OnceLock::new();
+        RELEASED
+            .get_or_init(|| Self::new(KernelType::Bool, KernelTermNode::BoolLiteral(true)))
+            .clone()
+    }
     fn new(ty: KernelType, node: KernelTermNode) -> Self {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         ty.hash(&mut hash);
