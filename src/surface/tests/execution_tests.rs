@@ -1581,10 +1581,8 @@ fn signature_mismatch_reports_direct_error() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by execution_batch_11")]
 fn pointer_constness_signature_mismatch_displays_both_qualifiers() {
-    for (pointer_type, rendered_type) in [
-        ("struct Value*", "struct Value *"),
-        ("int32*", "int *"),
-    ] {
+    for (pointer_type, rendered_type) in [("struct Value*", "struct Value *"), ("int32*", "int *")]
+    {
         for (click_const, c_const) in [("", "const "), ("const ", "")] {
             let c_source = format!(
                 "struct Value {{ int32 value; }}; int32 read({c_const}{pointer_type} self) {{ return 0; }}"
