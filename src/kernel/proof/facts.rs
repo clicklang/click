@@ -1368,6 +1368,66 @@ impl PureFactStore {
             })
     }
 
+    /// Whether the facts refute an equality goal outright: its two sides
+    /// are in classes of distinct known constants. One class lookup per
+    /// side; a context that already holds a contradiction proves every goal,
+    /// so it never refutes one.
+    pub(crate) fn refutes_equality_goal(&self, goal: &Proposition) -> bool {
+        let Proposition::ConditionIs(condition, true) = goal else {
+            return false;
+        };
+        let Some((format, crate::kernel::CompareRelation::Equal, operands)) =
+            condition.producer_view().comparison()
+        else {
+            return false;
+        };
+        let graph = &self.assumptions().equality_graph;
+        let width_mask = match format {
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64 => u64::MAX,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => u64::from(u32::MAX),
+            _ => return false,
+        };
+        let constant = |operand: crate::kernel::MachineOperandView<'_>| -> Option<u64> {
+            if let Some((_, bits)) = operand.written_literal_bits() {
+                return Some(bits as u64 & width_mask);
+            }
+            let word32 = |operand| match graph.scalar_normalization_class_view(operand)?.1 {
+                crate::kernel::assumptions::SignedConstantResolution::Known(value) => {
+                    Some(value as u32)
+                }
+                _ => None,
+            };
+            if width_mask != u64::MAX {
+                return word32(operand).map(u64::from);
+            }
+            if let Some(value) = graph.uint64_constant_view(operand) {
+                return Some(value);
+            }
+            // A widened word: the constant of the 32-bit class it widens.
+            match operand.cast()? {
+                (
+                    _,
+                    MachineIntegerType::Int32,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                    inner,
+                ) => word32(inner).map(|bits| bits as i32 as i64 as u64),
+                (
+                    _,
+                    MachineIntegerType::UInt32,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                    inner,
+                ) => word32(inner).map(u64::from),
+                _ => None,
+            }
+        };
+        let [left, right] = operands;
+        let (Some(left), Some(right)) = (constant(left), constant(right)) else {
+            return false;
+        };
+        // Ex falso: a contradictory context proves the false goal too.
+        left != right && !self.holds_false() && !self.assumptions().is_inconsistent()
+    }
+
     /// Exact membership of false (or the equivalent negated true) in this branch.
     pub(crate) fn holds_false(&self) -> bool {
         let falsehood =

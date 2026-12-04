@@ -5919,6 +5919,9 @@ mod scaling_tests {
     mod product_identity {
         include!("../../scaling_tests/surface/proof/smart_closures/product_identity_tests.rs");
     }
+    mod refuted_goal {
+        include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
+    }
 }
 
 /// The sides of a native machine equality fact a smart `rewrite` can cite:

@@ -143,6 +143,11 @@ a body that must reach the function's return steps there itself with
 `step_until(function.exit)`. On a stated fact,
 `have P by close();`, there is no C to execute.
 
+An equality goal whose two sides the facts equate to distinct constants
+does not hold, and `close()` refuses it before any search, unless the facts
+contradict each other, when they prove it
+([`a_goal_the_facts_refute_is_refused_without_search.md`](https://github.com/clicklang/click/blob/master/mdtests/a_goal_the_facts_refute_is_refused_without_search.md)).
+
 On an arithmetic goal that its indexed derivations miss, `close()` runs
 arithmetic from premises it selects itself: the facts connected to the goal,
 and the type ranges of the machine values they observe. It also carries

@@ -1464,6 +1464,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "checked-only verification forbids close(); write its proof steps explicitly",
             ));
         }
+        // A goal the facts refute outright has no proof here; every strategy
+        // below would only spend its budget failing to find one.
+        if let Some(goal) = search_input.goal()
+            && search_input.facts().refutes_equality_goal(goal)
+        {
+            return Ok(None);
+        }
         // solve reaches the same failing frame question through several of
         // its strategies and candidates; one closure attempt answers each
         // exact failed question once (`with_closure_failure_memo`).
@@ -5026,6 +5033,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Err(search_input.step_error(
                 "checked-only verification forbids implicit solve; write its proof steps explicitly",
             ));
+        }
+        // A goal the facts refute outright has no proof here; every closer
+        // below would only spend its budget failing to find one.
+        if let Some(goal) = search_input.goal()
+            && search_input.facts().refutes_equality_goal(goal)
+        {
+            return Ok(None);
         }
         if let Some(proof) = Self::try_recorded_allocation_alignment(search_input)? {
             return Ok(Some(proof));
