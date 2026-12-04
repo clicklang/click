@@ -89,9 +89,6 @@ trait VariableSubstitution {
     fn spec_expression(&self, expression: &SpecExpression) -> SpecExpression;
     fn spec_integer(&self, expression: &SpecIntegerExpression) -> SpecIntegerExpression;
     fn spec_proposition(&self, proposition: &SpecProposition) -> SpecProposition;
-    /// A quantifier's binder and body, renamed away from the replacement.
-    /// Held across one whole proposition.
-    fn proposition_scope(&self) -> Option<SubstitutedMemoryScope>;
 }
 
 enum MachineReplacement<'a> {
@@ -389,10 +386,8 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             ),
             Term::Sequence(sequence) => Term::Sequence(walk_sequence(sequence, self)),
             Term::Algebraic(term) => Term::Algebraic(self.algebraic_field(term)),
-            Term::ArrayReadPoint(point) => Term::ArrayReadPoint(
-                point
-                    .with_renamed_memory(crate::kernel::intern_memory(self.memory(point.memory()))),
-            ),
+            // A point names a place, not a term: substitution keeps it.
+            Term::ArrayReadPoint(point) => Term::ArrayReadPoint(point.clone()),
             Term::ExecutionState(state) => {
                 Term::ExecutionState(Box::new(walk_execution_state(state, self)))
             }
@@ -473,14 +468,6 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     }
     fn spec_proposition(&self, proposition: &SpecProposition) -> SpecProposition {
         substitute_bitvector_variable_in_spec_proposition(proposition, self.from, self.operand())
-    }
-    fn proposition_scope(&self) -> Option<SubstitutedMemoryScope> {
-        // Hold the state memo open across the whole proposition, so two
-        // sibling load terms over one state rewrite it once between them.
-        Some(SubstitutedMemoryScope::for_operand(
-            self.from,
-            self.operand(),
-        ))
     }
 }
 
@@ -576,9 +563,6 @@ impl VariableSubstitution for PointerSubstitution<'_> {
     }
     fn spec_proposition(&self, proposition: &SpecProposition) -> SpecProposition {
         substitute_pointer_variable_in_spec_proposition(proposition, self.from, self.to)
-    }
-    fn proposition_scope(&self) -> Option<SubstitutedMemoryScope> {
-        None
     }
 }
 
@@ -1696,7 +1680,6 @@ fn walk_proposition<S: VariableSubstitution + ?Sized>(
     proposition: &Proposition,
     s: &S,
 ) -> Proposition {
-    let _scope = s.proposition_scope();
     match proposition {
         Proposition::VolatileAccess(event) => {
             Proposition::VolatileAccess(std::sync::Arc::new(VolatileAccess {
@@ -1925,9 +1908,8 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             pointer,
             element_type,
         } => PureFunctionArgument::ArrayRef {
-            point: point.as_ref().map(|point| {
-                point.with_renamed_memory(crate::kernel::intern_memory(s.memory(point.memory())))
-            }),
+            // The array's point names where it is read; substitution keeps it.
+            point: point.clone(),
             pointer: s.program_value(pointer),
             element_type: *element_type,
         },
@@ -2727,12 +2709,15 @@ mod resource_frame_substitution_tests {
         let retained_state = crate::kernel::intern_memory(
             base.store(metadata, ProgramValue::Int32(OldMachineTerm::constant(7))),
         );
-        let rewritten = substitute_bitvector_variable_in_shared_memory(
-            &retained_state,
+        let rewritten = substitute_bitvector_variable_in_memory(
+            retained_state.memory(),
             Variable(2_000_000),
             &OldMachineTerm::var(Variable(3_200_000)),
         );
-        assert_eq!(rewritten.arena_id(), retained_state.arena_id());
+        assert_eq!(
+            crate::kernel::intern_memory(rewritten).arena_id(),
+            retained_state.arena_id()
+        );
     }
 
     #[test]
@@ -3280,7 +3265,8 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
         Term::Sequence(sequence) => collect_sequence_bound_variables(sequence, variables),
         Term::Algebraic(term) => collect_algebraic_bound_variables(term.old_form(), variables),
         Term::ExecutionState(state) => collect_execution_state_bound_variables(state, variables),
-        Term::ArrayReadPoint(point) => collect_memory_bound_variables(point.memory(), variables),
+        // A point binds nothing: it names a place.
+        Term::ArrayReadPoint(_) => {}
     }
 }
 
@@ -4237,10 +4223,8 @@ fn collect_call_argument_bound_variables(
         }
         PureFunctionArgument::Algebraic(term) => collect_algebraic_bound_variables(term, variables),
         PureFunctionArgument::Integer(_) => {}
-        PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-            if let Some(point) = point {
-                collect_memory_bound_variables(point.memory(), variables);
-            }
+        // The array's point binds nothing: it names a place.
+        PureFunctionArgument::ArrayRef { pointer, .. } => {
             collect_program_value_bound_variables(pointer, variables);
         }
     }
@@ -4542,10 +4526,8 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
                         collect_algebraic_bound_variables(term, variables)
                     }
                     PureFunctionArgument::Integer(_) => {}
-                    PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-                        if let Some(point) = point {
-                            collect_memory_bound_variables(point.memory(), variables);
-                        }
+                    // The array's point binds nothing: it names a place.
+                    PureFunctionArgument::ArrayRef { pointer, .. } => {
                         collect_program_value_bound_variables(pointer, variables);
                     }
                 }
@@ -6934,13 +6916,14 @@ fn substitute_read<'r>(
         // The selected entry is empty, so only the address changes.
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
-    if same_producer
-        && substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to)
-            == *memory.shared_memory()
-    {
+    // A read's point is a place, not a term: substitution never changes
+    // it, so an unchanged address is an unchanged read
+    // (`design/point-named-reads.md`, 4g).
+    if same_producer {
         return None;
     }
-    // The substitution changes the read, but it was still made at its original site.
+    // The substitution changes the read's address; it is still made at its
+    // original site.
     let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
     let point = memory.reread_at_site(&rewritten_pointer, Some(read.bytes));
     Some(exact(&point, &rewritten_pointer, kind, read.bytes))
@@ -7214,32 +7197,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     ))
 }
 
-/// One in-flight `(from, to)` substitution's already-rewritten states.
-///
-/// A `MemoryLoad` term carries a whole state, and a state's cells can
-/// hold further `MemoryLoad` terms, so the terms a proof builds form a DAG of
-/// states rather than a tree. Rewriting one variable used to walk that DAG
-/// as a tree, re-deriving and re-interning every shared state once per path
-/// that reaches it: in `mdtests/rb_replace_node_with_children.md`, whose three
-/// nested `unfold`s name a cell at each level, 96 variable substitutions cost
-/// 965,776 state rebuilds.
-///
-/// SymbolicMemory states are interned, so the rewrite of one is a pure function of its
-/// arena id and the `(from, to)` pair. Keyed by that id, each distinct
-/// state is rebuilt exactly once per substitution and the walk becomes
-/// linear in the DAG's nodes. The frame holds the borrowed replacement term's
-/// address: the term is alive for as long as the frame, so an equal address is
-/// the same object with the same contents, the argument
-/// `PureFactContextIdScope` uses.
-struct SubstitutedMemoryFrame {
-    from: Variable,
-    to: MemoryReplacementIdentity,
-    substituted: std::collections::HashMap<(u32, u32), SharedMemory>,
-}
 
 thread_local! {
-    static SUBSTITUTED_MEMORIES: std::cell::RefCell<Vec<SubstitutedMemoryFrame>> =
-        const { std::cell::RefCell::new(Vec::new()) };
     /// Interned states a variable was found not to occur in. A quantified
     /// fact over `m[p + j]` names its binder only in the address, never in
     /// the state, yet each instantiation used to rewrite the whole
@@ -7254,89 +7213,6 @@ thread_local! {
 
 /// Entries kept before the absent-variable memo is cleared.
 const MEMORY_LACKS_VARIABLE_LIMIT: usize = 1 << 20;
-
-/// Opens (or joins) the state memo for one `(from, to)` substitution.
-struct SubstitutedMemoryScope {
-    pushed: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MemoryReplacementIdentity {
-    Written(usize),
-    Root(u64),
-}
-
-impl SubstitutedMemoryScope {
-    fn for_operand(from: Variable, to: MachineOperandView<'_>) -> Self {
-        let identity = match to {
-            MachineOperandView::Old(written) => {
-                MemoryReplacementIdentity::Written(written as *const OldMachineTerm as usize)
-            }
-            MachineOperandView::Shared(root) => MemoryReplacementIdentity::Root(root.id()),
-        };
-        let joined = SUBSTITUTED_MEMORIES.with(|frames| {
-            frames
-                .borrow()
-                .last()
-                .is_some_and(|frame| frame.from == from && frame.to == identity)
-        });
-        if joined {
-            return Self { pushed: false };
-        }
-        SUBSTITUTED_MEMORIES.with(|frames| {
-            frames.borrow_mut().push(SubstitutedMemoryFrame {
-                from,
-                to: identity,
-                substituted: std::collections::HashMap::new(),
-            });
-        });
-        Self { pushed: true }
-    }
-}
-
-impl Drop for SubstitutedMemoryScope {
-    fn drop(&mut self) {
-        if self.pushed {
-            SUBSTITUTED_MEMORIES.with(|frames| {
-                frames.borrow_mut().pop();
-            });
-        }
-    }
-}
-
-/// Rewrites one variable inside an interned state, reusing this
-/// substitution's earlier answer for the same state.
-fn substitute_bitvector_variable_in_shared_memory<'r>(
-    memory: &SharedMemory,
-    from: Variable,
-    to: impl Into<MachineOperandView<'r>>,
-) -> SharedMemory {
-    let to = to.into();
-    let identity = memory.arena_id();
-    if memory_lacks_variable(identity, from) {
-        return memory.clone();
-    }
-    let _scope = SubstitutedMemoryScope::for_operand(from, to);
-    let substituted = SUBSTITUTED_MEMORIES.with(|frames| {
-        frames
-            .borrow()
-            .last()
-            .and_then(|frame| frame.substituted.get(&identity).cloned())
-    });
-    if let Some(substituted) = substituted {
-        return substituted;
-    }
-    let substituted = crate::kernel::intern_memory(rewrite_memory_state(memory.memory(), from, to));
-    if substituted == *memory {
-        record_memory_lacks_variable(identity, from);
-    }
-    SUBSTITUTED_MEMORIES.with(|frames| {
-        if let Some(frame) = frames.borrow_mut().last_mut() {
-            frame.substituted.insert(identity, substituted.clone());
-        }
-    });
-    substituted
-}
 
 /// Rewrites one variable throughout a memory state.
 ///
@@ -7873,11 +7749,8 @@ fn substitute_pointer_variable_in_term(term: &Term, from: Variable, to: &Address
             }
             .into(),
         ),
-        Term::ArrayReadPoint(point) => {
-            Term::ArrayReadPoint(point.with_renamed_memory(crate::kernel::intern_memory(
-                substitute_pointer_variable_in_memory(point.memory(), from, to),
-            )))
-        }
+        // A point names a place, not a term: substitution keeps it.
+        Term::ArrayReadPoint(point) => Term::ArrayReadPoint(point.clone()),
         Term::ExecutionState(state) => Term::ExecutionState(Box::new(
             substitute_pointer_variable_in_execution_state(state, from, to),
         )),

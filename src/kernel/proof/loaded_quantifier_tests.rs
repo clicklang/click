@@ -183,6 +183,9 @@ fn loaded_quantifier_guard_matching_preserves_machine_binder_width() {
     }
 }
 
+/// A read's state is keyed by its point, with no lookup in the state's
+/// variable index (`design/point-named-reads.md`, 4g): the fast path
+/// decides these facts without a prepared index, as the retained order does.
 #[test]
 fn loaded_quantifier_without_prepared_state_matches_retained_order() {
     let _session = crate::kernel::VerificationSession::enter();
@@ -201,7 +204,7 @@ fn loaded_quantifier_without_prepared_state_matches_retained_order() {
             crate::kernel::proof::fact_keys::selected_state_quantified_alpha_equivalent(
                 source, requested
             ),
-            None,
+            Some(true),
         );
         assert!(quantified_binder_equivalent(source, requested));
     }
