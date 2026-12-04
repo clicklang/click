@@ -65,34 +65,34 @@ pub(in crate::kernel) fn map_index_with_descent(
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_fold(value, map_leaf, rebuild, descend, |_| Ok(None))
+    map_index_with_selected_roots(value, map_leaf, rebuild, descend, |_| Ok(None))
 }
 
-pub(in crate::kernel) fn map_index_with_fold(
+pub(in crate::kernel) fn map_index_with_selected_roots(
     value: &SharedMachineIntegerTerm,
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
-    map_fold: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
+    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_fold_and_cache(
+    map_index_with_selected_roots_and_cache(
         value,
         map_leaf,
         rebuild,
         descend,
-        map_fold,
+        map_root,
         &mut HashMap::new(),
     )
 }
 
 /// Reuse work across roots in one substitution scope. Callers own the memo;
 /// neither states nor substitutions may change while it is reused.
-pub(in crate::kernel) fn map_index_with_fold_and_cache(
+pub(in crate::kernel) fn map_index_with_selected_roots_and_cache(
     value: &SharedMachineIntegerTerm,
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
-    map_fold: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
+    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
     results: &mut HashMap<u64, KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
     map_index_with_guard(
@@ -100,7 +100,7 @@ pub(in crate::kernel) fn map_index_with_fold_and_cache(
         &map_leaf,
         rebuild,
         descend,
-        map_fold,
+        map_root,
         |condition| {
             let guard = OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
@@ -122,7 +122,7 @@ fn map_index_with_guard(
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
-    map_fold: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
+    map_root: impl Fn(&KernelTerm) -> Result<Option<KernelTerm>, ()>,
     map_guard: impl Fn(&KernelTerm) -> Option<KernelTerm>,
     results: &mut HashMap<u64, KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
@@ -144,8 +144,8 @@ fn map_index_with_guard(
         }
         if matches!(
             node.node(),
-            KernelTermNode::Fold(_) | KernelTermNode::Match(_)
-        ) && let Some(mapped) = map_fold(node).ok()?
+            KernelTermNode::Fold(_) | KernelTermNode::Match(_) | KernelTermNode::MemoryLoad { .. }
+        ) && let Some(mapped) = map_root(node).ok()?
         {
             results.insert(node.id(), mapped);
             continue;
@@ -226,7 +226,9 @@ pub(in crate::kernel) fn transported_scaled_index(
         .or_else(|| match view {
             MachineOperandView::Shared(root)
                 if match root.node() {
-                    KernelTermNode::Call { .. } | KernelTermNode::MachineWordCall { .. } => true,
+                    KernelTermNode::Call { .. }
+                    | KernelTermNode::MachineWordCall { .. }
+                    | KernelTermNode::MemoryLoad { .. } => true,
                     KernelTermNode::MachineObservationInput { observation, .. } => {
                         observation.written_call_parts().is_some()
                             || observation.captured_machine_application().is_some()

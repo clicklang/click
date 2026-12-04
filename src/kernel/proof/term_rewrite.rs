@@ -6444,6 +6444,15 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    pub(in crate::kernel) fn address(&mut self, address: &Address) -> Address {
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            collect_pointer_carriers(address, &mut variables);
+            self.reserve_source_variables(variables);
+        }
+        self.pointer(address)
+    }
+
     fn pointer(&mut self, p: &Address) -> Address {
         if self.checked_work_exhausted() {
             return exhausted_pointer();
@@ -6494,12 +6503,16 @@ impl<'a> TermRewrite<'a> {
                 self.changed = true;
                 // Rewriting changes the selected address, not the read into
                 // its stored value. Keep the immutable defining state.
-                crate::kernel::Load::at(
+                let point = if self.bitvector.is_some()
+                    && read.point.is_exact_read()
+                    && read.point.has_certified_read_view()
+                {
                     read.point
-                        .reread_at_site(&address, Some(crate::kernel::C_POINTER_BYTE_WIDTH)),
-                    &address,
-                )
-                .base()
+                } else {
+                    read.point
+                        .reread_at_site(&address, Some(crate::kernel::C_POINTER_BYTE_WIDTH))
+                };
+                crate::kernel::Load::at(point, &address).base()
             } else {
                 p.base.clone()
             };
@@ -6664,7 +6677,14 @@ impl<'a> TermRewrite<'a> {
         let native = view
             .literal()
             .map(std::borrow::Cow::Owned)
-            .or_else(|| view.read_source());
+            .or_else(|| match view {
+                MachineOperandView::Shared(root)
+                    if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) =>
+                {
+                    None
+                }
+                _ => view.read_source(),
+            });
         if let Some(native) = native {
             let native = if self.resolve_registered_loads {
                 canonicalize_integer_to_machine_constant(native.into_owned())

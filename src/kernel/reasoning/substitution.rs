@@ -1886,12 +1886,16 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             PureFunctionArgument::Integer(s.integer(value.as_ref()).into())
         }
         PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::SharedMachine(
-            crate::kernel::memory_history::map_shared_pointer_index_with_fold(
+            crate::kernel::memory_history::map_shared_pointer_index_with_selected_roots(
                 value,
                 |leaf| Some(s.bitvector(leaf)),
                 crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
                 |_| true,
                 |root| {
+                    if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                        let word = StoredMachineTerm::from_root(root.clone()).ok_or(())?;
+                        return Ok(s.stored_word(&word).root().cloned());
+                    }
                     let result = s.expression_value(&ExecutionValue::Shared(root.clone()));
                     let (format, view) = result.machine().ok_or(())?;
                     Ok(Some(KernelTerm::retained_machine_operand(format, view)))
@@ -6568,9 +6572,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition<'a>(
     let mut retained_rewrite = None;
     let mut machine_results = std::collections::HashMap::new();
     let mut map_machine = |argument: &KernelTerm, format: MachineIntegerType| {
-        // Opening a binder with a written leaf substitutes through the state of
-        // a read as well as its address. The checked expression rewrite keeps
-        // the state opaque, so use the state-aware traversal for those leaves.
+        // The selected-root traversal handles written leaves and keeps each
+        // read at its original program point when rewriting the address.
         if matches!(replacement, MachineOperandView::Shared(_))
             && replacement.written_leaf().is_none()
         {
@@ -6594,6 +6597,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition<'a>(
             crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
             |_| true,
             |root| {
+                if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                    return Ok(Some(substitute_shared_read(root, from, replacement)));
+                }
                 let mut rewrite =
                     crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, replacement);
                 rewrite.enable_registered_load_resolution();
@@ -6896,37 +6902,45 @@ fn substitute_read<'r>(
         )
     };
     let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
-    let same_producer = rewritten_pointer
+    if rewritten_pointer
         .shared()
-        .same_written_producer(pointer.shared());
+        .same_written_producer(pointer.shared())
+    {
+        return None;
+    }
     // A certified exact read fixes its program point. Substitute in
     // the address expression at that point.
     if memory.is_exact_read() && memory.has_certified_read_view() {
-        if same_producer {
-            return None;
-        }
         let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, kind)
             .unwrap_or_else(|| kind.byte_width());
         return Some(exact(memory, &rewritten_pointer, kind, bytes));
     }
     if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, kind) {
-        if same_producer {
-            return None;
-        }
         // The selected entry is empty, so only the address changes.
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
-    // A read's point is a place, not a term: substitution never changes
-    // it, so an unchanged address is an unchanged read
-    // (`design/point-named-reads.md`, 4g).
-    if same_producer {
-        return None;
-    }
-    // The substitution changes the read's address; it is still made at its
-    // original site.
+    // Select the rewritten cell's version at the original read site.
     let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
     let point = memory.reread_at_site(&rewritten_pointer, Some(read.bytes));
     Some(exact(&point, &rewritten_pointer, kind, read.bytes))
+}
+
+fn substitute_shared_read(
+    root: &KernelTerm,
+    from: Variable,
+    to: MachineOperandView<'_>,
+) -> KernelTerm {
+    let KernelType::Program(ty) = root.ty() else {
+        unreachable!("scalar read type");
+    };
+    let format = MachineIntegerType::from_program_type(*ty).expect("machine read format");
+    substitute_read(MachineOperandView::Shared(root), from, to)
+        .map_or_else(|| root.clone(), |read| read.operand(format))
+}
+
+#[cfg(test)]
+mod read_substitution_scaling_tests {
+    include!("../../scaling_tests/kernel/reasoning/substitution/read_substitution.rs");
 }
 
 pub(crate) fn substitute_bitvector_variable<'a>(
@@ -7108,12 +7122,15 @@ fn substitute_in_scaled_pointer_index(
     to: MachineOperandView<'_>,
 ) -> Option<AddressOffset> {
     let substitution = BitvectorSubstitution::from_operand(from, to);
-    let rewritten = crate::kernel::memory_history::map_shared_pointer_index_with_fold(
+    let rewritten = crate::kernel::memory_history::map_shared_pointer_index_with_selected_roots(
         value,
         |leaf| Some(substitution.bitvector(leaf)),
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
         |_| true,
         |root| {
+            if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                return Ok(Some(substitute_shared_read(root, from, to)));
+            }
             let source = OldMachineTerm::var(from);
             let mut rewrite =
                 crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to);
@@ -7178,23 +7195,18 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     to: impl Into<MachineOperandView<'r>>,
 ) -> Address {
     let to = to.into();
-    if matches!(pointer.base, AddressBase::PureFunctionApplication(_)) {
+    if matches!(
+        pointer.base,
+        AddressBase::Load(_) | AddressBase::PureFunctionApplication(_)
+    ) {
         let source = OldMachineTerm::var(from);
-        let term = Term::ProgramValue(ProgramValue::pointer(pointer.clone()).into());
-        let Some(ProgramValue::Pointer(result)) =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to)
-                .term(&term)
-                .into_program_value_native()
-        else {
-            unreachable!()
-        };
-        return result.into_pointer();
+        return crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to)
+            .address(pointer);
     }
-    pointer.with_offset(substitute_bitvector_variable_in_pointer_offset(
-        &pointer.offset,
-        from,
-        to,
-    ))
+    match substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to) {
+        std::borrow::Cow::Borrowed(_) => pointer.clone(),
+        std::borrow::Cow::Owned(offset) => pointer.with_offset(offset),
+    }
 }
 
 thread_local! {
@@ -7893,15 +7905,8 @@ fn substitute_pointer_variable_in_pointer(
     to: &Address,
 ) -> Address {
     if matches!(&pointer.base, AddressBase::PureFunctionApplication(_)) {
-        let term = Term::ProgramValue(ProgramValue::pointer(pointer.clone()).into());
-        let Some(ProgramValue::Pointer(result)) =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .term(&term)
-                .into_program_value_native()
-        else {
-            unreachable!()
-        };
-        return result.into_pointer();
+        return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+            .address(pointer);
     }
     if matches!(pointer.base, AddressBase::ExternalObject(variable) if variable == from) {
         let identity = to.object_identity();
