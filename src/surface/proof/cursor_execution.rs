@@ -2529,7 +2529,20 @@ fn execute_step_from_frontier_position_selecting_path(
                 for fact in case_facts {
                     completed_execution_facts.push(ExecutionPureFact::new(fact));
                 }
-                terminal_cases.push(transition.path_facts.clone());
+                // A load's address case keeps only its offsets; its
+                // producer kept the two addresses it compared beside it.
+                let compared_addresses = transition
+                    .native_step
+                    .facts()
+                    .iter()
+                    .filter_map(|fact| {
+                        Some((
+                            fact.proposition().clone(),
+                            fact.compared_addresses()?.clone(),
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                terminal_cases.push((transition.path_facts.clone(), compared_addresses));
                 completed_outcomes.push((
                     outcome,
                     completed_execution_facts,

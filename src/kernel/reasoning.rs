@@ -16,15 +16,17 @@ pub(in crate::kernel) mod variable_collection;
 pub(super) use memory_resolution::*;
 pub(super) use order_reasoning::*;
 #[cfg(test)]
+pub(super) use path_facts::add_address_offset_equality_execution_pure_facts;
+#[cfg(test)]
 pub(super) use path_facts::element_index_from_offset_with_facts;
 #[cfg(test)]
 pub(super) use path_facts::forall_int32;
 pub(super) use path_facts::{ExactElementDelta, exact_element_delta_from_offset};
 pub use path_facts::{LoweringIntroduction, LoweringIntroductions};
 pub(super) use path_facts::{
-    PreparedExecutionPath, add_address_offset_equality_execution_pure_facts,
-    add_condition_path_fact, add_decided_condition_path_fact, add_internal_condition_path_fact,
-    add_path_fact, add_proof_obligation, add_proof_obligation_with_context,
+    PreparedExecutionPath, add_address_equality_case_execution_pure_facts, add_condition_path_fact,
+    add_decided_condition_path_fact, add_internal_condition_path_fact, add_path_fact,
+    add_proof_obligation, add_proof_obligation_with_context,
     add_required_proof_obligation_with_context, add_required_proof_obligation_without_search,
     append_required_proof_obligations, append_required_proof_obligations_under_path_context,
     append_required_proof_obligations_without_search, assumptions_with_path_context,

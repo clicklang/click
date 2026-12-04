@@ -313,7 +313,7 @@ pub(super) fn try_closure<'a>(root: &Proof<'a>) -> Result<Option<Proof<'a>>, Cli
         };
         proof = proof.driver().apply_step(step)?;
     }
-    match proof.driver().apply_step(ProofStep::Known) {
+    match proof.driver().apply_step(ProofStep::CloseByFact) {
         Ok(closed) => Ok(Some(closed)),
         Err(_) => {
             if let Some(error) = failure_error(&proof) {

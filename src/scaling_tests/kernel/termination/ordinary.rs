@@ -54,7 +54,7 @@ fn whole_termination_proof_and_completion_scale_with_explicit_output() {
                     proof = proof.check_termination(&step).unwrap().0;
                 }
                 proof
-                    .apply_known(PropositionKnownContext::Exact)
+                    .apply_close_by_fact(PropositionKnownContext::Exact)
                     .unwrap_or_else(|_| panic!("checked termination facts close the root"))
             })
         });
@@ -103,7 +103,7 @@ fn publishing_selected_promises_does_not_visit_unrelated_rule_subjects() {
             proof = proof.check_termination(&step).unwrap().0;
         }
         let proof = proof
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .unwrap_or_else(|_| panic!("the selected promise was proved"));
         let (completed, work) = crate::instrumentation::measure_deterministic_work(|| {
             proof.finish_program_termination().unwrap().complete()

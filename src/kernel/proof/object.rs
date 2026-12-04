@@ -1055,7 +1055,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         )
     }
 
-    pub(crate) fn apply_known(
+    pub(crate) fn apply_close_by_fact(
         &self,
         context: PropositionKnownContext,
     ) -> Result<Self, PropositionCloseError> {
@@ -3293,7 +3293,7 @@ mod tests {
         // Check the empty context and initialize the shared goal representation.
         assert!(
             known_computation_proof(equal.clone(), PureFactStore::default())
-                .apply_known(PropositionKnownContext::Pure)
+                .apply_close_by_fact(PropositionKnownContext::Pure)
                 .is_ok()
         );
         let mut baseline = None;
@@ -3312,13 +3312,14 @@ mod tests {
                 }
             }
             let proof = known_computation_proof(equal.clone(), facts.clone());
-            let (checked, work) =
-                measure_deterministic_work(|| proof.apply_known(PropositionKnownContext::Pure));
+            let (checked, work) = measure_deterministic_work(|| {
+                proof.apply_close_by_fact(PropositionKnownContext::Pure)
+            });
             assert!(checked.is_ok());
             assert_eq!(work, *baseline.get_or_insert(work), "fact count {size}");
             assert!(
                 known_computation_proof(different_capture.clone(), facts)
-                    .apply_known(PropositionKnownContext::Pure)
+                    .apply_close_by_fact(PropositionKnownContext::Pure)
                     .is_err()
             );
         }
@@ -3348,7 +3349,7 @@ mod tests {
         ] {
             assert!(
                 known_computation_proof(goal, PureFactStore::default())
-                    .apply_known(PropositionKnownContext::Exact)
+                    .apply_close_by_fact(PropositionKnownContext::Exact)
                     .is_err()
             );
         }
@@ -3365,7 +3366,7 @@ mod tests {
         ] {
             assert!(
                 known_computation_proof(goal, PureFactStore::default())
-                    .apply_known(PropositionKnownContext::Exact)
+                    .apply_close_by_fact(PropositionKnownContext::Exact)
                     .is_ok()
             );
         }
@@ -3766,12 +3767,12 @@ mod tests {
                 PureFactStore::from_ordered(std::slice::from_ref(&quantified_source)),
                 quantified_goal.clone(),
             )
-            .apply_known(PropositionKnownContext::Materialized)
+            .apply_close_by_fact(PropositionKnownContext::Materialized)
             .is_ok()
         );
         assert!(
             root(PureFactStore::default(), quantified_goal)
-                .apply_known(PropositionKnownContext::Materialized)
+                .apply_close_by_fact(PropositionKnownContext::Materialized)
                 .is_err()
         );
 
@@ -3810,12 +3811,12 @@ mod tests {
                 PureFactStore::from_ordered(std::slice::from_ref(&fold_fact)),
                 fold_goal.clone(),
             )
-            .apply_known(PropositionKnownContext::Materialized)
+            .apply_close_by_fact(PropositionKnownContext::Materialized)
             .is_ok()
         );
         assert!(
             root(PureFactStore::default(), fold_goal.clone())
-                .apply_known(PropositionKnownContext::Materialized)
+                .apply_close_by_fact(PropositionKnownContext::Materialized)
                 .is_err()
         );
 
@@ -3828,7 +3829,7 @@ mod tests {
                 PureFactStore::from_ordered(&[loadable(before, Variable(70))]),
                 loadable(changed, Variable(71)),
             )
-            .apply_known(PropositionKnownContext::Materialized)
+            .apply_close_by_fact(PropositionKnownContext::Materialized)
             .is_err()
         );
     }
@@ -3897,7 +3898,10 @@ mod tests {
                 |_, _| (),
             )
             .unwrap();
-        assert!(body.apply_known(PropositionKnownContext::Pure).is_err());
+        assert!(
+            body.apply_close_by_fact(PropositionKnownContext::Pure)
+                .is_err()
+        );
         assert!(
             frontier
                 .retain_invariant_body(scope.clone(), &body)
@@ -3910,7 +3914,7 @@ mod tests {
         };
         assumed.state.facts = assumed.state.facts.with_fact(goal.proposition().clone());
         let unrelated = TestProof::root((), assumed)
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .ok()
             .unwrap();
         assert!(frontier.retain_invariant_body(scope, &unrelated).is_err());
@@ -3935,7 +3939,7 @@ mod tests {
             let proof: ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ()> =
                 ProofObject::root((), branch);
             let checked = proof
-                .apply_known(PropositionKnownContext::Exact)
+                .apply_close_by_fact(PropositionKnownContext::Exact)
                 .ok()
                 .unwrap()
                 .completed_proposition()

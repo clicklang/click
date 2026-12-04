@@ -1441,6 +1441,14 @@ fn identity_operands(
 fn kernel_upper_bound_split_candidate(
     proposition: &Proposition,
 ) -> Option<(Variable, crate::kernel::SharedMachineIntegerTerm)> {
+    kernel_upper_bound_split(proposition).map(|(variable, pivot, _)| (variable, pivot))
+}
+
+/// [`kernel_upper_bound_split_candidate`], with whether the bound is the
+/// strict successor form `x < pivot + 1` rather than `x <= pivot`.
+fn kernel_upper_bound_split(
+    proposition: &Proposition,
+) -> Option<(Variable, crate::kernel::SharedMachineIntegerTerm, bool)> {
     let Proposition::ConditionIs(condition, true) = proposition else {
         return None;
     };
@@ -1453,6 +1461,7 @@ fn kernel_upper_bound_split_candidate(
     }
     let variable = *comparison.operands[0].operand_view().variable()?;
     let right = comparison.operands[1].operand_view();
+    let successor = comparison.relation == CompareRelation::LessThan;
     let pivot = match comparison.relation {
         CompareRelation::LessEqual => right,
         CompareRelation::LessThan => {
@@ -1470,7 +1479,7 @@ fn kernel_upper_bound_split_candidate(
     };
     // Candidate inspection retains the shared pivot. Rejected candidates
     // must not export arithmetic or depend on an earlier export's cache.
-    Some((variable, pivot.retain(MachineIntegerType::Int32)))
+    Some((variable, pivot.retain(MachineIntegerType::Int32), successor))
 }
 
 /// An Integer observation, `to_integer(x)`, possibly under the `let`s of a
@@ -1514,8 +1523,13 @@ fn native_uint32_split_operand(operand: SyntaxTerm) -> SyntaxTerm {
     native_machine_operand(operand, crate::kernel::ProgramType::UInt32)
 }
 
+/// The split condition `x < pivot` written from the spelling of an upper
+/// bound on `x`. The spelling must have the kernel bound's own shape:
+/// `x <= pivot`, or `x < pivot + 1` when `successor`. Another spelling
+/// states the bound some other way, and gives no spelling of the split.
 fn surface_upper_bound_split_condition(
     proposition: &SyntaxProposition,
+    successor: bool,
 ) -> Option<SyntaxProposition> {
     match proposition {
         SyntaxProposition::At {
@@ -1523,13 +1537,13 @@ fn surface_upper_bound_split_condition(
             proposition,
         } => Some(SyntaxProposition::At {
             selector: selector.clone(),
-            proposition: Box::new(surface_upper_bound_split_condition(proposition)?),
+            proposition: Box::new(surface_upper_bound_split_condition(proposition, successor)?),
         }),
         SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::LessEqual,
             right,
-        } => Some(SyntaxProposition::Comparison {
+        } if !successor => Some(SyntaxProposition::Comparison {
             left: left.clone(),
             operator: ComparisonOperator::LessThan,
             right: native_int32_split_operand(right.clone()),
@@ -1538,27 +1552,15 @@ fn surface_upper_bound_split_condition(
             left,
             operator: ComparisonOperator::LessThan,
             right: SyntaxTerm::Add(pivot, one),
-        } if **one == SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))) => {
+        } if successor
+            && **one == SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))) =>
+        {
             Some(SyntaxProposition::Comparison {
                 left: left.clone(),
                 operator: ComparisonOperator::LessThan,
                 right: native_int32_split_operand(pivot.as_ref().clone()),
             })
         }
-        SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessThan,
-            right,
-        } => Some(SyntaxProposition::Comparison {
-            left: left.clone(),
-            operator: ComparisonOperator::LessThan,
-            right: native_int32_split_operand(SyntaxTerm::Subtract(
-                Box::new(right.clone()),
-                Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    int32(1),
-                ))),
-            )),
-        }),
         _ => None,
     }
 }
@@ -2472,7 +2474,7 @@ impl<'a> Proof<'a> {
     }
 
     /// Name the leaves of a wide logical conjunction before closing it.
-    /// Sequential checked `have` steps and `known` keep the certificate
+    /// Sequential checked `have` steps and `close()` keep the certificate
     /// shallow without changing the kernel goal or its grouping. Reification
     /// is presentation only: every leaf must lower back to the exact goal.
     pub(in crate::surface::proof) fn wide_conjunction_surfaces(
@@ -3856,7 +3858,7 @@ fn entry_anchored_constructor_equality(
 }
 
 /// The direct logical closing steps, in their fixed order, whose kernel rule
-/// can match the goal's outer connective. `known` closes a conjunction
+/// can match the goal's outer connective. `close()` closes a conjunction
 /// or disjunction from facts as well as a goal that is itself a fact, and
 /// `enumerate` closes only a universal; on any other goal it is refused
 /// before it reads a fact, so omitting it changes no outcome and saves
@@ -3875,7 +3877,7 @@ fn normalization_refutes(proposition: &Proposition) -> bool {
 }
 
 fn direct_logical_candidates(goal: Option<&Proposition>) -> Vec<ProofStep> {
-    let mut steps = vec![ProofStep::Known];
+    let mut steps = vec![ProofStep::CloseByFact];
     // Without a proposition goal, keep both candidate refusals in the trace.
     if matches!(goal, Some(Proposition::ForAll { .. }) | None) {
         steps.push(ProofStep::Enumerate);
@@ -5389,7 +5391,7 @@ fn swapped_bitvector_equality(fact: &Proposition) -> Option<Proposition> {
 
 /// Whether a goal is explicitly named by a restricted premise, either as
 /// the premise itself or as one of its conjunction leaves. Checked fact
-/// indexing makes those leaves available to `known`; this predicate
+/// indexing makes those leaves available to `close()`; this predicate
 /// keeps that closure tied to the user's finite `using` list.
 fn selected_premise_contains_goal(premise: &Proposition, goal: &Proposition) -> bool {
     if premise == goal || condition_polarity_equivalent(premise, goal) {

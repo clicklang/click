@@ -21,7 +21,7 @@ fn callable_signature_mismatch_displays_both_signatures() {
     assert!(
         error
             .message()
-            .contains(".click has uint32 (*)(uint32) f, C has int32 (*)(int32) f"),
+            .contains(".click has `uint32 (*)(uint32) f`, C has `int32 (*)(int32) f`"),
         "{}",
         error.message()
     );

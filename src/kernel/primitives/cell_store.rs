@@ -517,7 +517,7 @@ impl CellRun {
     /// The memory every slot's load reads.
     /// The memory the run's slots are read in; none for a constant run.
     pub(crate) fn source(&self) -> Option<&SharedMemory> {
-        self.source.as_ref().map(ProgramPoint::shared_memory)
+        self.source.as_ref().map(ProgramPoint::seen_memory)
     }
 
     /// The point the run's slots are read at; none for a constant run.
@@ -638,10 +638,6 @@ impl CellRun {
             }
             RunValueMode::Constant(value) => return value.clone(),
         };
-        if !matches!(self.element_type, ProgramType::Parameter(_)) {
-            // The run knows the element width even at a symbolic address.
-            crate::kernel::eval::record_load_access_width(&pointer, self.element_type.byte_width());
-        }
         crate::kernel::eval::canonical_cell_value(
             self.reading_source(),
             &pointer,
@@ -3767,16 +3763,11 @@ mod tests {
                 else {
                     panic!("typed symbolic read");
                 };
-                let address = base.offset_by_bytes(index * 8);
                 assert_eq!(
                     crate::kernel::eval::scalar_read_observation(
                         crate::kernel::MachineOperandView::Old(&read)
                     )
                     .map(|observation| observation.bytes),
-                    Some(4)
-                );
-                assert_eq!(
-                    crate::kernel::eval::recorded_load_access_width(&address),
                     Some(4)
                 );
             }
@@ -3973,7 +3964,7 @@ mod tests {
                                 plain.element_width(),
                                 plain.element_type(),
                                 plain.count(),
-                                plain.reading_source().shared_memory().clone(),
+                                plain.reading_source().seen_memory().clone(),
                                 mode,
                                 IndexIntervals::default(),
                             )

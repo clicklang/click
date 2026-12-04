@@ -78,6 +78,7 @@ impl<'a> ScalarReadDescriptor<'a> {
         use crate::kernel::{KernelTermNode, MachineOperandView};
         let Some((format, word)) = self
             .point
+            .seen_memory()
             .memory()
             .cells
             .concrete()
@@ -134,6 +135,7 @@ impl<'a> ScalarReadDescriptor<'a> {
                 .read_point()
                 .expect("selected scalar read");
             point
+                .seen_memory()
                 .memory()
                 .known_value(address)
                 .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
@@ -185,8 +187,9 @@ impl ScalarReadComparisonIdentity {
 /// The existing cold version-selection route, with no new callers or walks.
 /// This does not publish the selected read's observation; the compatibility
 /// adapter does so once, after selection and before filling its cache.
-/// `observed_bytes` distinguishes a known access width from the conservative
-/// untyped default, preserving the adapter's cache invalidation rules.
+/// `observed_bytes` is the read's intrinsic narrow width, when it has one; a
+/// read without one is selected at its kind's conservative width. The result
+/// depends on the read alone, so the adapter caches it unconditionally.
 pub(super) fn select_comparison_identity(
     read: ScalarReadDescriptor<'_>,
 ) -> (ScalarReadComparisonIdentity, Option<u32>) {
@@ -198,16 +201,13 @@ pub(super) fn select_comparison_identity(
         crate::kernel::MachineOperandView::Old(selected.as_ref().unwrap_or(&bits))
             .read_point()
             .expect("selected scalar read");
-    let recorded_bytes = narrow_bytes
-        .or_else(|| recorded_load_access_width(original_pointer))
-        .or_else(|| recorded_load_access_width(pointer));
-    let bytes = recorded_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
+    let bytes = narrow_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
     let version = memory
         .unchanged_since(pointer, bytes)
         .unwrap_or_else(|| memory.clone().for_exact_read());
     (
         ScalarReadComparisonIdentity::new(version, original_pointer, kind),
-        recorded_bytes,
+        narrow_bytes,
     )
 }
 

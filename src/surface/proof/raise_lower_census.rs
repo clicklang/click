@@ -391,7 +391,7 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(error.to_string().contains("known"), "{error}");
+        assert!(error.to_string().contains("close()"), "{error}");
     }
 
     #[test]
@@ -521,7 +521,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -568,7 +568,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -618,7 +618,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -666,7 +666,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -750,7 +750,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -801,7 +801,7 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("`known` requires the current goal as an available semantic fact"),
+                    .contains("`close()` requires the current goal as an available semantic fact"),
                 "{error}"
             );
         }
@@ -930,7 +930,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }
@@ -995,7 +995,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("`known` requires the current goal as an available semantic fact"),
+                .contains("`close()` requires the current goal as an available semantic fact"),
             "{error}"
         );
     }

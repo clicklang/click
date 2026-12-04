@@ -72,7 +72,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             proof = next;
         }
-        let closed = proof.driver().apply_step(ProofStep::Known)?;
+        let closed = proof.driver().apply_step(ProofStep::CloseByFact)?;
         Ok(closed.focused_discharged().then_some(closed))
     }
 
@@ -95,7 +95,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let scope = search_input.driver().open_have(domain)?;
             if let Some(closed) = scope.driver().try_signed_definedness_closure()? {
-                return Ok(Some(closed.join()?.driver().apply_step(ProofStep::Known)?));
+                return Ok(Some(
+                    closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
+                ));
             }
             return Ok(None);
         }
@@ -319,7 +321,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 return Ok(None);
             };
-            return Ok(Some(closed.join()?.driver().apply_step(ProofStep::Known)?));
+            return Ok(Some(
+                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
+            ));
         }
         let Some(goal) = search_input.goal() else {
             return Ok(None);

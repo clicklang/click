@@ -319,11 +319,7 @@ impl TermRewrite<'_> {
                     if let Some((point, address, kind)) = view.written_read_point()
                         && let Some((replacement, variables)) =
                             self.comparison_reads.and_then(|reads| {
-                                reads.get(&(
-                                    point.shared_memory().arena_id(),
-                                    address.clone(),
-                                    kind,
-                                ))
+                                reads.get(&(point.seen_memory().arena_id(), address.clone(), kind))
                             })
                         && !variables.is_bound_in(&self.scope)
                     {
@@ -413,6 +409,17 @@ impl TermRewrite<'_> {
                 KernelTermNode::ApplicationCount(count) => {
                     KernelTerm::application_count(&self.rewrite_application(&count.application)?)
                         .with_machine_observation_type(format)
+                }
+                node if let Some(WrittenWordSlot::Count(application, _)) =
+                    node.written_word_slot() =>
+                {
+                    let rewritten = self.rewrite_application(application)?;
+                    if rewritten.payload_id() == application.payload_id() {
+                        term.clone()
+                    } else {
+                        KernelTerm::application_count(&rewritten)
+                            .with_machine_observation_type(format)
+                    }
                 }
                 KernelTermNode::MachineObservationInput { observation, .. }
                     if let Some(application) = observation.captured_machine_application() =>

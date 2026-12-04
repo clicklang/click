@@ -285,7 +285,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         step: ProofStep,
     ) -> Result<Proof<'a>, ClickError> {
-        self.apply_step(step)?.driver().apply_step(ProofStep::Known)
+        self.apply_step(step)?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
     }
 
     /// Apply an ordinary derivation to its named target. Auxiliary transports
@@ -298,7 +300,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if self.proof.surface_goal() == Some(target) {
             let mut current = self.proof.clone();
             for step in steps {
-                if current.focused_discharged() && matches!(step, ProofStep::Known) {
+                if current.focused_discharged() && matches!(step, ProofStep::CloseByFact) {
                     continue;
                 }
                 current = current.driver().apply_step(step)?;
@@ -381,7 +383,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ProofStep::ApplyFactUsing { fact, premises } => {
                 Some(driver_proof.apply_fact_using(fact, premises))
             }
-            ProofStep::Known => Some(driver_proof.apply_known()),
+            ProofStep::CloseByFact => Some(driver_proof.apply_close_by_fact()),
             ProofStep::ArithmeticUsing(_) => {
                 return Err(driver_proof
                     .step_error("arithmetic search must expand into ordinary proof steps"));
@@ -560,7 +562,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         application: &TheoremApplication,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
-        let body = ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::Known]);
+        let body =
+            ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::CloseByFact]);
         let mut current = driver_proof.clone();
         for conclusion in driver_proof.theorem_application_surface_conclusions(application) {
             check_verification_deadline()?;
@@ -594,7 +597,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 
     /// A theorem application publishes its conclusions as kernel facts.
     /// Spell each conclusion the way the caller would write it
-    /// and record it as a checked `have` closed by `known`, which finds
+    /// and record it as a checked `have` closed by `close()`, which finds
     /// the fact the application just added. The `apply` keeps its own proof
     /// node: the spelling is an index entry for later premise lookups, not a
     /// step of the proof, and an expansion writes the `apply` alone. A
@@ -626,7 +629,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let Ok(next) = spelled.driver().apply_step(ProofStep::Have {
                 proposition: conclusion,
                 proof: Box::new(ProofCertificate::from_validated_steps(vec![
-                    ProofStep::Known,
+                    ProofStep::CloseByFact,
                 ])),
             }) else {
                 continue;

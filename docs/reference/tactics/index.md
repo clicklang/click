@@ -2532,12 +2532,13 @@ argument must have a remaining outer universal binder.
 **Accepts:**
 
 - An available `forall (k: T) { B }` fact, including a leaf conjunct, up to
-  typed binder renaming. `T` may be `int32`, `uint64`, `Integer`, or a
-  supported pointer type. Range quantifiers `(lo..hi).all(|k| { B })` use
-  their ordinary guarded universal representation.
-- A value of the binder's type: use `3u64` for `uint64`, an `Integer`
-  expression such as `to_integer(x)` for `Integer`, and a correctly typed
-  pointer for a pointer binder.
+  typed binder renaming. `T` may be a machine integer, `Integer`, a supported
+  pointer type, or a `spec enum` datatype. Range quantifiers
+  `(lo..hi).all(|k| { B })` use their ordinary guarded universal representation.
+- Each value has its binder's type. For example, use `3u8` for `uint8`,
+  `to_integer(x)` for `Integer`, or `Side::Left` for `Side`. Machine arguments
+  preserve their width and signedness.
+  [Checked mixed-binder example](https://github.com/clicklang/click/blob/master/mdtests/instantiate_uses_the_quantified_binder_type.md).
 
 A range quantifier retains the range condition. The selected values are
 captured at the operation's program point. Any `old` or `at` in the body

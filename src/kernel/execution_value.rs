@@ -117,6 +117,27 @@ impl ExecutionValue {
         }
     }
 
+    /// Read the pointer's class without exporting its address, bounds or count.
+    pub(crate) fn pointer_object_class(
+        &self,
+    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+        if let Some(pointer) = self.shared_pointer() {
+            return pointer
+                .retained_nonaddress_metadata()
+                .object_class()
+                .cloned();
+        }
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        let Some(PureFunctionArgument::Value(ProgramValue::Pointer(pointer))) =
+            root.written_argument()
+        else {
+            return None;
+        };
+        pointer.object_class()
+    }
+
     /// The defining cell of an undisplaced pointer read at an outcome boundary.
     pub(crate) fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
         let pointer = self.shared_pointer()?;
@@ -142,7 +163,8 @@ impl ExecutionValue {
     }
 
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
-        Some(match self.shared_pointer()?.element_count_operand()? {
+        let count = self.shared_pointer()?.selected_element_count_operand()?;
+        Some(match count {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),
             MachineOperandView::Old(word) => Self::Native(ProgramValue::UInt64(word.clone())),
         })
@@ -1985,6 +2007,17 @@ impl RetainedProgramValue {
 
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
+    }
+
+    pub(crate) fn pointer_object_class(
+        &self,
+    ) -> Option<crate::kernel::effective_type::CAccessClass> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.pointer_object_class(),
+            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
+                None
+            }
+        }
     }
 
     pub(crate) fn root(&self) -> Option<&KernelTerm> {

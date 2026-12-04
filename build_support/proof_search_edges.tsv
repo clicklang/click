@@ -117,6 +117,7 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_nested_scope	dri
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::complete_scope	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_contract_claim	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have	driver	1
+src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_have_kernel	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::open_source_have	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_invariant_bundle_closure	driver	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_addressed_linear_script	driver	1
@@ -865,6 +866,9 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_load
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_selected_load_equality_bridge	try_fixed_state_fact_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::check_typed_atomic_solve_candidate	try_local_viewability_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::check_typed_atomic_solve_candidate	try_selected_viewability_containment	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::check_typed_atomic_solve_candidate	try_joined_viewability_ranges	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	driver	7
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_joined_viewability_ranges	try_deduce	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_viewability_preservation	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_history_indexed_equalities	1

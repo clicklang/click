@@ -144,7 +144,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .is_some_and(crate::surface::planning::solve::computes_with_known)
                 || Self::known_bridge_using(proof, &premises)?
             {
-                return proof.driver().apply_step(ProofStep::Known).map(Some);
+                return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
             }
             return attempt::candidate_outcome(Self::try_bounded_observation_identity_using(
                 proof, &premises,
@@ -156,21 +156,27 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if !Self::known_bridge_using(scope.body(), &premises)? {
                 return Ok(None);
             }
-            let closed = scope.driver().apply_step(ProofStep::Known)?;
-            return Ok(Some(closed.join()?.driver().apply_step(ProofStep::Known)?));
+            let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
+            return Ok(Some(
+                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
+            ));
         }
         if matches!(
             node,
             PointerAlignment { .. } | PointerWordEquality { .. } | PointerWordFromAlignment { .. }
         ) && let Some(closed) = scope.driver().try_address_words_using(&premises)?
         {
-            return Ok(Some(closed.join()?.driver().apply_step(ProofStep::Known)?));
+            return Ok(Some(
+                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
+            ));
         }
         if polynomial {
             let Some(closed) = scope.driver().try_integer_algebra()? else {
                 return Ok(None);
             };
-            return Ok(Some(closed.join()?.driver().apply_step(ProofStep::Known)?));
+            return Ok(Some(
+                closed.join()?.driver().apply_step(ProofStep::CloseByFact)?,
+            ));
         }
 
         Ok(None)

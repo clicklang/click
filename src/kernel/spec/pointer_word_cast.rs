@@ -87,7 +87,7 @@ pub(in crate::kernel) fn checked_value(
         .or_else(|| {
             // The immediately recorded store supplies the complete word when
             // the checked premises identify its destination with this read.
-            let edge = point.shared_memory().derivation()?;
+            let edge = point.seen_memory().derivation()?;
             let MemoryDerivation::Store { pointer, value, .. } = edge.as_ref() else {
                 return None;
             };
@@ -261,7 +261,7 @@ mod tests {
                 .written_read_point()
                 .unwrap();
             assert_eq!(read_point.read_version_id(), point.read_version_id());
-            assert_eq!(read_point.shared_memory(), point.shared_memory());
+            assert_eq!(read_point.seen_memory(), point.seen_memory());
             assert_eq!(cell, selected);
             assert_eq!(kind, word_kind);
             cast

@@ -212,7 +212,7 @@ void rotate(struct node* parent) {
                                     // Only the parent's store lies between the retained_state and
                                     // this read of a different node's field.
                                     have sid->right == at(inner_inputs, sid->right) by close();
-                                    let s = fold(tree(iid->right), { model: Tree::Node(sid, irm, srm), left: ir, right: sr });
+                                    let s = fold(tree(sid), { model: Tree::Node(sid, irm, srm), left: ir, right: sr });
                                     have iid->left == at(inner_inputs, iid->left) by close();
                                     let i = fold(tree(parent->right), { model: Tree::Node(iid, ilm, Tree::Node(sid, irm, srm)), left: il, right: s });
                                     let t = fold(tree(parent), { model: Tree::Node(id, lm, Tree::Node(iid, ilm, Tree::Node(sid, irm, srm))), left: l, right: i });

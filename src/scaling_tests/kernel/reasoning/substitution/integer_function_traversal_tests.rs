@@ -93,7 +93,7 @@ fn public_integer_substitution_keeps_array_ref_states_opaque() {
             panic!("expected Integer and ArrayRef arguments")
         };
         assert!(matches!(integer.as_ref(), IntegerTerm::Constant(_)));
-        memory.as_ref().unwrap().memory().clone()
+        memory.as_ref().unwrap().seen_memory().memory().clone()
     };
     // Construct the selected term before measuring its substitution. Pin
     // a constant ceiling across state sizes rather than exact equality

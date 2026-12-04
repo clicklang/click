@@ -25,5 +25,5 @@ int32 run(int32* p) {
 ```
 
 ```expect
-fail:a_variable_argument_of_an_unmodeled_type_is_refused.c:4: argument 2 of `report` has type `Int32Pointer`; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`
+fail:a_variable_argument_of_an_unmodeled_type_is_refused.c:4: argument 2 of `report` has type `int *`; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`
 ```

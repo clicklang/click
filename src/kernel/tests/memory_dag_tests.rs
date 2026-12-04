@@ -175,7 +175,6 @@ fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
     // of the cell: the store at offset eight leaves the cell unchanged.
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = arc_pointer(0);
-    crate::kernel::eval::declare_load_access_width(&pointer, 4);
     let entry = crate::kernel::ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block("arg-memory", 16));
     let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
@@ -585,6 +584,7 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
             &base,
             &called,
             &read,
+            crate::kernel::resource_tracker::widest_scalar_access_bytes(),
             &PureFactContext::new()
         ),
         "the state-diff matcher is expected not to cross the marker block"
@@ -1316,7 +1316,6 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
 fn a_store_inside_a_read_stops_two_states_agreeing_about_it() {
     let bare = PureFactContext::new();
     let read = arc_pointer(0);
-    crate::kernel::eval::declare_load_access_width(&read, 4);
     let base = SymbolicMemory::new().with_block("arg-memory", 32);
     let byte_written_at = |offset: i64| {
         base.clone()
@@ -1327,8 +1326,8 @@ fn a_store_inside_a_read_stops_two_states_agreeing_about_it() {
     for offset in 1..4 {
         let after = byte_written_at(offset);
         assert!(
-            !crate::kernel::reasoning::memory_states_proven_equal_at_pointer(
-                &base, &after, &read, &bare
+            !crate::kernel::reasoning::memory_states_proven_equal_for_read(
+                &base, &after, &read, 4, &bare
             ),
             "a one-byte write {offset} bytes into a four-byte read is a byte the read \
              returns, so the two states do not agree about it"
@@ -1337,8 +1336,8 @@ fn a_store_inside_a_read_stops_two_states_agreeing_about_it() {
 
     let after = byte_written_at(4);
     assert!(
-        crate::kernel::reasoning::memory_states_proven_equal_at_pointer(
-            &base, &after, &read, &bare
+        crate::kernel::reasoning::memory_states_proven_equal_for_read(
+            &base, &after, &read, 4, &bare
         ),
         "a write past the read's last byte leaves the two states agreeing about it"
     );
@@ -1365,7 +1364,6 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
     let bare = PureFactContext::new();
     for (block, read_bytes) in [("narrow-arg-memory", 4u32), ("wide-arg-memory", 8u32)] {
         let read = Address::new(block.into(), AddressOffset::constant(0));
-        crate::kernel::eval::declare_load_access_width(&read, read_bytes);
         let base = SymbolicMemory::new().with_block(block, 32);
         let byte_written_at = |offset: i64| {
             let write = Address::new(block.into(), AddressOffset::constant(offset));
@@ -1384,8 +1382,8 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
         for offset in 1..i64::from(read_bytes) {
             let after = byte_written_at(offset);
             assert!(
-                !crate::kernel::reasoning::memory_states_proven_equal_at_pointer(
-                    &base, &after, &read, &bare
+                !crate::kernel::reasoning::memory_states_proven_equal_for_read(
+                    &base, &after, &read, read_bytes, &bare
                 ),
                 "the state comparison answers to that history"
             );
@@ -1400,10 +1398,11 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
 
         let past_the_end = byte_written_at(i64::from(read_bytes));
         assert!(
-            crate::kernel::reasoning::memory_states_proven_equal_at_pointer(
+            crate::kernel::reasoning::memory_states_proven_equal_for_read(
                 &base,
                 &past_the_end,
                 &read,
+                read_bytes,
                 &bare
             ),
             "and the two states still agree about the read"
@@ -1561,7 +1560,6 @@ fn a_differing_cell_inside_a_read_stops_the_two_states_matching() {
     let bare = PureFactContext::new();
     for (block, read_bytes) in [("narrow-cell-memory", 4u32), ("wide-cell-memory", 8)] {
         let read = Address::new(block.into(), AddressOffset::constant(0));
-        crate::kernel::eval::declare_load_access_width(&read, read_bytes);
         let base = SymbolicMemory::new().with_block(block, 32);
         let cell_holding = |offset: i64, value: u32| {
             base.clone().store(
@@ -1575,6 +1573,7 @@ fn a_differing_cell_inside_a_read_stops_the_two_states_matching() {
                     &cell_holding(offset, 1),
                     &cell_holding(offset, 2),
                     &read,
+                    read_bytes,
                     &bare,
                 ),
                 "a cell {offset} bytes into a {read_bytes}-byte read is a byte that read \
@@ -1586,6 +1585,7 @@ fn a_differing_cell_inside_a_read_stops_the_two_states_matching() {
                 &cell_holding(i64::from(read_bytes), 1),
                 &cell_holding(i64::from(read_bytes), 2),
                 &read,
+                read_bytes,
                 &bare,
             ),
             "a cell past the read's last byte holds none of its bytes"
@@ -1996,7 +1996,6 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
     let _session = crate::kernel::VerificationSession::enter();
     let owner = Address::new("local:kept-offset-owner".into(), AddressOffset::constant(0));
     let cell = owner.offset_by_bytes(8);
-    crate::kernel::eval::declare_load_access_width(&cell, 4);
     let assumptions = PureFactContext::new();
     let residual = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_memory(memory_range(owner.clone(), 0, 4)));
@@ -2049,23 +2048,21 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
     let left = Address::new("local:two-edge-alias".into(), AddressOffset::constant(0));
     let middle = Address::symbolic(Variable(977_102));
     let right = Address::symbolic(Variable(977_103));
-    for pointer in [&left, &right] {
-        crate::kernel::eval::declare_load_access_width(pointer, 4);
-    }
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let first = StoredConditionTerm::address_equal(&left.clone(), &middle.clone());
     let second = StoredConditionTerm::address_equal(&middle, &right.clone());
     let assumptions = PureFactContext::new()
         .assume_condition_field(first.clone(), true)
         .assume_condition_field(second.clone(), true);
-    let left_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&memory),
-        Box::new(left),
+    // Typed four-byte reads, as their producer builds them.
+    let left_load = crate::kernel::canonical_form_of_load_at(
+        &ProgramPoint::at(&memory),
+        left,
         crate::kernel::LoadKind::Int32,
     );
-    let right_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&memory),
-        Box::new(right),
+    let right_load = crate::kernel::canonical_form_of_load_at(
+        &ProgramPoint::at(&memory),
+        right,
         crate::kernel::LoadKind::Int32,
     );
     let capture = CheckedLoadEqualityCapture::start();
@@ -2171,7 +2168,6 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                 LoadKind::Int32,
             )
         };
-        crate::kernel::eval::declare_load_access_width(&source, 4);
         let before = load(&written);
         // The copy reads its source where it runs, a point held before it.
         let site = ProgramPoint::starting_at(&written);
@@ -2527,7 +2523,7 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
                     run.element_type(),
                     0,
                     run.count(),
-                    run.reading_source().shared_memory().clone(),
+                    run.reading_source().seen_memory().clone(),
                 );
                 for index in 0..run.count() {
                     expected

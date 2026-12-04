@@ -175,11 +175,11 @@ fn instantiate_lowered_predicate_definition(
         } else {
             let actual = match arguments.get(argument_index) {
                 Some(Term::ProgramValue(value)) => Some(ClickType::Program(
-                    generics::interface_type_from_program_type(value.value().program_type()),
+                    generics::interface_type_from_program_type(value.retained().program_type()),
                 )),
                 Some(Term::Algebraic(value)) => {
                     Some(generics::click_type_from_algebraic_value_type(
-                        &value.old_form().algebraic_type.value_type(),
+                        &value.algebraic_type().value_type(),
                     ))
                 }
                 _ => None,
@@ -342,6 +342,42 @@ pub(in crate::surface) fn decode_predicate_arguments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generic_predicate_type_inference_borrows_the_stored_algebraic_type() {
+        use crate::kernel::{
+            AlgebraicTerm, AlgebraicTermNode, KernelTerm, KernelTermExport, KernelType,
+            StoredAlgebraicTerm, TypeParameterName, Variable,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let file =
+            crate::surface::parser::parse_file_items("predicate same<T>(x: T, y: T) { x == y }")
+                .unwrap();
+        let definition = &file.predicate_definitions()[0];
+        let ty = TypeParameterName::intern("RetainedPredicateType").algebraic_type();
+        let root = KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(996997));
+        let frame = Term::ExecutionState(Box::new(ExecutionState::new()));
+        let retained = Term::Algebraic(StoredAlgebraicTerm::from_root(root.clone()).unwrap());
+        let written = Term::Algebraic(
+            AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Variable(Variable(996997)),
+            }
+            .into(),
+        );
+        let exports = KernelTermExport::algebraic_export_count();
+        let arguments = [frame, retained, written];
+        let instance = instantiate_lowered_predicate_definition(definition, &arguments).unwrap();
+        let expected = generics::click_type_from_algebraic_value_type(&ty.value_type());
+        for parameter in instance.parameters() {
+            assert_eq!(parameter.click_type(), &expected);
+        }
+        let refusal = decode_predicate_arguments(&instance, &arguments).unwrap_err();
+        assert!(refusal.contains("did not lower to a C value"), "{refusal}");
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+    }
 
     #[test]
     fn predicate_unfolding_binds_the_selected_word_and_refuses_it_as_an_array() {

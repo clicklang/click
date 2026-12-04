@@ -16,14 +16,14 @@ pub(in crate::surface) fn computes_with_known(goal: &Proposition) -> bool {
 
 /// Choose a goal-local closer when the ordinary checker can compute it.
 pub(in crate::surface) fn plan_context_free_closer(goal: &Proposition) -> Option<ProofTactic> {
-    computes_with_known(goal).then_some(ProofTactic::Known)
+    computes_with_known(goal).then_some(ProofTactic::CloseByFact)
 }
 
 /// The single explicit-certificate search shared by every smart-simplification
 /// construction path. Both the fixed-state proof `deduce` chain and the
 /// post-execution outcome planner must call through here, so a named simple
 /// rule available to one is available to the other. `is_available` is the
-/// caller's judgment of when the current goal closes by `known`.
+/// caller's judgment of when the current goal closes by `close()`.
 #[cfg(test)]
 pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
     goal: &Proposition,
@@ -109,7 +109,7 @@ pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
             return false;
         }
         if is_available(&current) {
-            tactics.push(ProofTactic::Known);
+            tactics.push(ProofTactic::CloseByFact);
             return true;
         }
         if let Some(closer) = plan_context_free_closer(&current) {
@@ -120,7 +120,7 @@ pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
             tactics.extend(suffix);
             return true;
         }
-        // A disjunction closes the way `known` closes it: one
+        // A disjunction closes the way `close()` closes it: one
         // disjunct must be the same total boolean condition as an
         // available fact up to polarity (`x > 0` from `not (x <= 0)`).
         // Construction mirrors exactly that rule, and commits only
@@ -132,7 +132,7 @@ pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
                     .iter()
                     .any(|fact| condition_polarity_equivalent(fact, child))
                 {
-                    tactics.push(ProofTactic::Known);
+                    tactics.push(ProofTactic::CloseByFact);
                     return true;
                 }
             }

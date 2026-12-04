@@ -352,11 +352,11 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
                     .focus_branch(ids[0])
                     .unwrap()
                     .driver()
-                    .apply_step(ProofStep::Known)
+                    .apply_step(ProofStep::CloseByFact)
                     .unwrap();
                 let right = left_done.focus_branch(ids[1]).unwrap();
                 assert!(!right.facts().contains(&truth));
-                let done = right.driver().apply_step(ProofStep::Known).unwrap();
+                let done = right.driver().apply_step(ProofStep::CloseByFact).unwrap();
                 let joined = done.join_focused_both(&marker, split, ids).unwrap();
                 (joined, split_proof, left_done, marker, split, ids)
             });
@@ -367,7 +367,7 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
             .focus_branch(ids[1])
             .unwrap()
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .unwrap();
         assert!(
             done.join_focused_both(&foreign.checkpoint(), foreign_split, foreign_ids)
@@ -432,7 +432,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             .collect::<Vec<_>>();
         facts.push(goal.clone());
         let root = Proof::for_fixed_state_frontier(
-            "loop entry unraisable assumption",
+            crate::surface::ClaimId::test("loop entry unraisable assumption"),
             0,
             &facts,
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -448,7 +448,10 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             (scope).driver().try_solve_closure().unwrap().unwrap()
         });
-        assert_eq!(checked.body().certificate().steps(), &[ProofStep::Known]);
+        assert_eq!(
+            checked.body().certificate().steps(),
+            &[ProofStep::CloseByFact]
+        );
         let completion = checked.completed_loop_entry_goal().unwrap();
         assert_eq!(completion.proposition(), &goal);
         assert!(
@@ -465,7 +468,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         }
         previous_work = Some(work);
         let missing = Proof::for_fixed_state_frontier(
-            "loop entry missing assumption",
+            crate::surface::ClaimId::test("loop entry missing assumption"),
             0,
             &facts[..facts.len() - 1],
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -478,7 +481,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let missing = missing
             .begin_loop_entry_goal(surface.clone(), &obligation)
             .unwrap();
-        assert!(missing.driver().apply_step(ProofStep::Known).is_err());
+        assert!(missing.driver().apply_step(ProofStep::CloseByFact).is_err());
         assert!(missing.join().is_err());
     }
 }
@@ -569,7 +572,7 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         );
         let before = fact_node_allocations();
         let root = Proof::for_execution_frontier(
-            "chosen projection scaling",
+            crate::surface::ClaimId::test("chosen projection scaling"),
             0,
             ExecutionProofState::at_entry(
                 state.clone(),
@@ -705,7 +708,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
         let body_kernel = root.lower_surface_goal(&body_surface, "test body").unwrap();
         let scope = root.driver().open_have(surface.clone()).unwrap();
         assert!(scope.clone().join().is_err());
-        let closed = scope.driver().apply_step(ProofStep::Known).unwrap();
+        let closed = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let (joined, work) =
             crate::instrumentation::measure_deterministic_work(|| closed.join().unwrap());
         samples.push(work);
@@ -725,7 +728,9 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
             .driver()
             .apply_step(ProofStep::Have {
                 proposition: surface.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                proof: Box::new(
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
+                ),
             })
             .unwrap();
         assert!(explicit.facts().contains(&body_kernel));
@@ -823,7 +828,7 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
         );
         let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
             root.driver()
-                .apply_close_invariants_body(&[ProofTactic::Known], None, false)
+                .apply_close_invariants_body(&[ProofTactic::CloseByFact], None, false)
                 .unwrap()
         });
         assert!(root.certificate().steps().is_empty());
@@ -866,7 +871,7 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
         assert!(
             closed
                 .driver()
-                .apply_close_invariants_body(&[ProofTactic::Known], None, false)
+                .apply_close_invariants_body(&[ProofTactic::CloseByFact], None, false)
                 .is_err()
         );
         assert!(
@@ -922,7 +927,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let run = |size: u32| {
         let root = Proof::for_execution_frontier(
-            "cursor load scaling proof",
+            crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
                 state.clone(),
@@ -1266,7 +1271,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
-            "direct wide bound",
+            crate::surface::ClaimId::test("direct wide bound"),
             &facts,
             goal.clone(),
             Some(goal_surface.clone()),
@@ -1286,7 +1291,10 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             &closed.certificate().steps()[0],
             ProofStep::Rewrite(_)
         ));
-        assert!(matches!(&closed.certificate().steps()[1], ProofStep::Known));
+        assert!(matches!(
+            &closed.certificate().steps()[1],
+            ProofStep::CloseByFact
+        ));
         costs.push(work);
     }
     assert!(
@@ -1383,7 +1391,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
                 .begin_loop_entry_goal(surface.clone(), &obligation)
                 .unwrap();
             let before = scope.body().clone();
-            let completed = before.driver().apply_step(ProofStep::Known).unwrap();
+            let completed = before.driver().apply_step(ProofStep::CloseByFact).unwrap();
             let retained = before.retain_completed_goal(&completed, &[]).unwrap();
             assert!(retained.facts().contains(&goal));
         });
@@ -1450,7 +1458,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
                 .unwrap(),
             old_goal
         );
-        let completed = root.driver().apply_step(ProofStep::Known).unwrap();
+        let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let (retained, units) = crate::instrumentation::measure_deterministic_work(|| {
             root.retain_completed_goal(&completed, &[]).unwrap()
         });
@@ -1472,7 +1480,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
             &theorems,
             &[],
         );
-        let completed = wrong.driver().apply_step(ProofStep::Known).unwrap();
+        let completed = wrong.driver().apply_step(ProofStep::CloseByFact).unwrap();
         assert!(wrong.retain_completed_goal(&completed, &[]).is_err());
     }
     assert!(
@@ -1967,7 +1975,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             true,
         );
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "stored read rewrite candidates",
+            crate::surface::ClaimId::test("stored read rewrite candidates"),
             0,
             &facts,
             goal,
@@ -2036,7 +2044,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .record_lowering(&alias_surface, &facts[0])
             .unwrap();
         let recorded = Proof::for_fixed_state_goal_with_requirements(
-            "retained store source",
+            crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
             facts[0].clone(),
@@ -2077,7 +2085,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
             let proof = Proof::for_fixed_state_goal_with_requirements(
-                "different reads remain usable",
+                crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
                 alias.clone(),
@@ -2394,7 +2402,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         }
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         let root = Proof::for_fixed_state_goal(
-            "structural smart goal",
+            crate::surface::ClaimId::test("structural smart goal"),
             0,
             &facts,
             goal.clone(),
@@ -2493,7 +2501,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                 }
                 let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
                     let proof = Proof::for_fixed_state(
-                        "load equality",
+                        crate::surface::ClaimId::test("load equality"),
                         0,
                         FixedStateFacts::Slice(&[]),
                         |state| OpenBranch::proposition_in(state, goal.clone()),
@@ -2507,7 +2515,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                         &[],
                         Some(facts),
                     );
-                    proof.apply_known().is_ok()
+                    proof.apply_close_by_fact().is_ok()
                 });
                 assert_eq!(holds, exact);
                 samples.push(work);
@@ -2566,7 +2574,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
             facts.push(bound(variable.clone(), 2)); // Also offers a longer derivation.
             facts.push(goal.clone());
             let root = Proof::for_fixed_state_frontier(
-                "exact solve",
+                crate::surface::ClaimId::test("exact solve"),
                 0,
                 &facts,
                 ParameterBinding::default(),
@@ -2589,14 +2597,17 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
                         .unwrap()
                 })
             };
-            let (_, known_work) = check(ProofTactic::Known);
+            let (_, known_work) = check(ProofTactic::CloseByFact);
             let (close, close_work) = check(ProofTactic::Close);
-            assert_eq!(close.certificate().steps(), &[ProofStep::Known]);
+            assert_eq!(close.certificate().steps(), &[ProofStep::CloseByFact]);
             assert_eq!(close_work, known_work, "related={related}, size={size}");
             let (closed, work) = crate::instrumentation::measure_deterministic_work(|| {
                 scope.driver().try_solve_closure().unwrap().unwrap()
             });
-            assert_eq!(closed.body().certificate().steps(), &[ProofStep::Known]);
+            assert_eq!(
+                closed.body().certificate().steps(),
+                &[ProofStep::CloseByFact]
+            );
             assert!(root.certificate().steps().is_empty());
             if let Some(previous) = previous {
                 assert!(
@@ -2661,7 +2672,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.push(premise_kernel.clone());
         let root = Proof::for_fixed_state_goal(
-            "fixed theorem obligations",
+            crate::surface::ClaimId::test("fixed theorem obligations"),
             0,
             &facts,
             goal_kernel.clone(),
@@ -2687,7 +2698,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
             .apply_theorem_application(&application)
             .unwrap();
         assert!(!applied.is_complete());
-        let completed = applied.driver().apply_step(ProofStep::Known).unwrap();
+        let completed = applied.driver().apply_step(ProofStep::CloseByFact).unwrap();
         assert!(completed.is_complete());
         let tactics = completed.certificate().to_proof_tactics();
         assert!(matches!(tactics.first(), Some(ProofTactic::Have(_))));
@@ -2699,7 +2710,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
         assert!(replay.is_complete());
         assert!(root.certificate().steps().is_empty());
         let missing = Proof::for_fixed_state_goal(
-            "missing fixed premise",
+            crate::surface::ClaimId::test("missing fixed premise"),
             0,
             &[],
             goal_kernel.clone(),

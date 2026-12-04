@@ -738,7 +738,7 @@ fn origin_load_width(term: &OldMachineTerm) -> Option<u32> {
 
 impl OriginLoadEndpoint {
     fn memory(&self) -> &SharedMemory {
-        self.point.shared_memory()
+        self.point.seen_memory()
     }
 
     fn for_observed_term(term: &OldMachineTerm) -> Option<Self> {
@@ -974,10 +974,10 @@ fn call_havoc_version(
     let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
     let version = point.unchanged_since(pointer, bytes)?;
     matches!(
-        version.shared_memory().derivation().as_deref(),
+        version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::CallHavoc { .. })
     )
-    .then(|| version.shared_memory().clone())
+    .then(|| version.seen_memory().clone())
 }
 
 fn checked_call_load_equality_evidence(
@@ -1172,7 +1172,7 @@ impl CheckedLoadEquality {
                             else {
                                 return false;
                             };
-                            memory.shared_memory() == left.memory()
+                            memory.seen_memory() == left.memory()
                                 && *kind == left.kind
                                 && (pointer.as_ref() == &left.pointer
                                     || pointer.as_ref() == &right.pointer)
@@ -1605,7 +1605,7 @@ impl AtomicMemoryLoadEqualityEvidence {
         left_pointer.address() == right_pointer.address()
             && left_kind == right_kind
             && match self {
-                Self::SameState => left_point.shared_memory() == right_point.shared_memory(),
+                Self::SameState => left_point.seen_memory() == right_point.seen_memory(),
                 Self::SameVersion(id) => {
                     read_cell_version(left_point, left_pointer, *left_kind) == Some(*id)
                         && read_cell_version(right_point, right_pointer, *right_kind) == Some(*id)
@@ -1634,7 +1634,7 @@ fn version_is_state(
     let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
     point
         .unchanged_since(pointer, bytes)
-        .is_some_and(|version| version.shared_memory() == other.shared_memory())
+        .is_some_and(|version| version.seen_memory() == other.seen_memory())
 }
 
 /// The recorded change of the cell a read of `kind` at `pointer` sees: the
@@ -2338,21 +2338,8 @@ pub(crate) fn pointer_read_has_stored_value(
     })
 }
 
-/// Canonical load projections retain all potentially observable scalar bytes
-/// (up to MAX_SCALAR_ACCESS_BYTES). Reuse the producer's retained source for
-/// a complete pointer read, whose eight bytes fit that projection, so its
-/// selected memory history is available without rebuilding either state.
-fn complete_pointer_read_source(read: &LoadedPointerView) -> SharedMemory {
-    complete_pointer_read_memory(&read.defining_memory, &read.defining_address)
-}
-
-fn complete_pointer_read_memory(memory: &SharedMemory, cell: &Address) -> SharedMemory {
-    canonical_load_projection_source(memory, cell).unwrap_or_else(|| memory.clone())
-}
-
 /// Whether two reads at addresses the caller proved equal see the bytes of
-/// one cell source. Reads of one state are one read. Each may also be a
-/// projection of a different state, which it agrees with at its own cell.
+/// one cell source. Reads named at one version point are one read.
 /// Otherwise the touch index at each read's point must name one recorded
 /// change of the cell; a fact that keeps the cell across a step is stated
 /// with an explicit `preserve`.
@@ -2360,20 +2347,12 @@ pub(in crate::kernel) fn pointer_reads_see_one_cell_source(
     left: &LoadedPointerView,
     right: &LoadedPointerView,
 ) -> bool {
-    if left.defining_memory == right.defining_memory {
-        return true;
-    }
-    let left_memory = complete_pointer_read_source(left);
-    let right_memory = complete_pointer_read_source(right);
-    if left_memory == right_memory {
-        return true;
-    }
-    pointer_reads_one_version(left, right, &left.defining_address)
+    left.point == right.point || pointer_reads_one_version(left, right, &left.defining_address)
 }
 
 /// Whether the touch index names one version of the complete pointer cell
-/// for both reads: one recorded change, or one read's version is the state
-/// the other read is made of.
+/// for both reads: one recorded change, or one read's version is the point
+/// the other read is named at.
 fn pointer_reads_one_version(
     left: &LoadedPointerView,
     right: &LoadedPointerView,
@@ -2386,8 +2365,8 @@ fn pointer_reads_one_version(
     {
         return true;
     }
-    left_version.is_some_and(|version| version.shared_memory() == &right.defining_memory)
-        || right_version.is_some_and(|version| version.shared_memory() == &left.defining_memory)
+    left_version.is_some_and(|version| same_version(&version, &right.point))
+        || right_version.is_some_and(|version| same_version(&version, &left.point))
 }
 
 /// Storage identity is numeric: two complete reads of the same bytes carry
@@ -2439,9 +2418,7 @@ pub(in crate::kernel) fn complete_pointer_reads_equal_across_frame(
     {
         return false;
     }
-    let a_memory = complete_pointer_read_source(&a);
-    let b_memory = complete_pointer_read_source(&b);
-    if a_memory == b_memory {
+    if a.point == b.point {
         return true;
     }
     // Otherwise the touch index decides: one recorded change of the pointer
@@ -2643,7 +2620,7 @@ fn pointer_reads_share_recorded_cell(
         let address = address.written().ok()?;
         (crate::kernel::load_term_access_width_at(&point, address, LoadKind::Int32)
             == crate::kernel::C_POINTER_BYTE_WIDTH)
-            .then(|| (point.shared_memory().clone(), address.clone()))
+            .then(|| (point.seen_memory().clone(), address.clone()))
     };
     let (Some((left_memory, left_address)), Some((right_memory, right_address))) =
         (read(left), read(right))
@@ -2744,7 +2721,7 @@ fn version_read_value(
         return kind.read_cell(&value.native());
     }
     let version = point.unchanged_since(address, bytes)?;
-    let step = version.shared_memory().derivation()?;
+    let step = version.seen_memory().derivation()?;
     let MemoryDerivation::Store {
         pointer: write,
         value,
@@ -2925,7 +2902,7 @@ pub(in crate::kernel) fn touch_load_equality(
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<AtomicMemoryLoadEqualityEvidence> {
-    if left.shared_memory() == right.shared_memory() {
+    if left.seen_memory() == right.seen_memory() {
         return Some(AtomicMemoryLoadEqualityEvidence::SameState);
     }
     if let Some(id) = read_cell_version(left, pointer, kind)
@@ -3186,18 +3163,20 @@ fn memory_load_is_directly_unchanged(
     before: &SymbolicMemory,
     after: &SymbolicMemory,
     pointer: &Address,
+    load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     if crate::kernel::assumptions::reasoning_interrupted() {
         return false;
     }
-    memories_directly_match_for_pointer_load(before, after, pointer, assumptions)
+    memories_directly_match_for_pointer_load(before, after, pointer, load_bytes, assumptions)
 }
 
 pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
+    load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     if memories_match_for_pointer_load(left, right, pointer) {
@@ -3226,7 +3205,6 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     // `shared_pointer_byte_offset_from_base(...) != 0` — is the plainest statement of
     // the confusion, calling a cell four bytes into an eight-byte read
     // separate from it.
-    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     differing_cell_pointers_possibly_aliasing(left, right, &pointer.base)
         .into_iter()
         .all(|cell| {
@@ -3237,13 +3215,14 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
                 || shared_pointer_byte_offset_from_base(&cell, pointer)
                     .and_then(|offset| offset.operand_view().word32_constant())
                     .is_some_and(|offset| offset != 0)
-                || assumptions.ranges_directly_disjoint_from_pointer(
+                || assumptions.ranges_directly_disjoint_from_access(
                     &[MemoryRange::new(
                         cell.clone(),
                         OldMachineTerm::constant(0),
                         OldMachineTerm::constant(1),
                     )],
                     pointer,
+                    load_bytes,
                 )
                 // Last: the same composition rule the mutates-only arm above
                 // and the tracker's `Store` arm spend, so the three agree.
@@ -3303,7 +3282,7 @@ fn memory_materializes_atomic_load(
         .is_some_and(|(source, cell, source_kind)| {
             source_kind == kind
                 && cell == pointer
-                && memories_match_for_pointer_load(source.memory(), symbolic, pointer)
+                && memories_match_for_pointer_load(source.seen_memory().memory(), symbolic, pointer)
         })
 }
 
@@ -3961,8 +3940,8 @@ fn wide_read_observations_have_value(
                 let reason = touch_version_reason(version.as_ref(), 8);
                 diagnostics.push(ReadResolutionDiagnostic {
                     read: read.unwrap().clone(),
-                    producer: memory.shared_memory().clone(),
-                    version: version.map(|version| version.shared_memory().clone()),
+                    producer: memory.seen_memory().clone(),
+                    version: version.map(|version| version.seen_memory().clone()),
                     reason,
                     recovered: value,
                     expected: other.clone(),
@@ -3992,8 +3971,8 @@ fn wide_reads_share_a_version(
     {
         return true;
     }
-    left_version.is_some_and(|version| version.shared_memory() == right.shared_memory())
-        || right_version.is_some_and(|version| version.shared_memory() == left.shared_memory())
+    left_version.is_some_and(|version| version.seen_memory() == right.seen_memory())
+        || right_version.is_some_and(|version| version.seen_memory() == left.seen_memory())
 }
 
 /// What the step the touch index names as a read's version did to the read's
@@ -4002,7 +3981,7 @@ fn touch_version_reason(version: Option<&ProgramPoint>, bytes: u32) -> &'static 
     let Some(version) = version else {
         return "the read has no path point";
     };
-    let Some(step) = version.shared_memory().derivation() else {
+    let Some(step) = version.seen_memory().derivation() else {
         return "no step changed these bytes";
     };
     match step.as_ref() {
@@ -4148,7 +4127,7 @@ pub(crate) fn read_is_of_a_recorded_store(
         return false;
     };
     matches!(
-        version.shared_memory().derivation().as_deref(),
+        version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::Store { .. })
     ) && version_read_value(&point, pointer, kind, bytes, assumptions).is_some()
 }
@@ -4178,31 +4157,19 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                         continue;
                     }
                     let canonical_pointer = canonicalize_pointer_loads(pointer);
-                    let resolved =
-                        cell_integer_for_read(memory.memory(), &canonical_pointer, kind, term)
-                            .or_else(|| {
-                                cell_integer_for_read(memory.memory(), pointer, kind, term)
-                            });
+                    let resolved = cell_integer_for_read(
+                        memory.seen_memory().memory(),
+                        &canonical_pointer,
+                        kind,
+                        term,
+                    )
+                    .or_else(|| {
+                        cell_integer_for_read(memory.seen_memory().memory(), pointer, kind, term)
+                    });
                     let Some(mut value) = resolved else {
-                        // A symbolic read with a selected point already has its version.
-                        if memory.read_version_id().is_some() {
-                            results.push(term.clone());
-                            continue;
-                        }
-                        // The cell is read where this read was made, at the version the
-                        // touch index names there.
-                        let width = crate::kernel::load_term_access_width_at(
-                            &memory,
-                            &canonical_pointer,
-                            kind,
-                        );
-                        results.push(
-                            crate::kernel::KernelMemoryRead::at(
-                                memory.reread_at_site(&canonical_pointer, Some(width)),
-                                &canonical_pointer,
-                            )
-                            .written_scalar(kind),
-                        );
+                        // A symbolic read already has its version: a read
+                        // is named by one when its term is built.
+                        results.push(term.clone());
                         continue;
                     };
 
@@ -4224,14 +4191,14 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                         }
                         let canonical_pointer = canonicalize_pointer_loads(next_pointer);
                         let resolved = cell_integer_for_read(
-                            next_memory.memory(),
+                            next_memory.seen_memory().memory(),
                             &canonical_pointer,
                             next_kind,
                             &value,
                         )
                         .or_else(|| {
                             cell_integer_for_read(
-                                next_memory.memory(),
+                                next_memory.seen_memory().memory(),
                                 next_pointer,
                                 next_kind,
                                 &value,
@@ -4241,24 +4208,8 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                             value = next;
                             continue;
                         }
-                        if next_memory.read_version_id().is_some() {
-                            results.push(value);
-                            break;
-                        }
-                        // The cell is read where this read was made, at the version the
-                        // touch index names there.
-                        let width = crate::kernel::load_term_access_width_at(
-                            &next_memory,
-                            &canonical_pointer,
-                            next_kind,
-                        );
-                        results.push(
-                            crate::kernel::KernelMemoryRead::at(
-                                next_memory.reread_at_site(&canonical_pointer, Some(width)),
-                                &canonical_pointer,
-                            )
-                            .written_scalar(next_kind),
-                        );
+                        // A symbolic read already has its version.
+                        results.push(value);
                         break;
                     }
                     continue;
@@ -4802,16 +4753,8 @@ pub(super) fn store_value_equation_at(
     // What the store wrote is the read of its own kind there,
     // equated at the stored value's format. Bool uses its byte carrier.
     let kind = LoadKind::of_value(value)?;
-    // The store wrote a four-byte word, so the read naming it is a
-    // four-byte access. A word read without a recorded width is named
-    // under the eight-byte fallback, which the equality graph does
-    // not register as a word read, and a later typed read of the same
-    // cell names it under another width than this equation does.
-    // Record the width before naming the read, as a typed load
-    // producer does. Every other kind's fallback is its own width.
-    if kind.is_word32() {
-        crate::kernel::eval::record_load_access_width(pointer, value.byte_width());
-    }
+    // The store wrote a cell of the value's width; the read naming it
+    // records that width as it is built.
     // For an indexed store, publish the same typed read that ordinary
     // lowering selects at the written point.
     let read = if let Some(version) = after.indexed_integer_version(pointer, kind)
@@ -4870,7 +4813,7 @@ pub(crate) fn program_condition_fact_memories(fact: &Proposition) -> Vec<Symboli
     collect_condition_operand_read_points(condition.producer_view(), &mut memories);
     memories
         .into_iter()
-        .map(|point| point.memory().clone())
+        .map(|point| point.seen_memory().memory().clone())
         .collect()
 }
 
@@ -5588,20 +5531,28 @@ fn transport_framed_atomic_bitvector(
                 .unwrap_or_else(|| after.clone().for_exact_read()),
             &target,
         );
-        let unchanged = memories_match_for_pointer_load(memory.memory(), after.memory(), pointer)
-            || memory_materializes_atomic_load(after.memory(), memory.memory(), pointer, kind)
-            || assumptions.is_some_and(|(facts, direct)| {
-                if direct {
-                    memory_load_is_directly_unchanged(
-                        memory.memory(),
-                        after.memory(),
-                        pointer,
-                        facts,
-                    )
-                } else {
-                    checked_atomic_load_equality(term, &cell.written_scalar(kind))
-                }
-            });
+        let unchanged = memories_match_for_pointer_load(
+            memory.seen_memory().memory(),
+            after.seen_memory().memory(),
+            pointer,
+        ) || memory_materializes_atomic_load(
+            after.seen_memory().memory(),
+            memory.seen_memory().memory(),
+            pointer,
+            kind,
+        ) || assumptions.is_some_and(|(facts, direct)| {
+            if direct {
+                memory_load_is_directly_unchanged(
+                    memory.seen_memory().memory(),
+                    after.seen_memory().memory(),
+                    pointer,
+                    crate::kernel::load_term_access_width_at(&memory, &pointer, kind),
+                    facts,
+                )
+            } else {
+                checked_atomic_load_equality(term, &cell.written_scalar(kind))
+            }
+        });
         return Some(if unchanged {
             cell.written_scalar(kind)
         } else {
@@ -5969,7 +5920,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         // The state's own cell answers only a read of its
                         // kind: an `int32` cell is not a byte read's value.
                         let resolved = match memory
-                            .shared_memory()
+                            .seen_memory()
                             .known_value(pointer)
                             .filter(|_| kind.is_word32())
                             .and_then(|value| kind.read_cell(&value))
@@ -7525,11 +7476,13 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
             true,
         );
     let after = crate::kernel::intern_memory(after);
-    crate::kernel::eval::record_load_access_width(&cell(stored), 4);
-    crate::kernel::eval::record_load_access_width(&cell(read), 4);
     let goal = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            crate::kernel::canonical_form_of_load(after, cell(read), LoadKind::Int32),
+            crate::kernel::canonical_form_of_load_at(
+                &ProgramPoint::at(&after),
+                cell(read),
+                LoadKind::Int32,
+            ),
             variable(value),
         ),
         true,
@@ -7615,7 +7568,6 @@ mod retained_offset_evidence_tests {
     fn retained_offset_read_evidence_keeps_exact_states_and_widths() {
         let _session = VerificationSession::enter();
         let read = Address::new("retained-offset-source".into(), AddressOffset::constant(0));
-        crate::kernel::eval::declare_load_access_width(&read, 4);
         let base = SymbolicMemory::new().with_block("retained-offset-source", 16);
         let facts = PureFactContext::new();
         let havoc = |id| {
@@ -7723,7 +7675,7 @@ mod retained_boolean_dependency_tests {
         let memories = |points: &[ProgramPoint]| {
             points
                 .iter()
-                .map(|point| point.shared_memory().clone())
+                .map(|point| point.seen_memory().clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(memories(&native), vec![first, second]);
@@ -8076,7 +8028,7 @@ mod common_boolean_read_tests {
         assert_eq!(
             actual
                 .iter()
-                .map(|point| point.shared_memory().clone())
+                .map(|point| point.seen_memory().clone())
                 .collect::<Vec<_>>(),
             vec![new]
         );

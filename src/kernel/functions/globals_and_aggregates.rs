@@ -1252,7 +1252,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
     layout: &AggregateLayout,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     copy_aggregate_fields_checked_from(
-        site.memory().clone(),
+        site.seen_memory().memory().clone(),
         site,
         source,
         destination,
@@ -1503,7 +1503,6 @@ pub(super) fn copy_aggregate_fields_from(
                                     source_point,
                                     &source_field,
                                     element_type,
-                                    true,
                                 )
                             })
                     }
@@ -1622,7 +1621,6 @@ fn copy_retained_aggregate_union_member(
                     source_point,
                     source_field,
                     element_type,
-                    true,
                 )
             })
             .map(Into::into);

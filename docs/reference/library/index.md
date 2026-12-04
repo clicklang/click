@@ -8837,6 +8837,26 @@ paths; both premises are explicit.
 **Verified use:** `mdtests/viewable_restrict_memory.md` and
 `mdtests/viewable_restrict_resources.md`.
 
+### `separation::viewable_star`
+
+```click
+theorem viewable_star(A: Resource, B: Resource) {
+    requires viewable(A);
+    requires viewable(B);
+    ensures viewable(A * B);
+}
+```
+
+**Meaning:** Two viewable resources at one point give a viewable separating
+conjunction. The conjunction only names both regions; the axiom asserts no
+disjointness and grants no ownership. With
+`separation::contains_joined_ranges` and `separation::viewable_restrict` it
+joins adjacent ranges, and `close()` writes that route for two selected
+adjacent views.
+
+**Verified use:** `mdtests/viewable_star_joins_adjacent_ranges.md` and
+`mdtests/close_joins_adjacent_viewable_ranges.md`.
+
 ### `separation::viewable_offset_nonnull`
 
 ```click

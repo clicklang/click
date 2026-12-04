@@ -9,5 +9,5 @@ theorem unrelated(x: int32, y: int32) {
 ```
 
 ```expect
-fail: known
+fail: could not establish `opaque(y) == 1`
 ```

@@ -371,7 +371,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         if scope.is_complete() {
             Ok(scope)
         } else {
-            scope.driver().apply_step(ProofStep::Known)
+            scope.driver().apply_step(ProofStep::CloseByFact)
         }
     }
 
@@ -526,15 +526,15 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
             return Ok(None);
         };
         // An exact indexed premise needs no alternative derivation: its
-        // `known` step replays directly. Retain the existing preference for
-        // spelled derivations only for broader `known` routes at outcomes
+        // `close()` step replays directly. Retain the existing preference for
+        // spelled derivations only for broader `close()` routes at outcomes
         // and in pure proofs.
         let mid_execution = matches!(
             driver_proof.body.context.as_ref(),
             ProofContext::Execution(_)
         ) && driver_proof.body.focused_outcome_data().is_none();
         if body.node.depth == 1
-            && matches!(body.node.step.as_deref(), Some(ProofStep::Known))
+            && matches!(body.node.step.as_deref(), Some(ProofStep::CloseByFact))
             && !mid_execution
             && driver_proof.loop_entry_goal.is_none()
             && !driver_proof
@@ -842,6 +842,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         self.open_have_with_presentation(proposition, true)
     }
 
+    /// Open a generated have on a kernel proposition the closer built. It
+    /// lowers nothing, so it has no lowering requirements to prove.
+    pub(in crate::surface::proof) fn open_have_kernel(
+        &self,
+        kernel: Proposition,
+        spelling: SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        self.proof.begin_have_kernel(kernel, spelling)
+    }
+
     pub(in crate::surface::proof) fn open_source_have(
         &self,
         have: &ProofHave,
@@ -882,6 +892,14 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         proposition: SyntaxProposition,
     ) -> Result<ProofScope<'a>, ClickError> {
         self.proof.body.driver().open_have(proposition)
+    }
+
+    pub(in crate::surface::proof) fn open_have_kernel(
+        &self,
+        kernel: Proposition,
+        spelling: SyntaxProposition,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        self.proof.body.driver().open_have_kernel(kernel, spelling)
     }
 
     pub(in crate::surface::proof) fn open_source_have(

@@ -1439,6 +1439,41 @@ fn insert_condition_path_fact(
     Some(())
 }
 
+/// [`add_address_offset_equality_execution_pure_facts`] for two addresses of
+/// one block, keeping both addresses beside the case condition it adds: the
+/// condition keeps only their offsets, and a raiser spells the case as the
+/// written address comparison.
+pub(in crate::kernel) fn add_address_equality_case_execution_pure_facts(
+    facts: &mut ExecutionFacts,
+    assumptions: &PureFactContext,
+    left: &Address,
+    right: &Address,
+    value: bool,
+) -> Option<()> {
+    let before = facts.len();
+    add_address_offset_equality_execution_pure_facts(
+        facts,
+        assumptions,
+        left.offset.clone(),
+        right.offset.clone(),
+        value,
+    )?;
+    let case = Proposition::condition_is(
+        StoredConditionTerm::address_offset_equal(&left.offset, &right.offset),
+        value,
+    );
+    for index in before..facts.len() {
+        if facts.get_mut(index).proposition() == &case {
+            let fact = facts.get_mut(index);
+            *fact = fact
+                .clone()
+                .with_compared_addresses([left.clone(), right.clone()]);
+            break;
+        }
+    }
+    Some(())
+}
+
 pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
@@ -2400,10 +2435,9 @@ fn decide_machine_comparison_with_facts(
             path_facts.peek()?;
             let with_aliases = matches!(
                 view.comparison(),
-                Some((MachineIntegerType::Int64, CompareRelation::Equal, _))
-            ) && matches!(condition.written_comparison_operands(),
-                    Some((_, _, [left, right]))
-                        if left.address_pointer().is_some() && right.address_pointer().is_some());
+                Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right]))
+                    if left.integer_address().is_some() && right.integer_address().is_some()
+            );
             let base = if !assumptions.should_defer_non_exact_condition_reasoning() || with_aliases
             {
                 assumptions.clone()

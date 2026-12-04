@@ -151,6 +151,7 @@ pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
 mod memory_reasoning;
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
 pub(crate) use memory_reasoning::arm_frame_composite_definitions;
+pub(crate) use memory_reasoning::entry_loadability_read_range;
 pub(in crate::kernel) use memory_reasoning::parameter_alias_bucket;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_root;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_variable;
@@ -800,18 +801,51 @@ pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     relation: CompareRelation,
     [left, right]: [MachineOperandView<'a>; 2],
 ) -> Option<&'a crate::kernel::KernelMatch> {
-    if format.format().bits() != 32 || relation != CompareRelation::Equal {
+    if relation != CompareRelation::Equal {
         return None;
     }
     for (matched, literal) in [(left, right), (right, left)] {
         if let MachineOperandView::Shared(root) = matched
             && let KernelTermNode::Match(matched) = root.node()
-            && literal.written_word32().is_some()
+            && match format.format().bits() {
+                32 => literal.written_word32().is_some(),
+                64 => literal
+                    .written_literal_bits()
+                    .is_some_and(|(carrier, _)| carrier.format().bits() == 64),
+                _ => false,
+            }
         {
             return Some(matched);
         }
     }
     None
+}
+
+pub(in crate::kernel) fn is_unsigned_match_lower_bound(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+    value: bool,
+) -> bool {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+
+    if !matches!(
+        format,
+        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+    ) {
+        return false;
+    }
+    let (relation, [minimum, term]) = directed_machine_comparison(relation, operands, value);
+    matches!(relation, Relation::Less | Relation::LessEqual)
+        && matches!(term, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+        && if format == MachineIntegerType::UInt32 {
+            minimum.written_word32().is_some()
+        } else {
+            matches!(
+                minimum.written_literal_bits(),
+                Some((MachineIntegerType::UInt64, _))
+            )
+        }
 }
 
 fn machine_comparison_match_key(
@@ -1042,7 +1076,11 @@ pub(in crate::kernel) fn load_state_and_pointer<'a>(
     // Checking follows the recorded observation, even when structural version
     // selection retained an earlier representative state in the term.
     Some((
-        read.origin.unwrap_or(read.point).memory().clone(),
+        read.origin
+            .unwrap_or(read.point)
+            .seen_memory()
+            .memory()
+            .clone(),
         read.pointer,
         read.kind,
     ))
@@ -2266,9 +2304,15 @@ fn loads_equal_by_bounded_state_match(
             *left_kind,
         )
         && crate::kernel::reasoning::memories_match_for_pointer_load_under_assumptions(
-            left_memory.shared_memory(),
-            right_memory.shared_memory(),
+            left_memory.seen_memory(),
+            right_memory.seen_memory(),
             left_pointer,
+            crate::kernel::reasoning::read_pair_access_width(
+                left_memory,
+                right_memory,
+                left_pointer,
+                *left_kind,
+            ),
             &PureFactContext::new(),
         )
 }
@@ -2303,7 +2347,7 @@ fn exact_materialized_load_fixed_point(term: &OldMachineTerm) -> OldMachineTerm 
         let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = &current else {
             break;
         };
-        let Some(ProgramValue::Int32(value)) = memory.shared_memory().known_value(pointer) else {
+        let Some(ProgramValue::Int32(value)) = memory.seen_memory().known_value(pointer) else {
             break;
         };
         current = value;
@@ -3407,8 +3451,8 @@ fn collect_memory_read_descriptor(
         .then(|| crate::kernel::eval::scalar_read_observation(operand).expect("selected read"));
     let memory = observation
         .as_ref()
-        .map(|read| read.origin.as_ref().unwrap_or(&read.point).shared_memory())
-        .unwrap_or(point.shared_memory());
+        .map(|read| read.origin.as_ref().unwrap_or(&read.point).seen_memory())
+        .unwrap_or(point.seen_memory());
     if MemoryStateIdentity::of(memory.memory()) == MemoryStateIdentity::of(current_memory) {
         // A point-named read can have a typed access width even when it did
         // not go through legacy comparison selection. In particular, a
@@ -4990,7 +5034,7 @@ impl PureFactContext {
     }
 
     fn register_cached_pointer_read_value(&self, site: &ProgramPoint, address: &Address) {
-        let memory = site.shared_memory();
+        let memory = site.seen_memory();
         let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
             .unwrap_or_else(|| memory.clone());
         for spelling in self.equality_graph.pointer_spellings(address) {
@@ -5026,7 +5070,7 @@ impl PureFactContext {
         // This producer names an LP64 pointer read, whose width is known
         // even when no scalar load was recorded at the same address.
         let bytes = crate::kernel::C_POINTER_BYTE_WIDTH;
-        let derivation = site.shared_memory().derivation()?;
+        let derivation = site.seen_memory().derivation()?;
         match derivation.as_ref() {
             MemoryDerivation::CellsSeeded { run, .. } => run.read_source(address, bytes),
             MemoryDerivation::Store {
@@ -5063,9 +5107,13 @@ impl PureFactContext {
                 let [before] = site.path_link().predecessors() else {
                     return None;
                 };
+                // The store's base is the predecessor's state, or a view of
+                // it that named more of its cells there.
                 let before_memory = before.memory()?;
-                (separate && before_memory.arena_id() == base.arena_id())
-                    .then(|| ProgramPoint::of_fact(before_memory.memory(), before))
+                (separate
+                    && (before_memory.arena_id() == base.arena_id()
+                        || before.matches_indexed_view(base)))
+                .then(|| ProgramPoint::of_fact(base.memory(), before))
             }
             _ => None,
         }
@@ -5080,7 +5128,7 @@ impl PureFactContext {
         address: &Address,
         value: &Address,
     ) {
-        let memory = point.shared_memory();
+        let memory = point.seen_memory();
         let site = point;
         let key = (memory.arena_id(), address.clone());
         let definitions = self
@@ -8862,15 +8910,15 @@ impl PureFactContext {
         }
         let retained = condition.stored_field();
         // An opaque match contributes no variable widths to a comparison.
-        // A literal opposite it has no additions or cast carriers to publish,
-        // and an equality has no unsigned upper bound to project.
+        // A literal opposite it has no additions or cast carriers to publish.
+        // Equalities and lower bounds also leave the unsigned upper-bound
+        // projection idle.
         let comparison = if condition
             .comparison()
-            .and_then(|(format, relation, operands)| {
-                literal_machine_match_operand(format, relation, operands)
-            })
-            .is_some()
-        {
+            .is_some_and(|(format, relation, operands)| {
+                literal_machine_match_operand(format, relation, operands).is_some()
+                    || is_unsigned_match_lower_bound(format, relation, operands, value)
+            }) {
             None
         } else {
             retained.written_comparison_operands()
@@ -12045,6 +12093,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12060,6 +12109,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12080,6 +12130,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12102,6 +12153,17 @@ impl ExecutionPureFact {
             checked_pointer_read: evidence,
             ..Self::logical_read_equation(value, observed)
         }
+    }
+
+    /// Records the two addresses this address case compared.
+    pub(in crate::kernel) fn with_compared_addresses(mut self, addresses: [Address; 2]) -> Self {
+        self.compared_addresses = Some(Box::new(addresses));
+        self
+    }
+
+    /// The two addresses an address case compared, when its producer kept them.
+    pub(crate) fn compared_addresses(&self) -> Option<&[Address; 2]> {
+        self.compared_addresses.as_deref()
     }
 
     pub(crate) fn has_checked_pointer_read(&self) -> bool {
@@ -12133,7 +12195,7 @@ impl ExecutionPureFact {
             super::memory_history::store_value_equation_at(&after, &pointer, &value)
                 .map(std::sync::Arc::new);
         let after_point = after.clone();
-        let after = after.memory().clone();
+        let after = after.seen_memory().memory().clone();
         // A store's fact claims nothing: the store payload is the record.
         // Its value equation stays in the payload, which the readers that
         // need it register; assuming it with every path context would walk
@@ -12161,6 +12223,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12185,6 +12248,7 @@ impl ExecutionPureFact {
             self.logical_read_equation = false;
             self.generated_load_binding = None;
             self.checked_pointer_read = None;
+            self.compared_addresses = None;
             self.generated_load_source_events = Default::default();
             self.reference_observation = Default::default();
             if let Some(store) = &mut self.certified_store {
@@ -12230,6 +12294,7 @@ impl ExecutionPureFact {
             })),
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12312,7 +12377,7 @@ fn generated_load_binding_matches_proposition(
     }
     match right {
         OldMachineTerm::MemoryLoad(memory, proposition_pointer, _) => {
-            retained_state == &MemoryStateIdentity::of(memory.memory())
+            retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
                 && proposition_pointer.as_ref() == pointer
                 && load == right
         }
@@ -12326,7 +12391,7 @@ fn generated_load_binding_matches_proposition(
             else {
                 return false;
             };
-            retained_state == &MemoryStateIdentity::of(memory.memory())
+            retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
                 && address.as_ref() == pointer
                 && matches!(load, OldMachineTerm::MemoryLoad(expected_point, _, expected)
                     if *expected == kind

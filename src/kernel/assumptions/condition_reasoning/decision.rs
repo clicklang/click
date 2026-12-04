@@ -1134,7 +1134,7 @@ impl PureFactContext {
             let field = view.stored_field();
             // The graph and decision memo can both inspect a retained match.
             // Other predicates still use the written reader's fuel boundary.
-            let retained_match = format.format().bits() == 32
+            let narrow_match = format.format().bits() == 32
                 && arguments
                     .iter()
                     .any(|argument| matches!(argument.node(), KernelTermNode::Match(_)))
@@ -1144,10 +1144,24 @@ impl PureFactContext {
                         CompareRelation::Equal,
                         arguments.each_ref().map(MachineOperandView::Shared),
                     )
-                    .is_some_and(|matched| {
-                        matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
-                    }));
-            let operands = if retained_match {
+                    .is_some_and(has_symbolic_machine_match_scrutinee));
+            let wide_literal_match = format.format().bits() == 64
+                && literal_machine_match_operand(
+                    *format,
+                    *relation,
+                    arguments.each_ref().map(MachineOperandView::Shared),
+                )
+                .is_some_and(has_symbolic_machine_match_scrutinee);
+            let wide_match_bound = *format == MachineIntegerType::UInt64
+                && [true, false].into_iter().any(|value| {
+                    super::super::is_unsigned_match_lower_bound(
+                        *format,
+                        *relation,
+                        arguments.each_ref().map(MachineOperandView::Shared),
+                        value,
+                    )
+                });
+            let operands = if narrow_match || wide_literal_match || wide_match_bound {
                 view.comparison()?.2
             } else {
                 field
@@ -1254,9 +1268,7 @@ impl PureFactContext {
                             return Some(value);
                         }
                         if literal_machine_match_operand(format, CompareRelation::Equal, operands)
-                            .is_some_and(|matched| {
-                                matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
-                            })
+                            .is_some_and(has_symbolic_machine_match_scrutinee)
                         {
                             return self.decide_symbolic_match_comparison(
                                 view, format, relation, operands,
@@ -1297,7 +1309,19 @@ impl PureFactContext {
         {
             return None;
         }
-        self.known_stored_condition_value(&view.stored_field())
+        let known = self.known_stored_condition_value(&view.stored_field());
+        if format.format().bits() == 64 {
+            return known
+                .or_else(|| {
+                    (relation == CompareRelation::Equal
+                        && self
+                            .equality_graph
+                            .are_uint64_equal(operands[0], operands[1]))
+                    .then_some(true)
+                })
+                .or_else(|| self.decide_uint64_constant_order_bounds(view));
+        }
+        known
             .or_else(|| self.decide_exact_signed_constant_order(view))
             .or_else(|| self.decide_exact_unsigned32_constant_order(view))
             .or_else(|| self.decide_match_order_facts(view, format, relation, operands))
@@ -1370,14 +1394,7 @@ impl PureFactContext {
         {
             return None;
         }
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-        ) = condition.written_comparison_operands()?
-        else {
-            return None;
-        };
+        let [left, right] = condition.written_word32_equality_operands()?;
         let (byte, target) = if let Some(byte) = left.signed_byte_operand() {
             (byte, right)
         } else {
@@ -1800,6 +1817,9 @@ impl PureFactContext {
                 record_implicit_consulted_premises(self, source);
                 return Some(truth);
             }
+        }
+        if format.format().bits() == 64 {
+            return None;
         }
         let signed_literal = operands.map(|operand| {
             (format == MachineIntegerType::Int32 || relation == CompareRelation::Equal)
@@ -2659,6 +2679,23 @@ impl PureFactContext {
         None
     }
 
+    /// Simplify a retained word through its shared root. When the facts leave
+    /// the root unchanged, the written word is already the result, so no
+    /// compatibility form is exported for it.
+    fn simplified_retained_word(
+        &self,
+        written: &OldMachineTerm,
+        root: &crate::kernel::KernelTerm,
+        format: MachineIntegerType,
+    ) -> OldMachineTerm {
+        let simplified = self
+            .simplify_machine_operand_under_assumptions(MachineOperandView::Shared(root), format);
+        if simplified.shared_operand() == Some(root) {
+            return written.clone();
+        }
+        simplified.structural_value().clone()
+    }
+
     pub(in crate::kernel) fn simplify_bitvector_under_assumptions(
         &self,
         term: &OldMachineTerm,
@@ -2707,33 +2744,18 @@ impl PureFactContext {
             },
             OldMachineTerm::RetainedUnary(unary) => {
                 let root = unary.root();
-                self.simplify_machine_operand_under_assumptions(
-                    MachineOperandView::Shared(&root),
-                    unary.parts().0,
-                )
-                .structural_value()
-                .clone()
+                self.simplified_retained_word(term, &root, unary.parts().0)
             }
             OldMachineTerm::RetainedBinary { format, .. } => {
                 let root =
                     crate::kernel::KernelTerm::retained_machine_operand(*format, term.into());
-                self.simplify_machine_operand_under_assumptions(
-                    MachineOperandView::Shared(&root),
-                    *format,
-                )
-                .structural_value()
-                .clone()
+                self.simplified_retained_word(term, &root, *format)
             }
             OldMachineTerm::RangeFold { .. } => {
                 let root = crate::kernel::KernelFold::import_machine(term)
                     .expect("machine range fold")
                     .into_term();
-                self.simplify_machine_operand_under_assumptions(
-                    MachineOperandView::Shared(&root),
-                    MachineIntegerType::Int32,
-                )
-                .structural_value()
-                .clone()
+                self.simplified_retained_word(term, &root, MachineIntegerType::Int32)
             }
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 OldMachineTerm::rebuild_pure_application(
@@ -3102,6 +3124,17 @@ impl PureFactContext {
             self.signed_constant_known_equal_view(right)?,
         ))
     }
+}
+
+fn has_symbolic_machine_match_scrutinee(matched: &crate::kernel::KernelMatch) -> bool {
+    matches!(
+        matched.arguments[0].node(),
+        KernelTermNode::Variable(_)
+            | KernelTermNode::AlgebraicCall(_)
+            | KernelTermNode::AlgebraicRead(_)
+            | KernelTermNode::AlgebraicIf { .. }
+            | KernelTermNode::Match(_)
+    )
 }
 
 fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation, CompareRelation) {
