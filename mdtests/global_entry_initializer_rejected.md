@@ -44,5 +44,5 @@ int32 run() {
 ```
 
 ```expect
-fail: stale_initializer
+fail: 11:5 (stale_initializer in read_counter)
 ```

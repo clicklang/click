@@ -10,5 +10,5 @@ theorem complete_prefix(n: uint64) {
 ```
 
 ```expect
-fail: `solve` failed for `complete_prefix.ensures_0`
+fail: `solve` failed for `2:5 (in complete_prefix)`
 ```

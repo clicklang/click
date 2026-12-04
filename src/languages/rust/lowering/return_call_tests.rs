@@ -128,9 +128,13 @@ fn caller(value: i32) -> i32 { ensures result == value; } by {
 }
 "#;
     ProgramVerificationSession::new_program_prepared(source, &prepared).unwrap();
-    let expanded =
-        expand_program_prepared_claim_source_by_label(source, &prepared, "caller.contract")
-            .unwrap();
+    let expanded = expand_program_prepared_claim_source_by_label(
+        source,
+        &prepared,
+        // The caller's grouped proof, the source's only one.
+        &crate::surface::claim_prepared(source, &prepared, "} ‸by {"),
+    )
+    .unwrap();
     assert!(expanded.contains("call(identity, 0).result"), "{expanded}");
     assert!(!expanded.contains("__rust_return_value"), "{expanded}");
     ProgramVerificationSession::new_program_prepared(&expanded, &prepared).unwrap();
@@ -186,15 +190,22 @@ fn identity(value: bool) -> bool {{ ensures result == value; }}
 fn caller(value: bool) -> bool {{ ensures result == {expected}; }}
 "#
         );
-        let claim = "caller.ensures_0";
-        let expanded = expand_program_prepared_claim_source_by_label(&source, &prepared, claim)
-            .unwrap_or_else(|error| panic!("{}", error.report()));
+        let claim = "fn caller(value: bool) -> bool { ‸ensures";
+        let expanded = expand_program_prepared_claim_source_by_label(
+            &source,
+            &prepared,
+            &crate::surface::claim_prepared(&source, &prepared, claim),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.report()));
         assert!(!expanded.contains("__rust_checked_"), "{expanded}");
-        without_implicit_solve_for_claim(claim, || {
-            ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
-                .map(|_| ())
-                .map_err(|error| error.report())
-        })
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_prepared(&expanded, &prepared, claim),
+            || {
+                ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+                    .map(|_| ())
+                    .map_err(|error| error.report())
+            },
+        )
         .unwrap();
     }
 }
@@ -227,14 +238,21 @@ fn quad::caller(value: i32) -> i32 { ensures result == value; } by {
     step_until(function.exit);
 }
 "#;
-    let claim = "quad::caller.contract";
-    let expanded = expand_program_prepared_claim_source_by_label(source, &prepared, claim)
-        .unwrap_or_else(|error| panic!("{}", error.report()));
-    without_implicit_solve_for_claim(claim, || {
-        ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
-            .map(|_| ())
-            .map_err(|error| error.report())
-    })
+    let claim = "} ‸by {";
+    let expanded = expand_program_prepared_claim_source_by_label(
+        source,
+        &prepared,
+        &crate::surface::claim_prepared(source, &prepared, claim),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_prepared(&expanded, &prepared, claim),
+        || {
+            ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+                .map(|_| ())
+                .map_err(|error| error.report())
+        },
+    )
     .unwrap();
 }
 
@@ -253,9 +271,13 @@ fn returned(value: Value) -> S {
 fn verify_operand_expansion(export: RustExport, source: &str) {
     let prepared = super::super::import::prepared_for_test(export).unwrap();
     ProgramVerificationSession::new_program_prepared(source, &prepared).unwrap();
-    let expanded =
-        expand_program_prepared_claim_source_by_label(source, &prepared, "caller.contract")
-            .unwrap();
+    let expanded = expand_program_prepared_claim_source_by_label(
+        source,
+        &prepared,
+        // The caller's grouped proof, the source's only one.
+        &crate::surface::claim_prepared(source, &prepared, "} ‸by {"),
+    )
+    .unwrap();
     assert!(!expanded.contains("__rust_checked_"), "{expanded}");
     ProgramVerificationSession::new_program_prepared(&expanded, &prepared).unwrap();
 }

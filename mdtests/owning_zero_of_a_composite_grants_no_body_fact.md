@@ -32,5 +32,5 @@ int32 caller() {
 ```
 
 ```expect
-fail: `probe.ensures_0`
+fail: `11:1 (in probe)`
 ```

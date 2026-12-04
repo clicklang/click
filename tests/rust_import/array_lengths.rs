@@ -51,14 +51,18 @@ fn charon_array_lengths_proof_tools_recheck_metadata_and_array_certificates() {
         }
         for claim in if bounds {
             &[
-                "signed_len.ensures_0",
-                "million_len.ensures_0",
-                "empty_len.ensures_0",
+                "ensures result == 1024u64;",
+                "ensures result == 1000000u64;",
+                "ensures result == 0u64;",
             ][..]
         } else {
-            &["length.ensures_0", "empty.ensures_0", "update.contract"][..]
+            &[
+                "ensures result == 3u64;",
+                "ensures result == 0u64;",
+                "ensures words[1] == 7u32;",
+            ][..]
         } {
-            assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+            assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         }
         assert_cli(&p, &["verify"]);
     }
@@ -117,7 +121,15 @@ fn charon_rust_integer_literals_preserve_native_array_contracts() {
     assert_ne!(sidecar, ARRAYS_SIDECAR);
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap()).unwrap();
-    assert_cli(&p, &["expand", "--claim", "length.ensures_0", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == 0o3usize;"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
     let invalid = sidecar.replace("ensures result == 0o3usize;", "ensures result == 0o4usize;");
     assert_ne!(invalid, sidecar);

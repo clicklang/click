@@ -23,5 +23,5 @@ int32 read_value(struct packet input) {
 ```
 
 ```expect
-fail: `ensures result == load<uint8>(byte_offset(input, 0))` failed for `read_value.ensures_0`
+fail: `ensures result == load<uint8>(byte_offset(input, 0))` failed for `3:5 (in read_value)`
 ```

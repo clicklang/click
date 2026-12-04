@@ -290,5 +290,5 @@ unsigned long pushed_size(int x) {
 ```
 
 ```expect
-fail: `ensures result == true` failed for `Stack<T>::pop.ensures_0`
+fail: `ensures result == true` failed for `cpp_generic_pop_on_empty_is_refused.md:158:5 (in Stack<T>::pop)`
 ```

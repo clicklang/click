@@ -27,5 +27,5 @@ int unsigned_quotient_read_signed(uint32 n, uint32 d) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed for `unsigned_quotient_read_signed.ensures_0`
+fail: `ensures result == 1` failed for `5:5 (in unsigned_quotient_read_signed)`
 ```

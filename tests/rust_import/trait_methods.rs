@@ -57,7 +57,7 @@ fn charon_trait_method_implementations_refine_their_interface() {
                 "fn trait_methods::through_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures scale < result;",
                 "fn trait_methods::through_dyn(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures result == scale + scale + 1;",
             )][..],
-            "trait_methods::through_dyn.ensures_0",
+            "(in trait_methods::through_dyn)`",
         ),
         // Without an interface for `area`, a call through the trait has no
         // contract.
@@ -129,7 +129,7 @@ fn charon_trait_method_implementations_refine_their_interface() {
                 "        ensures result <= 6002;\n    } by {",
                 "        ensures result <= 5000;\n    } by {",
             )][..],
-            "trait_methods::Shape::twice.ensures_0",
+            "(in trait_methods::Shape::twice)`",
         ),
         // An override of a default method inherits its contract and must
         // accept every call it allows.
@@ -149,7 +149,7 @@ fn charon_trait_method_implementations_refine_their_interface() {
                 "fn trait_methods::direct_default(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures result <= 6002;",
                 "fn trait_methods::direct_default(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ensures result <= 6001;",
             )][..],
-            "trait_methods::direct_default.ensures_0",
+            "(in trait_methods::direct_default)`",
         ),
     ] {
         let mut sidecar = SIDECAR.to_string();
@@ -197,13 +197,13 @@ fn charon_trait_methods_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "__rust_q_I13_trait_methods_I5_total.ensures_0",
-        "__rust_q_I13_trait_methods_I7_dynamic.ensures_0",
-        "__rust_q_T36___rust_q_I13_trait_methods_I6_Circle_R35___rust_q_I13_trait_methods_I5_Shape_I4_area.contract",
-        "__rust_q_I13_trait_methods_I14_direct_default.ensures_0",
-        "__rust_q_T36___rust_q_I13_trait_methods_I6_Circle_R35___rust_q_I13_trait_methods_I5_Shape_I5_twice.contract",
+        "fn trait_methods::total<T: trait_methods::Shape>(shape: &T, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures scale < result and result <= 3001;",
+        "fn trait_methods::dynamic(shape: &dyn trait_methods::Shape, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures scale < result and result <= 3001;",
+        "ensures result == factor + 1;",
+        "fn trait_methods::direct_default(scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures result <= 6002;",
+        "fn twice(&self, scale: i32) -> i32 {\n        requires 0 <= scale and scale <= 1000;\n        ensures result <= 6002;\n    } ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

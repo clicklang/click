@@ -47,5 +47,5 @@ int32 caller(int32* p) {
 ```
 
 ```expect
-fail: `leak.contract` path 0 left `leak.produces_0` unproved
+fail: `8:1 (in leak)` path 0 left `7:5 (in leak)` unproved
 ```

@@ -11,19 +11,18 @@ use crate::git::{git_commit_id, git_repo_root, git_show};
 use click::cli::{
     self, MdTestExpectation, TargetSelection, VerificationInput, containing_directory,
     find_mdtests, format_duration, looks_like_mdtest, parse_duration, prepare_mdtest_inputs,
-    read_lone_sidecar_inputs, read_mdtest_project_if_needed, select_targets, shell_quote,
-    source_refs,
+    read_lone_sidecar_inputs, select_targets, shell_quote, source_refs,
 };
+use click::surface::display_source_names;
 use click::surface::{
     ClickProject, ProgramVerificationSession, ProofSourceIndex, SourcePosition,
-    VerifiedProgramTheorem, c_incremental_selection, click_import_sites,
-    expand_c_claim_source_by_label, expand_c_prepared_claim_source_by_label,
-    expand_program_prepared_claim_source_by_label, expand_project_claim_source_by_label,
-    expand_verified_function_claim_source_by_label, project_smart_tactic_source_sites,
-    project_tactic_source_position, smart_tactic_source_sites, tactic_source_position,
-    verify_project_at, verify_sources_at, verifying_source_paths,
+    VerifiedProgramTheorem, c_incremental_selection, claim_ids, claim_in_rewritten_source,
+    claim_owners, click_import_sites, expand_c_claim_source_by_label,
+    expand_c_prepared_claim_source_by_label, expand_program_prepared_claim_source_by_label,
+    expand_project_claim_source_by_label, expand_verified_function_claim_source_by_label,
+    project_smart_tactic_source_sites, project_tactic_source_position, smart_tactic_source_sites,
+    tactic_source_position, verify_project_at, verify_sources_at, verifying_source_paths,
 };
-use click::surface::{claim_label_matches, display_source_names};
 #[cfg(test)]
 use click::surface::{
     expand_c_prepared_tactic_source_at, expand_c_tactic_source_at,
@@ -127,9 +126,9 @@ options:
   --time-limit <DURATION>
   --start-at <PATH:LINE:COLUMN>
                               inclusively resume at this source location
-  --claim <CLAIM>             audit one claim, by label or by PATH:LINE[:COLUMN]
-                              of a line its clause or proof covers; may be
-                              repeated
+  --claim <CLAIM>             audit one claim, by its name or a
+                              PATH:LINE[:COLUMN] its clause or proof covers;
+                              may be repeated
   --changed-since <REVISION>  audit claims affected since a Git revision
   --verbose                   include phase costs, proof size, and throughput
   --keep-going                continue after failures instead of stopping
@@ -304,6 +303,8 @@ struct AuditSite {
     /// Position in the extracted Click source used by verification APIs.
     click_position: SourcePosition,
     claim: String,
+    /// The claim's printed name, `identity (in owner)`, for progress rows.
+    claim_shown: String,
     tactic_name: String,
 }
 
@@ -1236,7 +1237,7 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
                 selected_claim_order[&claim_key],
                 selected_claim_order.len(),
                 site.click_path.display(),
-                site.claim,
+                site.claim_shown,
             );
             std::io::stdout()
                 .flush()
@@ -1328,7 +1329,7 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
                 selected_claim_order[&key],
                 selected_claim_order.len(),
                 site.click_path.display(),
-                site.claim,
+                site.claim_shown,
                 selected_claim_counts[&key],
             );
             concise_progress = Some(ConciseClaimProgress {
@@ -1620,7 +1621,11 @@ fn load_audit_source_from_text(
             .click_source
             .clone()
             .ok_or_else(|| format!("mdtest `{}` has no ```click block", path.display()))?;
-        let project = read_mdtest_project_if_needed(path, &click_source, &inputs)?;
+        let project = Some(cli::read_mdtest_click_project(
+            path,
+            &mdtest,
+            &click_source,
+        )?);
         return Ok(AuditSource {
             container_source,
             click_source,
@@ -1703,8 +1708,13 @@ fn inventory_sites(sources: &[PathBuf]) -> Result<Vec<AuditSite>, String> {
                 error.report()
             )
         })?;
+        let names = claim_ids(project.as_ref(), &click_source, &inputs.program_inputs())
+            .unwrap_or_default();
         for syntactic in syntactic_sites {
             let position = syntactic.position;
+            let claim_shown = names
+                .get(&syntactic.claim_label)
+                .map_or_else(|| syntactic.claim_label.clone(), ToString::to_string);
             let container_position = SourcePosition {
                 line: position.line + line_offset,
                 column: position.column,
@@ -1720,6 +1730,7 @@ fn inventory_sites(sources: &[PathBuf]) -> Result<Vec<AuditSite>, String> {
                 position: container_position,
                 click_position: position,
                 claim: syntactic.claim_label,
+                claim_shown,
                 tactic_name: syntactic.tactic_name,
             });
         }
@@ -1852,6 +1863,12 @@ fn implicit_solve_sites_in_source(
             return Ok((sites, failures));
         }
     };
+    let names = claim_ids(
+        source.project.as_ref(),
+        &source.click_source,
+        &source.inputs.program_inputs(),
+    )
+    .unwrap_or_default();
     for claim in claims {
         if smart_claims.contains(&(canonical_path.clone(), claim.clone())) {
             continue;
@@ -1883,6 +1900,9 @@ fn implicit_solve_sites_in_source(
                 origin: None,
             },
             click_position,
+            claim_shown: names
+                .get(&claim)
+                .map_or_else(|| claim.clone(), ToString::to_string),
             claim,
             tactic_name: click::instrumentation::IMPLICIT_SOLVE_TACTIC.to_string(),
         });
@@ -1902,7 +1922,7 @@ struct AuditClaim {
 
 impl AuditClaim {
     fn selects(&self, site: &AuditSite) -> bool {
-        claim_label_matches(&site.claim, &self.label)
+        site.claim == self.label
             && self
                 .path
                 .as_ref()
@@ -1916,25 +1936,38 @@ fn resolve_audit_claims(sources: &[PathBuf], claims: &[String]) -> Result<Vec<Au
     claims
         .iter()
         .map(|requested| {
-            let Some(location) = cli::parse_claim_location(requested) else {
+            let claim = click::surface::strip_printed_owner(requested);
+            let Some(location) = cli::parse_claim_location(claim) else {
                 return Ok(AuditClaim {
                     requested: requested.clone(),
-                    label: requested.clone(),
+                    label: claim.to_string(),
                     path: None,
                 });
             };
             let (path, _, _) = location?;
-            let canonical = fs::canonicalize(&path)
-                .map_err(|error| format!("failed to resolve `{}`: {error}", path.display()))?;
-            if !sources
+            let mut named = sources
                 .iter()
-                .any(|source| fs::canonicalize(source).is_ok_and(|source| source == canonical))
-            {
-                return Err(format!(
-                    "`{requested}` names a location in `{}`, which this audit does not read",
-                    path.display()
-                ));
-            }
+                .filter(|source| cli::same_file(&path, source))
+                .collect::<Vec<_>>();
+            named.dedup();
+            let source_path = match named[..] {
+                [source] => source,
+                [] => {
+                    return Err(format!(
+                        "`{requested}` names a location in `{}`, which this audit does not read",
+                        path.display()
+                    ));
+                }
+                _ => {
+                    return Err(format!(
+                        "`{requested}` names `{}`, which matches several audited files; name it by its path",
+                        path.display()
+                    ));
+                }
+            };
+            let canonical = fs::canonicalize(source_path).map_err(|error| {
+                format!("failed to resolve `{}`: {error}", source_path.display())
+            })?;
             let source = load_audit_source(&canonical)?;
             let claim = cli::claim_at_argument(
                 requested,
@@ -1949,7 +1982,7 @@ fn resolve_audit_claims(sources: &[PathBuf], claims: &[String]) -> Result<Vec<Au
             .expect("a parsed claim location")?;
             Ok(AuditClaim {
                 requested: requested.clone(),
-                label: claim.label.to_string(),
+                label: claim.label.as_str().to_string(),
                 path: Some(canonical),
             })
         })
@@ -2077,18 +2110,40 @@ fn select_changed_sites(
             .iter()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
-        selected.extend(select_function_sites(&source_sites, &functions));
+        let owners = match claim_owners(
+            current.project.as_ref(),
+            &current.click_source,
+            &current.inputs.program_inputs(),
+        ) {
+            Ok(owners) => owners,
+            Err(error) => {
+                println!(
+                    "  full sidecar: the claims of `{}` could not be read: {}",
+                    source_path.display(),
+                    error.report()
+                );
+                selected.extend(source_sites);
+                continue;
+            }
+        };
+        selected.extend(select_function_sites(&source_sites, &owners, &functions));
     }
     Ok(selected)
 }
 
-fn select_function_sites(sites: &[AuditSite], functions: &BTreeSet<&str>) -> Vec<AuditSite> {
+/// The sites whose claims the `functions` own. A claim whose owner the
+/// source does not name, such as program termination, is kept.
+fn select_function_sites(
+    sites: &[AuditSite],
+    owners: &BTreeMap<String, String>,
+    functions: &BTreeSet<&str>,
+) -> Vec<AuditSite> {
     sites
         .iter()
         .filter(|site| {
-            site.claim
-                .split_once('.')
-                .is_none_or(|(owner, _)| functions.contains(owner))
+            owners
+                .get(&site.claim)
+                .is_none_or(|owner| functions.contains(owner.as_str()))
         })
         .cloned()
         .collect()
@@ -2938,8 +2993,11 @@ fn cold_verify_expansion(
 ) -> Result<ColdReplay, String> {
     let (((), claim_elapsed), cost) = run_phase("expanded proof-unit verification", limit, || {
         let source = rewritten_click_source(original, expanded)?;
-        click::surface::check_audit_claim(claim, complete_rewrite, || {
-            verify_rewritten_with_inputs(original, claim, &source)
+        // The rewrite keeps the claim but may move where it is written, so
+        // the selection names the claim as the rewritten source writes it.
+        let rewritten_claim = claim_in_rewritten(original, &source, claim)?;
+        click::surface::check_audit_claim(rewritten_claim.as_str(), complete_rewrite, || {
+            verify_rewritten_claim(original, &source, rewritten_claim.as_str())
         })
     })
     .map_err(|error| audit_phase_error("cold replay", error))?;
@@ -2986,6 +3044,8 @@ fn proof_speed(
     limit: PhaseLimit,
 ) -> String {
     let size = run_phase("proof size reporting", limit, || {
+        let claim = claim_in_rewritten(source, rewritten, claim)?;
+        let claim = claim.as_str();
         let inputs = source.inputs.program_inputs();
         let index = match &source.project {
             Some(project) => ProofSourceIndex::for_project(
@@ -3083,7 +3143,18 @@ fn verify_rewritten_with_inputs(
     claim_label: &str,
     rewritten_click_source: &str,
 ) -> Result<(), String> {
-    let position = claim_source_position_for_source(source, rewritten_click_source, claim_label)?;
+    let rewritten_claim = claim_in_rewritten(source, rewritten_click_source, claim_label)?;
+    verify_rewritten_claim(source, rewritten_click_source, rewritten_claim.as_str())
+}
+
+/// Verifies `rewritten_click_source` at `rewritten_claim`, the claim as the
+/// rewritten source names it.
+fn verify_rewritten_claim(
+    source: &AuditSource,
+    rewritten_click_source: &str,
+    rewritten_claim: &str,
+) -> Result<(), String> {
+    let position = claim_source_position_in(source, rewritten_click_source, rewritten_claim)?;
     match (&source.project, &source.inputs) {
         (Some(project), inputs) => verify_project_at(
             &project.with_entry_source(rewritten_click_source.to_string()),
@@ -3111,6 +3182,41 @@ fn claim_source_position(
 }
 
 fn claim_source_position_for_source(
+    source: &AuditSource,
+    click_source: &str,
+    claim_label: &str,
+) -> Result<SourcePosition, String> {
+    // A rewrite keeps the claim but may move where it is written.
+    if click_source == source.click_source {
+        return claim_source_position_in(source, click_source, claim_label);
+    }
+    let translated = claim_in_rewritten(source, click_source, claim_label)?;
+    claim_source_position_in(source, click_source, translated.as_str())
+}
+
+/// The claim `claim_label` of `source` as the rewritten `click_source`
+/// names it: the claim with the same owner and role there.
+fn claim_in_rewritten(
+    source: &AuditSource,
+    click_source: &str,
+    claim_label: &str,
+) -> Result<click::surface::ClaimId, String> {
+    claim_in_rewritten_source(
+        source.project.as_ref(),
+        &source.click_source,
+        click_source,
+        &source.inputs.program_inputs(),
+        claim_label,
+    )
+    .map_err(|error| {
+        format!(
+            "could not locate `{claim_label}` in the rewritten sidecar: {}",
+            error.report()
+        )
+    })
+}
+
+fn claim_source_position_in(
     source: &AuditSource,
     click_source: &str,
     claim_label: &str,

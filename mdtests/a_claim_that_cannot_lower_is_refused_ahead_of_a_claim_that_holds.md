@@ -25,5 +25,5 @@ void preserve(int32* pool) {
 ```
 
 ```expect
-fail: contract closing for `preserve.ensures_1`: postcondition evaluation stopped at count(...) requires owning authority for that population
+fail: contract closing for `ensures to_integer(count(ticket((pool + 1)))) >= 0`: postcondition evaluation stopped at count(...) requires owning authority for that population
 ```

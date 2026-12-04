@@ -861,7 +861,7 @@ impl<'a> Proof<'a> {
         let applied = instantiate_theorem_application_with_assumptions(
             context.theorem_environment,
             application,
-            context.claim_label,
+            context.claim_label.printed(),
             None,
             self.node.depth,
             &explicit_premises,
@@ -958,7 +958,7 @@ impl<'a> Proof<'a> {
             context.theorem_environment,
             application,
             surface_premises,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             self.facts(),
             context.parameter_binding(),
@@ -1922,7 +1922,7 @@ impl<'a> Proof<'a> {
         let proposition = apply_witness_tactic(
             value,
             goal,
-            self.claim_label(),
+            self.claim_label().printed(),
             0,
             self.certificate().steps().len(),
         )
@@ -2976,7 +2976,7 @@ impl<'a> Proof<'a> {
             &execution.presentation.recorded_states,
         );
         Some(FixedStateOperationView {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: &execution.core.effect_facts,
             parameter_binding: context.parameter_binding(),
@@ -3257,7 +3257,7 @@ impl<'a> Proof<'a> {
         let data = self.focused_outcome_data()?;
         let execution = self.focused_branch()?.state.execution.as_deref()?;
         Some(FixedStateOperationView {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: match effects {
                 OutcomeEffectContext::Path => data.core.effect_facts.as_ref(),

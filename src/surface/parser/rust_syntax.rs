@@ -137,6 +137,7 @@ impl Parser {
             .current_reference_binding
             .as_ref()
             .map(ToString::to_string);
+        self.signature_name = self.here();
         let path = if binding.is_some() {
             Vec::new()
         } else {

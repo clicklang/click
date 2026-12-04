@@ -1815,7 +1815,7 @@ mod tests {
     fn tactic(class: &str, index: usize) -> TacticEvent {
         TacticEvent {
             source_tactic_path: None,
-            claim: "deadline.contract".to_string(),
+            claim: "9:1".to_string(),
             tactic_index: index,
             tactic_name: format!("{class}_work"),
             class: class.to_string(),

@@ -27,5 +27,5 @@ int32 aligned_requires_evidence(struct node* node) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `aligned_requires_evidence.ensures_0`
+fail: did not retain a complete proof for `4:5 (in aligned_requires_evidence)`
 ```

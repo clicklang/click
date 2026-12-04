@@ -72,5 +72,5 @@ void checkout(struct pool* pool, struct payload* p) {
 ```
 
 ```expect
-fail: `checkout.contract` proof step have body tactic 4: arithmetic read the current goal as an Integer linear claim; no combination of the listed premises proves it
+fail: `22:3 (in checkout)` proof step have body tactic 4: arithmetic read the current goal as an Integer linear claim; no combination of the listed premises proves it
 ```

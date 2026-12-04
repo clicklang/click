@@ -39,11 +39,8 @@ fn charon_array_copy_after_checked_call_tools_recheck_expanded_certificates() {
     for command in ["profile", "audit"] {
         assert_cli(&p, &[command]);
     }
-    for claim in [
-        "__rust_q_I15_copy_after_call_I13_replace_first.contract",
-        "__rust_q_I15_copy_after_call_I15_copy_after_call.ensures_0",
-    ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in ["ensures words[0] == 5u32;", "ensures result == 5u32;"] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -107,11 +104,11 @@ fn charon_array_copy_symbolic_source_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "__rust_q_I22_copy_source_after_call_I3_set.contract",
-        "__rust_q_I22_copy_source_after_call_I7_consume.contract",
-        "__rust_q_I22_copy_source_after_call_I6_caller.contract",
+        "ensures words.0[0] == value;",
+        "ensures target.0[0] == old(other.0[0]);",
+        "fn copy_source_after_call::caller(value: u32) -> u32 {\n ensures result == value;\n } ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -181,13 +178,13 @@ fn charon_array_reference_assignments_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "swap.ensures_0",
-        "self_copy.ensures_0",
-        "copy_million.ensures_0",
-        "fill_million.ensures_0",
-        "empty.ensures_0",
+        "ensures result == 5u32; }",
+        "ensures result == 5; }",
+        "fn copy_million() -> u32 { ‸ensures result == 7u32; }",
+        "fn fill_million() -> u32 { ‸ensures result == 7u32; }",
+        "ensures result == 0u64; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -253,14 +250,14 @@ fn charon_array_values_unchanged_fixture_verifies_external_states() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "copy_reference.ensures_0",
-        "copy_into.contract",
-        "repeat_call.contract",
-        "zero_repeat_call.contract",
-        "argument_order.contract",
-        "assignment_order.contract",
+        "ensures result == words[0];",
+        "ensures target[0] == old(source[0]);",
+        "fn repeat_call(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
+        "fn zero_repeat_call(value: &mut u32) -> usize {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 0u64;",
+        "fn argument_order(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
+        "fn assignment_order(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -351,12 +348,12 @@ fn charon_external_array_copies_and_fills_verify_and_reject_false_bytes() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "copy_million.contract",
-        "fill_million.contract",
-        "independent.contract",
-        "empty.contract",
+        "fn copy_million(target: &mut [u32; 1000000], source: &[u32; 1000000]) {\n    owns target[0..1000000];\n    views source[0..1000000];\n    ‸ensures target[0] == old(source[0]);",
+        "fn fill_million(target: &mut [u32; 1000000], value: u32) {\n    owns target[0..1000000];\n    ‸ensures target[0] == value;",
+        "ensures result == old(source[0]); ensures source[0] == 99; }",
+        "ensures 0u32 == 0u32; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

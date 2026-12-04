@@ -90,7 +90,7 @@ pub(super) fn check_concrete_branch_interface(
                     resource,
                     &established_interface_resources,
                     resource_environment,
-                    claim_label,
+                    claim_label.printed(),
                     tactic_index,
                 )?;
                 if !is_observed_core
@@ -263,7 +263,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
             if matches!(resource, ResourceClause::ViewMemory(_)) {
                 let _timing = crate::instrumentation::OperationTiming::new(
                     proof_context.parsed_function.name(),
-                    claim_label,
+                    claim_label.as_str(),
                     "branch interface entry loadability",
                 );
                 if let Ok(entry_lowered) =
@@ -549,7 +549,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
             state,
             function,
             arguments,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
         )?;
@@ -669,7 +669,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
     {
         let _allocation_resolution = crate::instrumentation::OperationTiming::new(
             function.name(),
-            claim_label,
+            claim_label.as_str(),
             "branch allocation resolution",
         );
         // Condition certification selects pending allocation and pthread-create
@@ -1612,7 +1612,7 @@ pub(super) fn prepare_call_outcome_split(
             &prepared.core.state,
             function,
             arguments,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
         )?;
@@ -1848,7 +1848,7 @@ pub(super) fn apply_prepared_call_outcome_transition(
             ParameterBinding::new(parameters, arguments),
             function_block,
             function_environment,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             "outcomes",
             StatementPrerequisitePolicy::Retained,
@@ -1903,7 +1903,7 @@ pub(super) fn apply_prepared_call_outcome_transition(
                 );
             set_function_exit_execution(
                 &mut execution.core.frontier,
-                claim_label,
+                claim_label.printed(),
                 tactic_index,
                 "outcomes",
                 prepared.execution_start_state.clone(),
@@ -2058,7 +2058,7 @@ fn execute_step_from_frontier_position_selecting_path(
             state,
             function,
             arguments,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
         )?;
@@ -2585,7 +2585,7 @@ fn execute_step_from_frontier_position_selecting_path(
         let execution_state = execution_start_state.clone();
         set_function_exit_execution(
             &mut execution.core.frontier,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
             execution_start_state,
@@ -3451,7 +3451,7 @@ fn apply_certified_statement_successor(
                     parameter_binding,
                     function_block,
                     function_environment,
-                    claim_label,
+                    claim_label.printed(),
                     tactic_index,
                     tactic_name,
                     prerequisite_policy,
@@ -3468,7 +3468,7 @@ fn apply_certified_statement_successor(
                 let return_assumptions = {
                     let _return_context = crate::instrumentation::OperationTiming::new(
                         function.name(),
-                        claim_label,
+                        claim_label.as_str(),
                         "statement return context",
                     );
                     successor_pure_facts.context()
@@ -3529,7 +3529,7 @@ fn apply_certified_statement_successor(
                 let execution_state = execution_start_state.clone();
                 set_function_exit_execution(
                     &mut execution.core.frontier,
-                    claim_label,
+                    claim_label.printed(),
                     tactic_index,
                     tactic_name,
                     execution_start_state,
@@ -3643,7 +3643,7 @@ fn apply_certified_statement_successor(
             let execution_state = execution_start_state.clone();
             set_function_exit_execution(
                 &mut execution.core.frontier,
-                claim_label,
+                claim_label.printed(),
                 tactic_index,
                 tactic_name,
                 execution_start_state,
@@ -3825,7 +3825,7 @@ pub(super) fn record_current_statement_entry(
     function_block: &FunctionBlock,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     tactic_index: usize,
     tactic_name: &str,
 ) -> Result<(), ClickError> {

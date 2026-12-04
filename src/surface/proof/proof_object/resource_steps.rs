@@ -203,7 +203,7 @@ impl<'a> Proof<'a> {
                     let fact = resource_argument_substitutions(
                         definition,
                         source_resource,
-                        context.claim_label,
+                        context.claim_label.printed(),
                         context.tactic_index,
                     )
                     .ok()
@@ -220,7 +220,7 @@ impl<'a> Proof<'a> {
                     let missing = resource_argument_substitutions(
                         definition,
                         resource,
-                        context.claim_label,
+                        context.claim_label.printed(),
                         context.tactic_index,
                     )
                     .ok()
@@ -265,7 +265,7 @@ impl<'a> Proof<'a> {
             let substitutions = resource_argument_substitutions(
                 definition,
                 source_resource,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
             )?;
             for (index, kernel) in &instantiated.declared {
@@ -2425,7 +2425,7 @@ impl<'a> Proof<'a> {
                 context.parameter_binding(),
                 selected,
                 result,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 self.facts().assumptions(),
             )?
@@ -2847,7 +2847,7 @@ impl<'a> Proof<'a> {
             &execution.core.state,
             self.facts().assumptions(),
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
         )?;
         let mut transition = super::super::resources::with_unfold_witness_names(names, || {
@@ -2960,7 +2960,7 @@ impl<'a> Proof<'a> {
             self.facts().clone(),
             &mut execution.presentation.surface_propositions,
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             true,
         )?;
@@ -3066,7 +3066,7 @@ impl<'a> Proof<'a> {
         resource: &ResourceClause,
     ) -> Result<Self, ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new(
-            self.claim_label(),
+            self.claim_label().as_str(),
             "resource fold",
             "resource fold: apply selected fold",
         );
@@ -3169,7 +3169,7 @@ impl<'a> Proof<'a> {
             context.resource_environment,
             resource,
             source_resource,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             self.facts().clone(),
             context.parameter_binding(),
@@ -3282,7 +3282,7 @@ impl<'a> Proof<'a> {
             self.facts().clone(),
             &mut data.surface_propositions,
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             access,
             access == ResourceBodyAccess::Open,
@@ -3420,7 +3420,7 @@ impl<'a> Proof<'a> {
         let checked = fold_composite_resource_on_outcome_for_proof(
             context.resource_environment,
             resource,
-            context.claim_label,
+            context.claim_label.printed(),
             goal.path_index,
             &*goal.data.core.effect_facts,
             self.facts().clone(),

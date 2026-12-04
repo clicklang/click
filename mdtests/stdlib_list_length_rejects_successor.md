@@ -10,6 +10,6 @@ theorem invalid<T>(xs: List<T>, ys: List<T>) {
 ```
 
 ```expect
-fail: invalid.ensures_0
+fail: 2:5 (in invalid)
 ```
 

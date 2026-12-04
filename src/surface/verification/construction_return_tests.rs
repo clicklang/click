@@ -227,7 +227,7 @@ fn native_construction_return_keeps_raw_offset_and_member_views_distinct() {
     )
     .expect_err("a raw offset is not the full pointer selected by &result.value");
     assert!(
-        error.message().contains("factory.ensures_0"),
+        error.message().contains("(in factory)`"),
         "{}",
         error.message()
     );
