@@ -2989,7 +2989,7 @@ impl EqualityGraphState {
                 }
                 continue;
             }
-            let memory = point.into_shared_memory();
+            let memory = point.seen_memory().clone();
             let Some(address_offset) = AffineOffset::of(&address.offset) else {
                 continue;
             };
@@ -4129,10 +4129,7 @@ mod tests {
             from_p_again.as_loaded_value().unwrap().identity
         );
         assert_eq!(definition.defining_address, p);
-        assert_eq!(
-            definition.point.shared_memory().arena_id(),
-            memory.arena_id()
-        );
+        assert_eq!(definition.point.seen_memory().arena_id(), memory.arena_id());
         let byte_view = Pointer::new(from_p.clone(), ProgramType::Int32Pointer)
             .with_type(ProgramType::UInt8Pointer);
         assert_eq!(byte_view.address(), &from_p);
@@ -4632,7 +4629,7 @@ mod tests {
         for (kind, value) in cases {
             let first = store(value.clone(), kind);
             let second = store(value, kind);
-            assert_eq!(first.shared_memory(), second.shared_memory());
+            assert_eq!(first.seen_memory(), second.seen_memory());
             assert_ne!(first.id(), second.id());
             let first = crate::kernel::eval::scalar_read_for_exact_cell_at(
                 &first,

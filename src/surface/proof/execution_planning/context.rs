@@ -1275,7 +1275,8 @@ fn registered_static_load_matches_state(
     // must be the exact source carrier identity; equal contents or matching
     // static markers are not a transport relation.
     if pointer != origin_pointer
-        || crate::kernel::MemoryStateIdentity::of(origin.memory()) != source_memory_state
+        || crate::kernel::MemoryStateIdentity::of(origin.seen_memory().memory())
+            != source_memory_state
     {
         return false;
     }
@@ -1296,7 +1297,7 @@ fn registered_static_memory_load_matches_state(
     let Some(origin) = read.origin else {
         return false;
     };
-    crate::kernel::MemoryStateIdentity::of(origin.memory()) == source_memory_state
+    crate::kernel::MemoryStateIdentity::of(origin.seen_memory().memory()) == source_memory_state
         && matches!(read.pointer.base,
             AddressBase::Concrete(ref block)
                 if AddressBase::is_static_name(block) || AddressBase::is_global_name(block))

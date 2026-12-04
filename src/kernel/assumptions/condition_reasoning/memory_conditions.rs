@@ -319,7 +319,7 @@ impl PureFactContext {
         pointer: &Address,
         kind: LoadKind,
     ) -> Option<ProgramValue> {
-        let memory = point.memory();
+        let memory = point.seen_memory().memory();
         let byte_width = kind.byte_width();
         if let Some(value) = memory.known_value(pointer) {
             return kind.read_cell(&value);

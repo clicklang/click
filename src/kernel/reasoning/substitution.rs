@@ -4447,7 +4447,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             // SymbolicMemory states are immutable kernel values; their free
             // variable collector remains the source of truth for state
             // contents, while the pointer can contain nested fold terms.
-            collect_memory_bitvector_variables(memory.memory(), variables);
+            collect_memory_bitvector_variables(memory.seen_memory().memory(), variables);
             collect_pointer_offset_bound_variables(&pointer.offset, variables);
         }
         OldMachineTerm::IntegerAddress(pointer, _) => {
@@ -6340,7 +6340,7 @@ mod machine_integer_substitution_tests {
                 let next_read = rewrite(&read_root);
                 let (site, pointer, kind) = next_read.operand_view().written_read_parts().unwrap();
                 assert_eq!(site.read_version_id(), point.read_version_id());
-                assert_eq!(site.shared_memory(), point.shared_memory());
+                assert_eq!(site.seen_memory(), point.seen_memory());
                 assert_eq!((pointer, kind), (&after, LoadKind::Int32));
                 let next_address = rewrite(&address_root);
                 let (pointer, object_class) =
@@ -8384,7 +8384,7 @@ fn substitute_pointer_variable_in_spec_point(
         SpecPoint::LoopEntry => SpecPoint::LoopEntry,
         SpecPoint::At(point) => {
             SpecPoint::At(point.with_renamed_memory(crate::kernel::intern_memory(
-                substitute_pointer_variable_in_memory(point.memory(), from, to),
+                substitute_pointer_variable_in_memory(point.seen_memory().memory(), from, to),
             )))
         }
     }

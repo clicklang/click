@@ -8617,7 +8617,7 @@ fn complete_pointer_read_source_retains_the_domain_version() {
         .complete_read_source()
         .expect("the domain's introducing read");
     assert_eq!(
-        source.point.shared_memory().unchanged_bytes_source(),
+        source.point.seen_memory().unchanged_bytes_source(),
         after.unchanged_bytes_source()
     );
     assert_eq!(source.defining_address, cell);
