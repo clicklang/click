@@ -133,12 +133,6 @@ struct Algebra<'p, 'a> {
     memo: std::collections::HashMap<Expr, Poly>,
     active_aliases: std::collections::HashSet<String>,
     depth: usize,
-    /// Bridges from an atom's source spelling to its atom spelling where
-    /// the two lower to different observations with one value reading
-    /// (rule W, such as a widening of a byte read). A stored fact relates
-    /// observations by their readings, so the bridge closes on its own but
-    /// adds no equation under `+`. A parent's bridge rewrites through it.
-    reading_bridges: std::collections::HashMap<Expr, SyntaxProposition>,
 }
 impl<'p, 'a> Algebra<'p, 'a> {
     fn charge(&self, n: usize) -> Result<(), ClickError> {
@@ -180,23 +174,6 @@ impl<'p, 'a> Algebra<'p, 'a> {
     }
     fn known(&mut self, a: Expr, b: Expr) -> Result<SyntaxProposition, ClickError> {
         self.record(a, b, vec![ProofStep::CloseByFact])
-    }
-    /// `e == respelled`, where `respelled` replaces each operand of `e` by
-    /// its normal spelling. An operand bridged through a value reading is
-    /// rewritten first; the others close by congruence.
-    fn operand_bridge<const N: usize>(
-        &mut self,
-        e: &Expr,
-        respelled: Expr,
-        operands: [&Expr; N],
-    ) -> Result<SyntaxProposition, ClickError> {
-        let mut body = operands
-            .iter()
-            .filter_map(|operand| self.reading_bridges.get(*operand))
-            .map(|bridge| ProofStep::Rewrite(bridge.clone()))
-            .collect::<Vec<_>>();
-        body.push(ProofStep::CloseByFact);
-        self.record(e.clone(), respelled, body)
     }
     fn law(
         &mut self,
@@ -714,7 +691,6 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 poly,
             });
         }
-        let mut read_through = false;
         let out = match e {
             Expr::IntegerContext(value) => self.normalize(value)?,
             Expr::At { .. } | Expr::Old(_)
@@ -750,9 +726,9 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 self.active_aliases.remove(name);
                 normalized
             }
-            Expr::Add(a_source, b_source) | Expr::Subtract(a_source, b_source) => {
-                let a = self.normalize(a_source)?;
-                let mut b = self.normalize(b_source)?;
+            Expr::Add(a, b) | Expr::Subtract(a, b) => {
+                let a = self.normalize(a)?;
+                let mut b = self.normalize(b)?;
                 let source = if matches!(e, Expr::Subtract(..)) {
                     Expr::Subtract(
                         Box::new(a.expression.clone()),
@@ -761,7 +737,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 } else {
                     add(a.expression.clone(), b.expression.clone())
                 };
-                self.operand_bridge(e, source.clone(), [a_source, b_source])?;
+                self.known(e.clone(), source.clone())?;
                 if matches!(e, Expr::Subtract(..)) {
                     self.known(
                         source.clone(),
@@ -777,16 +753,16 @@ impl<'p, 'a> Algebra<'p, 'a> {
                     .collect();
                 self.collect(input, terms)?
             }
-            Expr::Negate(a_source) => {
-                let a = self.normalize(a_source)?;
-                self.operand_bridge(e, neg(a.expression.clone()), [a_source])?;
+            Expr::Negate(a) => {
+                let a = self.normalize(a)?;
+                self.known(e.clone(), neg(a.expression.clone()))?;
                 self.negative(a)?
             }
-            Expr::Multiply(a_source, b_source) => {
-                let a = self.normalize(a_source)?;
-                let b = self.normalize(b_source)?;
+            Expr::Multiply(a, b) => {
+                let a = self.normalize(a)?;
+                let b = self.normalize(b)?;
                 let raw = mul(a.expression.clone(), b.expression.clone());
-                self.operand_bridge(e, raw.clone(), [a_source, b_source])?;
+                self.known(e.clone(), raw.clone())?;
                 let scalar = |n: &Normal, value: i64| {
                     n.poly.len() == 1 && n.poly.get(&Vec::new()) == Some(&BigInt::from(value))
                 };
@@ -840,8 +816,6 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 // ordinary known equation below retains the explicit bridge
                 // between this source expression and the chosen atom spelling.
                 let term = SharedIntegerTerm::from(captured.value_read().clone());
-                read_through =
-                    term.as_const().is_none() && !std::ptr::eq(captured.value_read(), &captured);
                 let (key, c) = if let Some(c) = term.as_const() {
                     (vec![], c.clone())
                 } else {
@@ -859,10 +833,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 }
             }
         };
-        let bridge = self.known(e.clone(), out.expression.clone())?;
-        if read_through {
-            self.reading_bridges.insert(e.clone(), bridge);
-        }
+        self.known(e.clone(), out.expression.clone())?;
         self.memo.insert(e.clone(), out.poly.clone());
         self.depth -= 1;
         Ok(out)
@@ -1009,7 +980,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             steps: vec![],
             memo: std::collections::HashMap::new(),
             active_aliases: std::collections::HashSet::new(),
-            reading_bridges: std::collections::HashMap::new(),
             depth: 0,
         };
         let a = algebra.normalize(left)?;
