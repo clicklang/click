@@ -37,7 +37,9 @@ fn forked_publication_work(size: u64, effects: u64) -> (usize, usize, usize) {
             let mut effect_stream = ExecutionFacts::new();
             effect_stream.ensure_indexed();
             for effect in 2..2 + effects {
-                effect_stream.push(ExecutionPureFact::certified_for_tests(equation(base + effect)));
+                effect_stream.push(ExecutionPureFact::certified_for_tests(equation(
+                    base + effect,
+                )));
             }
             facts.extend_shared(&effect_stream);
             let published = facts.filtered(|fact| fact.is_public());
