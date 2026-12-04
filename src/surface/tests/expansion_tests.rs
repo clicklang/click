@@ -18302,6 +18302,10 @@ fn outcome_solve_materializes_selected_composite_separation_on_the_checked_proof
         .expect("the selected resource separation should check independently");
 }
 
+/// The proof separates the loop's footprint from `src[k]` itself: load
+/// equality reads only the touch index, so the stated range separation is
+/// not used to cross the loop. Given that fact, the expansion's preserve
+/// across the loop keeps the binder `k` that `intro` introduced.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -18344,6 +18348,21 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
             } by {
                 intro() {
                     intro() {
+                        have contains(memory(dst[0..n]), memory(dst[0..n])) by {
+                            apply(click::separation::contains_refl(memory(dst[0..n])));
+                        }
+                        have contains(memory(src[0..n]), memory(src[k])) by {
+                            apply(click::separation::contains_element(src, 0, n, k));
+                        }
+                        have separate(memory(dst[0..n]), memory(src[k])) by {
+                            apply(click::separation::separate_restrict(
+                                memory(dst[0..n]), memory(src[0..n]),
+                                memory(dst[0..n]), memory(src[k])
+                            ));
+                        }
+                        have separate(loop(0).footprint, memory(src[k])) by {
+                            deduce(separate(memory(dst[0..n]), memory(src[k])));
+                        }
                         close();
                     }
                 }
@@ -18357,11 +18376,11 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
         .expect("the quantified postcondition should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(
-        expanded.contains("at(region(1).exit, src[k]) == at(region(1).entry, src[k])"),
+        expanded.contains("at(region(2).exit, src[k]) == at(region(2).entry, src[k])"),
         "{expanded}"
     );
     assert!(
-        expanded.contains("preserve(memory(src[k]), region(1));"),
+        expanded.contains("preserve(memory(src[k]), region(2));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim("shifted_copy.contract", || {
