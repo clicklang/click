@@ -469,7 +469,7 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
             obligations,
         };
     }
-    let stored = version.indexed_integer_store_bits().cloned();
+    let stored = version.indexed_integer_store_bits();
     let entry_word =
         stored.is_none() && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64);
     let kind = LoadKind::of_type(value_type).expect("indexed integer read");
@@ -3597,10 +3597,8 @@ pub(crate) fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Add
         return None;
     }
 
-    if let Some(ProgramValue::Pointer(stored)) = read
-        .point
-        .indexed_stored_value()
-        .map(StoredMemoryValue::native)
+    if let Some(stored) = read.point.indexed_stored_value()
+        && let ProgramValue::Pointer(stored) = stored.native()
     {
         return Some(stored.address().clone());
     }
@@ -3650,7 +3648,8 @@ fn indexed_pointer_read_value(
     point.read_version_id()?;
     crate::instrumentation::record_deterministic_work(1);
     let version = point.indexed_pointer_version(address, category)?;
-    let ProgramValue::Pointer(stored) = version.indexed_stored_value()?.native() else {
+    let stored = version.indexed_stored_value()?;
+    let ProgramValue::Pointer(stored) = stored.native() else {
         return None;
     };
     decodes_as(stored, category).then(|| stored.clone())
@@ -3823,7 +3822,7 @@ fn call_kept_read_source_point(
         return None;
     };
     kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
-    let [before] = point.path_link().predecessors() else {
+    let [before] = &*point.path_link().predecessors() else {
         return None;
     };
     // The call starts from the predecessor's state, or from a view of it

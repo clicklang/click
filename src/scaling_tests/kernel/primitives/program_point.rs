@@ -115,7 +115,7 @@ fn sealed_batch_read_lookup_ignores_the_number_of_effects() {
         assert_eq!(newer.read_version_id(), sealed.program_point_id());
         assert_eq!(
             newer.indexed_integer_store_bits(),
-            Some(&OldMachineTerm::constant(1))
+            Some(OldMachineTerm::constant(1))
         );
         samples.push((count, seal_work, read_work));
     }
