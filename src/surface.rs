@@ -65,6 +65,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
 
 mod checking;
 mod claim_labels;
+pub use claim_labels::ClaimId;
 mod diagnostics;
 mod expansion;
 mod generics;
@@ -10231,7 +10232,7 @@ impl TheoremDefinition {
     /// The label of ensure `index`: `T.name` when the author named it,
     /// otherwise its clause kind and position among the theorem's clauses
     /// of that kind, `T.ensures_0` or `T.owns_0`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
         let id = self
             .ensure_claim_ids
             .get(index)
@@ -10249,11 +10250,13 @@ impl TheoremDefinition {
     /// first of them. An execution theorem's whole-contract label names
     /// its single postcondition too.
     pub fn ensure_index_by_label(&self, label: &str) -> Option<usize> {
-        if self.executes.is_some() && label == claim_labels::contract_claim_label(&self.name) {
+        if self.executes.is_some()
+            && label == claim_labels::contract_claim_label(&self.name).as_str()
+        {
             return (!self.ensures.is_empty()).then_some(0);
         }
         label.strip_prefix(self.name.as_str())?.strip_prefix('.')?;
-        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index) == label)
+        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index).as_str() == label)
     }
 }
 
@@ -10586,7 +10589,7 @@ impl FunctionBlock {
     /// among the block's clauses of that kind (`f.ensures_0`, `f.owns_0`,
     /// `f.produces_0`). An index past the ensures (the implicit body-safety
     /// claim of a contract without any) is `f.ensures_<index>`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
         if self
             .ensures
             .get(index)
@@ -10612,7 +10615,7 @@ impl FunctionBlock {
 
     /// The label of exceptional ensure `index`: `f.name` or
     /// `f.exceptional_ensures_<index>`.
-    pub fn exceptional_ensure_claim_label(&self, index: usize) -> String {
+    pub fn exceptional_ensure_claim_label(&self, index: usize) -> ClaimId {
         claim_labels::claim_label(
             self.signature.name(),
             self.exceptional_ensures
@@ -10626,12 +10629,12 @@ impl FunctionBlock {
     }
 
     /// The label of the block's grouped proof, `f.contract`.
-    pub fn contract_claim_label(&self) -> String {
+    pub fn contract_claim_label(&self) -> ClaimId {
         claim_labels::contract_claim_label(self.signature.name())
     }
 
     /// The label of `claim`.
-    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> String {
+    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> ClaimId {
         match claim {
             expansion::ContractProofClaim::Ensure(index) => self.ensure_claim_label(index),
             expansion::ContractProofClaim::ExceptionalEnsure(index) => {
@@ -10653,15 +10656,15 @@ impl FunctionBlock {
         label
             .strip_prefix(self.signature.name())?
             .strip_prefix('.')?;
-        if label == self.contract_claim_label() && self.covering_proof().is_some() {
+        if label == self.contract_claim_label().as_str() && self.covering_proof().is_some() {
             return Some(expansion::ContractProofClaim::Grouped);
         }
         (0..self.ensures.len())
-            .find(|index| self.ensure_claim_label(*index) == label)
+            .find(|index| self.ensure_claim_label(*index).as_str() == label)
             .map(expansion::ContractProofClaim::Ensure)
             .or_else(|| {
                 (0..self.exceptional_ensures.len())
-                    .find(|index| self.exceptional_ensure_claim_label(*index) == label)
+                    .find(|index| self.exceptional_ensure_claim_label(*index).as_str() == label)
                     .map(expansion::ContractProofClaim::ExceptionalEnsure)
             })
     }
@@ -11843,10 +11846,7 @@ impl ClickError {
             )
         } else if (reason.starts_with("could not prove ")
             || reason.starts_with("Click cannot yet verify "))
-            && let Some(function) = self
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(function, _)| function)
+            && let Some(function) = self.proof_claim().map(ClaimId::owner)
         {
             (
                 format!("{} in `{function}`:", outcome.label()),
@@ -12303,9 +12303,14 @@ impl ClickError {
     }
 
     pub fn proof_claim_label(&self) -> Option<&str> {
+        self.proof_claim().map(ClaimId::as_str)
+    }
+
+    /// The claim this error belongs to, when it came from a proof.
+    pub fn proof_claim(&self) -> Option<&ClaimId> {
         self.diagnostic
             .as_ref()
-            .map(|diagnostic| diagnostic.claim_label.as_str())
+            .map(|diagnostic| &diagnostic.claim_label)
     }
 
     /// The step a proof search planned that the checker refused, if this

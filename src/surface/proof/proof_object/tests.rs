@@ -216,7 +216,7 @@ fn unfinished_callback_error_does_not_execute_the_next_statement() {
     let resources = ResourceEnvironment::new(&[]);
     let environment = ExecutionEnvironment::new();
     let root = Proof::for_execution_frontier(
-        "unfinished callback",
+        crate::surface::ClaimId::test("unfinished callback"),
         0,
         ExecutionProofState::at_entry(
             ExecutionState::new(),
@@ -269,7 +269,7 @@ fn implicit_tail_budget_errors_check_boundaries_without_exploring_paths() {
     let resources = ResourceEnvironment::new(&[]);
     let environment = ExecutionEnvironment::new();
     let root = Proof::for_execution_frontier(
-        "bounded implicit tail",
+        crate::surface::ClaimId::test("bounded implicit tail"),
         0,
         ExecutionProofState::at_entry(
             ExecutionState::new(),
@@ -507,7 +507,7 @@ fn fixed_state_failure_names_kernel_values_held_in_live_locals() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let root = Proof::for_fixed_state_surface_goal(
-        "remainder",
+        crate::surface::ClaimId::test("remainder"),
         0,
         &facts,
         goal,
@@ -565,7 +565,7 @@ fn missing_known_side_uses_recorded_names_in_fixed_state_errors() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let root = Proof::for_fixed_state_surface_goal(
-        "state_error",
+        crate::surface::ClaimId::test("state_error"),
         0,
         &[],
         goal,
@@ -776,7 +776,7 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "early extraction completion",
+        crate::surface::ClaimId::test("early extraction completion"),
         &facts,
         goal.clone(),
         &context,
@@ -864,7 +864,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                 .record_lowering(&surface, &old_leaf)
                 .expect("the resource body should retain its old lowering");
             let stale = Proof::for_fixed_state_goal(
-                "stale atomic conjunct extraction",
+                crate::surface::ClaimId::test("stale atomic conjunct extraction"),
                 0,
                 &facts,
                 old_leaf.clone(),
@@ -932,7 +932,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                 .record_lowering(&surface, &old_leaf)
                 .expect("the exact resource leaf should retain its source spelling");
             let exact = Proof::for_fixed_state_goal(
-                "exact atomic conjunct extraction",
+                crate::surface::ClaimId::test("exact atomic conjunct extraction"),
                 0,
                 std::slice::from_ref(&facts[0]),
                 old_leaf.clone(),
@@ -978,7 +978,7 @@ fn invariant_bundle_closure_descends_surface_free_both_and_intro_and_rechecks() 
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "surface-free invariant bundle",
+        crate::surface::ClaimId::test("surface-free invariant bundle"),
         &[loadable, fold_equality],
         goal,
         &context,
@@ -1037,7 +1037,7 @@ fn invariant_bundle_closure_rejects_surface_free_bundle_without_fold_equality() 
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "missing invariant bundle leaf",
+        crate::surface::ClaimId::test("missing invariant bundle leaf"),
         &[loadable],
         goal,
         &context,
@@ -1060,7 +1060,7 @@ fn invariant_bundle_budget_refusal_retains_selected_obligation() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "selected invariant bundle leaf",
+        crate::surface::ClaimId::test("selected invariant bundle leaf"),
         &[],
         fold_equality,
         &context,
@@ -1122,7 +1122,7 @@ fn attempt_discards_failed_continuation_and_shares_the_checked_prefix() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "attempt",
+        crate::surface::ClaimId::test("attempt"),
         &[],
         goal,
         &theorem_context,
@@ -1250,7 +1250,7 @@ fn both_and_preserves_exact_binders_and_saved_states() {
     let left = conjunct(11);
     let right = conjunct(22);
     let root = Proof::for_pure_goal(
-        "both states",
+        crate::surface::ClaimId::test("both states"),
         &[],
         Proposition::And(Box::new(left.clone()), Box::new(right.clone())),
         &context,
@@ -1289,7 +1289,7 @@ fn both_surface_conjunction_is_positional_even_for_duplicate_or_reversed_childre
         SyntaxProposition::And(Box::new(first.clone()), Box::new(first.clone()));
     let duplicate_kernel = Proposition::And(Box::new(lower(&first)), Box::new(lower(&first)));
     let duplicate = Proof::for_pure_surface_goal(
-        "duplicate both presentation",
+        crate::surface::ClaimId::test("duplicate both presentation"),
         &[],
         duplicate_kernel,
         duplicate_surface.clone(),
@@ -1312,7 +1312,7 @@ fn both_surface_conjunction_is_positional_even_for_duplicate_or_reversed_childre
     let reversed_surface =
         SyntaxProposition::And(Box::new(second.clone()), Box::new(first.clone()));
     let reversed = Proof::for_pure_surface_goal(
-        "reversed both presentation",
+        crate::surface::ClaimId::test("reversed both presentation"),
         &[],
         Proposition::And(Box::new(lower(&first)), Box::new(lower(&second))),
         reversed_surface,
@@ -1357,7 +1357,7 @@ fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
     .expect("body should lower");
     let kernel = Proposition::And(Box::new(guard.clone()), Box::new(body));
     let root = Proof::for_fixed_state_surface_goal(
-        "guarded both presentation",
+        crate::surface::ClaimId::test("guarded both presentation"),
         0,
         &[],
         kernel,
@@ -1436,7 +1436,7 @@ fn both_rejects_an_unsupported_written_child_correspondence_boundedly() {
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(2))),
     };
     let root = Proof::for_pure_surface_goal(
-        "unsupported both presentation",
+        crate::surface::ClaimId::test("unsupported both presentation"),
         &[],
         Proposition::And(Box::new(guard), Box::new(body)),
         unsupported,
@@ -1475,7 +1475,7 @@ fn both_rejects_unlowerable_child_without_exact_parent_metadata() {
         )),
     );
     let root = Proof::for_pure_surface_goal(
-        "unlowerable both presentation",
+        crate::surface::ClaimId::test("unlowerable both presentation"),
         &[],
         kernel,
         SyntaxProposition::PredicateCall {
@@ -1517,7 +1517,7 @@ fn focused_case_split_partitions_by_attribution_and_rejects_foreign_joins() {
     )
     .expect("constant disjunction should lower");
     let root = Proof::for_pure_goal(
-        "focused cases",
+        crate::surface::ClaimId::test("focused cases"),
         std::slice::from_ref(&kernel_disjunction),
         kernel_disjunction.clone(),
         &theorem_context,
@@ -1630,7 +1630,7 @@ fn attempt_reports_deadline_failure_instead_of_a_rejection() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "deadline",
+        crate::surface::ClaimId::test("deadline"),
         &[],
         goal,
         &theorem_context,
@@ -1682,7 +1682,7 @@ fn proof_failure_preserves_ancestor_and_selected_lineage() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "transactional",
+        crate::surface::ClaimId::test("transactional"),
         &theorem_context.requires,
         goal,
         &theorem_context,
@@ -1729,7 +1729,7 @@ fn branch_identity_is_stable_across_fork_refinement_and_closure() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "identity",
+        crate::surface::ClaimId::test("identity"),
         &[],
         goal,
         &theorem_context,
@@ -1796,7 +1796,7 @@ fn certificate_suffix_requires_an_exact_shared_ancestor() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let root = Proof::for_pure_goal(
-        "suffix",
+        crate::surface::ClaimId::test("suffix"),
         &[],
         goal.clone(),
         &theorem_context,
@@ -1834,7 +1834,7 @@ fn certificate_suffix_requires_an_exact_shared_ancestor() {
     );
 
     let unrelated = Proof::for_pure_goal(
-        "suffix",
+        crate::surface::ClaimId::test("suffix"),
         &[],
         goal,
         &theorem_context,
@@ -1877,7 +1877,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
     )
     .expect("constant equality should lower");
     let root = Proof::for_pure_goal(
-        "have",
+        crate::surface::ClaimId::test("have"),
         &[],
         kernel,
         &theorem_context,
@@ -1982,7 +1982,7 @@ fn pure_have_presentation_root(surface: SyntaxProposition) -> Proof<'static> {
     let click_function_environment = Box::leak(Box::new(click_function_environment));
     let theorem_environment = Box::leak(Box::new(theorem_environment));
     Proof::for_pure_goal(
-        "reported have",
+        crate::surface::ClaimId::test("reported have"),
         &[],
         kernel,
         theorem_context,
@@ -2443,7 +2443,7 @@ fn execution_have_indexes_only_its_delta_and_scales_with_history() {
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let make_root = |size: u32| {
         Proof::for_execution_frontier(
-            "execution have scaling",
+            crate::surface::ClaimId::test("execution have scaling"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),
@@ -3362,7 +3362,7 @@ fn fixed_state_context_have_goal_does_not_reuse_an_older_surface_lowering() {
         .record_lowering(&surface, &older)
         .expect("the older form should be recorded");
     let root = Proof::for_fixed_state_frontier(
-        "fixed-state have current goal",
+        crate::surface::ClaimId::test("fixed-state have current goal"),
         0,
         std::slice::from_ref(&older),
         ParameterBinding::new(parsed_function.parameters(), &arguments),
@@ -3474,7 +3474,7 @@ fn execution_frontier_rejects_proposition_closers_transactionally() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let root = Proof::for_fixed_state_frontier(
-        "frontier",
+        crate::surface::ClaimId::test("frontier"),
         0,
         &[],
         ParameterBinding::default(),
@@ -3665,7 +3665,7 @@ fn universal_intro_binding_is_local_to_its_focused_sibling_branch() {
     let kernel_disjunction = lower(&disjunction);
     let available = [kernel_disjunction];
     let root = Proof::for_fixed_state_surface_goal(
-        "goal-local forall binder",
+        crate::surface::ClaimId::test("goal-local forall binder"),
         0,
         &available,
         kernel_goal,
@@ -4886,7 +4886,7 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let requirement = Proposition::Or(Box::new(true_fact.clone()), Box::new(true_fact.clone()));
     let root = Proof::for_execution_frontier(
-        "smart retry",
+        crate::surface::ClaimId::test("smart retry"),
         0,
         ExecutionProofState::at_entry(
             state.clone(),
@@ -5142,7 +5142,7 @@ fn smart_retry_falls_back_from_mismatching_registry_to_exact_synthesized_existen
         .expect("source registry should build"),
     );
     let root = Proof::for_execution_frontier(
-        "registry mismatch retry",
+        crate::surface::ClaimId::test("registry mismatch retry"),
         0,
         ExecutionProofState::at_entry(
             state,
@@ -5326,7 +5326,7 @@ fn supported_source_refusal_on_branch_does_not_enter_planning() {
         OldMachineTerm::constant(7),
     ))];
     let root = Proof::for_execution_frontier(
-        "smart branch refusal",
+        crate::surface::ClaimId::test("smart branch refusal"),
         0,
         ExecutionProofState::at_entry(
             ExecutionState::new(),
@@ -5492,7 +5492,7 @@ fn assert_static_array_retry_uses_recorded_qualified_source(block: &str, name: &
         .reduce(|left, right| Proposition::And(Box::new(left), Box::new(right)))
         .expect("test array should have at least one cell");
     let root = Proof::for_execution_frontier(
-        "static retry",
+        crate::surface::ClaimId::test("static retry"),
         0,
         ExecutionProofState::at_entry(
             state,
@@ -5615,7 +5615,7 @@ fn nested_have_closes_with_known_after_apply() {
         .record_lowering(&premise, &kernel_premise)
         .expect("the selected premise form should be recorded");
     let root = Proof::for_execution_frontier(
-        "trailing `known`",
+        crate::surface::ClaimId::test("trailing `known`"),
         0,
         ExecutionProofState::at_entry(
             state.clone(),
@@ -7071,7 +7071,7 @@ fn check_fixed_state_predecessor_solve(sizes: &[u32]) {
         facts.push(kernel_equality.clone());
         facts.push(kernel_upper_bound.clone());
         let root = Proof::for_fixed_state_goal(
-            "persistent fixed-state predecessor solve",
+            crate::surface::ClaimId::test("persistent fixed-state predecessor solve"),
             0,
             &facts,
             goal.clone(),
@@ -7689,7 +7689,7 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
             let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
             facts.push(kernel_premise.clone());
             let root = Proof::for_fixed_state_goal(
-                "persistent fixed-state increment-bound solve",
+                crate::surface::ClaimId::test("persistent fixed-state increment-bound solve"),
                 0,
                 &facts,
                 goal.clone(),
@@ -7745,7 +7745,7 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
                 native_parameter_types: Default::default(),
             };
             let pure_root = Proof::for_pure_goal(
-                "persistent restricted increment-bound solve",
+                crate::surface::ClaimId::test("persistent restricted increment-bound solve"),
                 &facts,
                 goal.clone(),
                 &theorem_context,
@@ -9565,7 +9565,7 @@ fn pure_apply_using_selects_a_checked_conjunct_without_accepting_disjunctions() 
         native_parameter_types: Default::default(),
     };
     let root = Proof::for_pure_goal(
-        "checked conjunct theorem application",
+        crate::surface::ClaimId::test("checked conjunct theorem application"),
         &theorem_context.requires,
         kernel_conclusion,
         &theorem_context,
@@ -9773,7 +9773,7 @@ fn choose_body_leaves_support_have_and_reject_other_binders_and_epochs() {
         crate::kernel::MemoryStateIdentity::of(state.memory()),
     );
     let root = Proof::for_execution_frontier(
-        "chosen projection",
+        crate::surface::ClaimId::test("chosen projection"),
         0,
         ExecutionProofState::at_entry(
             state.clone(),
@@ -10077,7 +10077,7 @@ fn observe_composite_keeps_the_defined_read_at_the_selected_point() {
     ));
     let point = state.observation_point_id().unwrap();
     let root = Proof::for_execution_frontier(
-        "observe a defined cell",
+        crate::surface::ClaimId::test("observe a defined cell"),
         0,
         ExecutionProofState::at_entry(
             state,
@@ -11942,7 +11942,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let root = Proof::for_execution_frontier(
-        "cursor load branch proof",
+        crate::surface::ClaimId::test("cursor load branch proof"),
         0,
         ExecutionProofState::at_entry(
             state.clone(),
@@ -12028,7 +12028,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
         true,
     );
     let selected_root = Proof::for_execution_frontier(
-        "cursor selected load proof",
+        crate::surface::ClaimId::test("cursor selected load proof"),
         0,
         ExecutionProofState::at_entry(
             state,
@@ -13441,7 +13441,7 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
         ..ExecutionProofConstants::default()
     };
     let root = Proof::for_execution_frontier(
-        "mixed call outcomes",
+        crate::surface::ClaimId::test("mixed call outcomes"),
         0,
         ExecutionProofState::at_entry(
             ExecutionState::new().with_population_creation_tracking(),
@@ -13505,7 +13505,7 @@ fn mixed_call_outcomes_use_the_enclosing_branch_continuation() {
         None,
         function_block,
         &parsed_function,
-        "mixed call outcomes",
+        crate::surface::ClaimId::test("mixed call outcomes"),
         &function_environment,
         SpecDefinitions::new(&predicate_environment, &click_function_environment),
         &resource_environment,
@@ -14197,7 +14197,7 @@ fn completed_application_retention_does_not_rerun_and_scales() {
         )
         .unwrap();
         let root = Proof::for_pure_surface_goal(
-            "retained",
+            crate::surface::ClaimId::test("retained"),
             &context.requires,
             goal.clone(),
             surface.clone(),
@@ -14206,7 +14206,7 @@ fn completed_application_retention_does_not_rerun_and_scales() {
             &theorems,
         );
         let fixed = Proof::for_fixed_state_surface_goal(
-            "retained fixed-state",
+            crate::surface::ClaimId::test("retained fixed-state"),
             0,
             &context.requires,
             goal.clone(),
@@ -14244,7 +14244,7 @@ fn completed_application_retention_does_not_rerun_and_scales() {
                 .completed_proposition()
                 .unwrap();
             let other = Proof::for_pure_surface_goal(
-                "other",
+                crate::surface::ClaimId::test("other"),
                 &context.requires,
                 goal.clone(),
                 surface.clone(),
@@ -14284,7 +14284,7 @@ fn fixed_state_source_failure_is_only_a_miss_at_an_explicit_search_boundary() {
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
     };
     let root = Proof::for_fixed_state_surface_goal(
-        "source error",
+        crate::surface::ClaimId::test("source error"),
         0,
         std::slice::from_ref(&goal),
         goal.clone(),
@@ -14634,7 +14634,7 @@ fn checked_callback_statement_publishes_its_typed_read_evidence() {
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let mut proof = Proof::for_execution_frontier(
-        "callback read publication",
+        crate::surface::ClaimId::test("callback read publication"),
         0,
         ExecutionProofState::at_entry(
             state,
@@ -14749,7 +14749,7 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.push(equality.clone());
         let root = Proof::for_fixed_state_goal(
-            "nested transport spellings",
+            crate::surface::ClaimId::test("nested transport spellings"),
             0,
             &facts,
             goal.clone(),
@@ -14788,7 +14788,7 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
                 .is_none()
         );
         let absent = Proof::for_fixed_state_goal(
-            "spelling is not authority",
+            crate::surface::ClaimId::test("spelling is not authority"),
             0,
             &[],
             goal.clone(),
@@ -15015,7 +15015,7 @@ fn fixed_state_rewrite_keeps_authored_goal_names_after_lookup_substitution() {
         right: SyntaxTerm::IntegerLiteral("7".into()),
     };
     let root = Proof::for_fixed_state_surface_goal(
-        "authored rewrite presentation",
+        crate::surface::ClaimId::test("authored rewrite presentation"),
         0,
         &facts,
         goal,
@@ -15102,7 +15102,7 @@ fn have_primitive_reports_prerequisites_and_driver_solves_them() {
     )
     .unwrap();
     let root = Proof::for_pure_surface_goal(
-        "have prerequisite",
+        crate::surface::ClaimId::test("have prerequisite"),
         &context.requires,
         kernel,
         parent.clone(),
@@ -15172,7 +15172,7 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
     )
     .unwrap();
     let root = Proof::for_pure_surface_goal(
-        "spelling domain",
+        crate::surface::ClaimId::test("spelling domain"),
         &[],
         kernel,
         parent.clone(),
@@ -15251,7 +15251,7 @@ fn partition_known_uses_the_fixed_state_not_its_entry_partition() {
             )
         };
         let root = Proof::for_fixed_state_frontier(
-            "partition known",
+            crate::surface::ClaimId::test("partition known"),
             0,
             &[],
             ParameterBinding::default(),

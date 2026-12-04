@@ -228,7 +228,7 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
                 crate::instrumentation::emit(
                     crate::instrumentation::VerificationEvent::ProofClaimFinished {
                         function: theorem.name().to_owned(),
-                        claim: claim_label,
+                        claim: claim_label.to_string(),
                         elapsed: started.elapsed(),
                     },
                 );
@@ -1310,7 +1310,7 @@ fn verify_theorem_ensure(
     theorem: &TheoremDefinition,
     ensure_index: usize,
     ensure_clause: &EnsureClause,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     context: &PureTheoremContext,
     spec_definitions: SpecDefinitions<'_>,
     theorem_environment: &TheoremEnvironment,
@@ -1648,7 +1648,7 @@ fn verify_contract_refinement_theorem(
     theorem: &TheoremDefinition,
     ensure_index: usize,
     ensure_clause: &EnsureClause,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     surface_goal: &SyntaxProposition,
     context: &PureTheoremContext,
     spec_definitions: SpecDefinitions<'_>,
@@ -2149,7 +2149,7 @@ pub(super) fn claim_script_sites(
 fn check_direct_pure_goal_with_proof(
     has_written_tactic: bool,
     implicit: bool,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     context: &PureTheoremContext,
     surface_goal: &SyntaxProposition,
     goal: &Proposition,
@@ -2669,7 +2669,7 @@ fn verify_kernel_standard_theorem_axiom(
 /// Run source once through the checked operation driver and retain its result.
 #[allow(clippy::too_many_arguments)]
 fn check_pure_script_with_proof(
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     context: &PureTheoremContext,
     surface_goal: &SyntaxProposition,
     goal: &Proposition,

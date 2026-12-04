@@ -1949,7 +1949,7 @@ fn resolve_audit_claims(sources: &[PathBuf], claims: &[String]) -> Result<Vec<Au
             .expect("a parsed claim location")?;
             Ok(AuditClaim {
                 requested: requested.clone(),
-                label: claim.label,
+                label: claim.label.to_string(),
                 path: Some(canonical),
             })
         })
