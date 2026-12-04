@@ -9694,24 +9694,22 @@ impl AllocationSize {
         (self.kind == AllocationSizeKind::Int32).then(|| self.bytes.old_form())
     }
 
-    /// A constant byte count in this size's format.
-    pub(crate) fn constant(&self, bytes: u32) -> OldMachineTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => OldMachineTerm::constant(bytes),
-            AllocationSizeKind::UInt64 => OldMachineTerm::uint64_constant(u64::from(bytes)),
-        }
-    }
-
-    /// `left <= right` over unsigned values of this size's format.
-    pub(crate) fn unsigned_less_equal(
-        &self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> crate::kernel::StoredConditionTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(left, right),
-            AllocationSizeKind::UInt64 => StoredConditionTerm::uint64_less_equal(left, right),
-        }
+    /// Compare an object's minimum byte count with this stored allocation size.
+    pub(crate) fn contains_at_least(&self, bytes: u32) -> StoredConditionTerm {
+        let (format, minimum) = match self.kind {
+            AllocationSizeKind::Int32 => {
+                (MachineIntegerType::UInt32, OldMachineTerm::constant(bytes))
+            }
+            AllocationSizeKind::UInt64 => (
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(u64::from(bytes)),
+            ),
+        };
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::LessEqual,
+            [MachineOperandView::Old(&minimum), self.byte_operand()],
+        )
     }
 
     /// The range `base[0..count]` of `element_width`-byte elements in this

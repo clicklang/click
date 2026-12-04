@@ -820,6 +820,33 @@ pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     None
 }
 
+pub(in crate::kernel) fn is_unsigned_match_lower_bound(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+    value: bool,
+) -> bool {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+
+    if !matches!(
+        format,
+        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+    ) {
+        return false;
+    }
+    let (relation, [minimum, term]) = directed_machine_comparison(relation, operands, value);
+    matches!(relation, Relation::Less | Relation::LessEqual)
+        && matches!(term, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+        && if format == MachineIntegerType::UInt32 {
+            minimum.written_word32().is_some()
+        } else {
+            matches!(
+                minimum.written_literal_bits(),
+                Some((MachineIntegerType::UInt64, _))
+            )
+        }
+}
+
 fn machine_comparison_match_key(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -8874,15 +8901,15 @@ impl PureFactContext {
         }
         let retained = condition.stored_field();
         // An opaque match contributes no variable widths to a comparison.
-        // A literal opposite it has no additions or cast carriers to publish,
-        // and an equality has no unsigned upper bound to project.
+        // A literal opposite it has no additions or cast carriers to publish.
+        // Equalities and lower bounds also leave the unsigned upper-bound
+        // projection idle.
         let comparison = if condition
             .comparison()
-            .and_then(|(format, relation, operands)| {
-                literal_machine_match_operand(format, relation, operands)
-            })
-            .is_some()
-        {
+            .is_some_and(|(format, relation, operands)| {
+                literal_machine_match_operand(format, relation, operands).is_some()
+                    || is_unsigned_match_lower_bound(format, relation, operands, value)
+            }) {
             None
         } else {
             retained.written_comparison_operands()

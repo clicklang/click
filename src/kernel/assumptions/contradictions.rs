@@ -142,6 +142,11 @@ impl Contradictions {
         if condition.operand_view().is_bool_value_form()
             || view.constant().is_some()
             || view.overflow().is_some()
+            || view
+                .comparison()
+                .is_some_and(|(format, relation, operands)| {
+                    super::is_unsigned_match_lower_bound(format, relation, operands, value)
+                })
         {
             self.adjust_polarity(condition.clone(), value);
             return;

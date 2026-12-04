@@ -1152,7 +1152,16 @@ impl PureFactContext {
                     arguments.each_ref().map(MachineOperandView::Shared),
                 )
                 .is_some_and(has_symbolic_machine_match_scrutinee);
-            let operands = if narrow_match || wide_literal_match {
+            let wide_match_bound = *format == MachineIntegerType::UInt64
+                && [true, false].into_iter().any(|value| {
+                    super::super::is_unsigned_match_lower_bound(
+                        *format,
+                        *relation,
+                        arguments.each_ref().map(MachineOperandView::Shared),
+                        value,
+                    )
+                });
+            let operands = if narrow_match || wide_literal_match || wide_match_bound {
                 view.comparison()?.2
             } else {
                 field
