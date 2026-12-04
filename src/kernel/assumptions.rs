@@ -864,6 +864,34 @@ pub(in crate::kernel) fn is_unsigned_match_lower_bound(
         }
 }
 
+fn is_unsigned_match_bound_without_signed_range(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+    value: bool,
+) -> bool {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+
+    if is_unsigned_match_lower_bound(format, relation, operands, value) {
+        return true;
+    }
+    if format != MachineIntegerType::UInt32 {
+        return false;
+    }
+    let (relation, [term, maximum]) = directed_machine_comparison(relation, operands, value);
+    let sign_bit = 1u32 << 31;
+    // A strict bound at the sign bit still implies the signed range. A bound
+    // that admits the sign bit cannot supply that projection.
+    matches!(term, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+        && maximum
+            .written_word32()
+            .is_some_and(|maximum| match relation {
+                Relation::Less => maximum > sign_bit,
+                Relation::LessEqual => maximum >= sign_bit,
+                _ => false,
+            })
+}
+
 fn machine_comparison_match_key(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -8932,7 +8960,9 @@ impl PureFactContext {
             .comparison()
             .is_some_and(|(format, relation, operands)| {
                 is_opaque_machine_match_comparison(format, relation, operands)
-                    || is_unsigned_match_lower_bound(format, relation, operands, value)
+                    || is_unsigned_match_bound_without_signed_range(
+                        format, relation, operands, value,
+                    )
             }) {
             None
         } else {

@@ -400,10 +400,27 @@ fn a_switch_match_on_a_symbolic_algebraic_match_keeps_both_paths_cold() {
 }
 
 fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::AlgebraicTerm) {
+    assert_unresolved_switch_match_at_format(scrutinee, MachineIntegerType::Int32, 7);
+}
+
+#[test]
+fn a_symbolic_unsigned_switch_match_retains_a_bound_above_the_sign_bit() {
+    assert_unresolved_switch_match_at_format(
+        crate::kernel::KernelMatch::test_scrutinee(vec![]),
+        MachineIntegerType::UInt32,
+        0x8000_0007,
+    );
+}
+
+fn assert_unresolved_switch_match_at_format(
+    scrutinee: crate::kernel::AlgebraicTerm,
+    format: MachineIntegerType,
+    label: u32,
+) {
     use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = KernelType::Program(ProgramType::Int32);
+    let ty = KernelType::Program(format.program_type());
     let scrutinee = KernelTermImport::default().algebraic(&scrutinee);
     let matched = KernelMatch::new(
         ty.clone(),
@@ -421,7 +438,7 @@ fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::Algeb
     .into_term();
     let statement = crate::kernel::program_switch(
         ProgramExpression::value(ExecutionValue::Shared(matched.clone())),
-        vec![returning_case(Some(7), 1), returning_case(None, 0)],
+        vec![returning_case(Some(label), 1), returning_case(None, 0)],
     );
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(
@@ -450,27 +467,30 @@ fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::Algeb
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
 
-    let upper = OldMachineTerm::constant(7);
-    let order = StoredConditionTerm::machine_compare_views(
-        MachineIntegerType::Int32,
-        CompareRelation::LessThan,
-        [
-            MachineOperandView::Shared(&matched),
-            MachineOperandView::Old(&upper),
-        ],
-    );
-    let limited = assumptions.assume_condition_field(order, true);
-    let paths = execute_execution_statement_paths(
-        &ExecutionState::new(),
-        &statement,
-        &limited,
-        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
-        &mut ExecutionBudget::for_new_execution(),
-    )
-    .unwrap();
-    assert!(matches!(&paths[..], [path] if
-        matches!(&path.outcome, StatementOutcome::Return { value, .. }
-            if value.matches_native(&int32(0)))));
-    assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    let upper = KernelTerm::written_machine_literal(format, label.into());
+    let operands = [&matched, &upper].map(MachineOperandView::Shared);
+    for (relation, operands, truth) in [
+        (CompareRelation::LessThan, operands, true),
+        (
+            CompareRelation::LessEqual,
+            [operands[1], operands[0]],
+            false,
+        ),
+    ] {
+        let order = StoredConditionTerm::machine_compare_views(format, relation, operands);
+        let limited = assumptions.clone().assume_condition_field(order, truth);
+        let paths = execute_execution_statement_paths(
+            &ExecutionState::new(),
+            &statement,
+            &limited,
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        assert!(matches!(&paths[..], [path] if
+            matches!(&path.outcome, StatementOutcome::Return { value, .. }
+                if value.matches_native(&int32(0)))));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
 }
