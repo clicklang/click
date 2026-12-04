@@ -2457,7 +2457,7 @@ mod tests {
                     $requirements.replace("requires ", "").trim_end_matches(';').replace(';', ",")
                 );
                 let expanded =
-                    expand_c_claim_source_by_label(&source, &[], &crate::surface::claim_labels::claim(&source, &[], "ensures (let value: Integer = weight(xs) + 1; value) >= 0 by {"))
+                    expand_c_claim_source_by_label(&source, &[], &crate::surface::claim_labels::claim(&source, &[], &format!("ensures {} by {{", $goal)))
                         .unwrap_or_else(|error| panic!("{}", error.message()));
                 assert!(!expanded.contains("normalize("), "{expanded}");
                 assert!(!expanded.contains("solve("), "{expanded}");
