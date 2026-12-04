@@ -5599,18 +5599,8 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
         SpecDefinitions::new(&predicates, &functions),
     )
     .unwrap();
-    let Proposition::ConditionIs(condition, truth) = &original else {
-        unreachable!()
-    };
-    let (format, relation, operands) = condition.producer_view().comparison().unwrap();
-    let retained = Proposition::condition_is(
-        crate::kernel::machine_integer::comparison::retained_operand_comparison(
-            format, relation, operands,
-        )
-        .unwrap(),
-        *truth,
-    );
-    assert_eq!(lowered, retained, "{printed}");
+    // The raised observations lower back to the machine comparison itself.
+    assert_eq!(lowered, original, "{printed}");
 }
 
 #[cfg(feature = "fast-gate")]

@@ -3093,26 +3093,38 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
     // A slice's count is the count of the slice memory shows stored in the
     // whole cell, never a word of it.
     if kind == LoadKind::SliceCount {
-        let load = pointer.load();
-        let stored = stored_slice_at(load.point(), load.cell())?;
-        let pointer = stored.shared_pointer()?;
-        let count = pointer.len()?;
+        let stored = stored_slice_at(memory.point(), pointer.address())?;
+        let slice = stored.shared_pointer()?;
+        let operand = slice.selected_element_count_operand()?;
         let operand = if matches!(
-            count.node(),
-            KernelTermNode::MachineCast { .. }
-                | KernelTermNode::IntegerToMachine { .. }
-                | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::MachineIf { .. }
-        ) {
-            // An earlier written pointer view can fill the count's native
-            // cache. The proof still reads the selected producer.
+            operand,
+            MachineOperandView::Old(
+                OldMachineTerm::Cast { .. }
+                    | OldMachineTerm::IntegerToMachine { .. }
+                    | OldMachineTerm::BoolCast { .. }
+                    | OldMachineTerm::If { .. }
+            )
+        ) && let Some(count) = slice.len()
+            && matches!(
+                count.node(),
+                KernelTermNode::MachineCast { .. }
+                    | KernelTermNode::IntegerToMachine { .. }
+                    | KernelTermNode::BoolCast { .. }
+                    | KernelTermNode::MachineIf { .. }
+            ) {
+            // The proof reader also understands the retained decoding of
+            // these explicit written conversions and conditionals.
             MachineOperandView::Shared(count)
         } else {
-            pointer.element_count_operand()?
+            operand
         };
-        // A read from the same cell cannot resolve to itself. Only reads
-        // can match that word, so a cast or conditional never needs export.
-        if operand.read_kind().is_some() && operand.read_source().as_deref() == Some(term) {
+        // A structural read from the same cell cannot resolve to itself.
+        if matches!(term, OldMachineTerm::MemoryLoad(..))
+            && let Some((point, address, selected_kind)) = operand.written_read_point()
+            && selected_kind == kind
+            && point.read_key() == memory.read_key()
+            && &address == pointer.address()
+        {
             return None;
         }
         return inspect(operand);
@@ -3540,14 +3552,10 @@ pub(crate) fn pointer_read_over_immediate_store(pointer: &Address) -> Option<Add
     {
         return Some(stored.address().clone());
     }
-    let source = crate::kernel::prelude::canonical_load_projection_source(
-        &read.defining_memory,
-        &read.defining_address,
-    );
-    let derivation = source
-        .as_ref()
-        .unwrap_or(&read.defining_memory)
-        .derivation()?;
+    let memory = read.point.shared_memory();
+    let source =
+        crate::kernel::prelude::canonical_load_projection_source(memory, &read.defining_address);
+    let derivation = source.as_ref().unwrap_or(memory).derivation()?;
     let MemoryDerivation::Store {
         pointer: written,
         value,
@@ -3759,7 +3767,7 @@ pub(crate) fn pointer_read_over_write_decoded_value(
     }
     // Only a cached pointer can be the stored pointer; anything else needs no
     // walk of the cell's history, nor a run's element built to look at.
-    if !holds_pointer_cell(read.defining_memory.memory(), &read.defining_address) {
+    if !holds_pointer_cell(read.point.memory(), &read.defining_address) {
         return None;
     }
     let stored = memory_shown_cell_value(

@@ -2338,21 +2338,8 @@ pub(crate) fn pointer_read_has_stored_value(
     })
 }
 
-/// Canonical load projections retain all potentially observable scalar bytes
-/// (up to MAX_SCALAR_ACCESS_BYTES). Reuse the producer's retained source for
-/// a complete pointer read, whose eight bytes fit that projection, so its
-/// selected memory history is available without rebuilding either state.
-fn complete_pointer_read_source(read: &LoadedPointerView) -> SharedMemory {
-    complete_pointer_read_memory(&read.defining_memory, &read.defining_address)
-}
-
-fn complete_pointer_read_memory(memory: &SharedMemory, cell: &Address) -> SharedMemory {
-    canonical_load_projection_source(memory, cell).unwrap_or_else(|| memory.clone())
-}
-
 /// Whether two reads at addresses the caller proved equal see the bytes of
-/// one cell source. Reads of one state are one read. Each may also be a
-/// projection of a different state, which it agrees with at its own cell.
+/// one cell source. Reads named at one version point are one read.
 /// Otherwise the touch index at each read's point must name one recorded
 /// change of the cell; a fact that keeps the cell across a step is stated
 /// with an explicit `preserve`.
@@ -2360,20 +2347,12 @@ pub(in crate::kernel) fn pointer_reads_see_one_cell_source(
     left: &LoadedPointerView,
     right: &LoadedPointerView,
 ) -> bool {
-    if left.defining_memory == right.defining_memory {
-        return true;
-    }
-    let left_memory = complete_pointer_read_source(left);
-    let right_memory = complete_pointer_read_source(right);
-    if left_memory == right_memory {
-        return true;
-    }
-    pointer_reads_one_version(left, right, &left.defining_address)
+    left.point == right.point || pointer_reads_one_version(left, right, &left.defining_address)
 }
 
 /// Whether the touch index names one version of the complete pointer cell
-/// for both reads: one recorded change, or one read's version is the state
-/// the other read is made of.
+/// for both reads: one recorded change, or one read's version is the point
+/// the other read is named at.
 fn pointer_reads_one_version(
     left: &LoadedPointerView,
     right: &LoadedPointerView,
@@ -2386,8 +2365,8 @@ fn pointer_reads_one_version(
     {
         return true;
     }
-    left_version.is_some_and(|version| version.shared_memory() == &right.defining_memory)
-        || right_version.is_some_and(|version| version.shared_memory() == &left.defining_memory)
+    left_version.is_some_and(|version| same_version(&version, &right.point))
+        || right_version.is_some_and(|version| same_version(&version, &left.point))
 }
 
 /// Storage identity is numeric: two complete reads of the same bytes carry
@@ -2439,9 +2418,7 @@ pub(in crate::kernel) fn complete_pointer_reads_equal_across_frame(
     {
         return false;
     }
-    let a_memory = complete_pointer_read_source(&a);
-    let b_memory = complete_pointer_read_source(&b);
-    if a_memory == b_memory {
+    if a.point == b.point {
         return true;
     }
     // Otherwise the touch index decides: one recorded change of the pointer

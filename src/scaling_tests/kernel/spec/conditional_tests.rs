@@ -781,21 +781,28 @@ fn bitwise_guard_comparison_work_scales_with_written_source() {
             .collect::<Vec<_>>();
         let facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for proposition in &source {
-                let mut budget = ExecutionBudget::new();
-                let paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-                    SpecScope::unbound(&state, None),
-                    proposition,
-                    &facts,
-                    &mut SpecEvaluation::logical(&mut budget),
-                )
-                .unwrap();
-                assert!(matches!(
-                    &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
-            }
+        let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
+            source
+                .iter()
+                .map(|proposition| {
+                    let mut budget = ExecutionBudget::new();
+                    lower_spec_proposition_at_state_with_algebraic_bindings_in(
+                        SpecScope::unbound(&state, None),
+                        proposition,
+                        &facts,
+                        &mut SpecEvaluation::logical(&mut budget),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
         });
+        // Lowering exports no machine terms; the probe below may, so it runs
+        // outside the counted region.
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for paths in &lowered {
+            assert!(matches!(
+                &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
+        }
         assert!(work < size * 512, "{size} guards: {work}");
         samples.push((size, work));
     }

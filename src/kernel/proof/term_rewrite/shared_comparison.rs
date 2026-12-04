@@ -414,6 +414,17 @@ impl TermRewrite<'_> {
                     KernelTerm::application_count(&self.rewrite_application(&count.application)?)
                         .with_machine_observation_type(format)
                 }
+                node if let Some(WrittenWordSlot::Count(application, _)) =
+                    node.written_word_slot() =>
+                {
+                    let rewritten = self.rewrite_application(application)?;
+                    if rewritten.payload_id() == application.payload_id() {
+                        term.clone()
+                    } else {
+                        KernelTerm::application_count(&rewritten)
+                            .with_machine_observation_type(format)
+                    }
+                }
                 KernelTermNode::MachineObservationInput { observation, .. }
                     if let Some(application) = observation.captured_machine_application() =>
                 {

@@ -1628,7 +1628,17 @@ impl Proof<'_> {
                 };
                 Some((variable, name.clone()))
             })
-            .collect();
+            .collect::<BTreeMap<_, _>>();
+        // An algebraic proof local, such as a `match` arm's `left`, names the
+        // binder variable it holds, as diagnostics name it.
+        let mut locals = locals;
+        for (name, value) in self.local_algebraic_values().iter() {
+            if let crate::kernel::SpecAlgebraicExpressionNode::Variable(variable) = value.node
+                && !shadowing.contains(name)
+            {
+                locals.entry(variable).or_insert_with(|| name.clone());
+            }
+        }
         (intro, locals)
     }
 }
@@ -3417,12 +3427,27 @@ impl<'a> Proof<'a> {
             .premise_surface_facts()
             .map(synthesis::QualifiedSynthesisScope::enter);
         synthesis::with_structural_goal_synthesis(|| match self.context.as_ref() {
-            ProofContext::Pure(context) => synthesis::synthesize_surface_proposition_with_names(
-                goal,
-                ParameterBinding::new(&[], &[]),
-                &context.source_state,
-                &context.source_names,
-            ),
+            ProofContext::Pure(context) => {
+                // The proof's own binders (a `match` arm's payloads, an
+                // `intro`'s or `obtain`'s binder) are named as in a program
+                // proof: an `intro` binder shadows a theorem parameter.
+                let (intro, binder_names) = self.binder_variable_names();
+                let names = if intro.is_empty() {
+                    std::borrow::Cow::Borrowed(&context.source_names)
+                } else {
+                    let mut names = context.source_names.clone();
+                    names.extend(intro);
+                    std::borrow::Cow::Owned(names)
+                };
+                synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
+                    synthesis::synthesize_surface_proposition_with_names(
+                        goal,
+                        ParameterBinding::new(&[], &[]),
+                        &context.source_state,
+                        &names,
+                    )
+                })
+            }
             ProofContext::FixedState(context) => {
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     context.fixed_state.recorded_states,
@@ -3443,7 +3468,20 @@ impl<'a> Proof<'a> {
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     view.fixed_state.recorded_states,
                 );
-                let (bound_variable_names, binder_names) = self.binder_variable_names();
+                let (mut bound_variable_names, binder_names) = self.binder_variable_names();
+                // Once the callback returns, its retained result value is
+                // the one `result` lowers to: name that variable `result`.
+                if let Some(variable) = view
+                    .fixed_state
+                    .result
+                    .map(crate::surface::FixedStateResult::to_stored)
+                    .as_ref()
+                    .and_then(|value| diagnostic_result_variable(value))
+                {
+                    bound_variable_names
+                        .entry(variable)
+                        .or_insert_with(|| SurfaceBinder::from("result"));
+                }
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
                     synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
                         goal,

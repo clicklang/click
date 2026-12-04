@@ -25,6 +25,7 @@ fn count(n: u32) -> u32 {
             } else {
                 have iter.n == 0u32;
                 step(); step(); step();
+                have passes == n by { close(); }
             }
         }
     }
@@ -47,16 +48,15 @@ fn last(n: u32) -> u32 {
                 have to_integer(iter.n) == to_integer(at(iteration, iter.n)) - 1;
             } else {
                 have iter.n == 0u32;
+                have last == 0u32 by {
+                    cases {
+                        iter.n == n and last == 0u32 => { close(); }
+                        last == iter.n => { close(); }
+                    }
+                }
                 step(); step(); step();
+                have last == 0u32 by { close(); }
             }
-        }
-    }
-    // The loop invariant describes the state before the final call to next.
-    have at(loop(0).call(Countdown_next, 0).entry, iter.n) == 0u32 by { close(); }
-    have last == 0u32 by {
-        cases {
-            at(loop(0).call(Countdown_next, 0).entry, iter.n) == n and last == 0u32 => { close(); }
-            last == at(loop(0).call(Countdown_next, 0).entry, iter.n) => { close(); }
         }
     }
     step_until(function.exit);

@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 #[derive(Clone)]
 pub(crate) struct MachineComponent {
     format: MachineIntegerType,
+    retained_input: bool,
     kernel: OnceLock<KernelTerm>,
     written: OnceLock<Result<OldMachineTerm, &'static str>>,
 }
@@ -47,6 +48,7 @@ impl MachineComponent {
     ) -> Self {
         Self {
             format,
+            retained_input: true,
             kernel: OnceLock::from(term),
             written: OnceLock::new(),
         }
@@ -55,6 +57,7 @@ impl MachineComponent {
     fn written(format: MachineIntegerType, term: OldMachineTerm) -> Self {
         Self {
             format,
+            retained_input: false,
             kernel: OnceLock::new(),
             written: OnceLock::from(Ok(term)),
         }
@@ -851,6 +854,17 @@ impl SharedPointer {
             _ => MachineOperandView::Shared(
                 count.kernel.get().expect("a pointer component has a term"),
             ),
+        })
+    }
+
+    /// Borrow the count in the representation selected when it was stored.
+    /// Filling either compatibility cache leaves the selected input intact.
+    pub(crate) fn selected_element_count_operand(&self) -> Option<MachineOperandView<'_>> {
+        let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
+        Some(if count.retained_input {
+            MachineOperandView::Shared(count.kernel_term())
+        } else {
+            MachineOperandView::Old(count.written_term())
         })
     }
 

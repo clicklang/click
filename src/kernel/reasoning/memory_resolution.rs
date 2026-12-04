@@ -5223,7 +5223,7 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             let read = value.address().as_loaded_value()?;
             return (matches!(read.displacement.view(), OffsetView::Constant(0))
                 && read.defining_address == *cell_pointer)
-                .then_some(read.defining_memory);
+                .then(|| read.point.shared_memory().clone());
         }
         ProgramValue::Parameter(_) => return None,
         ProgramValue::Void | ProgramValue::UInt32(_) => return None,

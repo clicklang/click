@@ -2643,13 +2643,7 @@ fn verify_program_in_context(
             function_block.signature.name(),
             Some(function_block.signature()),
         )?
-        .ok_or_else(|| {
-            ClickError::new(format!(
-                "`{}` is not defined by any `verifying` source",
-                function_block.signature.name()
-            ))
-            .with_kind(ClickErrorKind::Type)
-        })?;
+        .ok_or_else(|| undefined_contract_function(function_block.signature.name()))?;
         check_signature(
             &function_block.signature,
             function_block.witness_count(),
@@ -3105,9 +3099,7 @@ pub(in crate::surface) fn tactic_expansion_required_functions(
         Some(function_block.signature()),
     )?
     else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(&function_name));
     };
     let mut required = BTreeSet::new();
     // Expansion checks exactly the selected proof unit. Called-function
@@ -3152,7 +3144,7 @@ pub(in crate::surface) fn tactic_expansion_dependency_context(
             .map(FunctionBlock::signature),
     )?
     .map(|(kernel_name, _, _)| kernel_name.clone())
-    .ok_or_else(|| ClickError::new(format!("no C source defines `{function_name}`")))?;
+    .ok_or_else(|| undefined_contract_function(function_name))?;
     let mut paths = BTreeMap::from([(root_kernel_name.clone(), vec![function_name.clone()])]);
     let mut pending = vec![root_kernel_name];
     let mut cursor = 0;
@@ -3226,6 +3218,23 @@ struct AssumptionWalk<'a> {
     virtual_methods: &'a mut BTreeSet<String>,
 }
 
+/// A contract whose function no verified source defines. A body-less
+/// function, such as a C function with only a prototype, is outside the
+/// verified sources, so its contract is an `extern` one, trusted at each call.
+fn undefined_contract_function(name: &str) -> ClickError {
+    ClickError::new(format!(
+        "`{name}` is not defined by any `verifying` source, so its contract has no body to verify; a contract for a function outside the verified sources, such as a C function with only a prototype, is written `extern`, and Click trusts it at each call instead of verifying it"
+    ))
+    .with_kind(ClickErrorKind::Type)
+}
+
+/// A call to a function that no verified C source defines and no `extern`
+/// contract describes.
+fn undefined_callee(name: &str) -> ClickError {
+    ClickError::new(super::diagnostics::unknown_function_message(name))
+        .with_kind(ClickErrorKind::Type)
+}
+
 /// The closure [`verification_required_functions_with_blocks`] computes.
 /// With `report`, the walk also records the built-in operations the closure
 /// uses and follows the calls of a body a typed frontend lowered itself, so
@@ -3261,9 +3270,7 @@ fn required_functions(
     {
         vec![function_name.to_string()]
     } else {
-        return Err(ClickError::new(format!(
-            "no C source defines `{function_name}`"
-        )));
+        return Err(undefined_contract_function(function_name));
     };
     while let Some(name) = pending.pop() {
         if !required.insert(name.clone()) {
@@ -3287,7 +3294,7 @@ fn required_functions(
                     "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
                 )));
             }
-            return Err(ClickError::new(format!("no C source defines `{name}`")));
+            return Err(undefined_callee(&name));
         };
         let Some(report) = report.as_mut() else {
             pending.extend(c_statement_calls(parsed).into_iter().flatten());

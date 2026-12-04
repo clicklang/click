@@ -24130,26 +24130,30 @@ fn a_written_loop_phase_expands_alone_by_label_and_by_line() {
         .unwrap()
     };
     let selected = at(written, ClaimLocationScope::Innermost);
-    assert_eq!(selected.label, label);
+    assert_eq!(selected.label.as_str(), label);
     assert_eq!(selected.owner, function);
     assert_eq!(
-        at("initialize by {", ClaimLocationScope::Innermost).label,
+        at("initialize by {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // A line of the phase inside the loop tactic, past its first line.
     assert_eq!(
-        at("intro() {", ClaimLocationScope::Innermost).label,
+        at("intro() {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // The proof unit that checks the phase is the contract proof writing it,
     // which is what audit and proof tracing select, without verifying.
     assert_eq!(
-        at(written, ClaimLocationScope::ProofUnit).label,
+        at(written, ClaimLocationScope::ProofUnit).label.as_str(),
         format!("{function}.contract")
     );
     // The `loop` keyword's own line belongs to the contract proof.
     assert_eq!(
-        at("loop {", ClaimLocationScope::Innermost).label,
+        at("loop {", ClaimLocationScope::Innermost).label.as_str(),
         format!("{function}.contract")
     );
     let by_line = expand_claim_by_label(
@@ -28377,7 +28381,14 @@ fn instantiated_bound_to_result_expands_without_transport() {
             requires limit < 2147483647;
             requires forall (i: int32) { 0 <= i and i < n implies p[i] <= limit };
             ensures forall (i: int32) { 0 <= i and i < n implies p[i] < result };
-        } by { step_until(function.exit); close(); }
+        } by {
+            step_until(function.exit);
+            // `close()` does not promise to choose the instance; name it.
+            intro(i) {
+                instantiate(forall (i: int32) { 0 <= i and i < n implies old(p[i]) <= limit }, i);
+                close();
+            }
+        }
     "#;
     let sources = [("stronger.c", c_source)];
     let expanded = expand_function_proof_source(source, &sources, "stronger").unwrap();
@@ -30085,4 +30096,53 @@ fn an_unsigned_long_field_read_raises_at_its_field_after_a_call() {
         })
         .unwrap_or_else(|error| panic!("{layout}: {error}\n{expanded}"));
     }
+}
+
+/// Two verification sessions alive at once, as the expansion audit's cold
+/// replay thread runs beside the original's, each observe addresses in their
+/// own memory arena. When the second session received the first session's
+/// `address(target)` term, the observation cached above it carried the first
+/// arena's identity while the second session's facts named its own, and
+/// `known` refused `address(target) | 0 == address(target)`. The same proof
+/// is verified on one thread, then on a second while the first is alive, then
+/// on the first again.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.0s alone"]
+fn live_sessions_on_two_threads_verify_the_same_proof() {
+    let (source, sources) =
+        mdtest_sources("mdtests/an_exact_rewrite_matches_a_stored_word_under_an_integer_mask.md");
+    let sources = crate::cli::source_refs(&sources);
+    let barrier = std::sync::Barrier::new(2);
+    // Each thread records its outcomes and keeps to the barrier, so a
+    // refusal is reported rather than leaving the other thread waiting.
+    let verify = |thread: &str| {
+        verify_c_sources(&source, &sources)
+            .err()
+            .map(|error| format!("{thread}: {}", error.report()))
+    };
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(64 << 20);
+        let first = thread
+            .spawn_scoped(scope, || {
+                let before = verify("first thread");
+                barrier.wait();
+                barrier.wait();
+                [before, verify("first thread, after the second")]
+            })
+            .unwrap();
+        let thread = std::thread::Builder::new().stack_size(64 << 20);
+        let second = thread
+            .spawn_scoped(scope, || {
+                barrier.wait();
+                let beside = verify("second thread, beside the first");
+                barrier.wait();
+                [beside]
+            })
+            .unwrap();
+        let first = first.join().unwrap();
+        let second = second.join().unwrap();
+        first.into_iter().chain(second).flatten().collect()
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

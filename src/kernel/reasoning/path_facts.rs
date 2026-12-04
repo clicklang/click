@@ -2435,10 +2435,9 @@ fn decide_machine_comparison_with_facts(
             path_facts.peek()?;
             let with_aliases = matches!(
                 view.comparison(),
-                Some((MachineIntegerType::Int64, CompareRelation::Equal, _))
-            ) && matches!(condition.written_comparison_operands(),
-                    Some((_, _, [left, right]))
-                        if left.address_pointer().is_some() && right.address_pointer().is_some());
+                Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right]))
+                    if left.integer_address().is_some() && right.integer_address().is_some()
+            );
             let base = if !assumptions.should_defer_non_exact_condition_reasoning() || with_aliases
             {
                 assumptions.clone()
