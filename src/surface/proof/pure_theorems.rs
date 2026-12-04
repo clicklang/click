@@ -3443,7 +3443,7 @@ mod tests {
             let expanded = crate::surface::expand_c_claim_source_by_label(
                 &source,
                 &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures n == n by { close("),
+                &crate::surface::claim_labels::claim(&source, &[], "ensures to_integer("),
             )
             .unwrap();
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
@@ -3615,7 +3615,7 @@ mod tests {
             let expanded = crate::surface::expand_c_claim_source_by_label(
                 &source,
                 &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                &crate::surface::claim_labels::claim(&source, &[], "ensures countdown(n)"),
             )
             .unwrap();
             crate::surface::proof::without_implicit_solve(|| {
@@ -3680,15 +3680,10 @@ mod tests {
             .unwrap()
             .0;
         crate::surface::verify_c_sources(source, &[]).unwrap();
-        let claim = crate::surface::claim_labels::claim(
-            source,
-            &[],
-            "ensures x <= upper by apply(instantiate_bound(x, limit, upper));",
-        );
         let expanded = crate::surface::expand_c_claim_source_by_label(
             source,
             &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            &crate::surface::claim_labels::claim(source, &[], "ensures guarded_countdown(n)"),
         )
         .unwrap();
         crate::surface::verify_c_sources(&expanded, &[]).unwrap();
@@ -3700,7 +3695,7 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let label = "ensures";
+        let label = "ensures guarded_countdown(n)";
         let refusal = crate::surface::without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim(&missing_evidence, &[], label),
             || {

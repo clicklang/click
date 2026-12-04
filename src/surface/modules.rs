@@ -1333,11 +1333,7 @@ theorem sibling_bad() { ensures 0 == 1 by close(); }
         let position = expansion::project_tactic_source_position(
             &project,
             &ProgramInputs::Prepared(&imports),
-            &crate::surface::claim_in_project(
-                &project,
-                &ProgramInputs::Prepared(&imports),
-                &sites[0].claim_label,
-            ),
+            &sites[0].claim_label,
             sites[0].source_index,
         )
         .unwrap();

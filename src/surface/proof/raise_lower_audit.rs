@@ -590,14 +590,20 @@ int32 short_sum(int32 seed) {
                     })),
                 "{claim}: {lines:#?}"
             );
-            let selected_claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let selected_claim = claim.to_string();
             let expanded =
                 crate::surface::expand_c_claim_source_by_label(source, &[], &selected_claim)
                     .unwrap_or_else(|error| panic!("{}", error.report()));
             assert!(!expanded.contains("normalize("), "{expanded}");
-            crate::surface::without_proof_search_for_claim(&selected_claim, || {
-                crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
-            })
+            crate::surface::without_proof_search_for_claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    source,
+                    &expanded,
+                    &[],
+                    &selected_claim,
+                ),
+                || crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report()),
+            )
             .unwrap_or_else(|error| panic!("{claim}\n{error}\n{expanded}"));
         }
     }
