@@ -418,10 +418,12 @@ fn construction_destination_can_alias_an_argument_without_becoming_fresh() {
             panic!("one alias case");
         };
         if read_before_write {
-            assert!(matches!(
-                path.outcome,
-                FunctionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
-            ));
+            assert!(
+                matches!(path.outcome, FunctionOutcome::Return { .. })
+                    && crate::kernel::tests::owes_read_definedness(&path.obligations),
+                "{:?}",
+                path.outcome
+            );
         } else {
             let FunctionOutcome::Return { value, state } = &path.outcome else {
                 panic!("alias store construction failed: {:?}", path.outcome);
@@ -969,10 +971,8 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
                 assert!(matches!(path.outcome, StatementOutcome::Return { .. }));
             } else {
                 assert!(
-                    matches!(
-                        path.outcome,
-                        StatementOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
-                    ),
+                    matches!(path.outcome, StatementOutcome::Return { .. })
+                        && crate::kernel::tests::owes_read_definedness(&path.obligations),
                     "{mode}: {:?}",
                     path.outcome
                 );
@@ -1042,12 +1042,8 @@ fn symbolic_construction_storage_respects_known_aliases() {
                         );
                     } else {
                         assert!(
-                            matches!(
-                                path.outcome,
-                                StatementOutcome::UndefinedBehavior(
-                                    UndefinedBehavior::UninitializedRead
-                                )
-                            ),
+                            matches!(path.outcome, StatementOutcome::Return { .. })
+                                && crate::kernel::tests::owes_read_definedness(&path.obligations),
                             "{:?}",
                             path.outcome
                         );

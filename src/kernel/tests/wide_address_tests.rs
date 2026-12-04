@@ -22,6 +22,18 @@ fn outcome(state: &ExecutionState, expression: ProgramExpression) -> ExpressionO
     outcome.clone().map_value(Into::into)
 }
 
+/// The expression is a read of storage the facts do not show initialized.
+fn owes_initialization(state: &ExecutionState, expression: ProgramExpression) -> bool {
+    let paths = evaluate_program_expression_paths(
+        state,
+        &expression,
+        &PureFactContext::new(),
+        &mut ExecutionBudget::for_program_expression(&expression),
+    )
+    .unwrap();
+    matches!(paths.as_slice(), [path] if owes_initialized_read(path))
+}
+
 fn value(state: &ExecutionState, expression: ProgramExpression) -> ProgramValue {
     match outcome(state, expression) {
         ExpressionOutcome::Value(value) => value,
@@ -152,15 +164,12 @@ fn wide_address_arrays_use_sixteen_byte_stride_and_preserve_endpoint_values() {
             ),
             expected
         );
-        assert!(matches!(
-            outcome(
-                &state,
-                crate::kernel::program_expression::index(
-                    crate::kernel::program_expression::variable("items"),
-                    crate::kernel::program_expression::int32_literal(1)
-                )
-            ),
-            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
+        assert!(owes_initialization(
+            &state,
+            crate::kernel::program_expression::index(
+                crate::kernel::program_expression::variable("items"),
+                crate::kernel::program_expression::int32_literal(1)
+            )
         ));
         // Forming the one-past pointer is valid; dereferencing it is not.
         let past = value(
@@ -460,15 +469,12 @@ fn checked_object_address_accepts_uninitialized_storage_without_reading_it() {
     );
     let address = value(&state, pointer);
     assert_eq!(address, value(&state, element_address(1)));
-    assert!(matches!(
-        outcome(
-            &state,
-            crate::kernel::program_expression::typed_load(
-                ProgramExpression::value(address),
-                ProgramType::Int32
-            )
-        ),
-        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
+    assert!(owes_initialization(
+        &state,
+        crate::kernel::program_expression::typed_load(
+            ProgramExpression::value(address),
+            ProgramType::Int32
+        )
     ));
 }
 
@@ -646,15 +652,12 @@ fn checked_byte_array_address_checks_the_complete_uninitialized_object() {
         outcome(&state, checked(17)),
         ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory)
     ));
-    assert!(matches!(
-        outcome(
-            &state,
-            crate::kernel::program_expression::typed_load(
-                ProgramExpression::value(address),
-                ProgramType::UInt8
-            )
-        ),
-        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
+    assert!(owes_initialization(
+        &state,
+        crate::kernel::program_expression::typed_load(
+            ProgramExpression::value(address),
+            ProgramType::UInt8
+        )
     ));
 }
 

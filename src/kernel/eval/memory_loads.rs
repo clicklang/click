@@ -1168,6 +1168,36 @@ struct DistinctLoadCase {
     assumptions: Option<PureFactContext>,
 }
 
+/// A program read the facts do not show initialized owes that it is: the
+/// read still yields its value, and checking discharges the obligation or
+/// reports it as the uninitialized read it would be. The facts decide only
+/// whether the obligation is owed, never the value read.
+fn owe_initialized_read(
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    written: &SymbolicMemory,
+    read_point: &crate::kernel::program_point::PathLink,
+    pointer: &Address,
+    value_type: ProgramType,
+) {
+    let context = format!(
+        "undefined behavior: {}",
+        UndefinedBehavior::UninitializedRead.description()
+    );
+    let _ = add_proof_obligation_with_context(
+        obligations,
+        assumptions,
+        Proposition::MemoryReadDefined {
+            at: None,
+            memory: written.clone(),
+            point: read_point.clone(),
+            pointer: pointer.clone(),
+            value_type,
+        },
+        Some(&context),
+    );
+}
+
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
 /// this memory decides, with the distinct case of an undecided cell left in
 /// `distinct_case` for the caller. `written` is the memory the load was read
@@ -1646,11 +1676,14 @@ fn evaluate_retained_memory_load_case(
         && !written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
     {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            facts,
-            obligations,
-        }];
+        owe_initialized_read(
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
     }
 
     if purpose != LoadPurpose::Logical && memory.is_deallocated_heap_address(&pointer, assumptions)
@@ -2138,11 +2171,14 @@ fn evaluate_retained_memory_load_case(
         && !written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
         && !assumptions.has_memory_read_defined_evidence(written, &read_point, &pointer, value_type)
     {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            facts,
-            obligations,
-        }];
+        owe_initialized_read(
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
     }
 
     // Complete call outputs and untouched static words have indexed
@@ -8133,14 +8169,12 @@ mod tests {
                 None,
             );
             assert_eq!(paths.len(), 1);
-            assert_eq!(
-                paths[0].outcome,
-                if initialized {
-                    ExpressionOutcome::Value(int32(7))
-                } else {
-                    ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
-                }
-            );
+            if initialized {
+                assert_eq!(paths[0].outcome, ExpressionOutcome::Value(int32(7)));
+                assert!(paths[0].obligations.is_empty());
+            } else {
+                assert!(crate::kernel::tests::owes_initialized_read(&paths[0]));
+            }
             assert!(paths[0].facts.is_empty());
         }
     }
