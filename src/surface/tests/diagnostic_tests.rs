@@ -4770,3 +4770,43 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
     assert!(report.contains("stream(stdout)"), "{report}");
     assert!(!report.contains("<pointer"), "{report}");
 }
+
+#[test]
+fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
+    // Selecting a function for verification walks the calls it requires. A
+    // contract for a prototype-only function, and a call to one with no
+    // contract, are refusals that name the `extern` spelling, not
+    // unclassified internal errors.
+    for (fixture, function, expected) in [
+        (
+            "mdtests/a_contract_for_a_prototype_only_function_is_written_extern.md",
+            "change",
+            "`change` is not defined by any `verifying` source, so its contract has no body to verify",
+        ),
+        (
+            "mdtests/a_call_to_a_prototype_only_function_needs_an_extern_contract.md",
+            "f",
+            "unknown function `change`: no verified source defines it",
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let program = inputs.program_inputs();
+        let project = crate::surface::ClickProject::new(
+            "proof.click",
+            [crate::surface::ClickModuleSource::new(
+                "proof.click",
+                fixture.click_source.as_deref().unwrap(),
+                [],
+            )],
+        );
+        let error =
+            crate::surface::verify_project_functions(&project, &program, [function.to_owned()])
+                .expect_err("a function without a C definition is refused");
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+        assert!(report.contains(expected), "{report}");
+        assert!(!report.contains("did not classify"), "{report}");
+    }
+}
