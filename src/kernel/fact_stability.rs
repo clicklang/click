@@ -231,7 +231,9 @@ pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
 ///   among them;
 /// - `definedness`: one is a value where the other is undefined behavior or
 ///   an error, so facts decided that the read succeeds;
-/// - `id-only`: the two print alike but for shared-term ids;
+/// - `id-only`: the two print alike but for shared-term allocation ids (a
+///   shared term prints its content fingerprint, so different content
+///   never reaches this case);
 /// - `version-alias`: both are reads, of different cells or versions, so
 ///   facts selected what the read names;
 /// - `value-fold`: facts replaced the read by another value.
@@ -431,8 +433,20 @@ int32 g(int32 x) {
         assert_eq!(cause(&[value("1")], &[value("1"), value("2")]), "prune");
         assert_eq!(cause(&[value("1")], &[undefined.clone()]), "definedness");
         assert_eq!(
-            cause(&[value("T { id: 3 }")], &[value("T { id: 4 }")]),
+            cause(
+                &[value("T { id: 3, fingerprint: 7 }")],
+                &[value("T { id: 4, fingerprint: 7 }")]
+            ),
             "id-only"
+        );
+        // Two terms of different content are not id-only, though their
+        // ids differ too: the fingerprint is their content.
+        assert_eq!(
+            cause(
+                &[value("MemoryLoad(p, T { id: 3, fingerprint: 7 })")],
+                &[value("MemoryLoad(p, T { id: 4, fingerprint: 8 })")]
+            ),
+            "version-alias"
         );
         assert_eq!(
             cause(&[value("MemoryLoad(p, a)")], &[value("MemoryLoad(q, a)")]),
