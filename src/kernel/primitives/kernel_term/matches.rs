@@ -47,18 +47,6 @@ fn export_value(
     export: &mut KernelTermExport,
     value: &KernelTerm,
 ) -> Result<AlgebraicValue, &'static str> {
-    // A word variable is already a complete scalar field, whether it occurs
-    // in the constructor payload or in the arm's declarations.
-    if let (KernelType::Program(ty), KernelTermNode::Variable(variable)) =
-        (value.ty(), value.node())
-        && let Some(format) = MachineIntegerType::from_program_type(*ty)
-    {
-        crate::instrumentation::record_deterministic_work(1);
-        return Ok(AlgebraicValue::Program(machine::wrap_exact(
-            format,
-            OldMachineTerm::var(*variable),
-        )));
-    }
     match export.argument(value)? {
         PureFunctionArgument::Value(value) => Ok(AlgebraicValue::Program(value)),
         PureFunctionArgument::Integer(value) => Ok(AlgebraicValue::Integer(value.as_ref().clone())),
@@ -782,7 +770,21 @@ mod tests {
                         panic!("nested retained match");
                     };
                     assert_eq!(current.ty(), &ty);
-                    assert_eq!(matched.arms[0].bindings[0].ty(), &ty);
+                    let binding = &matched.arms[0].bindings[0];
+                    assert_eq!(binding.ty(), &ty);
+                    let AlgebraicValue::Program(value) =
+                        KernelMatchArm::export_binding(binding, &mut KernelTermExport::default())
+                            .unwrap()
+                    else {
+                        panic!("expected a program field declaration");
+                    };
+                    assert_eq!(value.program_type(), program_type);
+                    let (ProgramValue::Int128(OldMachineTerm::RetainedVariable(retained))
+                    | ProgramValue::UInt128(OldMachineTerm::RetainedVariable(retained))) = value
+                    else {
+                        panic!("expected an exact wide declaration");
+                    };
+                    assert_eq!(retained.root(), binding);
                     assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
                     current = &matched.arguments[1];
                 }
