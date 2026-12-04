@@ -67,7 +67,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             le(signed_literal(minimum), exact.clone()),
             le(exact, signed_literal(maximum)),
         ] {
-            let Some(next) = Self::ordinary_integer_fact(&proof, bound, &listed)? else {
+            let Some(next) = Self::ordinary_integer_fact(
+                &proof,
+                bound,
+                &proof.cite_premises(&listed, "interval premise")?,
+            )?
+            else {
                 return Ok(None);
             };
             proof = next;

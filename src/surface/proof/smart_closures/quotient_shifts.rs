@@ -72,7 +72,7 @@ pub(super) fn guard_candidates(goal: &SyntaxProposition) -> Vec<Vec<SyntaxPropos
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_quotient_shift_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_quotient_shift_using");
@@ -94,11 +94,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let mut selected = Vec::new();
         for p in premises {
-            let kernel = input.lower_cited_surface_proposition(p, "quotient shift premise")?;
-            if !input.facts().listed_premise_available(&kernel, &[], false) {
+            if !input
+                .facts()
+                .listed_premise_available(&p.kernel, &[], false)
+            {
                 return Ok(None);
             }
-            selected.push(kernel);
+            selected.push(p.kernel.clone());
         }
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
         for (lhs, rhs) in [(left, right), (right, left)] {

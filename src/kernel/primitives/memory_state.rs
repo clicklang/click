@@ -11365,7 +11365,11 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        if steps.is_none() && self.state_at().point.memory() == Some(&shared) {
+        let point = &self.state_at().point;
+        // A state whose observations folded into its point views it.
+        if steps.is_none()
+            && (point.memory() == Some(&shared) || point.matches_indexed_view(&shared))
+        {
             return;
         }
         self.state_at_mut().point = self.state_at().point.after(shared, steps);
@@ -11376,7 +11380,7 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory_at_new_point(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = self.state_at().point.after(shared, steps);
+        self.state_at_mut().point = self.state_at().point.at_new_point(shared, steps);
     }
 
     /// Moves this state past a record of writes whose steps lie on no path
@@ -11484,12 +11488,12 @@ impl ExecutionState {
                 .split()
                 .and_then(super::program_point::PathLink::id)
                 == split.program_point_id()
-            && self
-                .state_at()
-                .point
-                .memory()
-                .map(super::SharedMemory::arena_id)
-                == Some(super::intern_memory_ref(&self.state_at().memory).arena_id())
+            && {
+                let memory = super::intern_memory_ref(&self.state_at().memory);
+                let point = &self.state_at().point;
+                point.memory().map(super::SharedMemory::arena_id) == Some(memory.arena_id())
+                    || point.matches_indexed_view(&memory)
+            }
     }
 
     /// Apply a loop-head local replacement and its normal resource
