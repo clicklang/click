@@ -9551,10 +9551,18 @@ pub enum ProofKind {
     LoopVerification,
 }
 
+/// The captured names a report is rendered with, entered until it drops.
+struct ReportScope {
+    _model_accessors: Option<diagnostics::ModelAccessorScope>,
+    _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct ReportDetail {
     /// The prepared program's accessor spellings, retained for lazy reports.
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
+    /// The library values' names, such as `stdout`, retained for lazy reports.
+    c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
     implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
     /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
@@ -9584,14 +9592,18 @@ struct ReportDetail {
 impl ReportDetail {
     fn capture() -> Option<std::sync::Arc<Self>> {
         let model_accessors = diagnostics::CapturedModelAccessors::capture();
+        let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
         let implicit_step = proof_trace::implicit_step();
-        (model_accessors.is_some() || implicit_step.is_some()).then(|| {
-            std::sync::Arc::new(Self {
-                model_accessors,
-                implicit_step,
-                ..Self::default()
-            })
-        })
+        (model_accessors.is_some() || c_library_pointers.is_some() || implicit_step.is_some()).then(
+            || {
+                std::sync::Arc::new(Self {
+                    model_accessors,
+                    c_library_pointers,
+                    implicit_step,
+                    ..Self::default()
+                })
+            },
+        )
     }
 }
 
@@ -11679,7 +11691,7 @@ impl ClickError {
     pub fn message(&self) -> &str {
         if let Some(diagnostic) = &self.diagnostic {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_terminal_message(
                     &self.message,
                     diagnostic,
@@ -11691,7 +11703,7 @@ impl ClickError {
             })
         } else if let Some(failures) = &self.search_failures {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_search_failures(
                     &self.message,
                     failures,
@@ -11707,7 +11719,7 @@ impl ClickError {
     /// was attempted. `message()` stays the stable cause text used by tools
     /// that compare or aggregate diagnostics.
     pub fn report(&self) -> String {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         // A requested proof trace keeps its typed notation throughout.
         let typed_trace = self
             .diagnostic
@@ -11788,7 +11800,7 @@ impl ClickError {
         outcome: VerificationOutcome,
         missing_classification: bool,
     ) -> (String, Vec<String>) {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let reason = if self.verification_stopped() {
             self.message.as_str()
         } else {
@@ -12048,7 +12060,7 @@ impl ClickError {
         have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
         target: Option<&crate::source::SourcePosition>,
     ) -> Option<String> {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let diagnostic = self.diagnostic.as_ref()?;
         if !matches!(
             self.kind,
@@ -12437,14 +12449,17 @@ impl ClickError {
         }
     }
 
-    fn report_model_accessor_scope(&self) -> Option<diagnostics::ModelAccessorScope> {
-        Some(
-            self.report_detail
-                .as_ref()?
-                .model_accessors
-                .as_ref()?
-                .enter(),
-        )
+    /// Enters the names the failure captured, for rendering its report.
+    fn report_scope(&self) -> ReportScope {
+        let detail = self.report_detail.as_deref();
+        ReportScope {
+            _model_accessors: detail
+                .and_then(|detail| detail.model_accessors.as_ref())
+                .map(diagnostics::CapturedModelAccessors::enter),
+            _c_library_pointers: detail
+                .and_then(|detail| detail.c_library_pointers.as_ref())
+                .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+        }
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the
