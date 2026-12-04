@@ -17406,6 +17406,10 @@ pub(super) struct LoopInvariantCorrespondence {
     /// The loop head's pass count, `iterations`, which the path's facts
     /// state over: spelled `loop(i).iterations` past the loop.
     pub(super) iterations: Option<IntegerTerm>,
+    /// The loop's head: the state of an arbitrary pass before its test,
+    /// where the loop's rule introduced it. Spelled `loop(i).head` past the
+    /// loop, so a version the head introduced is named there.
+    pub(super) head: Option<std::sync::Arc<ExecutionState>>,
     pub(super) finishes_guard_proof: bool,
 }
 

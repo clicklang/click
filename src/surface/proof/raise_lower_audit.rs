@@ -1655,6 +1655,7 @@ int32 keep(int32* p) {
     fn an_unsigned_comparison_of_a_state_relative_read_round_trips() {
         // A uint32 comparison whose operand reads `at(state, x)` raised to
         // nothing: the operand was refused rather than spelled in its state.
+        // The havocked `x` is named where the loop's head introduced it.
         let lines = round_trips(
             "an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md",
             include_str!(
@@ -1663,7 +1664,7 @@ int32 keep(int32* p) {
         );
         let compared = lines
             .iter()
-            .filter(|(_, original)| original.contains("at(statement(1).statement(0).entry, x)"))
+            .filter(|(_, original)| original.contains("at(loop(0).head, x)"))
             .collect::<Vec<_>>();
         assert!(!compared.is_empty(), "{lines:#?}");
         assert!(

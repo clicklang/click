@@ -18880,6 +18880,9 @@ impl Parser {
             "entry" => ProgramPointKind::Entry,
             "exit" => ProgramPointKind::Exit,
             "effect" => ProgramPointKind::Effect,
+            "head" if matches!(region, CodeRegionRef::Loop(_) | CodeRegionRef::Label(_)) => {
+                ProgramPointKind::Head
+            }
             kind => {
                 return Err(self.error(format!(
                     "expected program point kind `entry` or `exit`, got `{kind}`"

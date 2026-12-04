@@ -907,6 +907,17 @@ fn advance_execution_proof_statement(
                         region: CodeRegionRef::Loop(loop_index),
                         kind: ProgramPointKind::Exit,
                     };
+                    // The head goes first, so a name the exit shares with
+                    // it stays the exit's.
+                    if let Some(head) = &transition.loop_head {
+                        record_loop_program_state(
+                            &mut recorded_states,
+                            environment.function_block,
+                            loop_index,
+                            ProgramPointKind::Head,
+                            head.clone(),
+                        );
+                    }
                     recorded_states.insert(exit_point.clone(), *exit_state.clone());
                     // A loop that leaves on one path names that pass's
                     // points after it: its calls, its test, its body's
