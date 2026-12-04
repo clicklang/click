@@ -5714,12 +5714,12 @@ fn synthesize_unsigned_comparison(
 
 /// One argument of a declared resource, spelled by the value it carries.
 fn synthesize_surface_resource_argument(
-    argument: &crate::kernel::AlgebraicValue,
+    argument: crate::kernel::ResourceFieldValue<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    use crate::kernel::AlgebraicValue as A;
+    use crate::kernel::ResourceFieldValue as A;
     match argument {
         // A local's storage is spelled by the local, `&pool`, as a memory
         // range's base is.
@@ -5770,7 +5770,7 @@ fn synthesize_surface_resource_argument(
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 format!(
                     "resource argument: no route for a `{}` value",
-                    debug_variant_path(argument, 2)
+                    debug_variant_path(&argument, 2)
                 )
             });
             None
@@ -5906,17 +5906,29 @@ pub(super) fn synthesize_surface_resource_subject(
         } else {
             crate::surface::ResourceKind::Token
         };
-        let arguments = arguments
-            .native_values()
-            .iter()
-            .enumerate()
-            .map(|(index, argument)| {
-                let raised = synthesize_surface_resource_argument(
-                    argument,
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                );
+        let arguments = (0..arguments.len())
+            .map(|index| {
+                if let Some(value) = arguments.retained_program_slot(index)
+                    && MachineIntegerType::from_program_type(value.program_type())
+                        .is_some_and(|format| format.format().bits() <= 64)
+                    && let Some(root) = value.producer_root()
+                    && let Some(argument) = raise_written_word(
+                        MachineOperandView::Shared(&root),
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )
+                {
+                    return Some(argument);
+                }
+                let raised = arguments.get(index).and_then(|argument| {
+                    synthesize_surface_resource_argument(
+                        argument,
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )
+                });
                 if raised.is_none() {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!("resource `{name}`: argument {index} unspelled")
