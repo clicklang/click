@@ -336,13 +336,20 @@ between copies of a path. After step 3 it has nothing left to say:
   step 3 decides what a renamed memory (`with_renamed_memory`) and an
   unverified materialization become.
 
-A link then is its id, and step 4e can replace it. If any `Unverified` case
-survives step 3, step 4e waits. On the gate mdtests (2026-12-03, before
+A link then is its id. Step 4e does not wait for that: it replaces the link's
+`Arc` with the id and keeps the view tag on the link as an interim field,
+since some `Materialized` views remain until step 3 can finish. Step 3's
+remaining entry and unfold views in turn wait for 4e: an entry node's
+recorded state holding reads named at that node makes a cycle (node, state,
+read, link, node) while a link holds its node by `Arc`, and an id breaks it.
+4f deletes the tag, so 4f needs every view gone. The one producer of
+`Unverified` is `with_materialized_view` with `verified` false. On the gate mdtests (2026-12-03, before
 clicklang/click#5374), no `Unverified` link reached `of_state`, `of_fact`,
 `with_renamed_memory` or `starting_at`. That count did not cover unverified
 materializations made elsewhere, or the selected-version constructors, so
 the question stays open until step 3 removes the variant. A term that carries a view tag beside its id
-has the same problem as a snapshot: the tag has no Surface form.
+has the same problem as a snapshot: the tag has no Surface form, so it lasts
+only until 4f.
 
 `ReadSelection::IndexedWrite(Arc<MemoryDerivation>)` holds the version node's
 own last step (`indexed_version`, `indexed_whole_static_store`). It becomes a
@@ -373,7 +380,7 @@ memory field. Their link becomes an id with everything else in 4e. Step 5,
 after step 4, makes them point-only.
 
 **Pull requests.** Each one is behaviour-neutral on proofs and leaves the gate
-green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
+green. 4a–4e do not depend on step 3; 4f needs it finished.
 
 | PR | Change | Evidence |
 | --- | --- | --- |
@@ -381,15 +388,22 @@ green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
 | 4b | Replace each `Weak<PointNode>` (index entries, arena occurrences) with an id resolved through the table, and drop the upgrade-failure paths | Gate; legacy-walk and touch scaling tests unchanged |
 | 4c | Make `ProgramPointId` a dense session index with a token, and resolve ids by indexing | `point_lookup_ignores_unrelated_points` |
 | 4d | Make `ReadSelection::IndexedWrite` a tag that reads its store from the node | Gate |
-| 4e | `PathLink` becomes `Option<ProgramPointId>`, and nodes hold predecessor and split ids. Needs `IndexedView` reduced to `Recorded` (step 3). | Gate; walk scaling tests |
-| 4f | Delete `PointMemory` once only `OfPoint` is left, so `ProgramPoint` is an id and a tag and is `Copy`. Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
+| 4e | `PathLink` becomes `(Option<ProgramPointId>, IndexedView)`, and nodes hold predecessor and split ids. The view tag stays until 4f. | Gate; walk scaling tests |
+| 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
 
-**Open questions.**
+**Follow-ups.**
 
-- Follow-up: unselected points compare by memory (`PartialEq for
-  ProgramPoint`), and step 4 keeps that. After 4f the comparison looks up
-  both nodes, O(1) each. Comparing them by id instead would change which
-  facts match; whether that is viable is being measured.
+- Unselected points compare by memory (`PartialEq for ProgramPoint`) until
+  4f, which makes them compare by id. A census on the full gate after
+  clicklang/click#5374 found this viable:
+  - `eq` ran 2,995 times, almost all from `CertifiedMemoryStore.after_point`.
+  - `hash` ran 15,196 times; `cmp` never ran.
+  - Only 8 comparisons had equal memory and different node ids.
+  - Comparing by id broke 4 tests. Three assert the memory rule and change
+    with it. The fourth, `mixed_call_assembly_preserves_typed_roots_without_exports`,
+    compares facts from two independent evaluations of one call, and moves
+    to comparing up to point renaming.
+  - Every mdtest, example and Rust import test passed.
 
 A read's cell is an address, and an address can hold reads (a loaded pointer
 base); those inner reads move by the same steps.
