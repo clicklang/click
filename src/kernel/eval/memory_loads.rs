@@ -3761,6 +3761,47 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
     pointer_read_over_write_decoded_value(pointer, None)
 }
 
+/// The same pointer read made just before the call its version names, when
+/// the caller kept owning the whole cell across that call: owned memory is a
+/// partition at the call, so the callee, which writes only what it owns,
+/// wrote none of it. Like the read-over-write authority this is term
+/// metadata, decided from the call edge alone: its recorded kept members and
+/// their placement premises, never the querying context's facts. One indexed
+/// member lookup; it never walks older states.
+pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
+    // A read registered while a placement is under way (in the kept
+    // members' own graph) adds nothing that placement needs and would
+    // re-enter that graph's lock.
+    if crate::kernel::primitives::placing_kept_range() {
+        return None;
+    }
+    let derivation = read.point.seen_memory().derivation()?;
+    let MemoryDerivation::CallHavoc {
+        base,
+        kept_by_caller: Some(kept),
+        ..
+    } = derivation.as_ref()
+    else {
+        return None;
+    };
+    kept.range_holding(
+        &PureFactContext::new(),
+        None,
+        &read.defining_address,
+        crate::kernel::C_POINTER_BYTE_WIDTH,
+    )?;
+    let [before] = read.point.path_link().predecessors() else {
+        return None;
+    };
+    let before_memory = before.memory()?;
+    (before_memory.arena_id() == base.arena_id()).then(|| {
+        Address::loaded_value_at(
+            &ProgramPoint::of_fact(before_memory.memory(), before),
+            &read.defining_address,
+        )
+    })
+}
+
 /// [`pointer_read_over_write_program_value`] for the decoding of the load at
 /// `category`: a store of the other category answers nothing.
 pub(crate) fn pointer_read_over_write_decoded_value(
