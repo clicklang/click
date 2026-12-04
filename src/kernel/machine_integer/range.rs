@@ -5,13 +5,51 @@
 
 use crate::kernel::{
     IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldMachineTerm, Proposition,
-    SharedMachineIntegerTerm,
+    SharedIntegerTerm, SharedMachineIntegerTerm,
 };
 use num_bigint::BigInt;
+use std::sync::OnceLock;
 
-/// The inclusive range of `ty`.
+/// One format's inclusive range, as numbers and as the interned `Integer`
+/// constants a bound fact names.
+pub(crate) struct FormatRange {
+    pub(crate) minimum: BigInt,
+    pub(crate) maximum: BigInt,
+    pub(crate) minimum_term: SharedIntegerTerm,
+    pub(crate) maximum_term: SharedIntegerTerm,
+}
+
+/// The range of `ty`, read from a table built once for the ten formats.
+/// A range depends on its format alone, so no caller rebuilds the bounds or
+/// their constants. Building the table charges nothing: it is the same
+/// whichever verification first needs it.
+pub(crate) fn format_range(ty: MachineIntegerType) -> &'static FormatRange {
+    static TABLE: OnceLock<[FormatRange; 10]> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        crate::instrumentation::without_charging(|| {
+            super::FORMATS.map(|format| {
+                let (minimum, maximum) = format.format().bounds();
+                FormatRange {
+                    minimum_term: IntegerTerm::constant(minimum.clone()).into(),
+                    maximum_term: IntegerTerm::constant(maximum.clone()).into(),
+                    minimum,
+                    maximum,
+                }
+            })
+        })
+    });
+    let index = super::FORMATS
+        .iter()
+        .position(|format| *format == ty)
+        .expect("every machine integer type is a format");
+    &table[index]
+}
+
+/// The inclusive range of `ty`: one table read.
 pub(crate) fn range(ty: MachineIntegerType) -> (BigInt, BigInt) {
-    ty.format().bounds()
+    crate::instrumentation::record_deterministic_work(1);
+    let range = format_range(ty);
+    (range.minimum.clone(), range.maximum.clone())
 }
 
 /// The bound the range of `value`'s format puts on its observation:
