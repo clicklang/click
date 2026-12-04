@@ -697,6 +697,8 @@ impl TermClasses {
             ) {
                 crate::instrumentation::record_deterministic_work(1);
             }
+            // A 64-bit read, for its call-kept source once interned.
+            let mut uint64_read_cell = None;
             let scalar_source = match &work {
                 Work::Machine(term, W::Bits32) if matches!(term, T::If { .. }) => Some(*term),
                 _ => None,
@@ -1328,8 +1330,10 @@ impl TermClasses {
                             let address =
                                 self.address(pointer.base.clone(), pointer.offset.clone()).0;
                             let numeric = self.read_address(address);
+                            let key = point.congruence_read_key();
+                            uint64_read_cell = Some((point, pointer));
                             // Values enter through explicit equations, never cell-cache lookups.
-                            Node::UInt64Read(point.congruence_read_key(), numeric)
+                            Node::UInt64Read(key, numeric)
                         } else if let Some(pointer) = term.address_pointer() {
                             values.push(self.numeric_address(pointer));
                             continue;
@@ -1498,6 +1502,9 @@ impl TermClasses {
             let id = self.intern_node(node);
             if let Some(term) = scalar_source {
                 self.register_scalar_witness(term, id);
+            }
+            if let Some((point, pointer)) = uint64_read_cell {
+                self.enqueue_call_kept_uint64_read(id, point, pointer);
             }
             values.push(id);
         }
