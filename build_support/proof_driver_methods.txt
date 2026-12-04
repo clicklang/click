@@ -14,6 +14,7 @@ apply_step
 apply_step_at
 apply_step_then_close
 apply_cited_arithmetic
+apply_cited_rewrite
 apply_step_with_obligation_proofs
 apply_step_with_origin
 apply_step_with_origin_inner
