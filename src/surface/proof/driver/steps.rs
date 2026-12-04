@@ -280,6 +280,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step_without_outcome_wrapping(step)
     }
 
+    /// `deduce` on premises the caller already holds as checked facts. It is
+    /// observed and recorded as the written `deduce(...)` of their spellings,
+    /// which are not lowered again.
+    pub(in crate::surface::proof) fn apply_cited_arithmetic(
+        &self,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::ArithmeticUsing(
+            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+        );
+        self.observe_step(step, false, |step| {
+            let driver_proof = self.proof;
+            if driver_proof.focused_discharged() {
+                return Err(driver_proof.step_error(format!(
+                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
+                    proof_step_source_name(&step)
+                )));
+            }
+            crate::kernel::search::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
+        })
+    }
+
     /// Check a planner's selected step, then close its goal with the indexed closer.
     pub(in crate::surface::proof) fn apply_step_then_close(
         &self,

@@ -1076,7 +1076,19 @@ impl PathLink {
     /// state set up by steps before it first stands at a point (an entry
     /// state whose precondition observed cells) gets a point at the memory
     /// before them, so a walk back can cross them as it crosses any step.
+    ///
+    /// Steps that only name cells of the state this link views reach no new
+    /// point ([`Self::observed_view`]).
     pub(crate) fn after(&self, memory: SharedMemory, steps: Option<Arc<StepLog>>) -> Self {
+        if let Some(view) = self.observed_view(&memory, steps.as_deref()) {
+            return view;
+        }
+        self.at_new_point(memory, steps)
+    }
+
+    /// [`Self::after`], at a new point even when the steps only observe: a
+    /// contract call's exit, which follows its effect point.
+    pub(crate) fn at_new_point(&self, memory: SharedMemory, steps: Option<Arc<StepLog>>) -> Self {
         self.after_with_index(memory, steps, PointTransition::Execution)
     }
 
@@ -1120,6 +1132,29 @@ impl PathLink {
             _ => self.clone(),
         };
         Self::reached_from(memory, steps, Box::new([from]), None, transition, None)
+    }
+
+    /// This point, viewed at `memory`, when `steps` only name cells of the
+    /// state this link already views, each read where that state holds it:
+    /// an observation changes no byte, so it is no new point. A run seeded
+    /// from another state is a write, and reaches a point. The state stands at this point's node, holding more
+    /// of its cells, as a proof-only materialization does. One look at the
+    /// log's origin; nothing is walked.
+    ///
+    /// Only [`Self::after`] folds: a call's effect point and exit, and a
+    /// loop head, are points of their own, whatever they write.
+    fn observed_view(&self, memory: &SharedMemory, steps: Option<&StepLog>) -> Option<Self> {
+        self.0.as_ref()?;
+        let log = steps?;
+        let origin = log.named_cells_origin.as_ref()?;
+        let folds = origin.previous.is_none()
+            && origin.memory == log.first_base.arena_id()
+            && log.produced.arena_id() == memory.arena_id()
+            && self.matches_indexed_view(&log.first_base);
+        folds.then(|| {
+            self.clone()
+                .with_materialized_view(&log.first_base, memory, true)
+        })
     }
 
     /// The point after writes whose steps lie elsewhere: the same memory,
@@ -3098,6 +3133,45 @@ mod tests {
         assert!(left.memory().pending_steps.is_none());
     }
 
+    /// A call whose argument evaluation only observes cells reaches its
+    /// effect point straight from the point before the arguments, whether
+    /// the observations completed on their own or were staged into the
+    /// call's region: an observation is no point of its own.
+    #[test]
+    fn observing_call_arguments_reach_the_call_from_the_point_before_them() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(8));
+        let observe = |state: &ExecutionState| {
+            state.memory().clone().materialize_named_cell(
+                cell.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(3)),
+            )
+        };
+        let before = ExecutionState::default().with_memory(memory_holding(0));
+        let point = before.program_point_id().expect("a store reaches a point");
+
+        let observed = before.clone().with_memory(observe(&before));
+        assert_eq!(observed.program_point_id(), Some(point));
+        let mut call = observed.clone();
+        call.complete_staged_memory_as_call_effect();
+        assert_eq!(call.program_point().predecessor_ids(), vec![point]);
+
+        let mut staged = before.clone();
+        staged.stage_memory(observe(&before));
+        staged.complete_staged_memory_as_call_effect();
+        assert_eq!(staged.program_point().predecessor_ids(), vec![point]);
+
+        // A proof-only view names the cell at the current point; the region
+        // that completes after it, with nothing staged, stays there too.
+        let mut viewed = before
+            .clone()
+            .with_materialized_memory_at_current_point(observe(&before));
+        viewed.complete_staged_memory();
+        assert_eq!(viewed.program_point_id(), Some(point));
+        viewed.complete_staged_memory_as_call_effect();
+        assert_eq!(viewed.program_point().predecessor_ids(), vec![point]);
+    }
+
     /// A state set up by steps before its first point begins at the memory
     /// those steps started from, so a walk back can cross them.
     #[test]
@@ -3597,8 +3671,10 @@ mod tests {
         assert_eq!(version(&exit, &slot), None);
     }
 
-    /// Seeding a run copied from one object into another, as a by-value
-    /// aggregate argument does, changes only the run's object.
+    /// Seeding a run from another state, as a by-value aggregate argument's
+    /// copy does, is a write that changes only the run's object. (Seeding
+    /// from the state itself names cells it holds: no point, see
+    /// `observations_fold_into_the_point_they_observe`.)
     #[test]
     fn a_seeded_copy_keeps_the_source_object_version() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -3624,7 +3700,7 @@ mod tests {
             ProgramType::Int32,
             0,
             1,
-            written.program_point(),
+            start.program_point(),
         );
         let seeded = written.clone().with_memory(memory);
         assert_ne!(seeded.program_point_id(), written.program_point_id());

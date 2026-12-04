@@ -117,13 +117,16 @@ fn weaken<'a>(proof: Proof<'a>, link: &Link) -> Result<Proof<'a>, ClickError> {
 fn retain_bounds<'a>(
     input: &Proof<'a>,
     goal: &SyntaxProposition,
-    premises: &[SyntaxProposition],
+    premises: &[crate::surface::proof::smart_closures::CitedPremise],
 ) -> Option<Proof<'a>> {
     let requested = Link::from_surface(goal)?;
     let mut cursor = requested.left.clone();
     let mut links = Vec::new();
     let mut proof = input.clone();
-    for link in premises.iter().map(Link::from_surface) {
+    for link in premises
+        .iter()
+        .map(|premise| Link::from_surface(&premise.spelling))
+    {
         let link = link?;
         if let Some(gap) = Link::gap(&cursor, &link.left) {
             proof = retain(proof, gap.surface(), ProofStep::CloseByFact).ok()?;
@@ -221,7 +224,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let premises = Self::resolve_solve_premises_unmeasured(frontier, &path, &[])?
             .into_iter()
-            .map(|(_, surface)| surface)
+            .map(|(kernel, spelling)| CitedPremise { kernel, spelling })
             .collect::<Vec<_>>();
         let proof = retain_bounds(frontier, goal, &premises)?;
         retain(proof, goal.clone(), ProofStep::CloseByFact).ok()
@@ -229,7 +232,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     pub(super) fn close_selected_signed_order(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_selected_signed_order");

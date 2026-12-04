@@ -3285,7 +3285,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.5s in the parallel gate"]
-    fn complete_machine_handoffs_keep_roots_across_native_memory_cells() {
+    fn complete_machine_handoffs_keep_roots_across_retained_memory_cells() {
         for rust in [false, true] {
             for size in [16, 64, 256] {
                 let _session = crate::kernel::VerificationSession::enter();
@@ -3311,8 +3311,13 @@ mod tests {
                     value.shared(),
                     state.locals.get("received").unwrap().shared()
                 );
-                // Declared slots still synchronize through the native memory-cell boundary.
-                assert!(KernelTermExport::machine_export_count() > exports);
+                // Declared slots synchronize retained roots with their memory
+                // cells without exporting the expression to a native term.
+                assert_eq!(
+                    KernelTermExport::machine_export_count(),
+                    exports,
+                    "rust={rust}, size={size}"
+                );
             }
         }
     }

@@ -8,7 +8,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Discovery does not borrow omitted bounds or guards from ambient facts.
     pub(in crate::surface::proof) fn known_bridge_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<bool, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("known_bridge_using");
@@ -19,8 +19,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal);
         let mut selected = Vec::with_capacity(premises.len());
         for premise in premises {
-            let kernel =
-                input.lower_cited_surface_proposition(premise, "observation bridge premise")?;
+            let kernel = premise.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(false);
             }
@@ -291,7 +290,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// the sum's int64 range follows from its operands' uint32 type ranges.
     pub(in crate::surface::proof) fn try_widened_unsigned_sum_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_widened_unsigned_sum_using");
@@ -307,12 +306,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             || signed_intervals::has_retained_read_source(surface)
             || premises
                 .iter()
-                .any(signed_intervals::has_retained_read_source)
+                .any(|premise| signed_intervals::has_retained_read_source(&premise.spelling))
         {
             return Ok(None);
         }
         for source in premises {
-            let kernel = input.lower_cited_surface_proposition(source, "widened sum premise")?;
+            let kernel = source.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(None);
             }
@@ -321,8 +320,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // expressions must not introduce extra overflow obligations.
         let identities = operation_identities(machine_observations(goal, &[]));
         let observed = observed_native_surface_comparison(goal, surface);
-        let mut written =
-            written_integer_observations(premises.iter().chain(std::iter::once(&observed)));
+        let mut written = written_integer_observations(
+            premises
+                .iter()
+                .map(|premise| &premise.spelling)
+                .chain(std::iter::once(&observed)),
+        );
         // A returned scalar can name the entire sum without writing either
         // widening. Raise its two operands from the retained program state.
         // No read identities, program points, or version points are changed.
@@ -365,7 +368,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let mut sources = premises.to_vec();
-        sources.extend(established.into_iter().map(|(_, source)| source));
+        sources.extend(
+            established
+                .into_iter()
+                .map(|(kernel, spelling)| CitedPremise { kernel, spelling }),
+        );
         Self::try_integer_composition_using(&proof, &sources)
     }
 
@@ -373,7 +380,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Carry the bound to Integer and use antisymmetry with the type minimum.
     fn try_uint64_zero_equality_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_uint64_zero_equality_using");
@@ -401,7 +408,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut selected = None;
         for premise in premises {
             check_verification_deadline()?;
-            let kernel = input.lower_cited_surface_proposition(premise, "uint64 zero premise")?;
+            let kernel = premise.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(None);
             }
@@ -412,7 +419,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some((kernel, surface)) = selected else {
             return Ok(None);
         };
-        let observed = observed_native_surface_comparison(&kernel, surface);
+        let observed = observed_native_surface_comparison(&kernel, &surface.spelling);
         let Some(SyntaxProposition::Comparison {
             left: value,
             operator: ComparisonOperator::LessEqual,
@@ -452,7 +459,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// facts. The arithmetic in this route uses only the ordinary emitter.
     pub(in crate::surface::proof) fn try_machine_bridge_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_machine_bridge_using");
@@ -508,7 +515,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         for source in premises {
-            let kernel = input.lower_cited_surface_proposition(source, "machine bridge premise")?;
+            let kernel = source.kernel.clone();
             if !input.facts().listed_premise_available(&kernel, &[], false) {
                 return Ok(None);
             }
@@ -566,7 +573,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let mut cited = premises.to_vec();
             // Every new fact is retained by the ordinary have driver.
             let known = |proof: &mut Proof<'a>,
-                         cited: &mut Vec<SyntaxProposition>,
+                         cited: &mut Vec<CitedPremise>,
                          claim: SyntaxProposition|
              -> Result<(), ClickError> {
                 *proof = proof
@@ -575,7 +582,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         claim.clone(),
                         vec![ProofStep::CloseByFact],
                     ))?;
-                cited.push(claim);
+                cited.push(proof.cite_premise(claim, "selected premise")?);
                 Ok(())
             };
             match op {
@@ -586,7 +593,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let scope = proof.driver().open_have(nonnegative.clone())?;
                     if let Some(closed) = scope.driver().try_integer_composition_using(&cited)? {
                         proof = closed.join()?;
-                        cited.push(nonnegative);
+                        cited.push(proof.cite_premise(nonnegative, "selected premise")?);
                         known(&mut proof, &mut cited, le(observed.clone(), source))?;
                     }
                 }
@@ -636,7 +643,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 return Ok(None);
                             };
                             proof = closed.join()?;
-                            cited.push(bound);
+                            cited.push(proof.cite_premise(bound, "selected premise")?);
                         }
                         let identity = eq(observed.clone(), exact.clone());
                         proof = proof
@@ -675,9 +682,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             if let Ok(closed) = proof.driver().apply_step(ProofStep::CloseByFact) {
                                 return Ok(Some(closed));
                             }
-                            cited = vec![product_bound];
+                            cited = vec![proof.cite_premise(product_bound, "selected premise")?];
                         } else {
-                            cited.push(identity);
+                            cited.push(proof.cite_premise(identity, "selected premise")?);
                         }
                     } else {
                         let slack: BigInt = &scale - 1;
@@ -825,7 +832,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                     ProofStep::CloseByFact,
                                 ],
                             ))?;
-                        cited.push(rounded);
+                        cited.push(proof.cite_premise(rounded, "selected premise")?);
                     }
                 }
                 _ => continue,
@@ -925,8 +932,8 @@ pub(super) fn non_numeric_conditional_goal(goal: &Proposition) -> bool {
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn rewrite_conditional_arms_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
-    ) -> Result<Option<(Proof<'a>, Vec<SyntaxProposition>)>, ClickError> {
+        premises: &[CitedPremise],
+    ) -> Result<Option<(Proof<'a>, Vec<CitedPremise>)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("rewrite_conditional_arms_using");
         let Some(goal) = input.goal() else {
@@ -963,12 +970,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let mut selected = Vec::new();
         for source in premises {
-            let kernel =
-                input.lower_cited_surface_proposition(source, "conditional bridge premise")?;
-            if !input.facts().listed_premise_available(&kernel, &[], false) {
+            if !input
+                .facts()
+                .listed_premise_available(&source.kernel, &[], false)
+            {
                 return Ok(None);
             }
-            selected.push(kernel);
+            selected.push(source.kernel.clone());
         }
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
         let mut proof = input.clone();
@@ -1059,13 +1067,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         continue;
                     };
                     // A final arm equation can already discharge the goal.
+                    let equality = equation.cite_premise(equality, "conditional arm equation")?;
                     if equation.focused_discharged() {
                         sources.push(equality);
                         return Ok(Some((equation, sources)));
                     }
                     let rewritten = equation
                         .driver()
-                        .apply_step(ProofStep::Rewrite(equality.clone()))?;
+                        .apply_step(ProofStep::Rewrite(equality.spelling.clone()))?;
                     if rewritten.goal() == proof.goal() {
                         continue;
                     }
@@ -1091,7 +1100,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     pub(in crate::surface::proof) fn try_conditional_bridge_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bridge_using");
@@ -1103,11 +1112,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         let selected_goal = proof.goal().is_some_and(|goal| {
-            sources.iter().any(|source| {
-                proof
-                    .lower_cited_surface_proposition(source, "conditional arm premise")
-                    .is_ok_and(|premise| selected_premise_contains_goal(&premise, goal))
-            })
+            sources
+                .iter()
+                .any(|source| selected_premise_contains_goal(&source.kernel, goal))
         });
         if selected_goal
             || Self::known_bridge_using(&proof, &sources)?
@@ -1130,7 +1137,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// written guard and close each branch from its explicit evidence.
     pub(super) fn try_conditional_bound_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bound_using");
@@ -1195,20 +1202,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let rewritten = stated
                 .driver()
                 .apply_step(ProofStep::Rewrite(equality.clone()))?;
-            sources.extend([guard, equality]);
+            sources.extend([
+                branch.cite_premise(guard, "conditional bound guard")?,
+                stated.cite_premise(equality, "conditional bound arm")?,
+            ]);
             proof = if let Some(goal) = rewritten.goal() {
                 let listed = || {
                     sources.iter().any(|source| {
-                        rewritten
-                            .lower_cited_surface_proposition(source, "conditional arm bound")
-                            .is_ok_and(|premise| {
-                                selected_premise_contains_goal(&premise, goal)
-                                    && rewritten.facts().listed_premise_available(
-                                        &premise,
-                                        &[],
-                                        false,
-                                    )
-                            })
+                        selected_premise_contains_goal(&source.kernel, goal)
+                            && rewritten.facts().listed_premise_available(
+                                &source.kernel,
+                                &[],
+                                false,
+                            )
                     })
                 };
                 if !crate::surface::planning::solve::computes_with_known(goal)
