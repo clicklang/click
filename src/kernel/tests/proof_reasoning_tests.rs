@@ -8613,11 +8613,14 @@ fn complete_pointer_read_source_retains_the_domain_version() {
         "an address alone does not identify a complete pointer"
     );
     assert!(old_value.complete_read_source().is_none());
-    let (source, source_cell) = value
+    let source = value
         .complete_read_source()
         .expect("the domain's introducing read");
-    assert_eq!(source, after.unchanged_bytes_source());
-    assert_eq!(source_cell, cell);
+    assert_eq!(
+        source.point.shared_memory().unchanged_bytes_source(),
+        after.unchanged_bytes_source()
+    );
+    assert_eq!(source.defining_address, cell);
 }
 
 #[test]

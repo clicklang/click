@@ -2328,7 +2328,6 @@ pub(crate) struct LoadedPointerView {
     /// The load itself. It has no category or pointee type: both belong
     /// to the `Pointer` term that decodes it (`design/loads.md`).
     pub(crate) identity: Load,
-    pub(crate) defining_memory: SharedMemory,
     pub(crate) point: ProgramPoint,
     pub(crate) defining_address: Address,
     pub(crate) displacement: AddressOffset,
@@ -2629,7 +2628,7 @@ impl Pointer {
     /// The read that introduced this complete pointer's opaque domain when
     /// its numeric address alone names a different read version. This is
     /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<(SharedMemory, Address)> {
+    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
         if self.bounds_owner() != Some(self.provenance())
             || self.address().object_identity() == *self.provenance()
         {
@@ -2643,7 +2642,7 @@ impl Pointer {
         {
             return None;
         }
-        Some((origin.defining_memory, origin.defining_address))
+        Some(origin)
     }
 
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {

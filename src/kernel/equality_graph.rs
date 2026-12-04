@@ -4129,7 +4129,10 @@ mod tests {
             from_p_again.as_loaded_value().unwrap().identity
         );
         assert_eq!(definition.defining_address, p);
-        assert_eq!(definition.defining_memory.arena_id(), memory.arena_id());
+        assert_eq!(
+            definition.point.shared_memory().arena_id(),
+            memory.arena_id()
+        );
         let byte_view = Pointer::new(from_p.clone(), ProgramType::Int32Pointer)
             .with_type(ProgramType::UInt8Pointer);
         assert_eq!(byte_view.address(), &from_p);

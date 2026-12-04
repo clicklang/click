@@ -4170,7 +4170,6 @@ impl Address {
         };
         Some(LoadedPointerView {
             identity: load.clone(),
-            defining_memory: load.point().shared_memory().clone(),
             point: load.point().clone(),
             defining_address: load.cell().clone(),
             displacement: self.offset.clone(),
