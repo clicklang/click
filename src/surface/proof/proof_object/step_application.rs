@@ -873,9 +873,9 @@ impl<'a> Proof<'a> {
         &self,
         separation: &SyntaxProposition,
     ) -> Result<KernelProofHandle, ClickError> {
-        let _reads = crate::kernel::TransportReadScope::enter();
         let separation =
             self.lower_surface_proposition_direct(separation, "preserve separation")?;
+        let _reads = crate::kernel::TransportReadScope::enter();
         let fields = crate::kernel::TransportFieldScope::enter();
         let goal = self.surface_goal().ok_or_else(|| {
             self.step_error("preserve requires a spelled read-equality or definedness goal")

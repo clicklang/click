@@ -35,11 +35,11 @@ pub(crate) fn apply(
             return Err("preserve requires viewability at the footprint entry".into());
         }
         after
-    } else if let Proposition::MemoryReadDefined { value_type, .. } = result {
-        let (before, after) = preserve_definedness(separation, *value_type, return_state, result)
+    } else if matches!(result, Proposition::MemoryReadDefined { .. }) {
+        let (before, after) = preserve_definedness(separation, result, return_state, &available)
             .ok_or(
-            "preserve definedness requires a footprint separated from a complete typed cell",
-        )?;
+                "preserve definedness requires a footprint separated from a complete typed cell",
+            )?;
         if !available(&before) {
             return Err("preserve requires definedness at the footprint entry".into());
         }
@@ -55,6 +55,7 @@ pub(crate) fn apply(
             separation,
             read_type(result).ok_or("unsupported footprint observation")?,
             result,
+            &available,
         )
         .ok_or(
             "preserve requires a region footprint separated from the selected complete observation",
@@ -99,8 +100,8 @@ fn preserve_viewability(
     ))
 }
 
-// The written result selects only the observation's type. Its endpoints are
-// never used to manufacture the primitive's conclusion.
+// The comparison determines the observation's type. The checked footprint
+// supplies its endpoints.
 fn read_type(result: &Proposition) -> Option<ReadType> {
     use crate::kernel::{IntegerComparisonOperator, KernelTermNode};
     let Proposition::ConditionIs(condition, true) = result else {
@@ -152,6 +153,9 @@ fn read_type(result: &Proposition) -> Option<ReadType> {
 /// and checked scaling instead. Symbolic spans need an explicit reduction
 /// to a complete cell before this primitive can use them.
 fn observation_footprint(range: &MemoryRange) -> Option<(Address, u32)> {
+    if range.wide_bounds().is_some() {
+        return None;
+    }
     let start = range.signed_constant_start()?;
     let end = range.signed_constant_end()?;
     let elements = u32::try_from(end.checked_sub(start)?).ok()?;
@@ -159,25 +163,59 @@ fn observation_footprint(range: &MemoryRange) -> Option<(Address, u32)> {
     (bytes > 0).then(|| (range.start_pointer(), bytes))
 }
 
-fn preserve_footprint(
+fn separated_memory(
     separation: &Proposition,
-    kind: ReadType,
-    result: &Proposition,
-) -> Option<Proposition> {
+) -> Option<(&crate::kernel::RegionFootprint, &MemoryRange)> {
     let Proposition::ResourceSeparate { left, right } = separation else {
         return None;
     };
-    let (footprint, kept) = match (left.as_ref(), right.as_ref()) {
+    match (left.as_ref(), right.as_ref()) {
         (Resource::Footprint(fp), Resource::Memory(kept))
-        | (Resource::Memory(kept), Resource::Footprint(fp)) => (fp, kept),
-        _ => return None,
-    };
-    if kept.wide_bounds().is_some() {
+        | (Resource::Memory(kept), Resource::Footprint(fp)) => Some((fp, kept)),
+        _ => None,
+    }
+}
+
+fn preserve_footprint(
+    separation: &Proposition,
+    comparison: ReadType,
+    result: &Proposition,
+    available: &impl Fn(&Proposition) -> bool,
+) -> Option<Proposition> {
+    let (footprint, range) = separated_memory(separation)?;
+    let kind = observation_type(comparison, u32::MAX, result)?;
+    // A cell at the start also covers field slots that include trailing padding
+    // and pointers recovered through the index of their defining store.
+    if let Some((start, bytes)) = observation_footprint(range)
+        && !range.has_holes()
+        && kind.bytes() <= bytes
+        && let Some(equality) =
+            observation_equality(footprint, stored_address(start), kind, comparison)
+    {
+        return Some(equality);
+    }
+    let address =
+        typed_reads::shared_address(&footprint.before_point, &footprint.after_point, kind)?;
+    if !contains_observation(range, &address, kind.bytes(), available) {
         return None;
     }
-    let (address, bytes) = observation_footprint(kept)?;
-    let observed = observation_type(kind, bytes, result)?;
-    observation_equality(footprint, stored_address(address), observed, kind)
+    observation_equality(footprint, address, kind, comparison)
+}
+
+fn contains_observation(
+    range: &MemoryRange,
+    address: &Address,
+    bytes: u32,
+    available: &impl Fn(&Proposition) -> bool,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let cell =
+        MemoryRange::new_with_element_width(address.clone(), 0u32.into(), 1u32.into(), bytes);
+    let containment = Proposition::ResourceContains {
+        parent: Box::new(Resource::Memory(range.clone())),
+        child: Box::new(Resource::Memory(cell)),
+    };
+    super::fact_reasoning::computes_leaf(&containment) || available(&containment)
 }
 
 /// A separated cell spelled through a pointer read names the pointer that
@@ -198,26 +236,26 @@ fn stored_address(address: Address) -> Address {
 /// published return can supply its endpoint when checked cleanup follows.
 fn preserve_definedness(
     separation: &Proposition,
-    value_type: ProgramType,
-    outcome_state: Option<&ExecutionState>,
     result: &Proposition,
+    outcome_state: Option<&ExecutionState>,
+    available: &impl Fn(&Proposition) -> bool,
 ) -> Option<(Proposition, Proposition)> {
+    let Proposition::MemoryReadDefined {
+        pointer,
+        value_type,
+        ..
+    } = result
+    else {
+        return None;
+    };
+    let value_type = *value_type;
     crate::instrumentation::record_deterministic_work(1);
-    let Proposition::ResourceSeparate { left, right } = separation else {
-        return None;
-    };
-    let (footprint, kept) = match (left.as_ref(), right.as_ref()) {
-        (Resource::Footprint(fp), Resource::Memory(kept))
-        | (Resource::Memory(kept), Resource::Footprint(fp)) => (fp, kept),
-        _ => return None,
-    };
-    if kept.wide_bounds().is_some() {
-        return None;
-    }
-    let (pointer, bytes) = observation_footprint(kept)?;
-    // The cell starts the separated range, whose trailing bytes may be a
-    // field slot's padding.
-    if bytes < value_type.byte_width() {
+    let (footprint, range) = separated_memory(separation)?;
+    let width = value_type.byte_width();
+    let starts_range = !range.has_holes()
+        && observation_footprint(range)
+            .is_some_and(|(start, bytes)| &start == pointer && bytes >= width);
+    if !starts_range && !contains_observation(range, pointer, width, available) {
         return None;
     }
     let defined = |point: &ProgramPoint, memory: &SymbolicMemory| Proposition::MemoryReadDefined {
@@ -231,7 +269,7 @@ fn preserve_definedness(
     let after = defined(&footprint.after_point, &footprint.after);
     if &after != result
         && let Some(outcome) = outcome_state
-        && footprint.viewability_survives_return_cleanup(outcome.memory(), &pointer)
+        && footprint.viewability_survives_return_cleanup(outcome.memory(), pointer)
     {
         // The focused return judgment supplies its observation point. The
         // memory derivation checks that cleanup retired a distinct object.
@@ -241,7 +279,7 @@ fn preserve_definedness(
                 point: outcome.memory_point(),
                 at: outcome.observation_point_id(),
                 memory: outcome.memory().clone(),
-                pointer,
+                pointer: pointer.clone(),
                 value_type,
             },
         ));
@@ -330,10 +368,7 @@ fn preserve_field(
 // The goal's reads select the observation: a native comparison its own
 // format, a promoted byte or halfword comparison its narrow reads, which
 // must be two widenings of the same type, since a width alone cannot
-// distinguish signed from unsigned reads. The separated range starts at
-// that cell and must contain it. A scalar field's slot runs to the next
-// field or the end of the struct, so its trailing bytes are padding that
-// the observation does not read.
+// distinguish signed from unsigned reads.
 fn observation_type(comparison: ReadType, bytes: u32, result: &Proposition) -> Option<ReadType> {
     let observed = match comparison {
         ReadType::Integer(MachineIntegerType::Int32) => int32_observation(result)?,
@@ -749,7 +784,7 @@ mod tests {
             };
             std::mem::swap(left, right);
             assert_eq!(
-                preserve_definedness(&swapped, ty, None, &goal),
+                preserve_definedness(&swapped, &goal, None, &available),
                 Some((old, goal))
             );
         }
@@ -1134,7 +1169,12 @@ mod tests {
         let _reads = typed_reads::ReadScope::enter();
         let (mut preservation, goal) = fixture(8, false);
         assert_eq!(
-            preserve_footprint(&preservation.separation, read_type(&goal).unwrap(), &goal),
+            preserve_footprint(
+                &preservation.separation,
+                read_type(&goal).unwrap(),
+                &goal,
+                &|_| false
+            ),
             Some(goal)
         );
         let mut wrong_domain = preservation.clone();
@@ -1408,7 +1448,7 @@ mod tests {
                 1u32.into(),
                 1,
             ));
-            assert!(partial.apply(|_| true).is_err());
+            assert!(partial.apply(|fact| fact == &partial.separation).is_err());
             for corruption in 0..3 {
                 let mut broken = preservation.clone();
                 let Proposition::ResourceSeparate { left, right } = &mut broken.separation else {
@@ -1441,7 +1481,7 @@ mod tests {
                     ));
                 }
                 assert!(
-                    broken.apply(|_| true).is_err(),
+                    broken.apply(|fact| fact == &broken.separation).is_err(),
                     "corruption {corruption}, cached={cached}"
                 );
             }
