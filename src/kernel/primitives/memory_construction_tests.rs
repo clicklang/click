@@ -10,10 +10,10 @@ fn assert_explained(memory: &SymbolicMemory) {
         match memory.diagnostic_construction() {
             Some(MemoryConstructionKind::Transition(edge)) => {
                 pending.push(edge.base().memory().clone());
-                if let MemoryDerivation::CellsSeeded { run, .. } = edge.as_ref() {
-                    if let Some(source) = run.source() {
-                        pending.push(source.memory().clone());
-                    }
+                if let MemoryDerivation::CellsSeeded { run, .. } = edge.as_ref()
+                    && let Some(source) = run.source()
+                {
+                    pending.push(source.memory().clone());
                 }
             }
             Some(MemoryConstructionKind::Transform { sources, .. }) => {

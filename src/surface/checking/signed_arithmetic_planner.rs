@@ -8,7 +8,6 @@
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::proof::signed_arithmetic::{
     SignedArithmeticAtom, SignedArithmeticCarrier, SignedArithmeticClaim,

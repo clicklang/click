@@ -949,7 +949,7 @@ fn write_program_lvalue_paths_for_initialization(
             )
             .or_else(|| {
                 effective_type_refusal_of(
-                    &state.memory(),
+                    state.memory(),
                     &pointer,
                     lvalue_classes.0.clone(),
                     lvalue_classes.1.clone(),
@@ -1137,7 +1137,7 @@ fn write_program_lvalue_paths_for_initialization(
                 let initialized = &state.memory().heap.initialized;
                 let partial = initialized.partial_byte(&pointer);
                 let old_full = super::byte_view::known_integer_byte(
-                    &state.memory(),
+                    state.memory(),
                     &pointer,
                     budget.program_byte_order(),
                 );
@@ -1198,12 +1198,12 @@ fn write_program_lvalue_paths_for_initialization(
             // wider one, as before.
             let (written_pointer, written_value) = if value.byte_width() == 1
                 && let Some(cell) =
-                    containing_integer_cell(&state.memory(), &pointer, budget.program_byte_order())
+                    containing_integer_cell(state.memory(), &pointer, budget.program_byte_order())
                 && let Some(updated) = integer_cell_with_byte(&cell, &value)
             {
                 (cell.pointer, updated)
             } else if let Some(assembled) = assemble_declared_uint32_after_byte_store(
-                &state.memory(),
+                state.memory(),
                 &pointer,
                 &value,
                 budget.program_byte_order(),

@@ -970,7 +970,7 @@ mod tests {
                 }
                 assert_eq!(facts.stored_value(&stored), Some(false));
                 assert!(!root.has_cached_native_argument());
-                let native = StoredConditionTerm::from(written);
+                let native = written;
                 assert_eq!(native.root(), Some(root));
                 stored
             });

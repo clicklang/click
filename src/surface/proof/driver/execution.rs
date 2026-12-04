@@ -862,7 +862,7 @@ fn defer_post_execution_match<'a>(
     let proof = if deferred.reads_deferred_binding {
         proof
     } else {
-        let split = match proof.driver().split_outcome_paths(&deferred) {
+        match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
             Err(OutcomeSplitFailure::Condition(reason)) => {
@@ -872,8 +872,7 @@ fn defer_post_execution_match<'a>(
                 check_verification_deadline()?;
                 return decline();
             }
-        };
-        split
+        }
     };
     Ok(Ok(proof.defer_post_execution_source_tactic(
         index,
@@ -6700,7 +6699,7 @@ fn steps_advance_execution(steps: &[ProofStep]) -> bool {
 fn expanded_execution_if_has_branch_prefix(
     then_branch: &InternalProofNode,
     else_branch: &InternalProofNode,
-    allow_two_live_arms: bool,
+    _allow_two_live_arms: bool,
 ) -> bool {
     let starts_with_step = |arm| {
         execution_region_leading_tactic(arm)

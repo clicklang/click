@@ -6759,34 +6759,6 @@ impl SymbolicMemory {
         Ok(self.with_initialized_object(base, bytes))
     }
 
-    // Authority is checked by the statement executor. External argument
-    // storage follows ordinary typed-load semantics: unknown initialized
-    // bytes remain symbolic. Known automatic storage must be initialized.
-    #[cfg(test)]
-    pub(in crate::kernel) fn write_scalar_array_state(
-        self,
-        base: &Address,
-        element: ProgramType,
-        count: u32,
-        value: ProgramValue,
-        copy: bool,
-        fresh: bool,
-        assumptions: &PureFactContext,
-    ) -> Result<Self, RuntimeError> {
-        let site = ProgramPoint::starting_at(&self);
-        let copy_read = copy.then_some(&site);
-        self.write_scalar_array_state_at(
-            base,
-            element,
-            count,
-            value,
-            copy,
-            fresh,
-            assumptions,
-            copy_read,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(in crate::kernel) fn write_scalar_array_state_at(
         mut self,

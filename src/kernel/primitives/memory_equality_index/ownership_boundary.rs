@@ -376,7 +376,7 @@ fn checked_pair(
     }
     if a.base() != b.base()
         && facts.decide_boolean_operand(
-            StoredConditionTerm::address_equal(&a.base(), &b.base()).producer_view(),
+            StoredConditionTerm::address_equal(a.base(), b.base()).producer_view(),
         ) != Some(true)
     {
         let a = graph.address_class(a.base())?;

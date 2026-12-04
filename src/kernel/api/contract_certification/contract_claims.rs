@@ -3236,19 +3236,6 @@ mod wide_range_reader_tests {
 mod materialized_function_load_tests {
     use super::*;
 
-    fn callback_load(memory: &SymbolicMemory, address: &Address, kind: LoadKind) -> ProgramValue {
-        let load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
-            address.clone(),
-            kind,
-        );
-        let (variable, _) = crate::kernel::load_variable_for_term(&load).unwrap();
-        ProgramValue::typed_pointer(
-            Address::symbolic_function(variable),
-            ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
-        )
-    }
-
     #[test]
     fn replay_preserves_word_width_and_wide_refusals_without_native_output() {
         use crate::kernel::{ExecutionValue, KernelTermExport, VerificationSession};

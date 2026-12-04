@@ -2418,7 +2418,7 @@ fn apply_same_allocation_guard(
     if assumptions.knows_same_allocation(left, right) || facts.contains_proposition(&fact) {
         return apply(facts, obligations);
     }
-    let same = StoredConditionTerm::address_equal(&left.provenance(), &right.provenance());
+    let same = StoredConditionTerm::address_equal(left.provenance(), right.provenance());
     match decide_stored_with_facts(assumptions, &facts, &same) {
         Some(true) => apply(facts, obligations),
         Some(false) => vec![ExpressionPath {
@@ -4783,7 +4783,6 @@ fn apply_program_int64_division_like(
 }
 
 /// Keep the unsigned divisor domain unless it is already among the path facts.
-
 fn apply_program_unsigned_division_like(
     width: ScalarWidth,
     left: OldMachineTerm,

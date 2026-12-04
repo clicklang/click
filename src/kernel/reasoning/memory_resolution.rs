@@ -3252,9 +3252,9 @@ pub(in crate::kernel) fn pointers_proven_equal_by_reasoning(
                 StoredConditionTerm::address_offset_equal(&left.offset, &right.offset)
                     .producer_view(),
             ) == Some(true)
-        || assumptions.decide_boolean_operand(
-            StoredConditionTerm::address_equal(&left, &right).producer_view(),
-        ) == Some(true)
+        || assumptions
+            .decide_boolean_operand(StoredConditionTerm::address_equal(left, right).producer_view())
+            == Some(true)
 }
 
 pub(in crate::kernel) fn memories_match_for_pointer_load(

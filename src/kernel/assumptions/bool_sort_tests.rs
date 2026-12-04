@@ -222,10 +222,7 @@ fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
                     .unwrap();
                 let (partner, value) = partners.iter().next().unwrap();
                 let (BooleanOperandView::Shared(actual), BooleanOperandView::Shared(expected)) =
-                    (partner.view(), other)
-                else {
-                    panic!("retained equation operand")
-                };
+                    (partner.view(), other);
                 assert_eq!(actual, expected);
                 assert_eq!(*value, polarity);
             }

@@ -74,7 +74,7 @@ fn identity_casts_keep_selected_read_states_distinct() {
     );
     let roots = [before, after].map(|memory| {
         let name = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             LoadKind::Int32,
             4,

@@ -87,12 +87,12 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
         for (root, written, expected_free) in [
             (
                 offset_root,
-                StoredConditionTerm::written_offset_equal(&a.into(), &b.into()),
+                StoredConditionTerm::written_offset_equal(&a, &b),
                 BTreeSet::from([*bound, free]),
             ),
             (
                 pointer_root,
-                StoredConditionTerm::written_pointer_equal(&left.into(), &right.into()),
+                StoredConditionTerm::written_pointer_equal(&left, &right),
                 BTreeSet::from([*bound, free, provenance, owner, start, count]),
             ),
         ] {

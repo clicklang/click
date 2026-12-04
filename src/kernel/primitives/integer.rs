@@ -3080,18 +3080,6 @@ impl IntegerTerm {
         Ok(None)
     }
 
-    /// `if condition { then_term } else { else_term }`: one branch when the
-    /// condition is a constant or both branches are the same term, as
-    /// `AlgebraicTerm::if_then_else` builds an algebraic conditional.
-    #[cfg(test)]
-    pub(crate) fn if_then_else(
-        condition: StoredConditionTerm,
-        then_term: Self,
-        else_term: Self,
-    ) -> Self {
-        Self::if_then_else_stored(condition, then_term, else_term)
-    }
-
     pub(crate) fn if_then_else_stored(
         condition: crate::kernel::StoredConditionTerm,
         then_term: Self,

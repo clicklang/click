@@ -1332,7 +1332,7 @@ pub(super) fn aggregate_parameter_copy_changed(
     let end = i64::from(layout.size_bytes());
     entry_state
         .memory()
-        .differing_cell_pointers(&exit_state.memory())
+        .differing_cell_pointers(exit_state.memory())
         .into_iter()
         .any(|pointer| {
             pointer.base == slot.base

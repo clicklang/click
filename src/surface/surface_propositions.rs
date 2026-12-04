@@ -1398,7 +1398,7 @@ mod store_source_tests {
                         MachineOperandView::Old(right),
                     ],
                 );
-                let root = condition.root().unwrap().clone();
+                let _root = condition.root().unwrap().clone();
 
                 let equation = Proposition::condition_is(condition, truth);
                 let actual = StoreReadKey::of(&equation);

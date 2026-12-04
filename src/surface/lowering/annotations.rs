@@ -8757,21 +8757,6 @@ impl AnnotationLowerer<'_> {
         })
     }
 
-    fn infer_call_argument_type(
-        &mut self,
-        expected: &ClickType,
-        argument: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<Option<ClickType>, String> {
-        self.with_elaborator(|elaborator| {
-            elaborator.infer_call_argument_type(
-                expected,
-                argument,
-                &TypingEnvironment::of(environment),
-            )
-        })
-    }
-
     fn infer_unconstrained_call_argument_type(
         &mut self,
         argument: &SyntaxTerm,
@@ -12084,7 +12069,7 @@ pub(super) fn resolve_region_result_read(
         access_class: None,
         source: Default::default(),
     };
-    let exit = (!through_pointer).then(|| {
+    let exit = (!through_pointer).then_some({
         ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,

@@ -107,9 +107,7 @@ fn scalar_pointer(value: &StoredProgramValue) -> bool {
 }
 
 fn pointee_name(value: &StoredProgramValue) -> Option<&'static str> {
-    let Some(p) = value.pointer() else {
-        return None;
-    };
+    let p = value.pointer()?;
     Some(match p.program_type() {
         ProgramType::UInt8Pointer => "uint8",
         ProgramType::Int8Pointer => "int8",

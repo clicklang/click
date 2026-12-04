@@ -46,7 +46,7 @@ fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_word
                 [],
                 &mut Default::default(),
             ),
-            [pointer.clone()]
+            std::slice::from_ref(&pointer)
         );
     }
 }
@@ -75,7 +75,7 @@ fn a_16_bit_constant_decides_the_other_read_of_its_cell() {
             format,
             CompareRelation::Equal,
             [
-                &left,
+                left,
                 &OldMachineTerm::narrow_constant(format, value as u16 as u128),
             ],
         )

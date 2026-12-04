@@ -276,14 +276,13 @@ impl ShiftOperands {
 
     pub(in crate::kernel) fn execution_result(self, op: MachineBinaryOp) -> KernelTerm {
         let result = self.logical_result(op);
-        if let KernelTermNode::MachineBinary { arguments, .. } = result.node() {
-            if let Some(reduced) =
+        if let KernelTermNode::MachineBinary { arguments, .. } = result.node()
+            && let Some(reduced) =
                 crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
                     &result, arguments,
                 )
-            {
-                return reduced;
-            }
+        {
+            return reduced;
         }
         result
     }

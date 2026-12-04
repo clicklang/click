@@ -11,9 +11,7 @@ use crate::kernel::spec::walk::{SpecNode, Visit, WalkBudget, walk_spec};
 use std::collections::HashMap;
 
 fn pointer_equality_root(view: BooleanOperandView<'_>) -> Option<&KernelTerm> {
-    let BooleanOperandView::Shared(root) = view else {
-        return None;
-    };
+    let BooleanOperandView::Shared(root) = view;
     matches!(
         root.node(),
         KernelTermNode::AddressEqual { .. }
@@ -655,8 +653,8 @@ pub(in crate::kernel) fn execution_state_variable_bound(
         });
     let locals =
         LOCAL_VARIABLE_BOUNDS.with(|bounds| bounds.borrow_mut().maximum(&state.locals.bindings));
-    let memory = crate::kernel::primitives::interned_storage_of(&state.memory())
-        .unwrap_or_else(|| intern_memory_ref(&state.memory()));
+    let memory = crate::kernel::primitives::interned_storage_of(state.memory())
+        .unwrap_or_else(|| intern_memory_ref(state.memory()));
     let memory = memory_execution_variable_bound(&memory, WholeCount::Uncharged);
     let body_field_view = state.body_field_view.as_deref().and_then(|view| {
         conservative_execution_variable_bound(|variables| {
@@ -696,7 +694,7 @@ pub(in crate::kernel) fn collect_execution_state_reservations(
     }
     crate::instrumentation::record_deterministic_work(
         state.locals.bindings.len()
-            + memory_entry_count(&state.memory())
+            + memory_entry_count(state.memory())
             + state.resources.fact_count()
             + state.instance_field_scope.fact_count()
             + usize::from(state.body_field_view.is_some()),
@@ -2033,7 +2031,7 @@ pub(in crate::kernel) fn collect_execution_state_bitvector_variables(
             LocalBinding::AggregateObject { .. } => {}
         }
     }
-    collect_memory_bitvector_variables(&state.memory(), variables);
+    collect_memory_bitvector_variables(state.memory(), variables);
     collect_resource_context_bitvector_variables(&state.resources, variables);
     collect_resource_context_bitvector_variables(&state.instance_field_scope, variables);
     if let Some(view) = &state.body_field_view {

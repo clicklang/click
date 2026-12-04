@@ -3728,13 +3728,6 @@ pub(in crate::surface) fn contract_segment_element_width_for_result_type(
     })
 }
 
-pub(in crate::surface) fn contract_segment_element_width_with_binding(
-    binding: ParameterBinding<'_>,
-    segment: &ContractSegment,
-) -> u32 {
-    contract_segment_element_width_with_binding_and_result(binding, segment, None)
-}
-
 pub(in crate::surface) fn contract_segment_element_width_with_binding_and_result(
     binding: ParameterBinding<'_>,
     segment: &ContractSegment,

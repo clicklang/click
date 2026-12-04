@@ -312,7 +312,7 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
                 raw_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    &root.machine_conversion_leaf().unwrap(),
+                    root.machine_conversion_leaf().unwrap(),
                     &crate::kernel::machine_integer::range::constant_word(format, &0.into())
                         .unwrap(),
                 ),

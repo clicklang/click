@@ -290,9 +290,7 @@ fn slice_parameter_with<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let Some(value) = argument.pointer_literal() else {
-                return None;
-            };
+            let value = argument.pointer_literal()?;
             (value.is_wide() && value.same_written_slice_components(slice)).then_some(parameter)
         })
 }
@@ -308,9 +306,7 @@ fn slice_parameter_counted<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let Some(value) = argument.pointer_literal() else {
-                return None;
-            };
+            let value = argument.pointer_literal()?;
             let same = match (value.counted_application(), count) {
                 (Some(actual), OldMachineTerm::PureApplicationCount(expected)) => {
                     actual.payload_id() == expected.payload_id()
@@ -412,9 +408,7 @@ fn slice_parameter_of<'a>(
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
-            let Some(value) = argument.pointer_literal() else {
-                return None;
-            };
+            let value = argument.pointer_literal()?;
             (value.is_wide()
                 && value.address().base == AddressBase::Symbolic(variable)
                 && matches!(value.address().offset.view(), OffsetView::Constant(0)))

@@ -990,7 +990,7 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &term,
+                term,
                 &OldMachineTerm::constant(bound),
             ),
             true,

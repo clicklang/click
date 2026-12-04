@@ -232,7 +232,8 @@ impl PureFactContext {
                     return Some(truth);
                 }
             }
-        } else if let Some(reversed) = condition.mirrored_pointer_equality() {
+        } else {
+            let reversed = condition.mirrored_pointer_equality()?;
             if let Some((producer, truth)) = self
                 .condition_facts
                 .admitted_condition(condition)
@@ -241,8 +242,6 @@ impl PureFactContext {
                 used.cite(Proposition::condition_is(producer.clone(), truth));
                 return Some(truth);
             }
-        } else {
-            return None;
         }
         if let Some((pointer, alignment)) = condition.as_pointer_alignment()
             && let Some((aligned, premise)) =

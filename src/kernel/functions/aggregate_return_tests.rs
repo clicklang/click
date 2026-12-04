@@ -74,7 +74,7 @@ fn raw_construction_allocation_owns_storage_without_initializing_values() {
         .is_none()
     );
     assert!(aggregate_copy_reads_uninitialized(
-        &state.memory(),
+        state.memory(),
         &destination,
         &node_layout()
     ));
@@ -1273,7 +1273,7 @@ fn construction_parameter_completion_checks_original_storage() {
                 "callee destination cannot replace caller metadata"
             );
             assert!(!aggregate_copy_reads_uninitialized(
-                &state.memory(),
+                state.memory(),
                 &at,
                 &node_layout()
             ));

@@ -1461,15 +1461,15 @@ mod tests {
         // alternative below: its kind, and the width that term's naming
         // walks with.
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_term_access_width_at(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
             ),
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         use crate::kernel::{
             KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
@@ -1539,15 +1539,15 @@ mod tests {
             AddressOffset::constant(0),
         );
         let dynamic_variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &dynamic_pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_term_access_width_at(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &dynamic_pointer,
                 crate::kernel::LoadKind::Int32,
             ),
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let dynamic_load = Proposition::condition_is(
             raw_machine_comparison(

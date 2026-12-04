@@ -1530,11 +1530,6 @@ pub(crate) fn print_comparison(
     }
 }
 
-#[cfg(test)]
-mod scaling_tests {
-    include!("../scaling_tests/surface/typed_surface.rs");
-}
-
 /// Whether a stored array reference refines the lowering context's: the
 /// same form and element type, its terms queued on `terms`.
 /// Whether an array read refines its context's, pairing the native terms
@@ -2441,4 +2436,9 @@ where
         _ => return stored == context,
     }
     true
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/surface/typed_surface.rs");
 }

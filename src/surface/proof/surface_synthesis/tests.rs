@@ -747,7 +747,7 @@ fn cells_within_bounds(loads: &[OldMachineTerm]) -> Proposition {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::GreaterThan,
-                    &load,
+                    load,
                     &OldMachineTerm::constant((-1000i32) as u32),
                 ),
                 true,
@@ -756,7 +756,7 @@ fn cells_within_bounds(loads: &[OldMachineTerm]) -> Proposition {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &load,
+                    load,
                     &OldMachineTerm::constant(1000),
                 ),
                 true,
@@ -1405,7 +1405,7 @@ fn external_byte_range_requirement(binder: Variable, length: &OldMachineTerm) ->
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
                         &index,
-                        &length,
+                        length,
                     ),
                     true,
                 )),
@@ -3187,7 +3187,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &left,
+            left,
             &OldMachineTerm::read_named(
                 state.program_point(),
                 Box::new(wrong_pointer.clone()),
@@ -3209,7 +3209,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &left,
+            left,
             &OldMachineTerm::read_named(
                 ExecutionState::new()
                     .with_memory(wrong_memory.clone())
@@ -3232,7 +3232,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &OldMachineTerm::var(Variable(variable.0 + 1)),
-            &left,
+            left,
         ),
         true,
     );
@@ -5687,8 +5687,8 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
                 raw_machine_comparison(
                     crate::kernel::MachineIntegerType::Int32,
                     crate::kernel::CompareRelation::Equal,
-                    &term,
-                    &term,
+                    term,
+                    term,
                 ),
                 true,
             ),
@@ -5881,7 +5881,7 @@ fn common_machine_calls_round_trip_source_with_all_native_formats() {
 }
 
 fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
-    use crate::kernel::{KernelTermExport, KernelTermImport, KernelTermNode, PureFunctionArgument};
+    use crate::kernel::{KernelTermExport, KernelTermNode};
     for &(format, spelling) in formats {
         let _session = crate::kernel::VerificationSession::enter();
         let declarations = format!(
@@ -7979,11 +7979,7 @@ fn common_float_predicates_round_trip_existing_spelling() {
             )
             .unwrap();
             let value = value.into_native();
-            assert_eq!(
-                value,
-                ProgramValue::of_stored_bool(condition.into()),
-                "{text}"
-            );
+            assert_eq!(value, ProgramValue::of_stored_bool(condition), "{text}");
             assert!(obligations.is_empty(), "{text}");
             let before = diagnostics::describe_contract_expression(&surface);
             let _ = crate::kernel::KernelTermExport::default()
@@ -8827,7 +8823,7 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
         &right,
         &left,
     );
-    let root = field.root().unwrap();
+    let _root = field.root().unwrap();
 
     let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field.clone());
     let Some(SyntaxTerm::If {

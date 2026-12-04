@@ -87,13 +87,6 @@ impl DeclaredScope<'_> {
         self.declarations.c_variable_type(self.c_name(name)?)
     }
 
-    /// The struct a resolved C declaration of struct or struct-pointer type
-    /// names, or that a parameter or the result points to as declared.
-    fn declared_struct(&self, name: &dyn crate::surface::binders::BinderKey) -> Option<String> {
-        let resolved = self.c_name(name)?;
-        self.declared_struct_of(name, resolved)
-    }
-
     fn declared_struct_of(
         &self,
         name: &dyn crate::surface::binders::BinderKey,
