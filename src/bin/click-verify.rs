@@ -1768,6 +1768,7 @@ fn verify_location_within_limits(
         load_target_inputs_for_verify(click_path, Some(&project_root), locked)?
     };
     let line_offset = target.line_offset();
+    let written = format!("{}:{line}:{column}", click_path.display());
     // An mdtest location names a line of the markdown file; the verifier
     // selects by lines of the extracted Click block.
     let line = match &target.mdtest {
@@ -1790,6 +1791,10 @@ fn verify_location_within_limits(
     let verify = || {
         let result = verify_project_at(&project, &inputs.program_inputs(), line, column);
         result.map_err(|error| {
+            // A location that selects no proof is the command's mistake.
+            if error.is_location_selection() {
+                return format!("`{written}`: {}", error.message());
+            }
             verification_error_report(
                 error.verification_diagnostic(),
                 click_path,

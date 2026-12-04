@@ -9629,6 +9629,9 @@ struct ReportDetail {
     /// The step a proof search planned that the checker refused, as
     /// `click expand` writes it.
     planned_step: Option<proof::PlannedStep>,
+    /// A selected source location names no proof: a mistake in the
+    /// command, not a verifier failure.
+    location_selection: bool,
 }
 
 impl ReportDetail {
@@ -12175,6 +12178,21 @@ impl ClickError {
             Some(VerificationStop::WallClock) => ClickErrorKind::TimedOut,
             None => self.kind,
         }
+    }
+
+    /// Whether a selected source location names no proof the verifier can
+    /// select. The command line reports it as its own mistake, at the
+    /// location as written.
+    pub fn is_location_selection(&self) -> bool {
+        self.report_detail
+            .as_ref()
+            .is_some_and(|detail| detail.location_selection)
+    }
+
+    pub(crate) fn as_location_selection(mut self) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).location_selection =
+            true;
+        self
     }
 
     /// Whether this error came from a budget or crash-containment stop.
