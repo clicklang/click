@@ -390,33 +390,27 @@ int32 g(int32 x) {
 "#;
 
     /// The guard `0 <= x < 4` keeps the read of `values[x]` to the table's
-    /// four cells; without it, the read also has the cases past the table.
+    /// four cells; without it, the read also has the cases past the table,
+    /// which the audit reports. Checking the read charges the observed proof
+    /// nothing and leaves no name behind: the verdict and the deterministic
+    /// work are the same with the audit on as off. Debug builds also assert,
+    /// per read, that the shadow left every load registry and the
+    /// program-point sequence as it found them.
     #[test]
-    fn a_program_read_whose_cases_facts_choose_is_reported() {
-        let lines = capture(|| {
-            crate::surface::verify_c_sources(TABLE_CLICK, &[("t.c", TABLE_C)]).unwrap();
-        });
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.starts_with("differs\tprogram read: prune\t")),
-            "{lines:#?}"
-        );
-    }
-
-    /// Checking program reads charges the observed proof nothing and leaves
-    /// no name behind: the verdict and the deterministic work are the same
-    /// with the audit on as off. Debug builds also assert, per read, that
-    /// the shadow left every load registry as it found it.
-    #[test]
-    fn the_program_read_audit_keeps_the_verdict_and_the_work() {
+    #[ignore = "nightly: 1.8s"]
+    fn a_program_read_facts_prune_is_reported_without_changing_the_proof() {
         let verify = || crate::surface::verify_c_sources(TABLE_CLICK, &[("t.c", TABLE_C)]).is_ok();
         verify();
         let (off, off_work) = crate::instrumentation::measure_deterministic_work(verify);
         let mut on = false;
         let (lines, on_work) =
             crate::instrumentation::measure_deterministic_work(|| capture(|| on = verify()));
-        assert!(!lines.is_empty(), "the audit must have checked the reads");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("differs\tprogram read: prune\t")),
+            "{lines:#?}"
+        );
         assert!(off);
         assert_eq!(on, off);
         assert_eq!(on_work, off_work);
