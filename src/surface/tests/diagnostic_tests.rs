@@ -4746,6 +4746,36 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
     });
 }
 
+// A return place has no source name: diagnostics spell what it holds by
+// where it came from, `old(*b)`, never by a `<return storage>` placeholder.
+#[test]
+fn a_return_place_is_not_a_naming_entry() {
+    use crate::kernel::{
+        Address, AddressBase, AddressOffset, LocalBindingId, LocalFunctionId, Pointer, ProgramType,
+    };
+    let pointer = ProgramValue::Pointer(Pointer::new(
+        Address::new(
+            AddressBase::Concrete("box".into()),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::Int32Pointer,
+    ));
+    let owner = LocalFunctionId::new(None, "unboxed".into());
+    let state = ExecutionState::new()
+        .with_local(LocalBindingId::return_place(owner), pointer.clone())
+        .with_local("b", pointer);
+    let (parameters, _) = super::diagnostics::local_naming_tables_with_source(&state, None);
+    let names = parameters
+        .iter()
+        .map(|parameter| parameter.binding_name().to_string())
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name.contains('b')), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name.contains("return")),
+        "{names:?}"
+    );
+}
+
 /// A report is rendered after verification returns, when the library values'
 /// names are no longer entered; it must still spell `stdout`'s value as
 /// `stdout`, not as a report-local `<pointer A>`.

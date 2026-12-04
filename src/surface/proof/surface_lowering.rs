@@ -1121,7 +1121,11 @@ impl<'a> Proof<'a> {
         else {
             return Ok(resource);
         };
-        fn resolve(resource: &mut ResourceClause, state: &ExecutionState) -> Result<(), String> {
+        fn resolve(
+            resource: &mut ResourceClause,
+            state: &ExecutionState,
+            recorded: &crate::surface::RecordedStates,
+        ) -> Result<(), String> {
             if let ResourceClause::Declared {
                 arguments,
                 resource_type_arguments,
@@ -1129,9 +1133,17 @@ impl<'a> Proof<'a> {
             } = resource
             {
                 for nested in resource_type_arguments {
-                    resolve(nested, state)?;
+                    resolve(nested, state, recorded)?;
                 }
                 for argument in arguments {
+                    // A call's result, `statement(0).call(f, 0).result`, is
+                    // the value that call returned, as a fact naming it
+                    // spells it.
+                    if let SyntaxTerm::RegionResult(region) = argument {
+                        let value = recorded.region_result_value(region)?.into_native_compat();
+                        *argument = SyntaxTerm::ProgramExpression(ProgramExpression::value(value));
+                        continue;
+                    }
                     let substitutions = contract_expression_referenced_names(argument)
                         .into_iter()
                         .filter_map(|name| {
@@ -1157,7 +1169,12 @@ impl<'a> Proof<'a> {
             }
             Ok(())
         }
-        resolve(&mut resource, view.fixed_state.state).map_err(|message| {
+        resolve(
+            &mut resource,
+            view.fixed_state.state,
+            view.fixed_state.recorded_states,
+        )
+        .map_err(|message| {
             self.step_error(format!(
                 "could not resolve current resource arguments: {message}"
             ))

@@ -1396,6 +1396,14 @@ fn local_naming_entries(
         })
         .filter_map(|(name, value)| {
             let binding = crate::kernel::program_local_source_name(name);
+            // A return place with no source name is not a name: what it
+            // holds is spelled by where it came from.
+            if binding
+                .local_id()
+                .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            {
+                return None;
+            }
             let spelling = if binding
                 .local_id()
                 .is_some_and(crate::kernel::LocalBindingId::is_iterator_field)

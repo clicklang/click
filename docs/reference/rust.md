@@ -1962,8 +1962,14 @@ for an unbounded `T`, the box holding `T(x)` and `unboxed` returning `*b` with
 what it owns, and `unboxed(boxed(x)) == x` at `u32`. It refuses a contract
 that also keeps `T(x)` for the caller, and an `unboxed` that does not consume
 the box it frees. A box of a box, `Box<Box<u32>>`, is a `uint32**`, and
-`Box::new` of one moves the inner box's resource into the outer box; moving it
-back out of the outer box is later work.
+`Box::new` of one moves the inner box's resource into the outer box. A generic
+call at a box type argument, `boxed(Box::new(x))` at `T = Box<u32>`, consumes
+the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
+`T(result)`; the fixture's `drop_nested` imports so, and moving the inner box
+back out of the outer one is later work. A sidecar type resource whose box
+holds a name that is not a crate struct, a Rust scalar, a box, or a type
+parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
+is a type error.
 
 A function contract may also state clauses under a condition, `if c {
 produces ...; allocates(result, n); consumes ...; }`. A condition that

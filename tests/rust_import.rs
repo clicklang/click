@@ -5225,6 +5225,20 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("is `Copy` in one function and not in another"),
         "{output}"
     );
+    // Smart search lowers candidates naming the `Box<u32>` local `b` of
+    // `drop_nested` where `b` is not yet assigned. Such a candidate is
+    // refused where its base is lowered, before its width is compared, so
+    // the unproved goal is an ordinary proof failure, not a panic.
+    let (verified, output) = verify(&format!(
+        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::drop_nested(x: u32) -> u32 {{\n    \
+         ensures result == x;\n}} by {{\n    step_until(statement(0).call(1).entry);\n    \
+         fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));\n    \
+         step_until(function.exit);\n}}\n"
+    ));
+    assert!(
+        !verified && output.contains("owned_generics::drop_nested") && !output.contains("panicked"),
+        "{output}"
+    );
 }
 
 const BORROWED_BOX_SIDECAR: &str =
