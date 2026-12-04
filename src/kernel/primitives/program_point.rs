@@ -255,6 +255,9 @@ struct PointReadWrite {
     end: i64,
     version: Weak<PointNode>,
     source: Arc<MemoryDerivation>,
+    /// Where `source` stands in the version point's own step log, counted
+    /// from its newest step.
+    step: u32,
 }
 
 impl PartialEq for PointReadWrite {
@@ -1533,12 +1536,20 @@ fn point_read_index(
     let mut index = before.point_read_index.clone();
     let record_writes = transition != PointTransition::LoopHead;
     if step.previous.is_none() {
-        record_point_read_effect(&mut index, &step.step, version, id, record_writes);
+        record_point_read_effect(&mut index, &step.step, 0, version, id, record_writes);
     } else {
         let effects =
             std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
-        for effect in effects.into_iter().rev() {
-            record_point_read_effect(&mut index, &effect.step, version, id, record_writes);
+        for (position, effect) in effects.into_iter().enumerate().rev() {
+            let position = u32::try_from(position).expect("a point's step log fits a u32");
+            record_point_read_effect(
+                &mut index,
+                &effect.step,
+                position,
+                version,
+                id,
+                record_writes,
+            );
         }
     }
     index
@@ -1547,6 +1558,7 @@ fn point_read_index(
 fn record_point_read_effect(
     index: &mut PointReadIndex,
     step: &Arc<MemoryDerivation>,
+    position: u32,
     version: &Weak<PointNode>,
     id: ProgramPointId,
     record_writes: bool,
@@ -1619,6 +1631,7 @@ fn record_point_read_effect(
                         end,
                         version: version.clone(),
                         source: step.clone(),
+                        step: position,
                     },
                 );
             }
@@ -1786,7 +1799,10 @@ enum ReadSelection {
     Entry,
     CallOutput,
     IndexedCell,
-    IndexedWrite(Arc<MemoryDerivation>),
+    /// Selected by the write at this position in the version point's own
+    /// step log, counted from its newest step. The tag holds no step: the
+    /// point's node holds it ([`ProgramPoint::indexed_write`]).
+    IndexedWrite(u32),
 }
 
 impl std::fmt::Debug for ProgramPoint {
@@ -2057,7 +2073,7 @@ impl ProgramPoint {
     /// view, place and selection. Two such reads can still name the same value.
     pub(in crate::kernel) fn written_read_key(&self) -> impl Eq + std::hash::Hash + '_ {
         let write = match &self.read {
-            ReadSelection::IndexedWrite(source) => Some(Arc::as_ptr(source)),
+            ReadSelection::IndexedWrite(step) => Some(*step),
             _ => None,
         };
         (
@@ -2763,7 +2779,7 @@ impl ProgramPoint {
             ) {
                 ReadSelection::CallOutput
             } else {
-                ReadSelection::IndexedWrite(write.source.clone())
+                ReadSelection::IndexedWrite(write.step)
             },
         })
     }
@@ -2794,7 +2810,7 @@ impl ProgramPoint {
         if written != pointer || value.byte_width() != bytes || !matches_source(source) {
             return None;
         }
-        version.read = ReadSelection::IndexedWrite(source.clone());
+        version.read = ReadSelection::IndexedWrite(0);
         Some(version)
     }
 
@@ -2850,15 +2866,21 @@ impl ProgramPoint {
         (pointer == cell).then_some(value)
     }
 
+    /// The write that selected this indexed read: the step at the tag's
+    /// position in the version point's own step log.
     fn indexed_write(&self) -> Option<&MemoryDerivation> {
-        match &self.read {
-            ReadSelection::IndexedWrite(store)
-                if self.path.matches_indexed_view(self.shared_memory()) =>
-            {
-                Some(store)
-            }
-            _ => None,
+        let ReadSelection::IndexedWrite(position) = self.read else {
+            return None;
+        };
+        if !self.path.matches_indexed_view(self.shared_memory()) {
+            return None;
         }
+        let mut log = self.path.0.as_ref()?.steps.as_deref()?;
+        for _ in 0..position {
+            crate::instrumentation::record_deterministic_work(1);
+            log = log.previous.as_deref()?;
+        }
+        Some(log.step.as_ref())
     }
 
     /// The identities of the points this one was reached from.
@@ -3525,6 +3547,34 @@ mod tests {
         let (address, value) = store(second, 9);
         let detached = start.with_memory(gap.store(address, value));
         assert!(version(&detached, &first).is_none());
+    }
+
+    #[test]
+    fn each_write_of_a_batch_names_its_own_store() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cells = [slot(), slot().offset_by_bytes(4), slot().offset_by_bytes(8)];
+        let start = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(cells[0].base.clone(), 12));
+        let mut memory = start.memory().clone();
+        for (value, cell) in (7..).zip(&cells) {
+            memory = memory.store(
+                cell.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(value)),
+            );
+        }
+        let batch = start.with_memory(memory);
+        let point = batch.program_point();
+        for (value, cell) in (7..).zip(&cells) {
+            let version = point
+                .indexed_integer_version(cell, LoadKind::Int32)
+                .expect("each write of the batch is indexed");
+            assert_eq!(version.read_version_id(), batch.program_point_id());
+            assert_eq!(
+                version.indexed_integer_store_bits(),
+                Some(&OldMachineTerm::constant(value))
+            );
+            assert!(version.indexed_stored_value_for_cell(cell).is_some());
+        }
     }
 
     #[test]
