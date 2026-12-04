@@ -1466,6 +1466,12 @@ logical identity while retaining its arguments for written diagnostics.
 A fold obligation whose accumulator occurs through a
 slice count retains the Integer binder.
 
+Comparison read-over-write can resolve a slice's data without rebuilding
+its count. It carries the selected metadata through unchanged when the
+count is already known. If the count is a separate read, it borrows the
+stored operand at that read's point. A read of just the data projects the
+thin pointer before requesting its written form.
+
 Explicit native outputs still need the old count constructor.
 `LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
 uses `Pointer::written_element_count`. A native `read_over_write_value` also
