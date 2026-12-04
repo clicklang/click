@@ -299,6 +299,30 @@ fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
         _ => vec![],
     }
 }
+
+fn legacy_cast_literal(
+    encoding: MachineCastSpelling,
+    source: T,
+    destination: T,
+    literal: &crate::kernel::KernelMachineLiteral,
+) -> Option<KernelTerm> {
+    if encoding.legacy_formats() != Some((source, destination)) {
+        return None;
+    }
+    if encoding == MachineCastSpelling::UInt32From64 {
+        // The legacy low word is written as Word32.
+        return Some(
+            KernelTerm::int32_literal(literal.signed64()? as u32)
+                .with_machine_observation_type(destination),
+        );
+    }
+    let bits = literal
+        .constant_at(source)?
+        .convert_modulo(destination.format())
+        .bits();
+    Some(KernelTerm::machine_word(destination, bits))
+}
+
 fn cast(
     encoding: MachineCastSpelling,
     source: T,
@@ -308,17 +332,8 @@ fn cast(
     if encoding == MachineCastSpelling::Generic {
         operand.checking_machine_cast_preserving_sign_pairs(source, destination)
     } else if let Some(literal) = MachineOperandView::Shared(&operand).written_literal() {
-        if encoding.legacy_formats() == Some((source, destination)) {
-            if encoding == MachineCastSpelling::UInt32From64 {
-                if let Some(bits) = literal.signed64() {
-                    // The legacy low word is written as Word32.
-                    return KernelTerm::int32_literal(bits as u32)
-                        .with_machine_observation_type(destination);
-                }
-            } else if let Some(value) = literal.constant_at(source) {
-                let bits = value.convert_modulo(destination.format()).bits();
-                return KernelTerm::machine_word(destination, bits);
-            }
+        if let Some(result) = legacy_cast_literal(encoding, source, destination, &literal) {
+            return result;
         }
         // Rewriting can insert a literal with a different written width.
         // Keep the compatibility constructor for those inputs.
@@ -526,7 +541,12 @@ pub(in crate::kernel) fn transport_node(
                 ..
             } => {
                 let operand = children.first()?;
-                if let Some(native) = leaf(operand) {
+                let literal = MachineOperandView::Shared(operand).written_literal();
+                if let Some(result) = literal.and_then(|literal| {
+                    legacy_cast_literal(*encoding, *source, *destination, &literal)
+                }) {
+                    result
+                } else if let Some(native) = leaf(operand) {
                     retained(
                         *destination,
                         &encoding.unary(*source, *destination).build(native),
