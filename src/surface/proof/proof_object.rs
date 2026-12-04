@@ -1693,8 +1693,10 @@ fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<V
             _ => {}
         }
     }
+    // A machine-word result names a variable only when it is that variable:
+    // `(uint8) b` is not `b`, so `b` must not be spelled `result`.
     if let Some((_, word)) = value.written_machine() {
-        return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
+        return word.variable().copied();
     }
     if let Some(word) = crate::surface::written_program_bool(value) {
         return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);

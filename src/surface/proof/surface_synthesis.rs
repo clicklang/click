@@ -5646,6 +5646,17 @@ fn raise_kernel_term_dispatch(
         Node::BoolIf { arguments } | Node::MachineIf { arguments } => {
             let arm = |index: usize| {
                 let term = &arguments[index];
+                // A literal arm the conditional reads at another format is
+                // spelled as written, as its source wrote it; the join of the
+                // two arms gives the conditional its format again.
+                if let Node::MachineLiteral(literal) = term.node()
+                    && let (format, _) = literal.written_bits()
+                    && term.ty() != &KernelType::Program(format.program_type())
+                {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        literal.value_at(format),
+                    )));
+                }
                 let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
                 // The signed 64-bit reading of an unsigned variable retains
                 // the word, so its name needs the arm's type on the surface.
@@ -5669,7 +5680,7 @@ fn raise_kernel_term_dispatch(
                 ) {
                 condition
             } else {
-                bool_truth(recurse(&arguments[0])?)
+                raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)
             };
             SyntaxTerm::If {
                 condition: Box::new(condition),
