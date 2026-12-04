@@ -1258,14 +1258,12 @@ pub(in crate::surface) fn pure_theorem_array_refs(
         .filter_map(|parameter| {
             let interface_type = parameter.click_type().interface_type()?;
             let element_type = click_array_element_type(interface_type)?;
-            let Some(ProgramValue::Pointer(pointer)) = values.get(parameter.name()) else {
-                return None;
-            };
+            let pointer = values.get_retained(parameter.name())?.pointer_address()?;
             Some((
                 parameter.name().to_string(),
                 ClickArrayRef {
                     point: point.clone(),
-                    pointer: pointer.address().clone(),
+                    pointer,
                     element_type,
                 },
             ))
@@ -3332,6 +3330,39 @@ mod tests {
             .expect("the theorem array parameter");
         assert!(context.point.id().is_some());
         assert_eq!(array.point.id(), context.point.id());
+    }
+
+    #[test]
+    fn theorem_array_binding_uses_selected_pointer_address_without_native_output() {
+        use crate::kernel::{ExecutionValue, KernelTerm, Pointer};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let file = crate::surface::parse(
+            "theorem array_input(a: int32[], other: int32[]) { ensures true; }",
+        )
+        .unwrap();
+        let theorem = &file.theorem_definitions()[0];
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let selected_point = state.program_point();
+        let pointer_address =
+            Address::loaded_value_at(&selected_point, &Address::symbolic(Variable(997_108)));
+        let pointer = Pointer::new(pointer_address.clone(), ProgramType::Int32Pointer);
+        let root = KernelTerm::retained_pointer_read(&pointer).expect("selected pointer read");
+        let mut values = ProgramValueBindings::new();
+        values.insert_retained("a".into(), ExecutionValue::Shared(root.clone()));
+        values.insert("other".into(), int32(17));
+
+        let bind_point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        assert_ne!(selected_point.id(), bind_point.id());
+        let arrays = pure_theorem_array_refs(theorem.parameters(), &values, &bind_point);
+        assert_eq!(arrays.len(), 1);
+        let array = &arrays["a"];
+        assert_eq!(array.pointer, pointer_address);
+        assert_eq!(array.point.id(), bind_point.id());
+        assert_eq!(array.element_type, ProgramType::Int32);
+        assert!(!root.has_cached_native_argument());
     }
 
     #[test]

@@ -2046,6 +2046,25 @@ impl RetainedProgramValue {
         self.0.value.program_type()
     }
 
+    pub(crate) fn pointer_address(&self) -> Option<Address> {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return None;
+        };
+        match value {
+            ExecutionValue::Native(ProgramValue::Pointer(pointer)) => {
+                Some(pointer.address().clone())
+            }
+            ExecutionValue::Shared(root) => Some(
+                root.pointer_payload()?
+                    .node()
+                    .address
+                    .export()
+                    .expect("retained pointer address"),
+            ),
+            _ => None,
+        }
+    }
+
     pub(crate) fn pointer_object_class(
         &self,
     ) -> Option<crate::kernel::effective_type::CAccessClass> {
