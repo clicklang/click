@@ -383,6 +383,10 @@ pub(super) fn verify_execution_theorem(
                 .into_iter()
                 .collect(),
         );
+    // The wrapper's binders are named by the conclusion's `as` map; their
+    // entry model fields read as `old(k.revision)` like a verified
+    // function's own binders.
+    crate::surface::lowering::register_entry_model_fields(&block);
     let claims = function_claims(&block);
     let verified = prove_claims_by_grouped_script(
         None,

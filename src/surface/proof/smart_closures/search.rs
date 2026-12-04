@@ -10698,7 +10698,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             super::surface_synthesis::QualifiedSynthesisScope::enter(surface_facts);
         // Raise the fact recursively by the canonical raiser: names come
         // only from the values the proof's states and binders name.
-        search_input.structural_proposition_candidate(kernel)
+        let (raised, reasons) = crate::surface::proof::raise_lower_audit::collecting_reasons(|| {
+            search_input.structural_proposition_candidate(kernel)
+        });
+        if std::env::var("CLICK_RAISE_DEBUG").is_ok() {
+            eprintln!("RAISED: {:?}", raised.as_ref().map(crate::surface::printing::source_click_proposition));
+        }
+        if raised.is_none() && std::env::var("CLICK_RAISE_DEBUG").is_ok() {
+            eprintln!("RAISE MISS: {kernel:?}\n  reasons: {reasons}");
+        }
+        raised
     }
 
     /// A cheap indexed rewrite can close a goal without exploring its
@@ -13636,15 +13645,27 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        // A written endpoint is an untyped literal where a raised one is a
+        // typed constant; the same value is the same endpoint.
+        let constant = |term: &SyntaxTerm| match term {
+            SyntaxTerm::IntegerLiteral(text) => text.parse::<i128>().ok(),
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                value.machine_literal()?.to_i128()
+            }
+            _ => None,
+        };
+        let same = |left: &SyntaxTerm, right: &SyntaxTerm| {
+            left == right || constant(left).is_some_and(|value| constant(right) == Some(value))
+        };
         for &(left_source, left, left_start, mid) in &ranges {
-            if left_start != lo {
+            if !same(left_start, lo) {
                 continue;
             }
             for &(right_source, right, right_start, right_end) in &ranges {
                 if crate::instrumentation::deadline_exceeded_with_work(1) {
                     return None;
                 }
-                if right_start != mid || right_end != hi {
+                if !same(right_start, mid) || !same(right_end, hi) {
                     continue;
                 }
                 let left = ResourceSubject::Memory(left.clone());
