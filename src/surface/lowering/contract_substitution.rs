@@ -4189,6 +4189,7 @@ fn substitute_contract_expression_node(
         SyntaxTerm::Field {
             base,
             field,
+            field_type,
             lowered,
             offset_bytes,
             pointee_struct,
@@ -4211,6 +4212,7 @@ fn substitute_contract_expression_node(
                 pointee_struct: pointee_struct.clone(),
                 base: Box::new(substituted_base),
                 field: field.clone(),
+                field_type: *field_type,
                 lowered: if state_base
                     || (substitutions.is_contract_result_binding()
                         && contract_expression_has_explicit_program_result_base(base))

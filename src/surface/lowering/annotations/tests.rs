@@ -58,6 +58,7 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
                 pointee_struct: None,
                 base: Box::new(base),
                 field: "value".into(),
+                field_type: None,
                 lowered: place.clone(),
                 offset_bytes: 8.into(),
             }),
