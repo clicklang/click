@@ -8065,10 +8065,10 @@ fn synthesize_surface_bitvector_unaudited(
         // callers that need them retain the original C expression instead.
         OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::IntegerAddress(pointer, _) => {
-            let pointer =
-                synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)?;
-            Some(SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
-                expression: Box::new(pointer),
+            // `p as uint64`. The pointer may have only a Surface spelling,
+            // such as a call's `region(N).result`; then the cast wraps it.
+            let cast = |expression| ProgramExpression::Cast {
+                expression: Box::new(expression),
                 target_type: ProgramType::UInt64,
                 integer_mode: crate::kernel::IntegerCastMode::Standard,
                 pointee_struct: None,
@@ -8076,7 +8076,23 @@ fn synthesize_surface_bitvector_unaudited(
                 pointee_volatile: false,
                 pointee_constant: false,
                 explicit_qualification: false,
-            }))
+            };
+            Some(
+                match synthesize_surface_pointer_expression(
+                    pointer,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )? {
+                    SyntaxTerm::ProgramExpression(pointer) => {
+                        SyntaxTerm::ProgramExpression(cast(pointer))
+                    }
+                    operand => SyntaxTerm::CUnary {
+                        operand: Box::new(operand),
+                        lowered: cast(ProgramExpression::value(int32(0))),
+                    },
+                },
+            )
         }
         OldMachineTerm::MemoryLoad(memory, kernel_pointer, kind) => {
             // A slice's count raises as `s.len()` of the slice read, never as

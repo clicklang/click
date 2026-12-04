@@ -658,6 +658,23 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    /// A pointer a call returned, read as an integer, raises as the call's
+    /// result under the cast, `statement(0).call(f, 0).result as uint64`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_call_result_pointer_read_as_an_integer_round_trips() {
+        let original = "statement(0).call(as_long, 0).result as uint64 == raw as uint64";
+        let lines = round_trips(
+            "a_returned_pointer_designates_its_declared_type.md",
+            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
+    }
+
     /// A checked read of a caller's struct field the path leaves unchanged
     /// reads the cell at its function-entry version; it raises as the field
     /// read at entry.
@@ -994,15 +1011,15 @@ int32 short_sum(int32 seed) {
     }
 
     /// A fact the raiser produces no Surface form for, and no route noted a
-    /// reason for, records the innermost term it failed on: here a returned
-    /// pointer read as an integer, `p as uint64`.
+    /// reason for, records the innermost term it failed on: here a machine
+    /// variable that execution minted and no source construct names.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
         let lines = round_trip_reasons(
-            "a_returned_pointer_designates_its_declared_type.md",
-            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+            "an_empty_population_counts_no_member.md",
+            include_str!("../../../mdtests/an_empty_population_counts_no_member.md"),
         );
         let unraised = lines
             .iter()
@@ -1012,7 +1029,7 @@ int32 short_sum(int32 seed) {
         assert!(
             unraised.iter().all(|(_, _, reasons)| reasons
                 .split("; ")
-                .any(|reason| reason == "unspelled: machine IntegerAddress")),
+                .any(|reason| reason == "unspelled: machine Variable")),
             "{unraised:#?}"
         );
     }
