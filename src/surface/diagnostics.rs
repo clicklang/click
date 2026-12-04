@@ -3919,6 +3919,17 @@ pub(super) fn describe_read_memory(
     recorded: Option<&crate::surface::RecordedStates>,
 ) -> Option<ReadMemoryName> {
     let (read, _) = unresolved_load(value)?;
+    describe_point_memory(&read.point, entry, outcome, recorded)
+}
+
+/// The memory a read at `point` reads, named as [`describe_read_memory`]
+/// names it.
+fn describe_point_memory(
+    point: &crate::kernel::ProgramPoint,
+    entry: Option<crate::kernel::program_point::ProgramPointId>,
+    outcome: Option<crate::kernel::program_point::ProgramPointId>,
+    recorded: Option<&crate::surface::RecordedStates>,
+) -> Option<ReadMemoryName> {
     let named = |id: Option<crate::kernel::program_point::ProgramPointId>| {
         if id.is_some() && id == entry {
             Some(ReadMemoryName {
@@ -3935,11 +3946,10 @@ pub(super) fn describe_read_memory(
         }
     };
     // A read names its version point.
-    if let Some(name) = named(read.point.read_version_id()) {
+    if let Some(name) = named(point.read_version_id()) {
         return Some(name);
     }
-    let (selector, state) =
-        recorded.and_then(|recorded| recorded.point_naming_read(&read.point))?;
+    let (selector, state) = recorded.and_then(|recorded| recorded.point_naming_read(point))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }
@@ -3954,6 +3964,38 @@ pub(super) fn describe_read_memory(
         memory,
         since: format!("`{spelled}`"),
     })
+}
+
+/// Two pointers at one address that differ only in provenance print alike,
+/// so say where each side's provenance comes from. A pointer converted from
+/// an integer keeps the provenance of the word it was read from; a preserve
+/// of that word as an integer carries its value but not that provenance.
+pub(super) fn describe_pointer_provenance_mismatch(
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
+    entry: Option<crate::kernel::program_point::ProgramPointId>,
+    outcome: Option<crate::kernel::program_point::ProgramPointId>,
+    recorded: Option<&crate::surface::RecordedStates>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
+    let (left, right) = (left.pointer()?, right.pointer()?);
+    if left.address() != right.address() || left.provenance() == right.provenance() {
+        return None;
+    }
+    let source = |pointer: &crate::kernel::Pointer| {
+        let origin = pointer.provenance().as_loaded_value()?;
+        let cell = describe_source_cell(&origin.defining_address, parameter_binding)?.text();
+        let memory = describe_point_memory(&origin.point, entry, outcome, recorded)?;
+        Some((cell, memory.memory))
+    };
+    let ((left_cell, left_memory), (right_cell, right_memory)) = (source(left)?, source(right)?);
+    Some(format!(
+        "the two sides are the same address with different provenance: the left side's \
+         pointer takes its provenance from `{left_cell}` in {left_memory}, the right side's \
+         from `{right_cell}` in {right_memory}. A pointer keeps the provenance of the word it \
+         was converted from, and preserving that word as an integer does not carry it; \
+         preserve the word as a complete pointer read, such as `load<uint64 *>(...)`, as well"
+    ))
 }
 
 /// The function a recorded call-exit point (`statement(0).call(f, 0).exit`)
