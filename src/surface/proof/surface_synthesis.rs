@@ -10960,7 +10960,10 @@ fn synthesize_surface_pointer_expression_routes(
         {
             return Some(result);
         }
-        return Some(SyntaxTerm::ProgramExpression(pointer));
+        // `synthesize_surface_pointer` names a program parameter or local,
+        // never the contract result: one named like a Click value is
+        // `program::name`, as the load route above spells it.
+        return Some(program_operand(pointer));
     }
     // An element whose index only a recorded point names, `p + at(L, i)`,
     // has no program-expression spelling; it is the Surface sum.
