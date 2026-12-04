@@ -7281,9 +7281,17 @@ pub(super) fn synthesize_surface_pointer_offset(
                 .or_else(|| dynamically_indexed_pointer(left, right))
                 .or_else(|| dynamically_indexed_pointer(right, left))
         }
+        // An element index names its scaled offset, as for `int32` above:
+        // `values[x]` for an unsigned `x` scales `(uint64)x`, and two such
+        // offsets are equal exactly when their indices are.
         OffsetView::Int32Scaled {
             index,
             byte_width: 1 | 4,
+        }
+        | OffsetView::Int64Scaled {
+            index,
+            byte_width: 1 | 4,
+            unsigned: true,
         } => raise_written_word(
             index.operand_view(),
             parameter_binding,

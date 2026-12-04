@@ -7736,8 +7736,9 @@ impl SymbolicMemory {
     /// also for an element index the facts bound: `a[u]` under `0 <= u < n`
     /// reads bytes of `a[0..n]`, so a run or cells covering all of those
     /// cover the read wherever `u` lands. The bound is the index's signed
-    /// interval; the offset must be the block's base plus one scaled index
-    /// and a constant, as an element access is.
+    /// interval, or for an unsigned 64-bit index its unsigned interval; the
+    /// offset must be the block's base plus one scaled index and a constant,
+    /// as an element access is.
     pub(in crate::kernel) fn has_initialized_bytes_under(
         &self,
         pointer: &Address,
@@ -7777,20 +7778,32 @@ impl SymbolicMemory {
         let [atom] = atoms.as_slice() else {
             return false;
         };
-        let OffsetView::Int32Scaled {
-            index: value,
-            byte_width: scale,
-        } = atom.view()
-        else {
-            return false;
+        let (interval, scale) = match atom.view() {
+            OffsetView::Int32Scaled {
+                index: value,
+                byte_width: scale,
+            } => (
+                match value.operand_view().read_source() {
+                    Some(leaf) => assumptions.signed_interval(&leaf),
+                    None => assumptions.signed_interval_view(value.operand_view()),
+                },
+                scale,
+            ),
+            // `values[x]` for an unsigned index scales its zero-extended
+            // 64-bit value; its range is the index's unsigned range.
+            OffsetView::Int64Scaled {
+                index: value,
+                byte_width: scale,
+                unsigned: true,
+            } => (
+                assumptions.unsigned_wide_index_interval_view(value.operand_view()),
+                scale,
+            ),
+            _ => return false,
         };
         if scale <= 0 {
             return false;
         }
-        let interval = match value.operand_view().read_source() {
-            Some(leaf) => assumptions.signed_interval(&leaf),
-            None => assumptions.signed_interval_view(value.operand_view()),
-        };
         let Some((low, high)) = interval else {
             return false;
         };
