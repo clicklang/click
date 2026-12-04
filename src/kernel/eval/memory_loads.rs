@@ -3151,7 +3151,7 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
         }
         return inspect(operand);
     }
-    let stored = memory
+    let Some(stored) = memory
         .seen_memory()
         .known_value(&pointer)
         .or_else(|| {
@@ -3165,7 +3165,18 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
             memory
                 .seen_memory()
                 .known_union_value(&pointer, kind.scalar_read_type()?)
-        })?;
+        })
+    else {
+        // A read across a call the caller kept the cell across returns what
+        // the same read made before that call returns.
+        let source = call_kept_scalar_read_source(
+            memory.point(),
+            pointer.address(),
+            kind,
+            kind.byte_width(),
+        )?;
+        return with_read_over_write_operand(&source, inspect);
+    };
     let read = kind.read_cell(&stored)?;
     let value = crate::kernel::spec::program_value_bitvector_input(&read)?;
     if value == term {
