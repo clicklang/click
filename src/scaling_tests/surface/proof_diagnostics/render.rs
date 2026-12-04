@@ -38,5 +38,8 @@ fn rendering_a_fact_builds_naming_tables_only_for_the_states_it_reads() {
     }
     assert_eq!(samples[0].1, 0, "{samples:?}");
     assert_eq!(samples[0].2, 1, "{samples:?}");
-    assert_eq!(samples, [samples[0].clone(), samples[0].clone(), samples[0].clone()]);
+    assert_eq!(
+        samples,
+        [samples[0].clone(), samples[0].clone(), samples[0].clone()]
+    );
 }
