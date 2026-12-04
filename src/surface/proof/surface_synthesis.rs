@@ -1304,6 +1304,66 @@ pub(super) fn synthesize_surface_case_condition(
     )
 }
 
+/// A load's address case, `&loc[0] == &loc[u]`: the comparison of the two
+/// addresses its producer compared. Its condition keeps only their offsets
+/// within the one block, which name no place on their own, so the case is
+/// spelled from the retained addresses.
+pub(super) fn synthesize_surface_address_equality(
+    left: &Address,
+    right: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxProposition> {
+    let _scope = SurfaceSynthesisScope::enter();
+    let bound_variables = BTreeMap::new();
+    let spell = |address: &Address| {
+        if matches!(address.base, AddressBase::AutomaticLocal { .. }) {
+            return synthesize_local_array_element_address(
+                address,
+                parameter_binding,
+                state,
+                &bound_variables,
+            );
+        }
+        synthesize_surface_pointer_expression(address, parameter_binding, state, &bound_variables)
+    };
+    Some(SyntaxProposition::Comparison {
+        left: spell(left)?,
+        operator: ComparisonOperator::Equal,
+        right: spell(right)?,
+    })
+}
+
+/// `&loc[i]`: an element address of the automatic local array whose storage
+/// block the address is in, found through the locals' slot index, with its
+/// element index read from the address's offset at the array's element width.
+fn synthesize_local_array_element_address(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let [(name, element_type, slot)] = state
+        .locals()
+        .array_objects_with_slot_in(&address.base)
+        .try_into()
+        .ok()?;
+    let index =
+        address.shared_element_index_from_base_with_width(slot, element_type.byte_width())?;
+    let index = contract_expression_to_program_expression(&pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)?;
+    Some(SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(
+        Box::new(ProgramExpression::Index(
+            Box::new(ProgramExpression::Variable(surface_local_name(name))),
+            Box::new(index),
+        )),
+    )))
+}
+
 /// The disequality of two array element indices a store compares (or a
 /// pointer disequality's two element addresses differ by), spelled as a
 /// comparison of the index words: `((m - 1) as int32) != 0` for `int32`
@@ -5760,11 +5820,14 @@ pub(super) fn synthesize_surface_resource_subject(
     // entry and exit it runs between; lowering reads that region's footprint
     // back from the same records.
     if let Resource::Footprint(footprint) = resource {
-        return SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            Some(ResourceSubject::Footprint(
-                slot.borrow().as_ref()?.footprint_region(footprint)?,
-            ))
-        });
+        let region = SYNTHESIS_RECORDED_POINTS
+            .with(|slot| slot.borrow().as_ref()?.footprint_region(footprint));
+        if region.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "footprint: no recorded region runs between its points".to_string()
+            });
+        }
+        return Some(ResourceSubject::Footprint(region?));
     }
     // A declared composite or token is its name applied to its arguments,
     // `list(node)` or `slot(&pool, p)`, which lowering reads back to the

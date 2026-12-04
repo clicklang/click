@@ -787,7 +787,10 @@ impl ExecutionProofState {
 
     pub(super) fn retain_terminal_statement_cases(
         &mut self,
-        cases: Vec<Vec<Proposition>>,
+        cases: Vec<(
+            Vec<Proposition>,
+            Vec<(Proposition, [crate::kernel::Address; 2])>,
+        )>,
         state: ExecutionState,
         point: ProgramPointRef,
     ) {
@@ -795,10 +798,11 @@ impl ExecutionProofState {
         self.presentation.outcome_evidence = cases
             .into_iter()
             .enumerate()
-            .map(|(index, facts)| {
+            .map(|(index, (facts, compared_addresses))| {
                 let mut outcome_evidence = self.evidence_for_outcome(index);
                 outcome_evidence.terminal_statement_case = Some(Arc::new(TerminalStatementCase {
                     facts,
+                    compared_addresses,
                     state: state.clone(),
                     point: point.clone(),
                 }));
@@ -1185,11 +1189,28 @@ impl ProofExecutionView<'_> {
                     return None;
                 };
                 Some((|| {
-                    let condition = super::surface_synthesis::synthesize_surface_case_condition(
-                        condition,
-                        self.context.parameter_binding(),
-                        &case.state,
-                    )
+                    let compared = case
+                        .compared_addresses
+                        .iter()
+                        .find(|(case_fact, _)| case_fact == fact)
+                        .map(|(_, addresses)| addresses);
+                    let condition = match compared {
+                        // A load's address case is spelled as the address
+                        // comparison it decided, `&loc[0] == &loc[u]`.
+                        Some([left, right]) => {
+                            super::surface_synthesis::synthesize_surface_address_equality(
+                                left,
+                                right,
+                                self.context.parameter_binding(),
+                                &case.state,
+                            )
+                        }
+                        None => super::surface_synthesis::synthesize_surface_case_condition(
+                            condition,
+                            self.context.parameter_binding(),
+                            &case.state,
+                        ),
+                    }
                     .ok_or_else(|| "terminal statement case has no Click spelling".to_string())?;
                     let condition = super::cursor_execution::surface_frozen_at_program_point(
                         &condition,
@@ -1365,6 +1386,9 @@ pub(in crate::surface::proof) type CheckedLeafFacts =
 /// single `step()` without reconstructing guards from ambient facts.
 struct TerminalStatementCase {
     facts: Vec<Proposition>,
+    /// The two addresses each address case among `facts` compared, as its
+    /// producer kept them; its condition keeps only their offsets.
+    compared_addresses: Vec<(Proposition, [crate::kernel::Address; 2])>,
     state: Arc<ExecutionState>,
     point: ProgramPointRef,
 }
@@ -1934,6 +1958,17 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
                 labels.source_name(variable, name.to_string());
             }
         }
+        // A `match` arm's algebraic payload binders are proof locals too:
+        // name each by the binder the raiser spells it with, so a reported
+        // fact reparses and lowers back instead of printing `<unnamed A>`.
+        for (name, expression) in self.0.state().locals().values.iter() {
+            if let SyntaxTerm::AlgebraicVariable { binder_index, .. } = expression
+                && let Ok(variable) =
+                    crate::surface::lowering::algebraic_binder_variable(*binder_index)
+            {
+                labels.source_name(variable, name.to_string());
+            }
+        }
         for (name, value) in self.0.state().locals().integer_values.iter() {
             if let crate::kernel::SpecIntegerExpression::Term(
                 crate::kernel::IntegerTerm::Variable(variable),
@@ -2089,7 +2124,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
 
     fn proof_trace(
         &self,
-        claim: &str,
+        claim: &crate::surface::ClaimId,
         labels: &mut crate::surface::proof_diagnostics::render::MemoryStateLabels,
         tactic_location: &dyn Fn(&[usize]) -> Option<(String, crate::source::SourcePosition)>,
         branch_arm: &dyn Fn(&[usize], &crate::source::SourcePosition) -> Option<usize>,
@@ -2206,7 +2241,11 @@ fn trace_arm_lineage(
 }
 
 impl Proof<'_> {
-    pub(in crate::surface::proof) fn record_accepted_trace(&self, claim: &str, path_index: usize) {
+    pub(in crate::surface::proof) fn record_accepted_trace(
+        &self,
+        claim: &crate::surface::ClaimId,
+        path_index: usize,
+    ) {
         if crate::surface::proof_trace::enabled_for(claim) {
             crate::surface::proof_trace::record_accepted_path(
                 claim,
@@ -2223,7 +2262,7 @@ impl Proof<'_> {
     /// the enclosing proof had reached at the `loop` tactic.
     pub(in crate::surface::proof) fn record_nested_accepted_trace(
         &self,
-        claim: &str,
+        claim: &crate::surface::ClaimId,
         path_index: usize,
     ) {
         if crate::surface::proof_trace::enabled_for(claim) {
@@ -2242,7 +2281,7 @@ impl Proof<'_> {
     /// of tactics. It can answer failure trace targets, but is not accepted.
     pub(in crate::surface::proof) fn record_unfinished_trace(
         &self,
-        claim: &str,
+        claim: &crate::surface::ClaimId,
         path_index: usize,
     ) {
         if crate::surface::proof_trace::enabled_for(claim) {
@@ -2258,7 +2297,7 @@ impl Proof<'_> {
 
     pub(in crate::surface::proof) fn record_certification_failure_trace(
         &self,
-        claim: &str,
+        claim: &crate::surface::ClaimId,
         path_index: usize,
     ) {
         if crate::surface::proof_trace::enabled_for(claim) {
@@ -2274,7 +2313,7 @@ impl Proof<'_> {
 
     pub(in crate::surface::proof) fn execution_obligation_error(
         &self,
-        claim: &str,
+        claim: &crate::surface::ClaimId,
         path_index: usize,
         obligation: &crate::kernel::ProofObligation,
         facts: PureFactStore,
@@ -2297,12 +2336,12 @@ impl Proof<'_> {
                     location: format!("{claim} path {path_index}"),
                     source_tactic_path: None,
                 },
-                claim_label: claim.to_owned(),
+                claim_label: claim.clone(),
                 reason: summary,
                 state: Some(Arc::new(state)),
             },
         )
-        .at_declaration(claim.split_once('.').map_or(claim, |(name, _)| name))
+        .at_declaration(claim.owner())
     }
 
     /// Certification keeps the actual theorem's names and checked lineage,
@@ -2325,7 +2364,7 @@ impl Proof<'_> {
                     stage: crate::surface::proof_diagnostics::ProofDiagnosticStage::Other(
                         "return-fold certification",
                     ),
-                    location: self.claim_label().to_owned(),
+                    location: self.claim_label().to_string(),
                     source_tactic_path: None,
                 },
                 claim_label: self.claim_label().to_owned(),
@@ -2339,7 +2378,7 @@ impl Proof<'_> {
     /// drive to render above its own.
     pub(in crate::surface::proof) fn trace_lineage(
         &self,
-        claim: &str,
+        claim: &crate::surface::ClaimId,
     ) -> Option<crate::surface::proof_trace::TraceLineage> {
         crate::surface::proof_trace::enabled_for(claim).then(|| {
             let node = self.node.clone();
@@ -3778,7 +3817,7 @@ impl<'a> Proof<'a> {
             })
     }
 
-    pub(in crate::surface::proof) fn claim_label(&self) -> &str {
+    pub(in crate::surface::proof) fn claim_label(&self) -> &crate::surface::ClaimId {
         self.context.claim_label()
     }
 

@@ -1516,6 +1516,27 @@ impl SharedMachineIntegerTerm {
         Some(identity)
     }
 
+    /// A call root, observed as an arithmetic operand, keeps its exact root
+    /// under the call's normalized observation identity. The same call
+    /// observed on its own (`to_integer(f(x))`) has that identity, so an
+    /// operation over the call and the call alone share one Integer term.
+    pub(crate) fn observe_call_root(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
+        let producer = Self::from_shared(ty, term.clone())?;
+        let identity = Self::observe_shared(ty, term)?;
+        if identity.id() == producer.id() {
+            return Some(producer);
+        }
+        Some(Self(Arc::new(SharedMachineIntegerNode {
+            id: identity.id(),
+            ty,
+            operand: MachineIntegerOperand::ExactShared {
+                producer,
+                _identity: identity,
+            },
+            reading: OnceLock::new(),
+        })))
+    }
+
     /// A numeric word observes a read's cell and version, including when the
     /// read occurs inside arithmetic or a conditional. The exact read root
     /// is still available to producers such as a written address index.

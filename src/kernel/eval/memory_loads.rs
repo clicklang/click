@@ -1880,11 +1880,11 @@ fn evaluate_retained_memory_load_case(
 
         let mut equal_facts = facts.clone();
         if known_equal
-            || add_address_offset_equality_execution_pure_facts(
+            || add_address_equality_case_execution_pure_facts(
                 &mut equal_facts,
                 assumptions,
-                pointer.offset.clone(),
-                stored_pointer.offset.clone(),
+                &pointer,
+                &stored_pointer,
                 true,
             )
             .is_some()
@@ -1921,11 +1921,11 @@ fn evaluate_retained_memory_load_case(
         }
 
         let mut distinct_facts = facts;
-        if add_address_offset_equality_execution_pure_facts(
+        if add_address_equality_case_execution_pure_facts(
             &mut distinct_facts,
             assumptions,
-            pointer.offset.clone(),
-            stored_pointer.offset.clone(),
+            &pointer,
+            &stored_pointer,
             false,
         )
         .is_some()
@@ -3650,7 +3650,7 @@ fn stored_slice_at(point: &ProgramPoint, cell: &Address) -> Option<ExecutionValu
         });
     let stored = indexed
         .or_else(|| memory_shown_cell_value(point, cell, crate::kernel::WIDE_POINTER_BYTE_WIDTH))?;
-    stored.shared_pointer()?.len()?;
+    stored.shared_pointer()?.element_count_operand()?;
     Some(stored)
 }
 
@@ -3677,18 +3677,39 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
     if side.as_ptr() != read.as_ptr() {
         return None;
     }
-    let stored = stored_slice_of_load(load)?;
-    if side.same_metadata_as(&read) {
-        return Some(stored.with_type(side.program_type()));
-    }
-    let data = stored.as_ptr();
-    let resolved = if let Some(application) = side.counted_application() {
-        data.with_application_count(application)
+    let stored = stored_slice_at(load.point(), load.cell())?;
+    let count = side.shared().element_count_operand()?;
+    let source = if count.counted_application().is_some() {
+        None
     } else {
-        let count = side.written_element_count()?;
-        data.with_element_count(read_over_write_value(count).unwrap_or_else(|| count.clone()))
+        count.read_source()
     };
-    Some(resolved.with_type(side.program_type()))
+    if let Some(source) = &source
+        && Some(source.as_ref())
+            == read
+                .shared()
+                .element_count_operand()?
+                .read_source()
+                .as_deref()
+    {
+        return Some(stored.pointer()?.clone().with_type(side.program_type()));
+    }
+    let data = stored.shared_pointer()?.as_ptr().export().ok()?;
+    let combined = data.with_element_count_of(side);
+    let Some(source) = source else {
+        return Some(combined);
+    };
+    let resolved = with_read_over_write_operand(&source, |operand| {
+        Some(match operand {
+            MachineOperandView::Old(word) => {
+                combined.clone().with_replaced_element_count(word.clone())
+            }
+            MachineOperandView::Shared(root) => {
+                combined.clone().with_replaced_typed_count(root.clone())
+            }
+        })
+    });
+    Some(resolved.unwrap_or(combined))
 }
 
 /// A symbolic read of the slice cell at `address`
@@ -3754,7 +3775,8 @@ pub(crate) fn pointer_read_over_write_decoded_value(
         if !matches!(pointer.offset.view(), OffsetView::Constant(0)) {
             return None;
         }
-        let data = stored_slice_of_load(load)?.as_ptr();
+        let stored = stored_slice_at(load.point(), load.cell())?;
+        let data = stored.shared_pointer()?.as_ptr().export().ok()?;
         return decodes_as(&data, category).then_some(data);
     }
     let read = pointer.as_loaded_value()?;
@@ -4940,15 +4962,29 @@ fn canonical_address(address: &Address) -> Address {
 pub(crate) fn canonical_machine_condition(
     view: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
+    use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm};
     let (operator, operands) = view.machine_predicate()?;
+    if operands.iter().any(|operand| {
+        matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MachineWordCall { .. } | KernelTermNode::Call { .. }))
+    }) {
+        let canonical = |operand| {
+            let MachineOperandView::Shared(root) = operand else {
+                return None;
+            };
+            let KernelType::Program(ty) = root.ty() else {
+                return None;
+            };
+            let format = MachineIntegerType::from_program_type(*ty)?;
+            let term = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
+            crate::kernel::proof::equality_rewrite::canonical_pointer_index(&term)
+        };
+        if let [Some(left), Some(right)] = operands.map(canonical) {
+            return Some(operator.build_written([left.operand_view(), right.operand_view()]));
+        }
+    }
     let operands = operands.map(|operand| canonical_term(&operand.written_predicate_operand()));
-    Some(
-        operator.build_written(
-            operands
-                .each_ref()
-                .map(crate::kernel::MachineOperandView::Old),
-        ),
-    )
+    Some(operator.build_written(operands.each_ref().map(MachineOperandView::Old)))
 }
 
 fn canonical_float_condition(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
@@ -10536,6 +10572,95 @@ mod pointer_read_value_definition_tests {
     }
 
     #[test]
+    fn slice_comparison_keeps_the_selected_count_when_resolving_data() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let count = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1_006_491)),
+                KernelTerm::written_machine_literal(format, 4),
+                KernelTerm::written_machine_literal(format, 6),
+            ],
+        );
+        let data = Pointer::new(
+            Address::symbolic(Variable(1_006_492)),
+            ProgramType::UInt8Pointer,
+        );
+        let data_cell = Address::new("slice_data_cell".into(), AddressOffset::constant(0));
+        let count_cell = Address::new("slice_count_cell".into(), AddressOffset::constant(0));
+        let stored_count = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::UInt64From32,
+            MachineIntegerType::UInt32,
+            format,
+            KernelTerm::variable(
+                KernelType::Program(ProgramType::UInt32),
+                Variable(1_006_493),
+            ),
+        );
+        let stored_data = KernelTerm::shared_pointer_value(
+            data.shared().with_element_count(stored_count.clone()),
+        );
+        let slice_type = data
+            .clone()
+            .with_element_count(OldMachineTerm::uint64_constant(0))
+            .program_type();
+        let counted =
+            KernelTerm::shared_pointer_value(data.shared().with_element_count(count.clone()));
+        let state = ExecutionState::new();
+        let state = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .with_block("slice_data_cell", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
+                .with_block("slice_count_cell", crate::kernel::WIDE_POINTER_BYTE_WIDTH)
+                .store_retained(data_cell.clone(), stored_data.into())
+                .store_retained(count_cell.clone(), counted.into()),
+        );
+        let point = state.program_point();
+        let read = Pointer::slice_read(point.clone(), &data_cell, slice_type);
+        let replacements = [
+            read.clone().with_replaced_typed_count(count.clone()),
+            read.clone()
+                .with_replaced_element_count(OldMachineTerm::read_named(
+                    point,
+                    count_cell.clone(),
+                    LoadKind::SliceCount,
+                )),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let count_read = Pointer::slice_read(state.program_point(), &count_cell, slice_type);
+        assert_eq!(
+            pointer_read_over_write_program_value(count_read.address()),
+            Some(data.clone()),
+        );
+        for side in replacements {
+            let resolved = slice_read_side_over_write_value(&side).expect("selected slice data");
+            assert_eq!(resolved.as_ptr(), data);
+            assert_eq!(resolved.program_type(), read.program_type());
+            assert_eq!(resolved.len(), Some(&count));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let whole = slice_read_side_over_write_value(&read).unwrap();
+        assert_eq!(whole.as_ptr(), data);
+        assert_eq!(whole.len(), Some(&stored_count));
+        let sibling = state.clone().with_memory(state.memory().clone().store(
+            count_cell.clone(),
+            ProgramValue::Pointer(data.with_element_count(OldMachineTerm::uint64_constant(9))),
+        ));
+        let sibling_count = read.with_replaced_element_count(OldMachineTerm::read_named(
+            sibling.program_point(),
+            count_cell,
+            LoadKind::SliceCount,
+        ));
+        let resolved = slice_read_side_over_write_value(&sibling_count).unwrap();
+        assert_eq!(
+            resolved.len(),
+            Some(&KernelTerm::written_machine_literal(format, 9)),
+        );
+    }
+
+    #[test]
     fn named_pointer_reads_retain_complete_stored_values_in_the_graph() {
         let _session = crate::kernel::VerificationSession::enter();
         let slot = Address::symbolic(Variable(981_301));
@@ -10624,6 +10749,104 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
 mod structural_read_connective_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn canonical_machine_conditions_keep_pure_and_mixed_call_producers() {
+        use crate::kernel::{
+            PureFunctionArgument, SharedMachineIntegerTerm, SharedPureApplication,
+        };
+
+        let _session = VerificationSession::enter();
+        let cell = SymbolicMemory::global_pointer("canonical-call-cell");
+        let narrow = MachineIntegerType::UInt16;
+        let memory = SymbolicMemory::new()
+            .with_block("canonical-call-cell", 4)
+            .store(
+                cell.clone(),
+                ProgramValue::UInt16(OldMachineTerm::narrow_constant(narrow, 6)),
+            );
+        let point = ProgramPoint::of_memory(&memory);
+        let read = KernelTermImport::default().machine(
+            narrow,
+            &OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+        );
+        let format = MachineIntegerType::Int32;
+        let sibling =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(989_044));
+        let word_call = KernelTerm::machine_word_call(
+            format,
+            "canonical_word_call".into(),
+            vec![read.clone(), sibling.clone()],
+        );
+        let mixed_call = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "canonical_mixed_call".into(),
+            vec![
+                read.clone(),
+                KernelTerm::variable(KernelType::Integer, Variable(989_045)),
+            ],
+        );
+        let application = SharedPureApplication::intern(
+            "canonical_captured_call".into(),
+            vec![
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::from_shared(narrow, read).unwrap(),
+                ),
+            ],
+        );
+        let captured =
+            KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
+        let canonical = |call| {
+            let constant = OldMachineTerm::constant(9);
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(call),
+                    MachineOperandView::Old(&constant),
+                ],
+            );
+            canonical_machine_condition(condition.producer_view()).unwrap()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let result = canonical(&word_call);
+        let (_, _, operands) = result.producer_view().comparison().unwrap();
+        let (name, slots) = operands
+            .into_iter()
+            .find_map(MachineOperandView::word_call)
+            .unwrap();
+        assert_eq!(name, "canonical_word_call");
+        let (read_format, resolved) = slots.argument(0).unwrap();
+        assert_eq!(read_format, Some(narrow));
+        assert_eq!(resolved.written_literal_bits(), Some((narrow, 6)));
+        let (sibling_format, retained) = slots.argument(1).unwrap();
+        assert_eq!(sibling_format, Some(MachineIntegerType::UInt64));
+        assert!(matches!(retained, MachineOperandView::Shared(root) if root == &sibling));
+
+        for call in [&mixed_call, &captured] {
+            let result = canonical(call);
+            let (_, _, operands) = result.producer_view().comparison().unwrap();
+            assert!(operands.iter().any(
+                |operand| matches!(operand, MachineOperandView::Shared(root) if *root == call)
+            ));
+        }
+        let producer = captured.captured_machine_application().unwrap();
+        assert_eq!(producer.name(), "canonical_captured_call");
+        let PureFunctionArgument::SharedMachine(selected) = producer.argument(1) else {
+            panic!("selected read descriptor");
+        };
+        assert_eq!(selected.ty(), narrow);
+        let (at, address, kind) = selected.operand_view().written_read_point().unwrap();
+        assert!(at.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (cell, LoadKind::UInt16));
+        assert!(!producer.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!word_call.has_cached_native_argument());
+        assert!(!mixed_call.has_cached_native_argument());
+        assert!(!word_call.has_cached_machine_leaf());
+        assert!(!mixed_call.has_cached_machine_leaf());
+    }
 
     #[test]
     fn memory_load_presence_stops_at_a_nested_pure_call_read() {

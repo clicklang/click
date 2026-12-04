@@ -4253,7 +4253,7 @@ mod progress_tests {
         let click_functions = ClickFunctionEnvironment::new(&[]);
         let theorems = TheoremEnvironment::new(&[]);
         let proof = Proof::for_execution_frontier(
-            "identity.contract",
+            crate::surface::ClaimId::test("identity.contract"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),

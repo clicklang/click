@@ -86,12 +86,14 @@ struct ClaimMeasurement {
 }
 
 impl ClaimScope {
-    pub(super) fn enter(label: &str) -> Self {
+    pub(super) fn enter(label: &crate::surface::ClaimId) -> Self {
         let selected = SELECTION.with(|selection| {
             selection
                 .borrow()
                 .as_ref()
-                .filter(|selection| crate::languages::claim_label_matches(label, &selection.label))
+                .filter(|selection| {
+                    crate::languages::claim_label_matches(label.as_str(), &selection.label)
+                })
                 .cloned()
         });
         if let Some(selected) = &selected {
@@ -224,14 +226,17 @@ mod tests {
         };
         let replay = |strict, inside| {
             {
-                let _neighbor = ClaimScope::enter("neighbor.contract");
+                let _neighbor =
+                    ClaimScope::enter(crate::surface::ClaimId::test("neighbor.contract"));
                 assert_eq!(query(), 0);
             }
             {
-                let _selected = ClaimScope::enter("selected.contract");
+                let _selected =
+                    ClaimScope::enter(crate::surface::ClaimId::test("selected.contract"));
                 assert_eq!(selected_claim_is_strict(), strict);
                 if inside {
-                    let _nested = ClaimScope::enter("nested.ensures_0");
+                    let _nested =
+                        ClaimScope::enter(crate::surface::ClaimId::test("nested.ensures_0"));
                     assert_eq!(query(), 0);
                 }
             }

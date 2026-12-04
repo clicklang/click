@@ -989,9 +989,13 @@ impl<'a> MachineOperandView<'a> {
         let written = match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
-                _ => root
-                    .written_machine_input()
-                    .or_else(|| root.retained_non_call_input())?,
+                node => {
+                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
+                        return Some(application);
+                    }
+                    root.written_machine_input()
+                        .or_else(|| root.retained_non_call_input())?
+                }
             },
             Self::Old(written) => written,
         };
@@ -1704,10 +1708,12 @@ impl<'a> MachineOperandView<'a> {
             if ty.format().bits() == 128 {
                 return None;
             }
-            return Some(IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(
-                ty,
-                term.with_machine_observation_type(ty),
-            )?));
+            return Some(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::observe_call_root(
+                    ty,
+                    term.with_machine_observation_type(ty),
+                )?,
+            ));
         }
         if let Self::Shared(term) = self
             && let Some(value) = term.machine_conversion_leaf()

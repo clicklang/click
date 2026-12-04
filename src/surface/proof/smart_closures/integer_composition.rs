@@ -1754,7 +1754,7 @@ mod tests {
         let definitions = proof_theorem_definitions(&file).unwrap();
         let theorems = TheoremEnvironment::new(&definitions);
         let root = Proof::for_pure_surface_goal(
-            "composition sharing",
+            crate::surface::ClaimId::test("composition sharing"),
             &context.requires,
             goal,
             surface_goal.clone(),

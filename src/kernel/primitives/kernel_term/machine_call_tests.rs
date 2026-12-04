@@ -1,6 +1,99 @@
 use super::*;
 
 #[test]
+fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let destination = MachineIntegerType::Int64;
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let address = Address::symbolic(Variable(995_804));
+    let make = |at| {
+        SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "cast_observed_array_element".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    PureFunctionArgument::ArrayRef {
+                        point: Some(at),
+                        pointer: ProgramValue::Pointer(Pointer::new(
+                            address.clone(),
+                            ProgramType::Int32Pointer,
+                        )),
+                        element_type: ProgramType::Int32,
+                    },
+                ],
+            },
+        )
+    };
+    let points = [
+        point.clone().for_exact_read(),
+        point.for_indexed_cell_read(),
+    ];
+    let calls = points.each_ref().map(|point| make(point.clone()));
+    assert_eq!(calls[0], calls[1]);
+    let exports = KernelTermExport::machine_export_count();
+    let casts = calls.each_ref().map(|call| call.cast_operand(destination));
+    let numeric = casts.each_ref().map(|cast| {
+        let root = cast.shared_operand().expect("retained cast root");
+        SharedMachineIntegerTerm::observe_shared(destination, root.clone()).unwrap()
+    });
+    assert_eq!(numeric[0], numeric[1]);
+    for ((call, cast), point) in calls.iter().zip(&casts).zip(&points) {
+        let (_, from, to, MachineOperandView::Shared(operand)) =
+            cast.operand_view().cast().unwrap()
+        else {
+            panic!("retained cast");
+        };
+        assert_eq!((from, to), (format, destination));
+        let KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } = operand.node()
+        else {
+            panic!("exact mixed call observation");
+        };
+        let producer = observation.captured_machine_application().unwrap();
+        assert!(std::ptr::eq(
+            producer,
+            call.captured_machine_application().unwrap()
+        ));
+        assert_eq!(producer.name(), "cast_observed_array_element");
+        let PureFunctionArgument::ArrayRef {
+            point: Some(selected),
+            pointer: ProgramValue::Pointer(pointer),
+            element_type,
+        } = producer.argument(1)
+        else {
+            panic!("selected array descriptor");
+        };
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!(pointer.address(), &address);
+        assert_eq!(*element_type, ProgramType::Int32);
+        assert!(!producer.has_native_call_output());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    for (cast, point) in casts.iter().zip(&points) {
+        let OldMachineTerm::Cast { value, .. } = cast.value() else {
+            panic!("written widening cast");
+        };
+        let OldMachineTerm::ClickFunctionApplication { name, arguments } = value.as_ref()
+        else {
+            panic!("written mixed call");
+        };
+        assert_eq!(name, "cast_observed_array_element");
+        let PureFunctionArgument::ArrayRef {
+            point: Some(selected), ..
+        } = &arguments[1]
+        else {
+            panic!("written array descriptor");
+        };
+        assert!(selected.written_read_key() == point.written_read_key());
+    }
+}
+
+#[test]
 fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
     let _session = crate::kernel::VerificationSession::enter();
     let input = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(995800));

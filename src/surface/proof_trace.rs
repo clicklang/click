@@ -28,7 +28,7 @@ struct Capture {
 
 struct TraceRetainedPath {
     names: Option<Box<dyn ProofDiagnosticState>>,
-    claim: String,
+    claim: crate::surface::ClaimId,
     completed: bool,
     /// A loop phase's path, recorded while the function's own
     /// path is still being driven. It is rendered only for a target that
@@ -456,13 +456,11 @@ pub fn with_proof_trace<R>(function: &str, verify: impl FnOnce() -> R) -> R {
     verify()
 }
 
-pub(super) fn enabled_for(claim: &str) -> bool {
+pub(super) fn enabled_for(claim: &crate::surface::ClaimId) -> bool {
     CAPTURE.with(|slot| {
-        slot.borrow().as_ref().is_some_and(|capture| {
-            claim
-                .strip_prefix(&capture.function)
-                .is_some_and(|tail| tail.starts_with('.') || tail.is_empty())
-        })
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|capture| claim.owner() == capture.function)
     })
 }
 
@@ -577,7 +575,7 @@ pub(super) fn register_scope(root: usize, parent_lineage: TraceLineage, retained
 }
 
 pub(super) fn record_accepted_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     nested: bool,
     lineage: Vec<TracePathNode>,
@@ -588,7 +586,7 @@ pub(super) fn record_accepted_path(
 }
 
 pub(super) fn record_unfinished_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     lineage: Vec<TracePathNode>,
     retained: Box<dyn Any>,
@@ -600,7 +598,7 @@ pub(super) fn record_unfinished_path(
 /// Written steps preceding a refused contract completion are a checked prefix,
 /// not an accepted path and not an abandoned search candidate.
 pub(super) fn record_certification_failure_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     lineage: Vec<TracePathNode>,
     retained: Box<dyn Any>,
@@ -610,7 +608,7 @@ pub(super) fn record_certification_failure_path(
 }
 
 fn record_retained_path(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     path_index: usize,
     nested: bool,
     completed: bool,
@@ -623,7 +621,7 @@ fn record_retained_path(
         let Some(capture) = slot.as_mut() else { return };
         capture.retained_paths.push(TraceRetainedPath {
             names,
-            claim: claim.to_owned(),
+            claim: claim.clone(),
             completed,
             nested,
             path_index,
@@ -637,7 +635,7 @@ fn record_retained_path(
 /// arm lineages it replaced, so an earlier call remains visible without
 /// including abandoned smart-search candidates.
 pub(super) fn render(
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     lineage: &[TracePathNode],
     labels: &mut MemoryStateLabels,
     tactic_location: &dyn Fn(&[usize]) -> Option<(String, SourcePosition)>,
@@ -672,7 +670,7 @@ pub(super) fn render(
             for path in capture
                 .retained_paths
                 .iter()
-                .filter(|path| path.claim == claim)
+                .filter(|path| &path.claim == claim)
             {
                 let mut path_labels = MemoryStateLabels::default();
                 if let Some(names) = &path.names {
@@ -1686,7 +1684,7 @@ mod tests {
             let goal =
                 render::render_internal_proposition_labeled(&loadable_at(first), &mut labels);
             let trace = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 1,
                     selected_arm: None,
@@ -1774,7 +1772,7 @@ mod tests {
                 Box::new(()),
             );
             let trace = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[
                     TracePathNode {
                         node: 2,
@@ -1919,7 +1917,7 @@ mod tests {
                 },
             );
             let trace = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 5,
                     selected_arm: None,
@@ -1939,7 +1937,7 @@ mod tests {
             assert!(!trace.contains("else step"), "{trace}");
             assert!(!trace.contains("discarded candidate"), "{trace}");
             let summary = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 5,
                     selected_arm: None,
@@ -2014,7 +2012,7 @@ mod tests {
                 },
             );
             let report = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 1,
                     selected_arm: None,
@@ -2034,7 +2032,7 @@ mod tests {
                 "{report}"
             );
             let inside = render(
-                "f",
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 1,
                     selected_arm: None,
@@ -2103,7 +2101,7 @@ mod tests {
             );
             record(3, step("source tactic 0: mark".into()));
             record_accepted_path(
-                "f.contract",
+                crate::surface::ClaimId::test("f.contract"),
                 0,
                 false,
                 vec![
@@ -2134,7 +2132,7 @@ mod tests {
             assert!(!report.contains("abandoned candidate"), "{report}");
             assert!(!report.contains(": mark"), "{report}");
             let targeted = render(
-                "f.contract",
+                crate::surface::ClaimId::test("f.contract"),
                 &[TracePathNode {
                     node: 3,
                     selected_arm: None,
@@ -2157,7 +2155,7 @@ mod tests {
                 },
             );
             record_unfinished_path(
-                "f.contract",
+                crate::surface::ClaimId::test("f.contract"),
                 0,
                 vec![TracePathNode {
                     node: 4,
@@ -2183,7 +2181,7 @@ mod tests {
                 "an unfinished arm cannot become an accepted proof trace"
             );
             let unfinished = render(
-                "f.contract",
+                crate::surface::ClaimId::test("f.contract"),
                 &[],
                 &mut MemoryStateLabels::default(),
                 &locate,
@@ -2196,7 +2194,7 @@ mod tests {
             assert!(unfinished.contains("unfinished arm"), "{unfinished}");
             assert!(!unfinished.contains("abandoned candidate"), "{unfinished}");
             record_certification_failure_path(
-                "f.contract",
+                crate::surface::ClaimId::test("f.contract"),
                 0,
                 vec![TracePathNode {
                     node: 4,

@@ -14,8 +14,6 @@
 //! fact-stable. A read named at an older point than another read of the same
 //! cell may still be equal to it; checking decides that.
 
-use std::sync::Weak;
-
 use super::{
     AddressBase, AddressOffset, MemoryDerivation, MemoryRange, PathLink, PointNode, indexed_local,
     read_bucket, read_displacement, read_origin,
@@ -27,16 +25,13 @@ use crate::persistent::PersistentMap;
 /// without walking.
 #[derive(Clone, Debug)]
 pub(super) struct Touch {
-    point: Weak<PointNode>,
+    point: super::ProgramPointId,
     depth: u32,
 }
 
 impl Touch {
-    pub(super) fn at(point: &Weak<PointNode>, depth: u32) -> Self {
-        Self {
-            point: point.clone(),
-            depth,
-        }
+    pub(super) fn at(point: super::ProgramPointId, depth: u32) -> Self {
+        Self { point, depth }
     }
 
     /// The newer of two points on one path to a point. Every entry an index
@@ -50,11 +45,11 @@ impl Touch {
     }
 
     fn same(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.point, &other.point)
+        self.point == other.point
     }
 
     pub(super) fn node(&self) -> Option<std::sync::Arc<PointNode>> {
-        self.point.upgrade()
+        super::session_nodes::node(self.point)
     }
 }
 
