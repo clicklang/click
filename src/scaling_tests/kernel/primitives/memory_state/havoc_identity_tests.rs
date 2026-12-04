@@ -5,6 +5,50 @@
 use super::*;
 
 #[test]
+fn the_store_width_check_keeps_selected_count_payloads_cold() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = SymbolicMemory::local_pointer("stored_count");
+    let format = MachineIntegerType::UInt64;
+    let mut samples = Vec::new();
+    for arity in [4, 16, 64] {
+        let application = SharedPureApplication::intern(
+            "stored_width_count".into(),
+            (0..arity)
+                .map(|index| {
+                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(
+                        index,
+                    )))
+                })
+                .collect(),
+        );
+        let root = KernelTerm::application_count(&application);
+        let observation = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        let before = SymbolicMemory::new().with_block(pointer.base.clone(), 8);
+        let exports = KernelTermExport::machine_export_count();
+        let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+            before
+                .clone()
+                .store_retained(pointer.clone(), ExecutionValue::Shared(selected))
+        });
+        assert!(after.cells.concrete().contains_key(&pointer));
+        assert!(!before.cells.concrete().contains_key(&pointer));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+        assert!(!application.has_native_call_output());
+        samples.push(work);
+
+        let mistagged = root.with_machine_observation_type(MachineIntegerType::Int32);
+        let value = StoredMemoryValue::from(ExecutionValue::Shared(mistagged));
+        assert!(value.store_width_mismatch().is_some());
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
     let _session = crate::kernel::VerificationSession::enter();
     for arity in [4, 16, 64] {
