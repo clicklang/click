@@ -2364,6 +2364,17 @@ pub(in crate::kernel) struct RetainedPointerMetadata<'a> {
     evidence: Option<&'a ObjectTypeEvidence>,
 }
 
+impl<'a> RetainedPointerMetadata<'a> {
+    pub(in crate::kernel) fn object_class(
+        &self,
+    ) -> Option<&'a crate::kernel::effective_type::CAccessClass> {
+        self.evidence
+            .filter(|evidence| evidence.checked)
+            .map(|evidence| &evidence.class)
+            .or(self.declared_class)
+    }
+}
+
 impl SubobjectBounds {
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
@@ -2687,9 +2698,7 @@ impl Pointer {
     }
 
     pub(crate) fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        self.object_type_evidence()
-            .map(|evidence| evidence.class.clone())
-            .or_else(|| self.qualifiers()?.object_class.clone())
+        self.retained_nonaddress_metadata().object_class().cloned()
     }
 
     pub(crate) fn object_origin_evidence(&self) -> Option<&ObjectTypeEvidence> {
