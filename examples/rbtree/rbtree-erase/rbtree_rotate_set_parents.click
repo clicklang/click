@@ -271,7 +271,10 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 if color == 0 { rewrite(color, 0); close(); } else {
                     have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
                     rewrite(color, 1);
-                    deduce(aligned(new, 8));
+                    have (address(new) & 7u64) == 0u64 by close();
+                    apply(click::integer::uint64_mask_subset(address(new), 7u64, 1u64));
+                    apply(click::integer::uint64_or_disjoint(address(new), 1u64));
+                    close();
                 }
             }
             mark words;
@@ -282,6 +285,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 rewrite(old->__rb_parent_color, at(words, old->__rb_parent_color)); close();
             }
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
         Context::Left(id, above, pc, sibling, up) => {
             unfold(ctx_identity(Context::Left(id, above, pc, sibling, up)));
@@ -316,7 +324,10 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 if color == 0 { rewrite(color, 0); close(); } else {
                     have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
                     rewrite(color, 1);
-                    deduce(aligned(new, 8));
+                    have (address(new) & 7u64) == 0u64 by close();
+                    apply(click::integer::uint64_mask_subset(address(new), 7u64, 1u64));
+                    apply(click::integer::uint64_or_disjoint(address(new), 1u64));
+                    close();
                 }
             }
             mark words;
@@ -327,6 +338,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 rewrite(old->__rb_parent_color, at(words, old->__rb_parent_color)); close();
             }
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
         Context::Right(id, above, pc, sibling, up) => {
             unfold(ctx_identity(Context::Right(id, above, pc, sibling, up)));
@@ -361,7 +377,10 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 if color == 0 { rewrite(color, 0); close(); } else {
                     have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
                     rewrite(color, 1);
-                    deduce(aligned(new, 8));
+                    have (address(new) & 7u64) == 0u64 by close();
+                    apply(click::integer::uint64_mask_subset(address(new), 7u64, 1u64));
+                    apply(click::integer::uint64_or_disjoint(address(new), 1u64));
+                    close();
                 }
             }
             mark words;
@@ -372,6 +391,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 rewrite(old->__rb_parent_color, at(words, old->__rb_parent_color)); close();
             }
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
     }
 }
