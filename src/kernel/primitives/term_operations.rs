@@ -2929,20 +2929,16 @@ impl AddressOffset {
             if crate::kernel::shared_machine_syntax_equal(&sum, &expected) {
                 // `to_integer(a) + to_integer(b) <= 18446744073709551615`:
                 // the sum's integer value fits a `uint64`.
-                let integer = |term: &OldMachineTerm| {
-                    IntegerTerm::from_machine(MachineIntegerType::UInt64, term.clone())
+                let integer = |term: &SharedMachineIntegerTerm| {
+                    term.written_root()
+                        .map_or_else(|| term.operand_view(), MachineOperandView::Shared)
+                        .observe(MachineIntegerType::UInt64)
                         .map(SharedIntegerTerm::from)
                 };
-                return Some(
-                    IntegerComparisonOperator::LessEqual.written_lookup(
-                        &IntegerTerm::Add(
-                            integer(left.structural_value())?,
-                            integer(right.structural_value())?,
-                        )
-                        .into(),
-                        &IntegerTerm::Constant(num_bigint::BigInt::from(u64::MAX)).into(),
-                    ),
-                );
+                return Some(IntegerComparisonOperator::LessEqual.written_lookup(
+                    &IntegerTerm::Add(integer(&left)?, integer(&right)?).into(),
+                    &IntegerTerm::Constant(num_bigint::BigInt::from(u64::MAX)).into(),
+                ));
             }
         }
         None
