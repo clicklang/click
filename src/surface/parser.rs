@@ -1865,6 +1865,15 @@ impl ResolvedField {
     fn offset_bytes(&self) -> Option<u32> {
         self.offset.bytes()
     }
+
+    /// The C type a read of the field has, as its declaration gives it. An
+    /// embedded struct or union, or an array of them, has no such type:
+    /// its `interface_type` only stands in for the subobject's storage.
+    fn value_type(&self) -> Option<InterfaceType> {
+        let embedded_aggregate = (self.struct_name.is_some() || self.union_name.is_some())
+            && !self.interface_type.is_pointer();
+        (!embedded_aggregate && self.array_element_width.is_none()).then_some(self.interface_type)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -14153,7 +14162,7 @@ impl Parser {
             {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
                 dereferences_pointer = field.interface_type.is_pointer();
-                field_type = Some(field.interface_type);
+                field_type = field.value_type();
                 let pointer = self.offset_field_pointer(base, field.offset);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
@@ -14183,7 +14192,7 @@ impl Parser {
             {
                 let field = self.resolve_struct_field_metadata(base_struct_name, &field_name)?;
                 dereferences_pointer = field.interface_type.is_pointer();
-                field_type = Some(field.interface_type);
+                field_type = field.value_type();
                 let pointer = self.member_field_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
@@ -15465,7 +15474,7 @@ impl Parser {
                     .filter(|_| field.interface_type.is_pointer()),
                 base: Box::new(surface_base.clone()),
                 field: field_name,
-                field_type: Some(field.interface_type),
+                field_type: field.value_type(),
                 lowered: lowered_field_expression(pointer, &field),
                 offset_bytes: field.offset,
             };
@@ -16950,7 +16959,7 @@ impl Parser {
                                 .filter(|_| field.interface_type.is_pointer()),
                             base: Box::new(surface_base),
                             field: field_name,
-                            field_type: Some(field.interface_type),
+                            field_type: field.value_type(),
                             lowered: lowered_field_expression(pointer, &field),
                             offset_bytes: field.offset,
                         };
@@ -16972,7 +16981,7 @@ impl Parser {
                                 .filter(|_| field.interface_type.is_pointer()),
                             base: Box::new(surface_base),
                             field: field_name,
-                            field_type: Some(field.interface_type),
+                            field_type: field.value_type(),
                             lowered: lowered_field_expression(pointer, &field),
                             offset_bytes: field.offset,
                         };
