@@ -969,7 +969,9 @@ impl ComparisonOperand<'_> {
 
     pub(crate) fn boxed_value(&self) -> &OldMachineTerm {
         match self {
-            Self::Observation(machine) => machine.value(),
+            Self::Observation(machine) => machine
+                .unexported_read_leaf()
+                .unwrap_or_else(|| machine.value()),
             Self::Owned(value) => value,
             Self::Written(value) => value,
         }
@@ -2143,6 +2145,44 @@ mod stored_spelling_tests {
         KernelFold, KernelFoldIndex, KernelType, MachineBinaryOp, ProgramType, Variable,
         VerificationSession,
     };
+
+    #[test]
+    fn stored_machine_spelling_borrows_the_selected_narrow_read() {
+        use crate::kernel::{Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory};
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt16;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(1_021_805));
+        let read = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::UInt16)
+            .expect("UInt16 read");
+        let observation = SharedMachineIntegerTerm::from_shared(format, read.clone()).unwrap();
+        let integer = SharedIntegerTerm::from(IntegerTerm::Machine(observation.clone()));
+        let bound = KernelTerm::integer_literal(0.into());
+        let exports = KernelTermExport::machine_export_count();
+
+        let (condition, truth) = stored_machine_spelling(
+            IntegerComparisonOperator::NotEqual,
+            [integer.root(), &bound],
+        )
+        .expect("narrow machine comparison");
+        assert!(!truth);
+        let (written_format, relation, words) = condition
+            .written_comparison_operands()
+            .expect("comparison words");
+        assert_eq!((written_format, relation), (format, CompareRelation::Equal));
+        let (selected, selected_cell, kind) = words
+            .into_iter()
+            .find_map(|word| MachineOperandView::Old(word).written_read_point())
+            .expect("comparison read");
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert!(selected.is_exact_read());
+        assert_eq!(selected_cell, cell);
+        assert_eq!(kind, LoadKind::UInt16);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+        assert!(!read.has_cached_native_argument());
+    }
 
     #[test]
     fn stored_machine_spelling_retains_a_fold_under_arithmetic() {
