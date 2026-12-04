@@ -4761,7 +4761,7 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
             let m: uint64;
             views cstr_at(message, m);
             requires m <= 100u64;
-            requires click::c::stdio::literal_format(message as (uint8*), 0u64, m as int32);
+            requires click::c::stdio::format_accepts(message as (uint8*), 0u64, m as int32, List<VarArg>::Nil, FormatState::Text);
             owns out: click::c::stdio::stream(stdout);
             ensures true;
         }
