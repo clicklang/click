@@ -1419,6 +1419,11 @@ impl PureFactContext {
             && self
                 .equality_graph
                 .admitted
+                .wide_address_citations
+                .shares_root_with(&other.equality_graph.admitted.wide_address_citations)
+            && self
+                .equality_graph
+                .admitted
                 .wide_constant_sources
                 .shares_root_with(&other.equality_graph.admitted.wide_constant_sources)
             && self.prop_facts.ptr_eq(&other.prop_facts)
