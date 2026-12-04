@@ -375,7 +375,8 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
     let mut paths = Vec::new();
     let left_step_width = program_expression_pointer_step_width(state, left);
     let right_step_width = program_expression_pointer_step_width(state, right);
-    for left_path in evaluate_program_expression_paths(state, left, assumptions, budget)? {
+    for mut left_path in evaluate_expression_value_paths(state, left, assumptions, budget)? {
+        retained_expression::refuse_freed_pointer(state, &mut left_path, assumptions);
         let ExpressionPath {
             outcome: left_outcome,
             facts: left_facts,
@@ -402,23 +403,13 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
             }
         };
 
-        // A binary operator operating on a freed pointer uses its
-        // indeterminate value; see `freed_pointer_use`.
-        if let Some(undefined_behavior) = freed_pointer_use(state, &left, assumptions) {
-            paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(undefined_behavior),
-                facts: left_facts,
-                obligations: left_obligations,
-            });
-            continue;
-        }
         let right_assumptions =
             assumptions_with_path_context(assumptions, &left_facts, &left_obligations);
-        for right_path in refuse_freed_pointer_value_paths(
-            state,
-            evaluate_program_expression_paths(state, right, &right_assumptions, budget)?,
-            assumptions,
-        ) {
+        let native_left = std::cell::OnceCell::new();
+        for mut right_path in
+            evaluate_expression_value_paths(state, right, &right_assumptions, budget)?
+        {
+            retained_expression::refuse_freed_pointer(state, &mut right_path, assumptions);
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &left_facts,
                 &left_obligations,
@@ -449,11 +440,32 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
                 }
             };
 
+            if let Some((pointer, offset, step_width)) = retained_match_pointer_add_operands(
+                &left,
+                &right,
+                left_step_width,
+                right_step_width,
+            ) {
+                paths.extend(pointer_offset_by_elements_paths(
+                    state,
+                    gnu_void_arithmetic_operand(pointer),
+                    offset,
+                    step_width,
+                    false,
+                    false,
+                    facts,
+                    obligations,
+                    assumptions,
+                ));
+                continue;
+            }
             paths.extend(
                 apply_program_add(
                     state,
-                    left.clone(),
-                    right,
+                    native_left
+                        .get_or_init(|| left.clone().into_native())
+                        .clone(),
+                    right.into_native(),
                     left_step_width,
                     right_step_width,
                     facts,
@@ -468,6 +480,35 @@ pub(in crate::kernel) fn evaluate_program_add_paths(
 
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// A simple match with a symbolic scrutinee and no read operands needs no
+/// selected-read canonicalization before it forms a signed displacement.
+fn retained_match_pointer_add_operands<'a>(
+    left: &'a ExecutionValue,
+    right: &'a ExecutionValue,
+    left_step_width: Option<u32>,
+    right_step_width: Option<u32>,
+) -> Option<(Pointer, MachineOperandView<'a>, u32)> {
+    for (pointer, index, step_width) in [
+        (left, right, left_step_width),
+        (right, left, right_step_width),
+    ] {
+        if let Some(pointer) = pointer.pointer()
+            && let Some(root) = index.shared()
+            && let KernelTermNode::Match(matched) = root.node()
+            && matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
+            && matched.has_simple_int32_arms()
+            && !root.has_machine_reads()
+        {
+            return Some((
+                pointer.clone(),
+                MachineOperandView::Shared(root),
+                pointer_value_step_width(pointer, step_width)?,
+            ));
+        }
+    }
+    None
 }
 
 /// A C int32 sum `(x + a) + b` of constants whose signed sum is an int32 is
@@ -678,7 +719,7 @@ pub(in crate::kernel) fn apply_program_add(
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
-                offset,
+                MachineOperandView::Old(&offset),
                 byte_width,
                 unsigned,
                 wide,
@@ -706,7 +747,7 @@ pub(in crate::kernel) fn apply_program_add(
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
-                offset,
+                MachineOperandView::Old(&offset),
                 byte_width,
                 unsigned,
                 wide,
@@ -2907,7 +2948,10 @@ pub(in crate::kernel) fn apply_program_subtract(
             pointer_offset_by_elements_paths(
                 state,
                 pointer,
-                OldMachineTerm::subtract(OldMachineTerm::constant(0), right),
+                MachineOperandView::Old(&OldMachineTerm::subtract(
+                    OldMachineTerm::constant(0),
+                    right,
+                )),
                 byte_width,
                 false,
                 false,
@@ -2983,7 +3027,7 @@ pub(in crate::kernel) fn apply_program_subtract(
                     pointer_offset_by_elements_paths(
                         state,
                         pointer,
-                        negated,
+                        MachineOperandView::Old(&negated),
                         byte_width,
                         false,
                         wide,
@@ -3095,7 +3139,7 @@ pub(in crate::kernel) fn pointer_index_term(
 fn pointer_offset_by_elements_paths(
     state: &ExecutionState,
     pointer: Pointer,
-    offset: OldMachineTerm,
+    offset: MachineOperandView<'_>,
     byte_width: u32,
     unsigned: bool,
     wide: bool,
@@ -3125,24 +3169,33 @@ fn pointer_offset_by_elements_paths(
         (true, false) => OldMachineTerm::int64_constant(0),
         (false, _) => OldMachineTerm::constant(0),
     };
-    let zero = Proposition::condition_is(
-        if wide {
-            StoredConditionTerm::int64_equal(offset.clone(), zero_term)
-        } else {
-            StoredConditionTerm::int32_equal(offset.clone(), zero_term)
-        },
-        true,
-    );
+    let zero = match offset {
+        MachineOperandView::Old(offset) => {
+            let condition = if wide {
+                StoredConditionTerm::int64_equal(offset.clone(), zero_term)
+            } else {
+                StoredConditionTerm::int32_equal(offset.clone(), zero_term)
+            };
+            crate::kernel::canonical_condition_fact(&Proposition::condition_is(condition, true))
+        }
+        MachineOperandView::Shared(_) => Proposition::condition_is(
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [offset, MachineOperandView::Old(&zero_term)],
+            ),
+            true,
+        ),
+    };
     // A C machine index needs scalar equality evidence, not alpha matching
     // against logical requirements. The latter forces the deferred identity
     // index for every ambient fact even when this zero test misses.
-    let zero = crate::kernel::canonical_condition_fact(&zero);
     let zero_is_known = |context: &PureFactContext| {
         context.proves_exact(&zero)
             || context.contains_known(&zero)
             || matches!(&zero, Proposition::ConditionIs(condition, value)
                 if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value))
-            || (wide && context.wide_constant_from_equalities(&offset) == Some(0))
+            || (wide && context.wide_constant_from_equalities_view(offset) == Some(0))
     };
     let displaces = !(zero_is_known(assumptions)
         || (!facts.is_empty()
@@ -3162,7 +3215,13 @@ fn pointer_offset_by_elements_paths(
     let result = if literally_zero {
         pointer.clone()
     } else {
-        pointer.offset_by_typed_elements(offset.clone(), byte_width, unsigned, wide)
+        match offset {
+            MachineOperandView::Old(offset) => {
+                pointer.offset_by_typed_elements(offset.clone(), byte_width, unsigned, wide)
+            }
+            MachineOperandView::Shared(_) => pointer
+                .offset_by_shared_elements(offset.retain(MachineIntegerType::Int32), byte_width),
+        }
     };
     // A byte displacement `i * K` keeps its written spelling. When the facts
     // decide the product does not wrap, the path keeps that fact, so the
@@ -3170,8 +3229,9 @@ fn pointer_offset_by_elements_paths(
     // (`byte_product_offsets`). The term is the same either way.
     let mut facts = facts;
     if !literally_zero
+        && let MachineOperandView::Old(offset) = offset
         && let Some(no_overflow) =
-            byte_product_no_overflow(&offset, byte_width, unsigned, wide, &facts, assumptions)
+            byte_product_no_overflow(offset, byte_width, unsigned, wide, &facts, assumptions)
     {
         // Only a path whose facts are already contradictory can refuse it,
         // and such a path decides every condition; it needs no relation.
@@ -3197,20 +3257,28 @@ fn pointer_offset_by_elements_paths(
     // overflow the sum with a signed 32-bit index, so it owes no guard:
     // the guard below reads the operand as signed, which order facts over
     // an unsigned value do not decide.
-    let small_unsigned = wide && unsigned && assumptions.uint64_index_fits_int32(&offset);
+    let small_unsigned = wide && unsigned && assumptions.uint64_index_fits_int32_view(offset);
     if let Some(index) = pointer_index_from_offset(&pointer, byte_width)
         && index != OldMachineTerm::constant(0)
-        && offset != OldMachineTerm::constant(0)
+        && !matches!(offset, MachineOperandView::Old(word) if *word == OldMachineTerm::constant(0))
         && !small_unsigned
     {
         guards.push(PointerFormationGuard {
-            condition: if wide {
-                StoredConditionTerm::int64_signed_add_overflows(
-                    OldMachineTerm::int64_from_32(index),
-                    offset,
-                )
-            } else {
-                StoredConditionTerm::signed_add_overflows(index, offset)
+            condition: match offset {
+                MachineOperandView::Old(offset) if wide => {
+                    StoredConditionTerm::int64_signed_add_overflows(
+                        OldMachineTerm::int64_from_32(index),
+                        offset.clone(),
+                    )
+                }
+                MachineOperandView::Old(offset) => {
+                    StoredConditionTerm::signed_add_overflows(index, offset.clone())
+                }
+                MachineOperandView::Shared(_) => StoredConditionTerm::machine_overflows_views(
+                    MachineIntegerType::Int32,
+                    OverflowOperation::Add,
+                    [MachineOperandView::Old(&index), offset],
+                ),
             },
             value: false,
         });

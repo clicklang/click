@@ -8369,7 +8369,13 @@ impl PureFactContext {
             };
         if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
             field.root().and_then(KernelTerm::machine_predicate_roots)
-            && operands.iter().any(|operand| operand.has_machine_folds())
+            && (operands.iter().any(|operand| operand.has_machine_folds())
+                || (format == MachineIntegerType::Int32
+                    && relation == CompareRelation::Equal
+                    && value
+                    && operands
+                        .iter()
+                        .any(|operand| matches!(operand.node(), KernelTermNode::Match(_)))))
         {
             return knows_machine(format, relation, operands.map(MachineOperandView::Shared));
         }

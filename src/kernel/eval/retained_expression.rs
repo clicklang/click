@@ -1054,7 +1054,7 @@ fn slice_from_raw_parts(
     .map_value(ExecutionValue::retain_formed_pointer)
 }
 
-fn refuse_freed_pointer(
+pub(super) fn refuse_freed_pointer(
     state: &ExecutionState,
     path: &mut ExecutionValuePath,
     assumptions: &PureFactContext,
@@ -2000,6 +2000,71 @@ mod tests {
                 assert_eq!(actual.into_native(), expected, "{expression:?}");
             }
         }
+    }
+
+    #[test]
+    fn symbolic_match_index_keeps_the_written_displacement() {
+        use crate::kernel::{
+            AlgebraicValueType, KernelMatch, KernelMatchArm, KernelTermExport, OffsetTree,
+            OffsetView,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(ProgramType::Int32);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        let payload = KernelTerm::variable(ty.clone(), Variable(1_023_003));
+        let root = KernelMatch::new(
+            ty,
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![payload.clone()],
+                    binding_names: Default::default(),
+                },
+                payload,
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let base = SymbolicMemory::local_pointer("retained_index_base");
+        let pointer = Pointer::new(base.clone(), ProgramType::Int32Pointer).with_root_bounds();
+        let expression = ProgramExpression::Index(
+            Box::new(ProgramExpression::value(ProgramValue::Pointer(pointer))),
+            Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                root.clone(),
+            ))),
+        );
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 16u32));
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = super::super::expression::evaluate_program_lvalue_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let address = paths
+            .iter()
+            .find_map(|path| match &path.outcome {
+                LValueOutcome::LValue(value) => value.pointer(&state),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a formed element address, got {paths:?}"));
+        assert_eq!(address.base, base.base);
+        let OffsetView::Int32Scaled { index, byte_width } = address.offset.view() else {
+            panic!("written scaled match index");
+        };
+        assert_eq!(byte_width, 4);
+        assert_eq!(index.ty(), format);
+        assert_eq!(index.shared_operand(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
 
     #[test]
