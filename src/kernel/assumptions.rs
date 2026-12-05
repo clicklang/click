@@ -5547,7 +5547,7 @@ impl PureFactContext {
             .clone();
         self.checked_scalar_facts = Default::default();
         self.observation_comparisons = Default::default();
-        self.condition_facts_by_sides = crate::persistent::PersistentMap::default();
+        self.condition_facts_by_sides = Default::default();
         self.bool_equation_partners = crate::persistent::PersistentMap::default();
         self.address_offset_equalities_by_shape = crate::persistent::PersistentMap::default();
         self.shared_condition_variables = Default::default();

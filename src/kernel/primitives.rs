@@ -12893,6 +12893,56 @@ pub(super) enum ConditionMatchKey {
     OverflowAdd([NumericWordKey; 2]),
 }
 
+/// `PureFactContext::condition_facts_by_sides`: condition facts filed by
+/// their [`ConditionMatchKey`], read only by exact key.
+///
+/// The map orders its keys by a hash taken when a key is filed or looked up,
+/// then by the key's own order, so two different keys order in one
+/// comparison instead of a walk of both keys to their first difference. The
+/// hash reads interned identities, so that order can differ between runs
+/// and threads. Hash comparisons charge no work; only a hash tie, in
+/// practice the key found, runs the key's charged comparison, so a lookup
+/// charges the same whatever the map's shape. This type offers only exact
+/// lookup and insertion: never iterate it in key order.
+#[derive(Clone, Default)]
+pub(super) struct ConditionSideIndex(
+    crate::persistent::PersistentMap<
+        (u64, ConditionMatchKey),
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
+    >,
+);
+
+impl ConditionSideIndex {
+    fn hash(key: &ConditionMatchKey) -> u64 {
+        let mut state = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(key, &mut state);
+        std::hash::Hasher::finish(&state)
+    }
+
+    pub(super) fn get(
+        &self,
+        key: &ConditionMatchKey,
+    ) -> Option<&crate::persistent::PersistentMap<WrittenConditionKey, bool>> {
+        let hash = Self::hash(key);
+        self.0
+            .get_by(|(stored_hash, stored)| hash.cmp(stored_hash).then_with(|| key.cmp(stored)))
+    }
+
+    pub(super) fn with_inserted(
+        &self,
+        key: ConditionMatchKey,
+        facts: crate::persistent::PersistentMap<WrittenConditionKey, bool>,
+    ) -> Self {
+        Self(self.0.with_inserted((Self::hash(&key), key), facts))
+    }
+}
+
+impl std::fmt::Debug for ConditionSideIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "ConditionSideIndex({} keys)", self.0.len())
+    }
+}
+
 /// The block and first symbolic atom (canonical) of a memory base; see
 /// `ResourceContextIndex::owned_memory_by_root`.
 pub(super) type MemoryBaseRoot = (AddressBase, Option<AddressOffset>);
@@ -16854,10 +16904,7 @@ pub struct PureFactContext {
     /// reads the keys its own sides and their recorded-equality classes
     /// spell, so `has_condition_fact` never visits an unrelated fact.
     /// Derived incrementally from `condition_facts`.
-    pub(super) condition_facts_by_sides: crate::persistent::PersistentMap<
-        ConditionMatchKey,
-        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
-    >,
+    pub(super) condition_facts_by_sides: ConditionSideIndex,
     /// Stage 5, rule L-Eq: each `Bool` equality fact `a == b` filed under
     /// both operands, with the fact's truth, so a decision of one operand
     /// reads its partners without visiting any other fact.
