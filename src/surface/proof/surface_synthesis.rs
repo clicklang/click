@@ -3637,7 +3637,7 @@ fn synthesize_surface_atomic_proposition(
                     };
                     let pointer = value.pointer()?;
                     call_arguments.push(synthesize_at_read_origin(point, state, |selected| {
-                        synthesize_surface_pointer_expression(
+                        raise_predicate_pointer_argument(
                             pointer,
                             parameter_binding,
                             selected,
@@ -3648,7 +3648,7 @@ fn synthesize_surface_atomic_proposition(
                 }
                 Term::ProgramValue(value) => {
                     let expression = if let Some(pointer) = value.pointer() {
-                        synthesize_surface_pointer_expression(
+                        raise_predicate_pointer_argument(
                             pointer,
                             parameter_binding,
                             state,
@@ -5271,6 +5271,49 @@ fn binder_addressed_pointer_at_address(
 /// A whole pointer: a binder's own value by the binder, another value at a
 /// binder's address from its retained form, and any other pointer through
 /// the address routes.
+/// A predicate's pointer argument, at the view the kernel passed.
+fn raise_predicate_pointer_argument(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let expression =
+        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    spelled_at_character_view(expression, pointer.program_type())
+}
+
+/// `expression`, an address route's spelling, at the pointer type `view`.
+/// The address routes name an allocation by its region, which lowers at the
+/// pointer type that region recorded; a character view of it, such as C's
+/// `(unsigned char *)(void *)p`, is spelled through `void *`, whose
+/// conversion to a character pointer keeps the value (C11 6.3.2.3p7).
+fn spelled_at_character_view(expression: SyntaxTerm, view: ProgramType) -> Option<SyntaxTerm> {
+    let SyntaxTerm::RegionAllocation(region) = &expression else {
+        return Some(expression);
+    };
+    if !view.is_character_pointer() {
+        return Some(expression);
+    }
+    let recorded = SYNTHESIS_RECORDED_POINTS.with(|points| {
+        Some(
+            points
+                .borrow()
+                .as_ref()?
+                .region_allocation(region)
+                .ok()?
+                .program_type(),
+        )
+    })?;
+    if recorded == view {
+        return Some(expression);
+    }
+    synthesize_observation_operand(
+        synthesize_observation_operand(expression, ProgramType::VoidPointer)?,
+        view,
+    )
+}
+
 fn raise_whole_pointer(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
@@ -11176,7 +11219,7 @@ fn synthesize_pointer_equality_address(
     ) {
         synthesize_observation_operand(expression, program_type)
     } else {
-        Some(expression)
+        spelled_at_character_view(expression, program_type)
     }
 }
 
