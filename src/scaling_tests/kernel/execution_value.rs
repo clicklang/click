@@ -710,6 +710,68 @@ fn algebraic_storage_keys_from_an_earlier_epoch_compare_structurally() {
     assert!(earlier.cmp(&later).is_eq());
 }
 
+/// Re-keying a constructor whose scalar fields are unchanged and whose
+/// algebraic child differs looks each field's key up by term id instead of
+/// rebuilding it: one unit per field plus the changed spine, at every width.
+#[test]
+fn algebraic_storage_rekey_looks_up_unchanged_fields() {
+    use std::hash::Hash;
+    let mut spine = None;
+    for width in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let native = KernelMatch::test_scrutinee(vec![]);
+        let pointer = |variable| {
+            ExecutionValue::retain_formed_pointer(ProgramValue::Pointer(Pointer::new(
+                Address::symbolic(Variable(variable)),
+                ProgramType::Int32Pointer,
+            )))
+            .common_operand()
+        };
+        let leaf = |variable| {
+            KernelConstructor {
+                algebraic_type: native.algebraic_type.clone(),
+                variant: "Pointer".into(),
+                fields: vec![pointer(variable)],
+            }
+            .into_term()
+        };
+        let fields = (0..width)
+            .map(|index| pointer(998800 + index))
+            .collect::<Vec<_>>();
+        let wide = |child| {
+            let mut fields = fields.clone();
+            fields.push(child);
+            KernelConstructor {
+                algebraic_type: native.algebraic_type.clone(),
+                variant: "Shared".into(),
+                fields,
+            }
+            .into_term()
+        };
+        let key = |root| {
+            StoredExecutionValue::from(ExecutionValue::Shared(root))
+                .hash(&mut std::collections::hash_map::DefaultHasher::new());
+        };
+        let (first, second) = (wide(leaf(998790)), wide(leaf(998791)));
+        let ((), cold) = crate::instrumentation::measure_deterministic_work(|| key(first));
+        let ((), rekey) = crate::instrumentation::measure_deterministic_work(|| key(second));
+        // One lookup per unchanged field; the rest is the changed spine and
+        // does not grow with the width.
+        let overhead = rekey.checked_sub(width as usize).unwrap_or_else(|| {
+            panic!("width {width}: re-keying cost {rekey} is below one unit per field")
+        });
+        assert_eq!(
+            *spine.get_or_insert(overhead),
+            overhead,
+            "width {width}: re-keying cost {rekey} (first key {cold})"
+        );
+        assert!(
+            rekey * 2 < cold,
+            "width {width}: {rekey} vs first key {cold}"
+        );
+    }
+}
+
 #[test]
 fn pointer_storage_keys_keep_growing_offsets_shared_and_session_scoped() {
     use crate::kernel::{KernelAddressOffset, SharedAddress};
