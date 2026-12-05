@@ -873,21 +873,28 @@ pub(super) fn scoped_loop_exit_facts(
     };
     let mut written_exports = BTreeSet::new();
     if !claims.is_empty() {
+        // An exit's scope is built when a claim first reaches it: a claim
+        // stops at the first exit that does not state it, so most exits'
+        // scopes are never needed.
         let exit_inputs = exits
             .iter()
-            .map(|(state, facts)| {
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
+        let exit_scopes = exits
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
+        let exit_scope = |index: usize| {
+            let (state, facts) = &exits[index];
+            let (records, available) = exit_inputs[index].get_or_init(|| {
                 let mut available = context.pure_facts.clone();
                 available.extend(facts.iter().map(|fact| fact.proposition().clone()));
                 (
                     loop_exit_recorded_states(loop_index, state, iterations, context, environment),
                     available,
                 )
-            })
-            .collect::<Vec<_>>();
-        let exit_scopes = exits
-            .iter()
-            .zip(&exit_inputs)
-            .map(|((state, _), (records, available))| {
+            });
+            exit_scopes[index].get_or_init(|| {
                 loop_exit_scope(
                     loop_index,
                     state,
@@ -898,7 +905,7 @@ pub(super) fn scoped_loop_exit_facts(
                     environment,
                 )
             })
-            .collect::<Vec<_>>();
+        };
         let lower = |scope: &Proof<'_>, claim| {
             without_open_obligation_probe(|| {
                 scope.lower_surface_proposition_direct(claim, "written loop exit fact")
@@ -909,7 +916,8 @@ pub(super) fn scoped_loop_exit_facts(
                 continue;
             };
             if addresses_in_scope(&joined)
-                && exit_scopes.iter().all(|exit| {
+                && (0..exits.len()).all(|index| {
+                    let exit = exit_scope(index);
                     lower(exit, claim)
                         .is_ok_and(|lowered| exit.facts().has_stated_conjunct(&lowered))
                 })
