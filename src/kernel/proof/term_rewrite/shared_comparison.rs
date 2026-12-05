@@ -186,10 +186,11 @@ impl TermRewrite<'_> {
                 } else {
                     KernelTermImport::default().stored_condition(&condition)
                 };
-                // Substitution can replace a variable by shared arithmetic.
-                // Rebuild that changed guard through the same root-only
-                // comparison constructor as evaluation, so a fold's next
-                // cell has the same spelling as the instantiated source.
+                // Substitution can replace a variable by shared arithmetic
+                // or a literal. Rebuild that changed guard as lowering
+                // builds a written guard comparison, so the guard lowers
+                // back from its spelling: a native comparison stays native
+                // whatever its operands now hold.
                 let guard = if guard != arguments[0] && !preserve {
                     if let KernelTermNode::BoolCompare {
                         format,
@@ -197,13 +198,13 @@ impl TermRewrite<'_> {
                         arguments,
                     } = guard.node()
                     {
-                        let condition =
-                            crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                                *format,
-                                *relation,
-                                arguments.each_ref().map(MachineOperandView::Shared),
-                            );
-                        condition.kernel_operand()
+                        crate::kernel::machine_integer::comparison::stored_logical_comparison(
+                            *format,
+                            *relation,
+                            arguments.each_ref().map(MachineOperandView::Shared),
+                            true,
+                        )
+                        .kernel_operand()
                     } else {
                         guard
                     }
