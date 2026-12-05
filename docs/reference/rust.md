@@ -1983,7 +1983,12 @@ and `-> Box<u32>`, `result == b` says `result`'s address is `b`'s and
 deeper. The type is the one the signature declares for a parameter or
 `result`, and `*e`'s is the cell's type its declaration gives,
 `owns T(*self)`; no rule names `Box`. A comparison of the direct parts alone
-casts one side, `(result as (uint32*)) == b`, and raised facts print that way.
+casts one side to a raw pointer, `(result as *mut u32) == b`, or
+`old(b as *mut T) == result` for a value read at entry, and raised facts
+print that way; the cast keeps the address, so it lowers to exactly that
+comparison, and a generic contract's `*mut T` reads `*mut Box<u32>` at
+`T = Box<u32>`. A raised conjunction of the direct parts' comparison and the
+cells' equality prints as the `a == b` it lowers like.
 A reference, a raw pointer, a field and a call result declare no such type,
 and `==` on them compares what they are. `Box::new`'s `*result == x` at
 `T = Box<u32>` therefore keeps the inner `u32`: the fixture's `wrap`, `boxed`

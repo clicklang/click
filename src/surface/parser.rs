@@ -10,7 +10,7 @@ mod rust_generic_traits;
 mod rust_literals;
 mod rust_reference_authority;
 pub(in crate::surface) use rust_reference_authority::{
-    DeclaredRustType, declared_owning_comparison,
+    DeclaredRustType, declared_owning_comparison, names_parameter,
 };
 mod rust_type_resources;
 use super::names;
@@ -19650,6 +19650,11 @@ impl Parser {
                 Some(Token::Ident(name)) if matches!(name.as_str(), "void" | "struct" | "const" | "volatile")
                     || rust_syntax::click_numeric_cast_type(name).is_some()
             ),
+            // A Rust raw pointer type, `p as *mut u32`.
+            Some(Token::Star) => {
+                self.verifies_rust()
+                    && matches!(self.tokens.get(index + 2), Some(Token::Ident(word)) if matches!(word.as_str(), "mut" | "const"))
+            }
             _ => false,
         }
     }
