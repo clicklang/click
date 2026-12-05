@@ -2610,6 +2610,70 @@ fn scaling_assertion_rejects_a_quadratic_curve() {
 /// thread, and dropped twice more with a shared suffix, since a node another
 /// version still holds must stop the walk rather than be unlinked from under
 /// it.
+/// The index of the region whose footprint ends at each memory is kept in
+/// one lookup of the region's entry per region exit, and removed in one
+/// lookup: neither grows with the regions recorded before.
+#[test]
+fn writing_region_index_upkeep_is_constant_per_region() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{Address, OldMachineTerm, ProgramValue, SymbolicMemory, Variable};
+    let point = |index, kind| {
+        ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind,
+        })
+    };
+    let record = |states: &mut RecordedStates, memory: &mut SymbolicMemory, index: usize| {
+        states.insert(
+            point(index, ProgramPointKind::Entry),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+        *memory = memory.clone().store(
+            Address::symbolic(Variable(900_000 + index as u64)),
+            ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
+        );
+        states.insert(
+            point(index, ProgramPointKind::Exit),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+    };
+    let samples = [16_usize, 64, 256].map(|size| {
+        let mut memory = SymbolicMemory::new();
+        let mut states = RecordedStates::new();
+        for index in 0..size {
+            record(&mut states, &mut memory, index);
+        }
+        states.insert(
+            point(size, ProgramPointKind::Entry),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+        let memory = memory.store(
+            Address::symbolic(Variable(900_000 + size as u64)),
+            ProgramValue::Int32(OldMachineTerm::constant(size as u32)),
+        );
+        let state = ExecutionState::new().with_memory(memory.clone());
+        let exit = crate::kernel::intern_memory_ref(&memory);
+        let (_, insert) = measure_deterministic_work(|| {
+            states.insert(point(size, ProgramPointKind::Exit), state)
+        });
+        assert_eq!(
+            states.region_writing_memory(&exit),
+            Some(&CodeRegionRef::Region(size))
+        );
+        let (_, remove) =
+            measure_deterministic_work(|| states.remove(&point(size, ProgramPointKind::Exit)));
+        assert_eq!(states.region_writing_memory(&exit), None);
+        (size, insert, remove)
+    });
+    eprintln!("writing region upkeep (regions, insert, remove): {samples:?}");
+    assert!(
+        samples
+            .iter()
+            .all(|&(_, insert, remove)| insert <= samples[0].1 + 2 && remove <= samples[0].2 + 2),
+        "writing region upkeep grew with unrelated regions: {samples:?}"
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s in the parallel gate"]
