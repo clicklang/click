@@ -5064,3 +5064,36 @@ fn a_returned_error_renders_the_same_anywhere() {
         .expect("the session checks its own proof again");
     assert_eq!(rewritten.report(), report);
 }
+
+/// A struct value's report spells the struct with its own program's fields,
+/// whatever another program declared under the same struct name before it.
+#[test]
+fn a_struct_value_spells_its_own_programs_fields() {
+    let verify = |fields: &str, function: &str| {
+        let c = format!(
+            "struct sv_probe_pair {{ {fields} }};\n\n\
+             void {function}(struct sv_probe_pair* dst, const struct sv_probe_pair* src) {{\n}}\n"
+        );
+        let click = format!(
+            "verifying \"p.c\";\n\nvoid {function}(struct sv_probe_pair* dst, const struct sv_probe_pair* src) {{\n    \
+             owns *dst;\n    views *src;\n    requires separate(memory(*dst), memory(*src));\n    \
+             ensures *dst == *src;\n}}\n"
+        );
+        crate::surface::verify_c_sources(&click, &[("p.c", c.as_str())])
+            .expect_err("nothing copies the struct")
+    };
+    // Another program declares a struct of the same name first.
+    let other = verify("int32 lo; int32 hi;", "other");
+    assert!(
+        other.report().contains("ensures *dst == *src"),
+        "{}",
+        other.report()
+    );
+    let own = verify("int32 x; int32 y;", "own");
+    let report = own.report();
+    assert!(report.contains("ensures *dst == *src"), "{report}");
+    assert!(
+        !report.contains(".lo") && !report.contains(".hi"),
+        "{report}"
+    );
+}
