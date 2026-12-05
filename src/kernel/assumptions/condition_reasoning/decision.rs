@@ -3095,13 +3095,18 @@ fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation
 
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
+///
+/// While reads are kept as written ([`with_reads_as_written`]), only reads of
+/// a string literal's bytes are replaced, by the bytes its text defines
+/// (`eval::literal_form`).
 fn condition_after_read(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
-    if reads_as_written() {
-        return None;
-    }
-    let Proposition::ConditionIs(resolved, true) =
-        crate::kernel::eval::comparison_form(&Proposition::condition_is(condition.clone(), true))?
-    else {
+    let proposition = Proposition::condition_is(condition.clone(), true);
+    let resolved = if reads_as_written() {
+        crate::kernel::eval::literal_form(&proposition)?
+    } else {
+        crate::kernel::eval::comparison_form(&proposition)?
+    };
+    let Proposition::ConditionIs(resolved, true) = resolved else {
         return None;
     };
     Some(resolved)

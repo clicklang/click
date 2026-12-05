@@ -4044,6 +4044,55 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     (&resolved != proposition).then_some(resolved)
 }
 
+/// `proposition` with each byte read of a string literal replaced by the
+/// byte the literal's own text defines, or `None` when it reads none.
+///
+/// A literal's bytes are part of the immutable object's definition, fixed by
+/// the program text with no store to name, so a read of one is its byte in
+/// every context. The byte comes from the address's literal alone: no
+/// memory state, run slot or fact is consulted, and no other cell is
+/// resolved. Lowering, which keeps every other read as written
+/// ([`crate::kernel::assumptions::with_reads_as_written`]), decides by this.
+pub(crate) fn literal_form(proposition: &Proposition) -> Option<Proposition> {
+    let mut collector =
+        crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector::uncharged();
+    collector.collect_read_terms();
+    collector.collect(proposition);
+    let replacements = collector
+        .take_read_inputs()
+        .filter_map(|(read, kind)| {
+            let format = match kind {
+                LoadKind::UInt8 => MachineIntegerType::UInt8,
+                LoadKind::Int8 => MachineIntegerType::Int8,
+                _ => return None,
+            };
+            let (_, address) = read.parts();
+            let address = address.written().ok()?;
+            let AddressBase::StringLiteral { bytes, .. } = &address.base else {
+                return None;
+            };
+            let OffsetView::Constant(offset) = address.offset.view() else {
+                return None;
+            };
+            let byte = *bytes.get(usize::try_from(offset).ok()?)?;
+            Some((
+                read.written_scalar(kind),
+                WrittenWordSlot::from(OldMachineTerm::literal_word(format, byte.into())),
+            ))
+        })
+        .collect::<Vec<_>>();
+    if replacements.is_empty() {
+        return None;
+    }
+    let resolved =
+        crate::kernel::proof::term_rewrite::TermRewrite::comparison_read_batch_with_algebraic(
+            proposition,
+            replacements,
+            &std::collections::HashMap::new(),
+        )?;
+    (&resolved != proposition).then_some(resolved)
+}
+
 fn read_over_write_pointer_equality(stored: &StoredConditionTerm) -> Option<StoredConditionTerm> {
     use crate::kernel::PointerEquality;
     match stored.pointer_equality()? {
