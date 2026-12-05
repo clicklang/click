@@ -1950,8 +1950,12 @@ that `sizeof(T) > 0`, and a free of a box the callee does not own.
 What a value owns is its type's resource applied to it, `T(v)`, and a box
 owns its value's: `type Box<T>` holds `owns T(*self);`, and `Box::new(x)`
 consumes `T(x)` and produces `T(*result)`. For a scalar, a `Copy` type
-parameter, or a crate struct, `T(v)` is nothing and is not written; a crate
-struct's own type resource is later work. For a box, `Box<u32>(v)`. For an
+parameter, or a crate struct, `T(v)` is nothing and is not written. An
+instance of a generic crate struct with no box field owns what its fields'
+values own: `Wrap<T>(w)` for `struct Wrap<T> { value: T, count: u32 }` is
+`T(w.value)`, written out as that, and at `Wrap<u32>` it is nothing. A
+generic struct that holds a box, a list's node, has no derived type resource
+yet and states its own. For a box, `Box<u32>(v)`. For an
 unbounded type parameter it is an opaque resource named by the parameter,
 `T(x)`, which only contracts move: a by-value parameter `x: T` consumes
 `T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
@@ -1970,7 +1974,13 @@ the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
 
 Dropping a value drops what it owns. The drop of a value of a type
 parameter is the abstract drop, a call of the library's `mem::drop<T>`,
-which consumes `T(x)`; at an instance it is that type's drop glue. A box
+which consumes `T(x)`; at an instance it is that type's drop glue. The drop
+of a generic struct with no `Drop` of its own, whose field holds a value of a
+type parameter, is the same call at the struct's type, `mem::drop<Wrap<T>>`,
+a step at the drop that consumes `Wrap<T>(w)`. A by-value `w: Wrap<T>` and a
+result `-> Wrap<T>` move it with no clause written, and a generic call at a
+box type argument moves the box's: the fixture's `wrap_nested` moves a box
+into a `Wrap<Box<u32>>` and frees it by dropping that. A box
 of a box or of a type parameter drops the value in it the same way,
 `mem::drop<Box<u32>>(*b)`, before `Box::drop` frees the box, so the
 fixture's `drop_nested` and `discard_nested` free both boxes of a

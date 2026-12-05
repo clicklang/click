@@ -416,33 +416,75 @@ fn impl_instance(
     tokens
 }
 
-/// The values an instance moves in or out at a box type argument: each
-/// by-value parameter `x: T` and a result `-> T` whose `T` is a box, with the
-/// access its contract takes, `consumes` or `produces`, the box's type and
-/// the value's name in the instance. A generic contract that writes `T(x)`
-/// itself has it substituted and needs none.
+/// The values an instance moves in or out that own something at its type
+/// arguments: each by-value parameter and a result whose type, read at the
+/// arguments, is a box, `x: T` at `T = Box<u32>`, or an instance of a generic
+/// crate struct, `w: m::Wrap<T>`, with the access its contract takes,
+/// `consumes` or `produces`, the type's spelling and the value's name in the
+/// instance. The type resource writer reads a struct instance that owns
+/// nothing as no clause. A generic contract whose resource clause names the
+/// value states what it owns itself and needs none.
 fn moved_boxes(
     source: &[Spanned],
     block: &Block,
     substitution: &BTreeMap<&String, &String>,
     parameters: &[String],
 ) -> Vec<(&'static str, String, String)> {
-    let boxed = |name: &str| {
-        substitution
-            .iter()
-            .find(|(parameter, _)| parameter.as_str() == name)
-            .map(|(_, argument)| {
-                crate::languages::rust::names::display_rust_names(argument).into_owned()
-            })
-            .filter(|spelled| spelled.starts_with("Box<"))
+    // The type `ty` at the arguments, when a value of it owns something.
+    let owning = |ty: &[Spanned]| {
+        let mut spelled = String::new();
+        let mut substituted = false;
+        for (token, _) in ty {
+            match token {
+                Token::Ident(word) => {
+                    if let Some(argument) = substitution
+                        .iter()
+                        .find(|(parameter, _)| parameter.as_str() == word)
+                        .map(|(_, argument)| argument)
+                    {
+                        substituted = true;
+                        spelled
+                            .push_str(&crate::languages::rust::names::display_rust_names(argument));
+                    } else {
+                        spelled.push_str(word);
+                    }
+                }
+                Token::ColonColon => spelled.push_str("::"),
+                Token::LessThan => spelled.push('<'),
+                Token::GreaterThan => spelled.push('>'),
+                Token::ShiftRight => spelled.push_str(">>"),
+                Token::Comma => spelled.push_str(", "),
+                _ => return None,
+            }
+        }
+        let generic_struct = matches!(ty, [(Token::Ident(_), _), (Token::ColonColon, _), ..])
+            && ty.iter().any(|(token, _)| *token == Token::LessThan);
+        let boxed = spelled.starts_with("Box<") || generic_struct_spelling(&spelled);
+        (substituted && (boxed || generic_struct)).then_some(spelled)
     };
-    let clauses = &source[block.parameters.1 + 1..=block.clauses_end];
-    // `T(value)` written in the generic contract.
-    let written = |parameter: &str, value: &str| {
-        clauses.windows(4).any(|window| {
-            matches!(window, [(Token::Ident(t), _), (Token::LParen, _), (Token::Ident(v), _), (Token::RParen, _)]
-                if t == parameter && v == value)
-        })
+    let head = &source[block.parameters.1 + 1..=block.clauses_end];
+    let clauses = head
+        .iter()
+        .position(|(token, _)| *token == Token::LBrace)
+        .map_or(&head[..0], |brace| &head[brace + 1..]);
+    // A resource clause of the generic contract naming `value`.
+    let written = |value: &str| {
+        super::rust_trait_objects::split_clauses(clauses)
+            .iter()
+            .filter(|clause| {
+                matches!(clause.first(), Some((Token::Ident(word), _))
+                    if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces"))
+            })
+            .any(|clause| {
+                clause.iter().enumerate().any(|(at, (token, _))| {
+                    matches!(token, Token::Ident(word) if word == value)
+                        && !(at > 0
+                            && matches!(
+                                clause[at - 1].0,
+                                Token::Dot | Token::Arrow | Token::ColonColon
+                            ))
+                })
+            })
     };
     let mut moved = Vec::new();
     let open = block.parameters.1 + 1;
@@ -461,16 +503,10 @@ fn moved_boxes(
         }
         if at == close || (depth == 0 && source[at].0 == Token::Comma) {
             let first = start + usize::from(is_ident(source.get(start), "mut"));
-            if let Some(
-                [
-                    (Token::Ident(name), _),
-                    (Token::Colon, _),
-                    (Token::Ident(ty), _),
-                ],
-            ) = source.get(first..first + 3)
-                && first + 3 == at
-                && let Some(spelled) = boxed(ty)
-                && !written(ty, name)
+            if let Some([(Token::Ident(name), _), (Token::Colon, _)]) = source.get(first..first + 2)
+                && first + 2 < at
+                && let Some(spelled) = owning(&source[first + 2..at])
+                && !written(name)
             {
                 let value = parameters
                     .get(position)
@@ -484,14 +520,24 @@ fn moved_boxes(
             start = at + 1;
         }
     }
-    if let Some([(Token::Arrow, _), (Token::Ident(ty), _), (Token::LBrace, _)]) =
-        source.get(close + 1..close + 4)
-        && let Some(spelled) = boxed(ty)
-        && !written(ty, "result")
+    if source.get(close + 1).map(|(token, _)| token) == Some(&Token::Arrow)
+        && let Some(body) = (close + 2..source.len()).find(|&at| source[at].0 == Token::LBrace)
+        && let Some(spelled) = owning(&source[close + 2..body])
+        && !written("result")
     {
         moved.push(("produces", spelled, "result".to_string()));
     }
     moved
+}
+
+/// Whether a type spelled as Rust writes it, `m::Wrap<Box<u32>>`, is an
+/// instance of a crate type: a path with type arguments.
+fn generic_struct_spelling(spelled: &str) -> bool {
+    spelled
+        .split('<')
+        .next()
+        .is_some_and(|path| path.contains("::"))
+        && spelled.contains('<')
 }
 
 /// The instance block of the generic `fn` block at `start` at `arguments`:

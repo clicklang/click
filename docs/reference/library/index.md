@@ -8813,21 +8813,24 @@ these for `Box::new` and for each box's drop, at the boxed struct
 ```click
 fn mem::drop<T>(x: T) {
     consumes T(x);
+    ensures true;
 }
 ```
 
 **Meaning:** `core::mem::drop(x)` drops `x`, consuming what it owns,
 `T(x)`: nothing for a scalar, a `Copy` type parameter, or a crate struct;
-the box's resource for a box. It is the abstract drop
+the box's resource for a box; what its fields own for a generic struct with
+no box field. It is the abstract drop
 ([Boxes](../rust.md#boxes)): the importer calls it for the compiler's drop
-of a value of a type parameter (`mem::drop<T>`), and for the value in a box
+of a value of a type parameter (`mem::drop<T>`), of such a generic struct
+(`mem::drop<Wrap<T>>`), and for the value in a box
 of a box or of a type parameter before `Box::drop` frees the box
 (`mem::drop<Box<u32>>`, then `Box::drop<Box<u32>>`). At an instance it is
 the type's drop glue, which consumes the same resource.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `drop_nested` and `discard_nested` free both boxes of a `Box<Box<u32>>`, and a `discard_box` that also hands back `T(*b)` after dropping it is refused.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `drop_nested` and `discard_nested` free both boxes of a `Box<Box<u32>>`, `wrap_nested` frees the box in a `Wrap<Box<u32>>`, and a `discard_box` or `discard_wrap` that also hands back what it dropped is refused.
 
 ### `slice::swap<T>`
 
