@@ -2802,79 +2802,295 @@ impl CompareRelation {
     /// low-word equality follows from exact full-width equality.
     pub(crate) fn uint64_index_order_guards(
         self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<[StoredConditionTerm; 2]> {
-        fn wide(term: &OldMachineTerm) -> Option<OldMachineTerm> {
-            match term {
-                cast_term!(UInt32From64, value) => Some(value.as_ref().clone()),
-                literal_word
-                    if let Some(value) = &literal_word.written_word32_bits()
-                        && constant_u32(*value) <= i32::MAX as u32 =>
-                {
-                    Some(OldMachineTerm::uint64_constant(u64::from(constant_u32(
-                        *value,
-                    ))))
-                }
-                binary_term!(Int32, Add, left, right) if right.as_const().is_some() => {
-                    let cast_term!(UInt32From64, value) = left.as_ref() else {
-                        return None;
-                    };
-                    Some(OldMachineTerm::uint64_add(
-                        value.as_ref().clone(),
-                        OldMachineTerm::uint64_constant(right.as_const()? as u64),
-                    ))
-                }
-                _ => None,
-            }
+        use MachineIntegerType::UInt64;
+        use MachineOperandView as V;
+        fn literal(value: u64) -> KernelTerm {
+            KernelTerm::machine_word(UInt64, u128::from(value))
         }
-        let (a, b, strict) = match self {
+        fn low_word(input: V<'_>) -> Option<V<'_>> {
+            let (MachineCastSpelling::UInt32From64, _, _, value) =
+                input.written_input_view().cast()?
+            else {
+                return None;
+            };
+            Some(value)
+        }
+        fn word_constant(input: V<'_>) -> Option<u32> {
+            let input = input.written_input_view();
+            input.written_word32().or_else(|| input.word32_constant())
+        }
+        fn wide(input: V<'_>) -> Option<KernelTerm> {
+            let input = input.written_input_view();
+            let retain = |value| match value {
+                V::Shared(root) => root.clone(),
+                // An explicit declared name may also have a registered read.
+                // Keep the name selected by the written low-word operand.
+                V::Old(word) => KernelTerm::written_machine_operand(UInt64, word),
+            };
+            if let Some(value) = low_word(input) {
+                return Some(retain(value));
+            }
+            if let Some(value) = input.written_word32() {
+                return (value <= i32::MAX as u32).then(|| literal(u64::from(value)));
+            }
+            // The written rule admits only a low word on the left of the
+            // signed 32-bit addition, even though addition is commutative.
+            let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) =
+                input.binary()?
+            else {
+                return None;
+            };
+            let value = low_word(left)?;
+            let addend = u64::from(word_constant(right)?);
+            if let V::Old(value) = value {
+                let sum = OldMachineTerm::uint64_add(
+                    value.clone(),
+                    OldMachineTerm::uint64_constant(addend),
+                );
+                return Some(retain(V::Old(&sum)));
+            }
+            if addend == 0 {
+                return Some(retain(value));
+            }
+            if let Some((UInt64, MachineBinaryOp::Subtract, [inner, taken])) = value.binary()
+                && matches!(taken.written_literal_bits(), Some((UInt64, bits)) if constant_u64(bits) == addend)
+            {
+                return Some(retain(inner));
+            }
+            if let Some(constant) = value.uint64_constant() {
+                return Some(literal(constant.wrapping_add(addend)));
+            }
+            Some(KernelTerm::machine_binary_shared(
+                UInt64,
+                MachineBinaryOp::Add,
+                [
+                    retain(value).with_machine_observation_type(UInt64),
+                    literal(addend),
+                ],
+            ))
+        }
+        let (a, b, relation) = match self {
             Self::Equal => {
+                let [a, b] = [wide(left)?, wide(right)?];
+                // Keep the written equality reductions for null and alignment.
+                // The order guards below consume retained views throughout.
                 return Some([
-                    StoredConditionTerm::int64_equal(wide(left)?, wide(right)?),
+                    StoredConditionTerm::int64_equal(
+                        V::Shared(&a).written_predicate_operand().into_owned(),
+                        V::Shared(&b).written_predicate_operand().into_owned(),
+                    ),
                     StoredConditionTerm::constant(true),
                 ]);
             }
-            Self::LessThan => (left, right, true),
-            Self::GreaterThan => (right, left, true),
-            Self::LessEqual => (left, right, false),
-            Self::GreaterEqual => (right, left, false),
+            Self::LessThan => (left, right, Self::LessThan),
+            Self::GreaterThan => (right, left, Self::LessThan),
+            Self::LessEqual => (left, right, Self::LessEqual),
+            Self::GreaterEqual => (right, left, Self::LessEqual),
         };
-        if !strict && a.as_const() == Some(0) {
-            let b = wide(b)?;
+        let order = |relation, a: &KernelTerm, b: &KernelTerm| {
+            StoredConditionTerm::unsigned_word64_order_views(relation, V::Shared(a), V::Shared(b))
+        };
+        let signed_limit = || literal(i32::MAX as u64);
+        if relation == Self::LessEqual && word_constant(a) == Some(0) {
             return Some([
-                StoredConditionTerm::uint64_less_equal(
-                    b,
-                    OldMachineTerm::uint64_constant(i32::MAX as u64),
-                ),
+                order(Self::LessEqual, &wide(b)?, &signed_limit()),
                 StoredConditionTerm::constant(true),
             ]);
         }
         let a = wide(a)?;
-        if !strict
-            && let Some(limit) = b.as_const()
+        if relation == Self::LessEqual
+            && let Some(limit) = word_constant(b)
             && limit <= i32::MAX as u32
         {
             return Some([
-                StoredConditionTerm::uint64_less_equal(
-                    a.clone(),
-                    OldMachineTerm::uint64_constant(limit as u64),
-                ),
+                order(Self::LessEqual, &a, &literal(u64::from(limit))),
                 StoredConditionTerm::constant(true),
             ]);
         }
         let b = wide(b)?;
         Some([
-            if strict {
-                StoredConditionTerm::uint64_less_than(a.clone(), b.clone())
-            } else {
-                StoredConditionTerm::uint64_less_equal(a.clone(), b.clone())
-            },
-            StoredConditionTerm::uint64_less_equal(
-                b.clone(),
-                OldMachineTerm::uint64_constant(i32::MAX as u64),
-            ),
+            order(relation, &a, &b),
+            order(Self::LessEqual, &b, &signed_limit()),
         ])
+    }
+}
+
+#[cfg(test)]
+mod index_order_guard_tests {
+    use super::*;
+
+    #[test]
+    fn retained_index_guards_keep_the_selected_read_and_unsigned_order() {
+        use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt64};
+        use MachineOperandView::Shared;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let cell = Address::symbolic(Variable(1_007_020));
+        let narrow = |root: KernelTerm| {
+            KernelTerm::machine_cast_shared(MachineCastSpelling::UInt32From64, UInt64, Int32, root)
+        };
+        let bound = OldMachineTerm::uint64_constant(i32::MAX as u64);
+        let zero = KernelTerm::machine_word(Int32, 0);
+        let max = KernelTerm::machine_word(Int32, i32::MAX as u128);
+        let out_of_range = KernelTerm::machine_word(Int32, i32::MAX as u128 + 1);
+        let wide_variable = KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt64),
+            Variable(1_007_021),
+        );
+        let variable = wide_variable.retained_machine_leaf().unwrap();
+        let low_variable = narrow(wide_variable);
+
+        for selected in [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ] {
+            let read =
+                KernelTerm::scalar_read_descriptor(UInt64, &selected, &cell, LoadKind::Bits64)
+                    .unwrap();
+            let low_read = narrow(read.clone());
+            let native_read =
+                OldMachineTerm::read_named(selected.clone(), cell.clone(), LoadKind::Bits64);
+            let strict = [
+                StoredConditionTerm::uint64_less_than(native_read.clone(), variable.clone()),
+                StoredConditionTerm::uint64_less_equal(variable.clone(), bound.clone()),
+            ];
+            let bounded = [
+                StoredConditionTerm::uint64_less_equal(native_read.clone(), bound.clone()),
+                StoredConditionTerm::constant(true),
+            ];
+            let exports = KernelTermExport::machine_export_count();
+            for (relation, operands, expected) in [
+                (LessThan, [&low_read, &low_variable], &strict),
+                (GreaterThan, [&low_variable, &low_read], &strict),
+                (LessEqual, [&zero, &low_read], &bounded),
+                (GreaterEqual, [&max, &low_read], &bounded),
+            ] {
+                let guards = relation
+                    .uint64_index_order_guards(operands.map(Shared))
+                    .unwrap();
+                assert!(guards.iter().zip(expected).all(|(actual, expected)| {
+                    actual
+                        .producer_view()
+                        .syntax_equal(expected.producer_view())
+                }));
+                let (UInt64, _, [selected_operand, _]) =
+                    guards[0].producer_view().comparison().unwrap()
+                else {
+                    panic!("unsigned guard");
+                };
+                let Shared(root) = selected_operand else {
+                    panic!("retained read");
+                };
+                assert_eq!(root.id(), read.id());
+                let (at, address, kind) = selected_operand.written_read_point().unwrap();
+                assert!(at.written_read_key() == selected.written_read_key());
+                assert_eq!((address, kind), (cell.clone(), LoadKind::Bits64));
+            }
+            assert!(
+                LessEqual
+                    .uint64_index_order_guards([&low_read, &out_of_range].map(Shared))
+                    .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn retained_index_guards_keep_written_addition_and_refuse_other_shapes() {
+        use CompareRelation::{LessEqual, LessThan};
+        use MachineIntegerType::{Int32, UInt32, UInt64};
+        use MachineOperandView::Shared;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt64),
+            Variable(1_007_022),
+        );
+        let native = root.retained_machine_leaf().unwrap();
+        let two = KernelTerm::machine_word(UInt64, 2);
+        let subtraction = KernelTerm::machine_binary_shared(
+            UInt64,
+            MachineBinaryOp::Subtract,
+            [root.clone(), two],
+        );
+        let low = |root| {
+            KernelTerm::machine_cast_shared(MachineCastSpelling::UInt32From64, UInt64, Int32, root)
+        };
+        let narrow_two = KernelTerm::machine_word(Int32, 2);
+        let limit = KernelTerm::machine_word(Int32, 7);
+        let add = |format, left, right| {
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for (source, expected) in [
+            (
+                root.clone(),
+                OldMachineTerm::uint64_add(native.clone(), OldMachineTerm::uint64_constant(2)),
+            ),
+            (subtraction, native),
+        ] {
+            let order = add(Int32, low(source.clone()), narrow_two.clone());
+            let guards = LessEqual
+                .uint64_index_order_guards([&order, &limit].map(Shared))
+                .unwrap();
+            let native = StoredConditionTerm::uint64_less_equal(
+                expected,
+                OldMachineTerm::uint64_constant(7),
+            );
+            assert!(
+                guards[0]
+                    .producer_view()
+                    .syntax_equal(native.producer_view())
+            );
+            assert_eq!(guards[1].producer_view().constant(), Some(true));
+            for refused in [
+                add(Int32, narrow_two.clone(), low(source.clone())),
+                add(UInt32, low(source.clone()), narrow_two.clone()),
+                add(Int32, low(source), low(root.clone())),
+            ] {
+                assert!(
+                    LessThan
+                        .uint64_index_order_guards([&refused, &limit].map(Shared))
+                        .is_none()
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_index_guard_keeps_the_written_name_of_a_registered_read() {
+        use MachineIntegerType::{Int32, UInt64};
+        use MachineOperandView::Old;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::starting_at(&SymbolicMemory::new()),
+            Address::symbolic(Variable(1_007_023)),
+            LoadKind::Bits64,
+        );
+        let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+        let low = OldMachineTerm::cast_node(
+            MachineCastSpelling::UInt32From64,
+            UInt64,
+            Int32,
+            OldMachineTerm::var(name),
+        );
+        let limit = OldMachineTerm::constant(7);
+        let guards = CompareRelation::LessEqual
+            .uint64_index_order_guards([Old(&low), Old(&limit)])
+            .unwrap();
+        let (UInt64, CompareRelation::LessEqual, [operand, _]) =
+            guards[0].producer_view().comparison().unwrap()
+        else {
+            panic!("unsigned bound");
+        };
+        assert_eq!(operand.variable(), Some(&name));
+        assert_eq!(operand.read_kind(), None);
     }
 }
 
