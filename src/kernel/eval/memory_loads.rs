@@ -7065,6 +7065,82 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 mod tests {
 
     #[test]
+    fn a_c_read_respelled_through_a_footprint_alias_keeps_its_written_address() {
+        // A footprint and an admitted alias select the owner's spelling for
+        // a model pointer's cell. The C read keeps the address it was written
+        // at, so the term is the one it lowers to without the alias; one
+        // certified read equation relates it to the read at the owner.
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_100)), 1, false),
+        );
+        let alias = Address::symbolic(Variable(95_101));
+        let empty = PureFactContext::new();
+        let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
+            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                owner.clone(),
+                0u32.into(),
+                3u32.into(),
+                4,
+            )),
+        );
+        let before = empty.assume_proposition(Proposition::ResourceComposition(resources));
+        let context = before
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&owner, &alias), true);
+        let memory = SymbolicMemory::new();
+        let read = |pointer: &Address, context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                &memory,
+                pointer.clone(),
+                ProgramType::Int32,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one C read expected: {paths:?}");
+            };
+            path.clone()
+        };
+        let written = alias.offset_by_bytes(4);
+        assert_eq!(
+            logical_memory_load_address(&memory, written.clone(), ProgramType::Int32, &context),
+            owner.offset_by_bytes(4),
+            "the footprint must select the owner's spelling"
+        );
+        let with = read(&written, &context);
+        let without = read(&written, &before);
+        assert_eq!(
+            with.outcome, without.outcome,
+            "the alias changed the lowered read"
+        );
+        assert!(without.facts.is_empty());
+        assert!(
+            with.facts
+                .iter()
+                .any(ExecutionPureFact::is_logical_read_equation),
+            "the selected cell must enter as a read equation"
+        );
+        let ExpressionOutcome::Value(ProgramValue::Int32(value)) = &with.outcome else {
+            panic!("int32 read expected");
+        };
+        let ExpressionOutcome::Value(ProgramValue::Int32(at_owner)) =
+            read(&owner.offset_by_bytes(4), &before).outcome
+        else {
+            panic!("int32 read expected");
+        };
+        assert_ne!(value, &at_owner, "the two spellings are distinct reads");
+        let retained = assumptions_with_path_context(&context, &with.facts, &[]);
+        assert!(retained.equality_graph.are_int32_equal(value, &at_owner));
+    }
+
+    #[test]
     fn a_pointer_read_over_a_seeded_int32_prefix_does_not_depend_on_alias_facts() {
         // An unfold seeds a pointer cell's low four bytes with its int32 read,
         // as arena_cells' `arena_state` does for `arena->occupied`. A C read of
