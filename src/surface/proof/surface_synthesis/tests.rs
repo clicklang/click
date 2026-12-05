@@ -7721,7 +7721,10 @@ fn pure_machine_layout_calls_raise_to_the_written_query() {
         (alignment, "alignof<T>", "alignof(T)"),
         (
             offset,
-            "offsetof<FrontendQueryLayout, field>",
+            match layout.offset_term(0) {
+                OldMachineTerm::PureFunctionApplication { name, .. } => name.leak(),
+                _ => unreachable!(),
+            },
             "offsetof(FrontendQueryLayout, field)",
         ),
     ] {
@@ -13503,4 +13506,81 @@ fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
         *expression,
         crate::kernel::program_expression::int32_literal(0)
     );
+}
+
+/// Another program's `Cell<T>` has other fields. This program's size and
+/// offset terms raise to the names it writes, `sizeof(Cell<T>)` and
+/// `offsetof(Cell<T>, reads)`, and those lower back to this program's own
+/// layout's terms, not the other's.
+#[test]
+fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
+    use crate::languages::interface::{InterfaceType, RecordLayout};
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T"));
+    let symbolic = |second: (&str, InterfaceType)| {
+        RecordLayout::symbolic(
+            "Cell<T>",
+            vec![
+                ("value".into(), parameter.clone(), None),
+                (second.0.into(), second.1, None),
+            ],
+            8,
+        )
+        .expect("a symbolic layout")
+    };
+    let other = symbolic(("flag", InterfaceType::Int32));
+    let own = symbolic(("reads", InterfaceType::UInt32));
+    let crate::kernel::LayoutSize::Of(layout) = own.size() else {
+        panic!("a symbolic layout's size is its term");
+    };
+    let crate::kernel::LayoutSize::Of(other_layout) = other.size() else {
+        panic!("a symbolic layout's size is its term");
+    };
+    assert_ne!(layout, other_layout);
+    let ProgramExpression::Value(size) = layout.size_expression() else {
+        unreachable!()
+    };
+    let ProgramExpression::Value(offset) = layout.offset_program_expression(1) else {
+        unreachable!()
+    };
+    let size_root = size.root().expect("typed layout query").clone();
+    let offset_root = offset.root().expect("typed layout query").clone();
+    let raise = |root| {
+        diagnostics::describe_contract_expression(
+            &raise_kernel_term(
+                root,
+                ParameterBinding::default(),
+                &ExecutionState::new(),
+                &BTreeMap::new(),
+            )
+            .expect("a layout term raises"),
+        )
+    };
+    let size_source = raise(&size_root);
+    let offset_source = raise(&offset_root);
+    assert_eq!(size_source, "sizeof(Cell<T>)");
+    assert_eq!(offset_source, "offsetof(Cell<T>, reads)");
+
+    let file = crate::surface::parser::parse_with_layouts_and_aggregate_objects(
+        &format!(
+            "verifying \"cell.cpp\"; uint64 f(uint64 x) {{ \
+             ensures result == {size_source}; ensures x == {offset_source}; }}"
+        ),
+        crate::surface::parser::ProgramLayouts {
+            struct_layouts: [("Cell<T>".to_string(), own)].into(),
+            ..Default::default()
+        },
+    )
+    .expect("the raised spellings parse in the program that declares `Cell<T>`");
+    let lowered = format!("{:?}", file.function_blocks()[0].ensures());
+    let name = |term: OldMachineTerm| match term {
+        OldMachineTerm::PureFunctionApplication { name, .. } => name,
+        _ => unreachable!(),
+    };
+    for term in [layout.size_term(), layout.offset_term(1)] {
+        assert!(lowered.contains(&name(term)), "{lowered}");
+    }
+    for term in [other_layout.size_term(), other_layout.offset_term(1)] {
+        assert!(!lowered.contains(&name(term)), "{lowered}");
+    }
 }
