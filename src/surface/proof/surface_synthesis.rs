@@ -6157,6 +6157,12 @@ fn wide_operand_sign(
             }
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
+        // An operation the source wrote at `uint64` (`word | 1u64`,
+        // `address(p) + tag`): its spelling is that unsigned operation.
+        OldMachineTerm::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => WideOperandSign::Unsigned,
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
@@ -6228,6 +6234,16 @@ fn synthesize_unsigned_wide_operand(
         OldMachineTerm::IntegerAddress(..) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
         }
+        // The operation at its written `uint64` format, as the source wrote it.
+        OldMachineTerm::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => raise_kernel_term(
+            &crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, term),
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
         )),
