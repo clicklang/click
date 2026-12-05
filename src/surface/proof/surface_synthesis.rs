@@ -11812,11 +11812,9 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
                     state: &ExecutionState| {
         let owner = holder.owner.as_ref()?;
         let instance = state.resource_instance_at_path(holder.identity, &[])?;
-        matches!(
-            instance.fields().get(holder.field_index),
-            Some(crate::kernel::ResourceFieldValue::Program(crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(held)))) if *held.variable() == variable
-        )
-        .then_some(())?;
+        if scalar_model_field_variable(instance.fields(), holder.field_index)? != variable {
+            return None;
+        }
         // The field's declared C type, as the parser's elaboration records it.
         let crate::kernel::ResourceFieldType::Program(interface_type) =
             instance.schema().fields().get(holder.field_index)?.1
@@ -11840,6 +11838,26 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
         return Some(field);
     }
     spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
+}
+
+fn scalar_model_field_variable(
+    fields: &crate::kernel::ResourceFieldValues,
+    index: usize,
+) -> Option<Variable> {
+    if let Some(slot) = fields.retained_program_slot(index)
+        && MachineIntegerType::from_program_type(slot.program_type()).is_some()
+        && let Some(root) = slot.root()
+        && let crate::kernel::KernelTermNode::Variable(variable) = root.node()
+    {
+        return Some(*variable);
+    }
+
+    let value = fields.get(index)?.as_program_value()?;
+    if matches!(value, ProgramValue::PointerInteger(_)) {
+        return None;
+    }
+    MachineIntegerType::from_program_type(value.program_type())?;
+    crate::kernel::proof::term_rewrite::program_declaration_variable(value)
 }
 
 /// The instance field that holds a model-field value in the state being

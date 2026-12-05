@@ -7413,7 +7413,7 @@ fn loop_body_reasoning_ifs_project(count: usize) -> (String, String) {
     );
     for index in 0..count {
         click_source.push_str(&format!(
-            "            if x <= {index} {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }} else {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }}\n"
+            "            if x <= {index} ensuring {{}} then {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }} else {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }}\n"
         ));
     }
     click_source.push_str("        }\n    }\n    step();\n    close();\n}\n");
