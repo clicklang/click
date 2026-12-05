@@ -444,8 +444,8 @@ theorem count_step(n: uint64{parameters}) {{
         result.unwrap();
         let work = work
             .iter()
-            .rfind(|sample| sample.tactic.tactic_name == "close")
-            .expect("the final arithmetic closure ran")
+            .rfind(|sample| sample.tactic.tactic_name == "deduce")
+            .expect("the final arithmetic deduction ran")
             .work;
         samples.push((size, work));
     }
@@ -8792,9 +8792,9 @@ fn consecutive_resource_closers_attempt_one_transition() {
             &(outputs + "    produces *anchor;"),
         );
         let tail = source
-            .rfind("    unfold(c);\n}")
+            .rfind("    unfold(after);\n}")
             .expect("caller ends by unfolding its returned cursor")
-            + "    unfold(c);".len();
+            + "    unfold(after);".len();
         source.insert_str(
             tail,
             &format!("\n    step(); {}", "close(); ".repeat(8 + 2 * size)),
