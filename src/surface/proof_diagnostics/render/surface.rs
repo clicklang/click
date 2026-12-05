@@ -1677,7 +1677,15 @@ impl Printer<'_> {
                 C::Generic => Hint::of_machine(from),
                 C::UInt32From64 => None,
             };
-            let inner = self.bitvector_operand(child, inner_hint, depth)?;
+            // The operand is read as the conversion's source type. A word of
+            // the other signedness, such as the `uint64` address difference
+            // a pointer subtraction reads as `ptrdiff_t`, shows that reading:
+            // `((a - b) as int64) as uint64`, which lowers back to the same
+            // two conversions.
+            let inner = match inner_hint {
+                Some(inner_hint) => self.as_type(child, inner_hint, depth)?,
+                None => self.bitvector_operand(child, inner_hint, depth)?,
+            };
             return Some(cast(machine_type_spelling(to), inner));
         }
         if let Some((to, value)) = view.boolean_conversion() {
