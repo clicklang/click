@@ -247,8 +247,8 @@ pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
 };
 mod integer;
-pub(in crate::kernel) use integer::{ApplicationSlot, ApplicationSlotRewrite};
 pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
+pub(in crate::kernel) use integer::{ApplicationSlot, ApplicationSlotRewrite};
 mod kernel_term;
 
 /// The trailing `± literal` chain the low-word constructors
