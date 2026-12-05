@@ -4863,6 +4863,83 @@ fn allocation_result_names_survive_reassignment_and_follow_state_scope() {
 }
 
 #[test]
+fn a_character_view_of_an_allocation_raises_through_void_pointer() {
+    let function =
+        crate::languages::c::syntax::parse_function("void f() { int32* p; p = malloc(4); }")
+            .unwrap();
+    let layout = crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
+    let region = layout
+        .source_path_region(&[SourcePathStep::Statement(1)], ProgramPointKind::Exit)
+        .unwrap();
+    let point = ProgramPointRef {
+        region: CodeRegionRef::Region(region),
+        kind: ProgramPointKind::Exit,
+    };
+    let allocation = Address::new(AddressBase::Heap(989_040), AddressOffset::constant(0));
+    let state = ExecutionState::new().with_local(
+        crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
+            crate::kernel::LocalFunctionId::new(None, "f".into()),
+            false,
+            0,
+            Some("p".into()),
+        )),
+        ProgramValue::typed_pointer(allocation.clone(), ProgramType::Int32Pointer),
+    );
+    let mut retained_states = RecordedStates::new().with_source_layout(layout);
+    retained_states.insert(point.clone(), state);
+    let current = ExecutionState::new();
+    let raise = |view: ProgramType| {
+        let _points = SynthesisRecordedPointsScope::enter(&retained_states);
+        let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(allocation.clone(), view)
+        else {
+            unreachable!("a typed pointer")
+        };
+        raise_predicate_pointer_argument(
+            &pointer,
+            ParameterBinding::default(),
+            &current,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    // The allocation's own view keeps its region's name.
+    assert_eq!(
+        raise(ProgramType::Int32Pointer),
+        SyntaxTerm::RegionAllocation(point.region.clone())
+    );
+    // A byte view is the C conversion through `void *`, which lowers at the
+    // byte view; the region's name alone lowers at `int32 *`.
+    let bytes = raise(ProgramType::UInt8Pointer);
+    assert_ne!(bytes, SyntaxTerm::RegionAllocation(point.region.clone()));
+    let comparison = |left: SyntaxTerm| SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::QualifiedC {
+            name: "bytes_under_test".to_owned(),
+            lowered: ProgramExpression::value(ProgramValue::typed_pointer(
+                allocation.clone(),
+                ProgramType::UInt8Pointer,
+            )),
+        },
+    };
+    relower_written_proposition_with_states(
+        &comparison(bytes),
+        &current,
+        &current,
+        &retained_states,
+    )
+    .unwrap();
+    let error = relower_written_proposition_with_states(
+        &comparison(SyntaxTerm::RegionAllocation(point.region.clone())),
+        &current,
+        &current,
+        &retained_states,
+    )
+    .unwrap_err();
+    assert!(error.contains("incompatible pointer comparison"), "{error}");
+}
+
+#[test]
 fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let file = parser::parse("function positive(x: int32) -> Bool { x > 0 } function choose(flag: Bool, x: int32) -> Bool { if flag { positive(x) } else { false } }").unwrap();
     let flag = crate::kernel::StoredConditionTerm::variable(Variable(9001));
