@@ -3564,6 +3564,42 @@ fn a_mutex_step_argument_raises_by_its_program_name() {
     assert!(hidden.is_empty(), "no hidden argument name: {hidden:#?}");
 }
 
+/// A `rewrite` the search tries on a native comparison goal leaves the goal
+/// native: when the equality rewrites only the goal's Integer reading, a
+/// result that still compares two observations of one format is the native
+/// comparison again, not the Integer comparison of observations, which no
+/// spelling lowers to.
+#[test]
+fn a_rewritten_native_goal_stays_native() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/shared_conditional_match_identity_refusal.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap_err();
+    });
+    // Fields: outcome, role, kind, claim, tactic. The goals compare two
+    // `int32` values, so a rewritten goal held as an Integer comparison is
+    // the reading of observations this test rules out.
+    let rewritten = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        .collect::<Vec<_>>();
+    assert!(!rewritten.is_empty(), "the search rewrites the goal");
+    let readings = rewritten
+        .iter()
+        .filter(|fields| fields.get(2) == Some(&"condition:IntegerEqual"))
+        .collect::<Vec<_>>();
+    assert!(
+        readings.is_empty(),
+        "every rewritten goal stays the native comparison: {readings:#?}"
+    );
+}
+
 #[test]
 fn an_allocation_carried_range_raises_through_its_byte_view() {
     let (source, programs) =

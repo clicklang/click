@@ -406,10 +406,11 @@ pub(crate) fn equality_rewrite_result(
 }
 
 /// Rewrite `goal` by an admitted equality. A native comparison goal is the
-/// Integer comparison of its exact observations, so an Integer equality such
-/// as `to_integer(a + b) == to_integer(a) + to_integer(b)` may rewrite that
-/// reading when it names nothing in the goal as written. Only the goal's own
-/// constant number of readings are tried.
+/// Integer comparison of its exact observations, so an equality that names
+/// nothing in the goal as written may rewrite that reading. Only the goal's
+/// own constant number of readings are tried. A rewritten reading that still
+/// compares two observations of one machine format is that native comparison
+/// again: the Integer comparison of observations has no spelling of its own.
 fn rewrite_with_admitted_equality(
     goal: &Proposition,
     equality: &Proposition,
@@ -442,10 +443,26 @@ fn rewrite_with_admitted_equality(
         crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(goal)
     {
         if let Ok(rewritten) = rewrite_with_admitted_equality_as_written(&reading, equality) {
-            return Ok(rewritten);
+            return Ok(native_reading(rewritten));
         }
     }
     exact
+}
+
+/// The native comparison a rewritten Integer reading of observations of one
+/// machine format reads, or the reading itself when it compares anything
+/// else, such as `to_integer(a) + to_integer(b)`.
+fn native_reading(reading: Proposition) -> Proposition {
+    if let Proposition::ConditionIs(condition, value) = &reading
+        && let Some((native, value)) =
+            crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
+                condition.producer_view(),
+                *value,
+            )
+    {
+        return Proposition::condition_is(native, value);
+    }
+    reading
 }
 
 fn rewrite_with_admitted_equality_as_written(
