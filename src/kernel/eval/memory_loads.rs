@@ -1135,7 +1135,7 @@ fn read_value_equation(
         return None;
     }
     if let (ProgramValue::Pointer(written), ProgramValue::Pointer(selected)) = (written, selected) {
-        return Some(ExecutionPureFact::logical_pointer_value_equation(
+        return Some(ExecutionPureFact::checked_pointer_value_equation(
             written.clone(),
             selected.clone(),
         ));
@@ -1164,6 +1164,41 @@ fn read_value_equation(
         logical_read_equation: true,
         ..ExecutionPureFact::certified(Proposition::condition_is(condition, true))
     })
+}
+
+/// Adds the side equation between a C read kept at its written address and
+/// the cell the facts selected for it through an alias: the cell's value is
+/// converted to the read's type as a direct read of it would be.
+#[allow(clippy::too_many_arguments)]
+fn push_selected_cell_equation(
+    written: &ExecutionValue,
+    cell: &ExecutionValue,
+    pointer: &Address,
+    value_type: ProgramType,
+    facts: &mut ExecutionFacts,
+    assumptions: &PureFactContext,
+    source: Option<&LoadSourceId>,
+    purpose: LoadPurpose,
+    site: &ProgramPoint,
+) {
+    let mut cell_facts = ExecutionFacts::new();
+    let selected = canonicalized_pointer_value_from_int_cell(
+        pointer,
+        &cell.native(),
+        value_type,
+        &mut cell_facts,
+        assumptions,
+        source,
+        purpose,
+        site,
+    )
+    .or_else(|| value_type.read_cell(&cell.native()));
+    if let Some(selected) = selected
+        && let Some(equation) = read_value_equation(&written.native(), &selected)
+    {
+        facts.extend(cell_facts);
+        facts.push(equation);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1635,6 +1670,14 @@ fn evaluate_retained_memory_load_case(
             obligations,
         }];
     }
+    // A C read whose cell the facts select only through an alias of its
+    // written address keeps that address: the symbolic read below names it,
+    // and the selected cell's value enters as a side equation.
+    let keeps_written_cell = purpose != LoadPurpose::Logical
+        && pointer.has_symbolic_block()
+        && allow_symbolic_external_load;
+    let selected_through_alias = std::cell::Cell::new(false);
+    let mut alias_selected: Option<ExecutionValue> = None;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
     {
@@ -1780,19 +1823,34 @@ fn evaluate_retained_memory_load_case(
                     equal && !alias_cache.resolution_distinct(&pointer, stored_pointer, assumptions)
                 },
                 |run| {
-                    crate::kernel::reasoning::memory_resolution::run_slots_equal_to_load(
-                        run,
-                        &pointer,
-                        &normalized,
-                        assumptions,
-                    )
+                    let answer =
+                        crate::kernel::reasoning::memory_resolution::run_slots_equal_to_load(
+                            run,
+                            &pointer,
+                            &normalized,
+                            assumptions,
+                        );
+                    if !matches!(answer.0, SlotSet::Nothing)
+                        && !matches!(
+                            crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
+                            crate::kernel::reasoning::memory_resolution::RunAccess::Shift(_)
+                        )
+                    {
+                        selected_through_alias.set(true);
+                    }
+                    answer
                 },
             );
             crate::instrumentation::record_deterministic_work(visited);
             found
         },
     ) {
-        if let Some(value) = canonicalized_pointer_value_from_int_cell(
+        if selected_through_alias.get() && keeps_written_cell {
+            // Facts reached this cell through an alias of the written
+            // address. The read stays at the written address, and the
+            // cell's value enters as a side equation below.
+            alias_selected = Some(value);
+        } else if let Some(value) = canonicalized_pointer_value_from_int_cell(
             &pointer,
             &value.native(),
             value_type,
@@ -1807,15 +1865,13 @@ fn evaluate_retained_memory_load_case(
                 facts,
                 obligations,
             }];
-        }
-        if let Some(converted) = value_type.read_cell(&value.native()) {
+        } else if let Some(converted) = value_type.read_cell(&value.native()) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(retained_cell_conversion(&value, converted)),
                 facts,
                 obligations,
             }];
-        }
-        if !pointer_cell_defers_to_symbolic(&value.native()) {
+        } else if !pointer_cell_defers_to_symbolic(&value.native()) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
                     pointer: pointer.clone(),
@@ -1998,6 +2054,19 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         };
+        if let Some(cell) = alias_selected.take() {
+            push_selected_cell_equation(
+                &value,
+                &cell,
+                &pointer,
+                value_type,
+                &mut facts,
+                assumptions,
+                source,
+                purpose,
+                site,
+            );
+        }
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(value),
             facts,
