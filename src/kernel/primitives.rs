@@ -4976,19 +4976,27 @@ pub enum AlgebraicTermNode {
 }
 
 impl AlgebraicTermNode {
-    /// The load term at the same memory and address as a
-    /// [`AlgebraicTermNode::MemoryLoad`], decoded at its algebraic type
-    /// ([`LoadKind::Algebraic`]): a walker reaches its memory and address as
-    /// it reaches a scalar load's, and a load-atom comparison compares it as
-    /// it compares one. It is no integer read of the cell: it equals no C
-    /// scalar read, and no fact about one names it.
+    /// Select the written cell at the algebraic decoding, preserving an
+    /// already selected read point and sharing load identity with other reads
+    /// of the cell.
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn written_memory_read(
+        point: &ProgramPoint,
+        pointer: &Address,
+        algebraic_type: &AlgebraicType,
+    ) -> WrittenMachineRead {
+        KernelMemoryRead::at(point.clone(), pointer)
+            .written_read(LoadKind::of_algebraic(algebraic_type))
+    }
+
+    /// The written algebraic read as a native term for load comparisons and
+    /// walkers that still consume one.
     pub(crate) fn memory_load_carrier(
         point: &ProgramPoint,
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> OldMachineTerm {
-        KernelMemoryRead::at(point.clone(), pointer)
-            .written_scalar(LoadKind::of_algebraic(algebraic_type))
+        Self::written_memory_read(point, pointer, algebraic_type).into_word()
     }
 
     /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
