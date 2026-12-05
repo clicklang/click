@@ -458,9 +458,16 @@ fn listed_context_pure_facts(
     if let Some(context) = context {
         facts.extend(context.diagnostic_fact_sample(LIMIT - facts.len(), 0).0);
     }
-    facts.sort();
-    facts.dedup();
-    facts
+    // In source order: the step's own facts, then the context's. Sorting
+    // would order them by interned identity, which depends on what this
+    // process interned first, not on the proof.
+    let mut listed = Vec::with_capacity(facts.len());
+    for fact in facts {
+        if !listed.contains(&fact) {
+            listed.push(fact);
+        }
+    }
+    listed
 }
 
 #[cfg(test)]
@@ -2818,7 +2825,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 // Definedness is one of the statement's requirements, like a
                 // callee's precondition: a probing step records it as an open
                 // obligation, so a `step() by { ... }` body or the implicit
-                // `solve` proves it at the pre-state. Retain that already evaluated
+                // `close()` proves it at the pre-state. Retain that already evaluated
                 // transition instead of executing the statement a second time.
                 let error = error.with_statement_safety_goal(goal);
                 crate::surface::proof::execution_planning::refuse_or_record_open_obligation(

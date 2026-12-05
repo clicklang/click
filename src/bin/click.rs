@@ -544,10 +544,14 @@ uint64 spell(const uint8* b, uint64 n) {
         assert!(trace.contains("could not establish `false`"), "{trace}");
         assert!(trace.contains("\ngoal: false\n"), "{trace}");
         assert!(trace.contains(" = b + uint64("), "{trace}");
+        assert!(trace.contains(" = at(loop(0).head, v)"), "{trace}");
+        // The view's quantified read names its binder and spells the address
+        // in place, where that name is in scope.
         assert!(
-            trace.contains(" = at(statement(2).statement(0).entry, v)"),
+            trace.contains("defined-read(statement(0).entry, state#1, b + uint64(k)*1 bytes)"),
             "{trace}"
         );
+        assert!(!trace.contains("source binding unavailable"), "{trace}");
         assert!(!trace.contains("external argument address base"), "{trace}");
         assert!(!trace.contains("<symbol "), "{trace}");
     }
@@ -780,7 +784,7 @@ int32 f(int32 n) {
     /// Every refused statement names its goal: the requirement it could not
     /// establish at its pre-state, in source names, with the explicit form
     /// that proves it. A refused call precondition, and an overflow that the
-    /// implicit `solve` did not rule out, read alike; a trace repeats the goal
+    /// implicit `close()` did not rule out, read alike; a trace repeats the goal
     /// in its proof refusal and leaves out verifier bookkeeping no proof can
     /// cite.
     #[test]
@@ -841,7 +845,7 @@ int32 f(int32 n) {
             "{call}"
         );
         assert!(call.starts_with("unsuccessful search:\n"), "{call}");
-        // A written `step()` is simple, but the implicit `solve` proves its
+        // A written `step()` is simple, but the implicit closer proves its
         // open requirements, so the refusal is that smart tactic's miss.
         assert!(
             call.contains(
@@ -897,7 +901,7 @@ int32 f(int32 n) {
         );
 
         // Definedness is one of a statement's requirements: under a written
-        // `step()` the implicit `solve` proves it, so an unprovable one is
+        // `step()` the implicit closer proves it, so an unprovable one is
         // that smart tactic's miss.
         let overflow = run(
             "int32 next(int32 x) {\n    requires x >= 0;\n    ensures result == x + 1;\n} by {\n    step(); close();\n}\n",
@@ -1640,9 +1644,11 @@ int32 check(struct link* node) {
                 "requires owning authority",
             ),
             (
+                // The cast is an integer address without the pointer's
+                // provenance, so the claim fails rather than the cast.
                 "an_unbounded_variable_tag_does_not_preserve_a_pointer_relationship.md",
-                "incomplete proof",
-                "integer-to-pointer cast requires",
+                "unsuccessful search",
+                "`ensures ((slot->word & ~3) as (int32 *)) == p` failed",
             ),
             (
                 "loop_decreases_rejects_a_state_measure.md",
@@ -1787,11 +1793,12 @@ int32 check(struct link* node) {
             fixture("a_symbolic_read_of_an_unwritten_local_element_is_uninitialized.md"),
         ])
         .unwrap_err();
-        assert!(error.starts_with("internal error:"), "{error}");
+        // The read owes its definedness as an ordinary step prerequisite.
+        assert!(error.starts_with("tactic error:"), "{error}");
         assert!(
-            error.contains("generated statement safety obligation")
-                && error.contains("read of uninitialized storage")
-                && error.contains("x == 0"),
+            error.contains(
+                "is missing prerequisite (undefined behavior: read of uninitialized storage)"
+            ),
             "{error}"
         );
 

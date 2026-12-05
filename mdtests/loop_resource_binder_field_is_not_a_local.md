@@ -7,7 +7,7 @@ counter, so nothing relates `c.rank` to `i` and `have c.rank == i` has no
 proof.
 
 When the two allocators were separate streams that both started at the same
-identity, `c.rank` and `i` became the *same* kernel variable and `solve` closed
+identity, `c.rank` and `i` became the *same* kernel variable and `close()` closed
 that `have` outright. With `invariant c.rank == old(c.rank)` and
 `requires c.rank == 0` that yields `i == 0` on every visit, and this loop —
 which plainly leaves `i == n` — proved the false `ensures n <= 1`.

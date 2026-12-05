@@ -1,7 +1,7 @@
 # The implicit closer refuses a bound that does not follow
 
 `i < n` and `n <= 1000` do not give `to_integer(i) <= 998`: `i` may be 999.
-The solver finds that model and declines, and `solve` misses too. (Reporting
+The solver finds that model and declines, and `close()` misses too. (Reporting
 the model in the failure is stage-1 milestone 5.)
 
 ```click

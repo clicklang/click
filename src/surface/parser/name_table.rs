@@ -21,6 +21,9 @@ pub(super) struct ResourceTargets {
     placeholders: BTreeSet<String>,
     hidden: std::collections::HashMap<ResourceClause, BTreeSet<crate::kernel::InstanceId>>,
     unnamed: BTreeMap<crate::kernel::InstanceId, ResourceClause>,
+    /// In-scope instances, per resource, whose arguments came from the call
+    /// that produced them. A selector by call syntax cannot match them.
+    from_call: std::collections::HashMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -38,9 +41,12 @@ impl std::ops::Deref for ResourceTargets {
 
 impl ResourceTargets {
     fn call(target: &ResourceClause) -> Option<SyntaxTerm> {
-        let ResourceClause::Named { resource, .. } = target else {
+        let ResourceClause::Named { binding, resource } = target else {
             return None;
         };
+        if binding.from_call {
+            return None;
+        }
         let ResourceClause::Declared {
             name,
             arguments,
@@ -79,13 +85,43 @@ impl ResourceTargets {
         } else {
             self.placeholders.insert(name.clone());
         }
+        if let Some(resource) = Self::from_call_resource(&target) {
+            *self.from_call.entry(resource.to_owned()).or_default() += 1;
+        }
         self.names.insert(name, target);
         previous
+    }
+
+    /// The resource of a target whose arguments came from its call.
+    fn from_call_resource(target: &ResourceClause) -> Option<&str> {
+        let ResourceClause::Named { binding, resource } = target else {
+            return None;
+        };
+        match resource.as_ref() {
+            ResourceClause::Declared { name, .. } if binding.from_call => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Whether an in-scope instance of `resource` took its arguments from
+    /// the call that produced it.
+    pub(super) fn has_from_call(&self, resource: &str) -> bool {
+        self.from_call.contains_key(resource)
     }
 
     pub(super) fn remove(&mut self, name: &str) -> Option<(ResourceClause, bool)> {
         let target = self.names.remove(name)?;
         let selectable = !self.placeholders.remove(name);
+        if let Some(resource) = Self::from_call_resource(&target) {
+            let count = self
+                .from_call
+                .get_mut(resource)
+                .expect("counted from-call target");
+            *count -= 1;
+            if *count == 0 {
+                self.from_call.remove(resource);
+            }
+        }
         if selectable && let Some(call) = Self::call(&target) {
             let names = self.calls.get_mut(&call).expect("indexed resource target");
             names.remove(&ResourceTargetKey::Named(name.to_owned()));

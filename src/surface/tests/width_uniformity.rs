@@ -7,7 +7,7 @@
 //! (`src/kernel/machine_integer/`, checked by `matrix_tests.rs`), and this
 //! fixture checks that they reach every format a sidecar can write. Each
 //! family's statement is generated at every format in
-//! [`machine_integer::FORMATS`] and proved by the omitted proof (`solve`),
+//! [`machine_integer::FORMATS`] and proved by the omitted proof (`close()`),
 //! with no `import click::integer`, so no library lemma is in scope.
 //!
 //! Each family/format pair is proved or excluded. An excluded statement does

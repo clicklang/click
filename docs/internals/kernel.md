@@ -1115,6 +1115,18 @@ field of the fixed prefix, else the opaque term `offsetof(Cell<T>, value)`.
 The terms are ordinary pure applications that Surface spells as written, so
 they lower, print and re-lower like any other term.
 
+A layout's identity is its content. Two programs in one process can declare
+different records of one name, two `Cell<T>`s, so each layout's terms carry a
+key hashed once, at intern, from its name and fields (with each field's type
+named, never by an interned id): the kernel's names are `sizeof<Cell<T>@k>`
+and `offsetof<Cell<T>@k, value>`, and the type of a value held whole is a
+`TypeParameterName` of its own whose name stays `Cell<T>`. The registry is
+process-global but content-addressed, so a name never rebinds to another
+program's layout and does not depend on what the process saw first.
+`layout_term_spelling` is the one place the key is dropped: Surface writes
+`sizeof(Cell<T>)`, which the parser reads through the declaring program's own
+record (`struct_layouts`) back to that program's layout.
+
 The prefix is language policy, decided by the importer. A C++ class
 template keeps its ABI offsets up to its first field that depends on `T` (a
 `T` value or an embedded symbolic record), after an eight-byte vtable

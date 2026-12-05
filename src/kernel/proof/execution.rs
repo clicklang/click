@@ -8986,7 +8986,9 @@ impl ExecutionProofCore {
         {
             return None;
         }
-        facts.forget_indexes();
+        // The case prefix's index, shared by every fork, carries through
+        // publication's filters to the path's membership queries; the
+        // effects' index, built by the check above, is merged into it.
         facts.extend_shared(&self.effect_facts);
         Some(facts)
     }

@@ -1,4 +1,4 @@
-# `solve` carries a read across a store a separation keeps away from it
+# `close()` carries a read across a store a separation keeps away from it
 
 The last store writes `owner->cell[0]` from `owner->phase`, which a branch
 set just before, so the goal reads `owner->phase` twice: once before the

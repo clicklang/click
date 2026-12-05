@@ -16,8 +16,8 @@ the per-invariant entry planner, the automatic preservation walk, and the
 written `maintain` body.
 
 What is *not* a trigger, checked while reducing this: whether the loop is
-ranked, and whether an earlier `have` in the same body was proved by `solve`.
-A `solve`-proved `have` kept working only because its goal named no binding, and
+ranked, and whether an earlier `have` in the same body was proved by `close()`.
+A `close()`-proved `have` kept working only because its goal named no binding, and
 a `have` whose goal names none still works after one that does. The same `have`
 written beside the `loop` in the arm, rather than in a phase body, always
 worked. Both loops below carry a measure, as every loop must; they differ in

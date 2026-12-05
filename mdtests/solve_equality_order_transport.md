@@ -1,6 +1,6 @@
 # solve transports equalities through integer bounds
 
-`solve` deterministically rewrites order goals through known equalities,
+`close()` deterministically rewrites order goals through known equalities,
 normalizes discrete integer bounds, and evaluates equality-linked arithmetic.
 
 ```click

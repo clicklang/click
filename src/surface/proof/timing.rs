@@ -165,7 +165,7 @@ impl TacticTiming {
         )
     }
 
-    /// Times the implicit `solve` proving a simple tactic's open requirement
+    /// Times the implicit closer proving a simple tactic's open requirement
     /// as a smart tactic of its own at that tactic's site, so its search is
     /// charged to a smart budget and profiled as `implicit solve`, not as the
     /// simple tactic's certificate check.

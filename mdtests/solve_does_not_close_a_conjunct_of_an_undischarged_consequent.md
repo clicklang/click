@@ -1,4 +1,4 @@
-# `solve` does not close a conjunct of an undischarged consequent
+# `close()` does not close a conjunct of an undischarged consequent
 
 The goal `c == 2` is one conjunct of the consequent of `a != 0 implies
 (b == 1 and c == 2)`, but nothing says `a != 0`, so the consequent is not

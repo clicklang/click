@@ -148,6 +148,14 @@ fn Box::new<T>(x: T) -> Box<T> {
     ensures *result == x;
 }
 
+// `core::mem::drop(x)` drops `x`, consuming what it owns, `T(x)`: nothing
+// for a scalar or a `Copy` type, the box's resource for a box. It is the
+// abstract drop: dropping a value of a type parameter is this call, and a
+// box's drop drops the value in it this way before `Box::drop` frees it.
+fn mem::drop<T>(x: T) {
+    consumes T(x);
+}
+
 // `<Box<T> as Drop>::drop(b)` frees the box's allocation, after its value
 // was dropped or moved out: it needs the storage, initialized or not, and
 // no alignment, which a free does not read.

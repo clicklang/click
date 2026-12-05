@@ -360,7 +360,9 @@ common mechanism names belong to.
 Fast signed-interval checking reads maintained endpoint extrema and scalar-class
 summaries, then recurses only over the written expression. It does not walk a
 symbolic order component: derive and state an intermediate bound explicitly
-when a goal needs a chain. Contiguous written disequalities are maintained as
+when a goal needs a chain. Bound searches never read a constant's bucket, which
+holds every bound against that constant; state `have left < t` before a goal
+that chains it with a recorded `t <= 4`. Contiguous written disequalities are maintained as
 excluded-value runs, so trimming interval endpoints takes indexed lookups.
 
 Constant-equality evidence selects numeric extrema and at most one unambiguous

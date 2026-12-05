@@ -53,13 +53,16 @@ mod object_fields;
 mod rust_spelling;
 use cpp_model::describe_model_accessor;
 pub(in crate::surface) use cpp_model::{CapturedModelAccessors, ModelAccessorScope};
+pub(in crate::surface) use object_fields::CapturedObjectFields;
 pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object_fields};
+pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
 use rust_spelling::rust_scalar_spelling;
 pub(crate) use rust_spelling::{
     LoopPhaseSpelling, enter_rust_spelling, has_surface_iterator_binding,
     record_slice_result_function, rust_binding_spelling, rust_spelling, rust_variable_spelling,
     slice_call_spelling, slice_result_element, subslice_spelling,
 };
+pub(crate) use rust_spelling::{compares_owned_cells, direct_part_cast};
 
 const MAX_DIAGNOSTIC_ITEMS: usize = 12;
 const TRUNCATION_SUFFIX: &str =
@@ -141,7 +144,7 @@ struct PlaceScope {
     structs: std::sync::Arc<BTreeMap<String, Vec<crate::surface::FieldPlace>>>,
     /// An expansion scope's function: whether its signature is written in
     /// Rust syntax, and its slice parameters (`enter_rust_spelling`).
-    rust_spelling: Option<Option<std::rc::Rc<[String]>>>,
+    rust_spelling: Option<Option<std::sync::Arc<[String]>>>,
     rust_loop_spelling: Option<rust_spelling::RustLoopSpelling>,
 }
 
@@ -283,7 +286,7 @@ impl ParameterPlaceScope {
                     block
                         .signature()
                         .rust_slice_parameters()
-                        .map(std::rc::Rc::<[String]>::from),
+                        .map(std::sync::Arc::<[String]>::from),
                 ),
                 rust_loop_spelling: Some(rust_spelling::RustLoopSpelling::of(block.signature())),
             })

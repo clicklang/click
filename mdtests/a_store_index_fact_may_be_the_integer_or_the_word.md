@@ -3,7 +3,7 @@
 The store-time check reads the disequality of the two `int32` index words,
 `((m - 1) as int32) != 0`. `m - 1 != 0` is the mathematical Integer fact
 `to_integer(m) - 1 != 0`, a different fact. Where the bounds keep `m - 1` in
-range, `solve` proves the word fact from the Integer one by cases on the
+range, `close()` proves the word fact from the Integer one by cases on the
 word equality: that arm proves `m - 1 == 0` and contradicts the stated fact.
 The implicit tail then keeps `q[0]` across the store. A stated word fact is
 read directly, and either may be required or stated with `have`.

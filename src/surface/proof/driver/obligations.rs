@@ -159,7 +159,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// written body, and returns the joined Proof; `None` as its index means
     /// the plain `by` body.
     ///
-    /// Obligations without a written proof are handed to ordinary `solve`.
+    /// Obligations without a written proof are handed to ordinary `close()`.
     pub(in crate::surface::proof) fn apply_step_with_obligation_proofs(
         &self,
         step: ProofStep,
@@ -285,7 +285,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         proof: retained_have_body(&current.certificate_since(&checkpoint)?)?,
                     });
                 }
-                // The obligations no entry writes go to the implicit `solve`;
+                // The obligations no entry writes go to the implicit closer;
                 // expansion prints each one it proves as an entry.
                 let unwritten = open
                     .iter()
@@ -338,10 +338,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok(driver_proof.step_proved_successor(stepped, step, proof))
     }
 
-    /// A bare step: generate obligations, then run ordinary implicit `solve`
+    /// A bare step: generate obligations, then run ordinary implicit `close()`
     /// for each one, recording the proofs so that
     /// expansion prints the step with a `by` or `requires` entries. A step
-    /// never searches the proof context: when the implicit `solve` cannot spell
+    /// never searches the proof context: when the implicit closer cannot spell
     /// or prove an obligation, the fast path refuses the step at it.
     pub(in crate::surface::proof) fn apply_bare_statement_step(
         &self,
@@ -356,7 +356,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         retain_order_bounds: bool,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
-        // An obligation the implicit `solve` cannot spell or prove refuses the
+        // An obligation the implicit closer cannot spell or prove refuses the
         // step with the fast path's own diagnostic, naming that obligation.
         let ((probe, recorded), suppliers) =
             if matches!(step, ProofStep::Step) && !implicit_solve_disabled() {
@@ -462,7 +462,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .prove_obligations_by_solve_or_name_the_first_missed(&step, &open)?
         {
             Ok(proved) => proved,
-            // Refuse at the obligation the implicit `solve` missed, with
+            // Refuse at the obligation the implicit closer missed, with
             // the fast path's own diagnostic for it; another open
             // obligation it did prove is not what is wrong.
             Err(missed) => {

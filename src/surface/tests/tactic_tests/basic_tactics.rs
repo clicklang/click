@@ -408,17 +408,20 @@ fn produced_call_output_is_a_resource_unfold_target() {
         .and_then(SourceProof::tactics)
         .expect("caller should have a grouped proof");
 
-    let ProofTactic::UnfoldResource(ResourceClause::Named { resource, .. }) = &proof[1] else {
+    let ProofTactic::UnfoldResource(ResourceClause::Named { binding, resource }) = &proof[1] else {
         panic!("produced output should be an unfoldable named resource");
     };
+    // The step names its function, so the instance's arguments are the
+    // call's, which the held instance records: the target names it by
+    // binder only, with no invented name for the argument.
+    assert!(binding.from_call);
     assert!(matches!(
         resource.as_ref(),
         ResourceClause::Declared {
             name,
             arguments,
             ..
-        } if name == "parent"
-            && arguments == &[SyntaxTerm::Binding("out.p".to_string())]
+        } if name == "parent" && arguments.is_empty()
     ));
 }
 

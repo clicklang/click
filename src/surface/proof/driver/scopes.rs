@@ -442,10 +442,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let driver_proof = self.proof;
         let Some((body, added_facts)) =
-            crate::kernel::search::ProofSearch::try_execute_until_descendant(
-                &(driver_proof.body),
-                point,
-            )?
+            crate::surface::proof::smart_execution::execute_until(&driver_proof.body, point)?
         else {
             return Ok(None);
         };
@@ -635,7 +632,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     /// certificate over the indexed bounds of its variables, one side of the
     /// other by selected-premise arithmetic over the connected facts, then
     /// the case split that carries a connected disequality across an
-    /// equality (the Integer/word bridge). It runs none of `solve`'s other
+    /// equality (the Integer/word bridge). It runs none of `close()`'s other
     /// strategies, so a miss at each store costs those bounded searches.
     pub(in crate::surface::proof) fn try_index_disequality_closure(
         &self,

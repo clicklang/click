@@ -1180,7 +1180,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 proposition,
             )
             .iter()
-            .any(bridge_available)
+            // A native comparison of computed operands computes as its
+            // Integer reading (`(1..3).fold(5, f) == 8`).
+            .any(|reading| {
+                super::fact_reasoning::computes_leaf(reading) || bridge_available(reading)
+            })
         {
             return Ok(self.closed_focused());
         }

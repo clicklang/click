@@ -16,6 +16,9 @@ theorem sized_aligned_parent_word_from_bit(p: void*, bit: int32) {
             have (address(p) & 7u64) == 0u64 by close();
             apply(click::integer::uint64_mask_subset(address(p), 7u64, 1u64));
             apply(click::integer::uint64_or_disjoint(address(p), 1u64));
+            have (address(p) | 1u64) == ((address(p) + 1u64) as uint64) by close();
+            have (address(p) | bit) == (address(p) | 1u64) by close();
+            have (address(p) + bit) == ((address(p) + 1u64) as uint64) by close();
         }
     }
 }

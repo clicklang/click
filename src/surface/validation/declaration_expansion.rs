@@ -2298,6 +2298,15 @@ fn expand_declared_resource_clause(
                     "named authority binders are unsupported; use an ordinary unnamed authority clause",
                 ));
             }
+            // A step's produced instance carries no argument terms; the held
+            // instance records the call's, which its declaration checked.
+            let written_arguments = if binding.from_call {
+                resource_definitions.get(&name).map_or(0, |info| {
+                    info.parameter_types.len() + info.resource_parameter_families.len()
+                })
+            } else {
+                arguments.len() + resource_arguments.len()
+            };
             if matches!(
                 name.as_str(),
                 "mutex_live"
@@ -2317,18 +2326,16 @@ fn expand_declared_resource_clause(
                     resource_type_arguments,
                     resource_definitions,
                 )?;
-                let info = declared_resource_info(
-                    &name,
-                    arguments.len() + resource_arguments.len(),
-                    resource_definitions,
-                )?;
-                validate_resource_reference_arguments(
-                    &name,
-                    &arguments,
-                    &resource_arguments,
-                    &info,
-                    resource_definitions,
-                )?;
+                let info = declared_resource_info(&name, written_arguments, resource_definitions)?;
+                if !binding.from_call {
+                    validate_resource_reference_arguments(
+                        &name,
+                        &arguments,
+                        &resource_arguments,
+                        &info,
+                        resource_definitions,
+                    )?;
+                }
                 return Ok(ResourceClause::Named {
                     binding,
                     resource: Box::new(ResourceClause::Declared {
@@ -2350,17 +2357,19 @@ fn expand_declared_resource_clause(
             }
             let info = declared_resource_info_with_fields(
                 &name,
-                arguments.len() + resource_arguments.len(),
+                written_arguments,
                 resource_definitions,
                 true,
             )?;
-            validate_resource_reference_arguments(
-                &name,
-                &arguments,
-                &resource_arguments,
-                &info,
-                resource_definitions,
-            )?;
+            if !binding.from_call {
+                validate_resource_reference_arguments(
+                    &name,
+                    &arguments,
+                    &resource_arguments,
+                    &info,
+                    resource_definitions,
+                )?;
+            }
             if !info.has_fields {
                 return Err(ClickError::new(format!(
                     "resource `{name}` has no fields; use ordinary unnamed ownership"

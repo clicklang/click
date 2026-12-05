@@ -1186,6 +1186,19 @@ such as `integer::uint64_wrapping_mul(state, k)`
 written with `*` and `+` the same claim says the C step never wraps
 (`mdtests/wrapping_arithmetic_written_as_integer_arithmetic_is_refused.md`).
 
+A comparison's kind follows the declared types of its operands, never the
+value a name or read holds. `x < n` over two `uint32` values is the `uint32`
+comparison even when `x` holds `x0 - 1u32` after `x--`, and it raises and
+lowers back as `x < n`. A comparison of two 32- or 64-bit machine values over
+C arithmetic, such as `x - 1u32 < n`, is the native comparison of those
+values, and checking reads it through the Integer comparison of their exact
+observations, `to_integer(x - 1u32) < to_integer(n)`, which has the same
+truth. A premise in one of those forms does not by itself supply a goal
+spelled with different arithmetic: `n <= (2147483647 >> d)` compares `int32`
+values, and a check against the unsigned shift `2147483647u32 >> d` needs the
+equality of the two shifts stated
+(`mdtests/arithmetic_expression_signed_shift_unsigned_count.md`).
+
 An Integer comparison of exact observations of one machine type, such as
 `0 <= to_integer(capacity)` or `to_integer(x) != to_integer(y)`, is the
 native comparison `0 <= capacity` or `x != y`, because `to_integer` is

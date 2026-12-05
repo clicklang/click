@@ -374,13 +374,13 @@ and materializes omitted phase proofs at the loop keyword.
 **Form:** `mark name;`
 
 **Specialized.** Write it to name the current state so a later fact can refer to
-it with `at(name, ...)`. At any live execution frontier, give the point the
-path is at now a proof-local name without advancing C.
+it with `at(name, ...)`. Give the current point a proof-local name without
+advancing C.
 
-**Accepts** a name not yet marked on the current path, at a live frontier of a
-C function's execution script: the claim's top-level script, a `branch` arm, a
-proof `if` or `cases` arm, or a loop's `maintain` proof. It records the current
-state under that name and changes nothing else:
+**Accepts** a name not yet marked on the current path in a C function's
+execution script, including branch arms, loop `maintain` proofs, and the
+continuation after function exit. At function exit it records the current
+state of that path's checked outcome.
 
 - From then on `at(name, e)` reads `e` in the recorded state. It can appear in
   a `have`, a `branch ensuring` interface, or the `ensures` clause the script
@@ -398,8 +398,6 @@ state under that name and changes nothing else:
   reaches that state.
 - A mark made inside a `maintain` proof, read outside that proof, also fails
   with `unknown proof mark`. Loop invariants use `at(loop(n).entry, e)`.
-- At function exit (after the last `step()` or `step_until(function.exit)`), `mark` is refused.
-  Mark before the last step, or name the final values directly.
 - Inside a `have ... by { ... }` body or a pure theorem, `mark` is refused.
   Write the mark in the execution script.
 - A mark names a point the path has already reached, not a point in the C
@@ -411,7 +409,7 @@ state under that name and changes nothing else:
 Click records the exact state at the marked point. Expansion leaves the simple tactic
 unchanged, and profiling attributes only its bounded checking work.
 
-**Checked examples:** [`proof_mark_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_current_frontier.md), [`proof_mark_duplicate.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_duplicate.md), [`proof_mark_unknown.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_unknown.md), [`proof_mark_survives_branch_join.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_survives_branch_join.md), [`nested_loop_enclosing_mark.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_enclosing_mark.md), [`nested_loop_inner_mark_stays_local.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_inner_mark_stays_local.md)
+**Checked examples:** [`proof_mark_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_current_frontier.md), [`proof_mark_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_function_exit.md), [`proof_mark_duplicate.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_duplicate.md), [`proof_mark_unknown.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_unknown.md), [`proof_mark_survives_branch_join.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_mark_survives_branch_join.md), [`nested_loop_enclosing_mark.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_enclosing_mark.md), [`nested_loop_inner_mark_stays_local.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_loop_inner_mark_stays_local.md)
 
 ### Single statements
 
@@ -672,7 +670,9 @@ leaves an open claim to the report that names it
 decide, and never splits: an undecided branch before the target refuses it, as
 it refuses `step()`. Its only proof search is the ordinary closer for each
 step's obligations. State any index disequality a store needs before it runs.
-If the proof is already at the target, `step_until` succeeds with zero steps.
+If the proof is already at the target, `step_until` succeeds with zero steps,
+including in checked-only verification. If reaching the target takes a step,
+checked-only verification requires explicit execution steps instead.
 This also applies at function exit and at the current loop’s back edge.
 The parser refuses the removed form `execute_until`
 and names `step_until`.
@@ -727,7 +727,7 @@ The indexed source layout resolves loop entries. Click checks every crossed
 transition; expansion prints those steps, and profiling reports the selected
 site.
 
-**Checked examples:** [`execute_until_runs_to_a_statement_region.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_runs_to_a_statement_region.md), [`execute_until_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_current_frontier.md), [`execute_until_selects_loop_entry.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_selects_loop_entry.md), [`execute_until_assignment.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_assignment.md), [`execute_until_read.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_read.md), [`execute_until_back_edge.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge.md), [`execute_until_back_edge_of_a_named_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge_of_a_named_loop.md), [`a_chained_region_ends_in_an_assignment_or_read.md`](https://github.com/clicklang/click/blob/master/mdtests/a_chained_region_ends_in_an_assignment_or_read.md), [`step_until_steps_to_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_steps_to_function_exit.md)
+**Checked examples:** [`execute_until_runs_to_a_statement_region.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_runs_to_a_statement_region.md), [`execute_until_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_current_frontier.md), [`execute_until_selects_loop_entry.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_selects_loop_entry.md), [`execute_until_assignment.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_assignment.md), [`execute_until_read.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_read.md), [`execute_until_back_edge.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge.md), [`execute_until_back_edge_of_a_named_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge_of_a_named_loop.md), [`a_chained_region_ends_in_an_assignment_or_read.md`](https://github.com/clicklang/click/blob/master/mdtests/a_chained_region_ends_in_an_assignment_or_read.md), [`step_until_steps_to_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_steps_to_function_exit.md), [`step_until_checked_only_at_target.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_checked_only_at_target.md)
 
 ### What facts survive a join?
 
@@ -976,8 +976,13 @@ contract inputs, and the `let` pattern names outputs such as
   call's format when the step runs
   ([`step_value_map_takes_the_frontier_call.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_takes_the_frontier_call.md)).
 - The `let` pattern names every `produces` binder. A produced instance's
-  resource arguments are the call's arguments
+  resource arguments are the values the frontier call took, which the held
+  instance records
   ([`c_call_binder_transport_multiple_produces.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport_multiple_produces.md)).
+  The proof names that instance only by its binder: no name is bound for its
+  arguments, and a selector by call syntax, `links(p, q).field`, does not
+  select it
+  ([`a_named_function_step_instance_is_not_selected_by_call_syntax.md`](https://github.com/clicklang/click/blob/master/mdtests/a_named_function_step_instance_is_not_selected_by_call_syntax.md)).
   In a Rust or C++ reference binding, `object_resource()`
   selects the object resource. For a C++ call `total(sq)`, write
   `let { object_resource(): packed } = step(call(total, 0).argument(0).binding);`
@@ -2093,17 +2098,19 @@ resource descriptor evaluated at the saved snapshot, just as in `separate` or
 The tactic applies one primitive using the recorded region endpoints and exact
 facts. For equality goals, it proves that the selected read or named resource
 field has the same value at entry and exit. Either endpoint may appear on
-the left of `==`. The goal's reads select the typed cell, which must start the
-separated range and lie within it. A scalar field's `memory(p->field)` runs to
-the next field or the end of the struct, so it can end in padding.
+the left of `==`. The goal's reads select the typed cell. For an interior
+cell, the matching read address must be unambiguous at both endpoints, and
+the whole cell must lie within the separated range. Click checks constant byte
+bounds directly or looks up the exact `contains(resource, memory(cell))` fact.
+A scalar field's `memory(p->field)` can include trailing padding.
 
-For `defined(read)`, the separated resource must start at the typed cell and
-contain it.
+For `defined(read)`, the goal supplies the address and the same containment
+rule applies.
 The tactic looks up the exact `defined(read)` fact at the footprint's entry
 and constructs it at the exit. At a checked function return, it can carry
 the fact through recorded cleanup when each retired automatic object is
 provably distinct from the selected cell.
-The separated cell supplies the address. Missing old definedness is a local refusal,
+Missing old definedness is a local refusal,
 not a request to search memory history. This rule preserves definedness; it
 does not establish initialization from ownership or value equality alone.
 
@@ -2124,6 +2131,7 @@ or mismatched endpoints is a local refusal. This tactic is distinct from a
 loop's `maintain by { ... }` proof block.
 
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
+- Interior reads. [Constant bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_an_interior_cell.md), [symbolic bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md), and [a read outside the range](https://github.com/clicklang/click/blob/master/mdtests/preserve_refuses_a_cell_outside_the_range.md).
 - A field followed by padding, for equality and definedness. [`preserve_reads_a_field_whose_slot_ends_in_padding.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md)
 - Resource field equality across two statements. [`multi_write_resource_transport_expansion.md`](https://github.com/clicklang/click/blob/master/mdtests/multi_write_resource_transport_expansion.md)
 - Range viewability. [`cstr_plain_char_kernel_requirement_reaches_callee.md`](https://github.com/clicklang/click/blob/master/mdtests/cstr_plain_char_kernel_requirement_reaches_callee.md)

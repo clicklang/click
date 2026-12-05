@@ -1,8 +1,8 @@
-# `solve` chains the equalities a scope states
+# `close()` chains the equalities a scope states
 
 Each frame across a call is one equality, so carrying a cell's value back
 through two calls is a chain: `occ[k] == at(b, occ[k])`, `at(b, occ[k]) ==
-at(a, occ[k])`, and `at(a, occ[k]) == 0`. `solve` closes `occ[k] == 0` from
+at(a, occ[k])`, and `at(a, occ[k]) == 0`. `close()` closes `occ[k] == 0` from
 the three in one step, rewriting along the chain.
 
 The links are `have`s written inside the scope `intro` opened. A `have`

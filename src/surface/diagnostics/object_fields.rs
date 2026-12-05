@@ -42,7 +42,7 @@ struct ObjectFields {
 }
 
 thread_local! {
-    static AMBIENT_OBJECT_FIELDS: std::cell::RefCell<Option<std::rc::Rc<ObjectFields>>> =
+    static AMBIENT_OBJECT_FIELDS: std::cell::RefCell<Option<std::sync::Arc<ObjectFields>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn enter_ambient_object_fields(
             &mut pending,
         );
     }
-    AMBIENT_OBJECT_FIELDS.with(|slot| *slot.borrow_mut() = Some(std::rc::Rc::new(objects)));
+    AMBIENT_OBJECT_FIELDS.with(|slot| *slot.borrow_mut() = Some(std::sync::Arc::new(objects)));
 }
 
 fn same_fields(left: &[ObjectField], right: &[ObjectField]) -> bool {
@@ -323,4 +323,20 @@ pub(super) fn object_range_spelling(range: &MemoryRange) -> Option<String> {
         let (name, size, _) = declared_object(slot.as_ref()?, block)?;
         (start == 0 && end == u64::from(*size)).then(|| name.clone())
     })
+}
+
+/// The struct-typed objects of the function last checked, kept with a
+/// returned error so its report names their fields wherever it is rendered.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct CapturedObjectFields(Option<std::sync::Arc<ObjectFields>>);
+
+impl CapturedObjectFields {
+    pub(in crate::surface) fn capture() -> Self {
+        Self(AMBIENT_OBJECT_FIELDS.with(|slot| slot.borrow().clone()))
+    }
+
+    /// Makes these the objects in force and returns the ones they replaced.
+    pub(in crate::surface) fn install(self) -> Self {
+        Self(AMBIENT_OBJECT_FIELDS.replace(self.0))
+    }
 }

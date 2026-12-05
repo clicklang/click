@@ -451,6 +451,75 @@ fn machine_arithmetic(
     Some(machine_type)
 }
 
+/// `value` cast to its direct part `direct_part`, `(b as *mut u32)`: a
+/// cast of a value read in another state is written inside that state,
+/// `old(b as *mut u32)`, as the parser reads a cast.
+fn direct_part_operand(value: &SyntaxTerm, direct_part: &str) -> String {
+    match value {
+        SyntaxTerm::Old(inner) => format!(
+            "old({} as {direct_part})",
+            describe_contract_expression(inner)
+        ),
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => format!(
+            "at({}, {} as {direct_part})",
+            describe_program_point_selector(selector),
+            describe_contract_expression(expression)
+        ),
+        _ => format!("({} as {direct_part})", describe_contract_expression(value)),
+    }
+}
+
+/// The two values `proposition` states equal, when it is the conjunction
+/// the parser reads `left == right` as for two values whose type owns a cell
+/// through itself: their direct parts' comparison and their cells'
+/// equality, each cell read in its value's state. `left == right` lowers to
+/// the same conjunction and is printed for it.
+fn value_equality(proposition: &SyntaxProposition) -> Option<(&SyntaxTerm, &SyntaxTerm)> {
+    let SyntaxProposition::And(direct, cells) = proposition else {
+        return None;
+    };
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = direct.as_ref()
+    else {
+        return None;
+    };
+    if !super::diagnostics::compares_owned_cells(left, right) {
+        return None;
+    }
+    let (cell_left, cell_right) = match cells.as_ref() {
+        SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        } => (left, right),
+        nested => value_equality(nested)?,
+    };
+    let cell = |value: &SyntaxTerm| match value {
+        SyntaxTerm::Old(inner) => format!("old(*{})", describe_contract_expression(inner)),
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => format!(
+            "at({}, *{})",
+            describe_program_point_selector(selector),
+            describe_contract_expression(expression)
+        ),
+        _ if crate::surface::parser::names_parameter(value) => {
+            format!("old(*{})", describe_contract_expression(value))
+        }
+        _ => format!("*{}", describe_contract_expression(value)),
+    };
+    (describe_contract_expression(cell_left) == cell(left)
+        && describe_contract_expression(cell_right) == cell(right))
+    .then_some((left, right))
+}
+
 pub(super) fn print_proposition(
     proposition: &SyntaxProposition,
     mode: PropositionSpelling,
@@ -474,11 +543,25 @@ pub(super) fn print_proposition(
             left,
             operator,
             right,
-        } => format!(
-            "{} {operator} {}",
-            comparison_operand(left, right, mode),
-            comparison_operand(right, left, mode)
-        ),
+        } => {
+            // Two values whose type owns a cell through itself, compared
+            // by their direct parts alone: `left` is cast to that part, so
+            // the comparison reads back as itself.
+            let left_operand = match matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            )
+            .then(|| super::diagnostics::direct_part_cast(left, right))
+            .flatten()
+            {
+                Some(direct_part) => direct_part_operand(left, &direct_part),
+                None => comparison_operand(left, right, mode),
+            };
+            format!(
+                "{left_operand} {operator} {}",
+                comparison_operand(right, left, mode)
+            )
+        }
         SyntaxProposition::FloatClassification {
             expression,
             classification,
@@ -549,6 +632,20 @@ pub(super) fn print_proposition(
         // parentheses Click's precedence needs (`docs/reference/language/
         // grammar.md`): `implies` binds loosest and to the right, then `or`,
         // `and`, and prefix `not`.
+        SyntaxProposition::And(..) if let Some((left, right)) = value_equality(proposition) => {
+            format!(
+                "{} == {}",
+                comparison_operand(left, right, mode),
+                comparison_operand(right, left, mode)
+            )
+        }
+        SyntaxProposition::Not(inner) if let Some((left, right)) = value_equality(inner) => {
+            format!(
+                "{} != {}",
+                comparison_operand(left, right, mode),
+                comparison_operand(right, left, mode)
+            )
+        }
         SyntaxProposition::And(left, right) => format!(
             "{} and {}",
             proposition_operand(left, CONNECTIVE_AND, mode),
@@ -1613,6 +1710,9 @@ pub(in crate::surface) fn format_resource_target(resource: &ResourceClause) -> S
         ResourceClause::Named { binding, resource } => {
             if binding.unnamed {
                 format_resource_target(resource)
+            } else if binding.from_call {
+                // A step's produced instance is written by its binder alone.
+                binding.name.clone()
             } else {
                 format!("{}: {}", binding.name, format_resource_target(resource))
             }
