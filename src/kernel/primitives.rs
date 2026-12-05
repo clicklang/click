@@ -13899,6 +13899,17 @@ impl ResourceInstance {
         }
     }
 
+    /// This instance holding `fields` instead: the same identity, resource,
+    /// introduction and source name. `None` when `fields` do not match its
+    /// schema.
+    pub(crate) fn with_fields(mut self, fields: ResourceFieldValues) -> Option<Self> {
+        if self.schema.fields().len() != fields.len() || !fields.matches_schema(&self.schema) {
+            return None;
+        }
+        self.fields = fields;
+        Some(self)
+    }
+
     pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
         self.introduction.get()
     }
