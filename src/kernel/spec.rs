@@ -2992,6 +2992,13 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
     }
 }
 
+fn integer_carrier_in_stored_program_value(value: &StoredProgramValue, variable: Variable) -> bool {
+    if let Some(word) = value.machine_word(MachineIntegerType::UInt64) {
+        return integer_carrier_in_machine_operand(word, variable);
+    }
+    integer_carrier_in_program_value(value.old_form(), variable)
+}
+
 fn integer_carrier_in_integer(term: &IntegerTerm, variable: Variable) -> bool {
     match term {
         IntegerTerm::Constant(_) => false,
@@ -3060,9 +3067,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             Term::Integer(term) => integer_carrier_in_integer(term.old_form(), variable),
             Term::Bitvector32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
             Term::Condition(condition) => condition_contains(condition, variable),
-            Term::ProgramValue(value) => {
-                integer_carrier_in_program_value(value.old_form(), variable)
-            }
+            Term::ProgramValue(value) => integer_carrier_in_stored_program_value(value, variable),
             Term::Sequence(sequence) => sequence_contains_integer_variable(sequence, variable),
             Term::PointerOffset(offset) => integer_carrier_in_stored_offset(offset, variable),
             Term::Algebraic(value) => integer_carrier_in_algebraic(value.old_form(), variable),
@@ -3158,7 +3163,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             term_contains(left, variable) || term_contains(right, variable)
         }
         Proposition::SequenceMembership { element, sequence } => {
-            integer_carrier_in_program_value(element.old_form(), variable)
+            integer_carrier_in_stored_program_value(element, variable)
                 || sequence_contains_integer_variable(sequence, variable)
         }
         Proposition::ConditionIs(condition, _) => condition_contains(condition, variable),
@@ -3169,7 +3174,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             pointer, outcome, ..
         } => {
             integer_carrier_in_pointer(pointer, variable)
-                || matches!(outcome, ExpressionOutcome::Value(value) if integer_carrier_in_program_value(value.old_form(), variable))
+                || matches!(outcome, ExpressionOutcome::Value(value) if integer_carrier_in_stored_program_value(value, variable))
         }
         Proposition::MemoryCanStore { pointer, .. } => {
             integer_carrier_in_pointer(pointer, variable)
@@ -12166,6 +12171,85 @@ mod shared_fold_operand_tests {
         assert!(!proposition_mentions_integer_variable(
             &proposition,
             Variable(998005)
+        ));
+    }
+
+    #[test]
+    fn fold_scope_borrows_the_written_uint64_read_or_name() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let accumulator = Variable(998006);
+        let ordinary = Variable(998007);
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let plain = Address::null();
+        let dependent = Address::new(
+            AddressBase::PureFunctionApplication(SharedPureApplication::intern(
+                "fold_read_address".into(),
+                vec![PureFunctionArgument::Integer(
+                    IntegerTerm::var(accumulator).into(),
+                )],
+            )),
+            AddressOffset::constant(0),
+        );
+        let register = |address: &Address| {
+            crate::kernel::eval::load_variable_for_exact_cell(&point, address, kind, 8)
+        };
+        let independent_name = register(&plain);
+        let dependent_name = register(&dependent);
+        let missing_name = Variable(crate::kernel::eval::LOAD_VARIABLE_RANGE.end - 1);
+        assert!(crate::kernel::eval::registered_load_point_for_variable(&missing_name).is_none());
+        let store = |root| StoredProgramValue::from(StoredMachineTerm::from_root(root).unwrap());
+        let goal = |value| Proposition::Predicate {
+            name: "fold_goal".into(),
+            arguments: vec![Term::ProgramValue(value)],
+        };
+        for (name, expected) in [
+            (ordinary, false),
+            (independent_name, false),
+            (dependent_name, true),
+            (missing_name, true),
+        ] {
+            let root = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), name);
+            let value = store(root.clone());
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                proposition_mentions_integer_variable(&goal(value.clone()), accumulator),
+                expected
+            );
+            let view = value.machine_word(format).unwrap();
+            assert_eq!(view.variable(), Some(&name));
+            assert!(
+                matches!(view, MachineOperandView::Shared(producer) if producer.id() == root.id())
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!value.retained().has_written_machine_output());
+        }
+
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &plain, kind).unwrap();
+        let value = store(root.clone());
+        let exports = KernelTermExport::machine_export_count();
+        // The structural read keeps the conservative answer even though the
+        // registered name for its cell was answered by the address query.
+        assert!(proposition_mentions_integer_variable(
+            &goal(value.clone()),
+            accumulator
+        ));
+        let (selected, cell, decoding) = value
+            .machine_word(format)
+            .unwrap()
+            .written_read_parts()
+            .unwrap();
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!(cell, &plain);
+        assert_eq!(decoding, kind);
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let tagged = ProgramValue::UInt64(OldMachineTerm::var(dependent_name)).complete_word(plain);
+        assert!(proposition_mentions_integer_variable(
+            &goal(tagged.into()),
+            accumulator
         ));
     }
 
