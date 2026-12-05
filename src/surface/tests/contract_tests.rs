@@ -3614,6 +3614,46 @@ fn a_rewritten_native_goal_stays_native() {
     );
 }
 
+/// A closed `uint32` equality keeps both literals' suffixes when raised:
+/// `4294967295u32 == 0u32`, not `4294967295u32 == 0`, whose unsuffixed `0`
+/// beside another literal lowers to a different comparison. From
+/// `mdtests/closed_word_equality_conditionals.md`.
+#[test]
+fn a_closed_unsigned_equality_raises_with_its_suffixes() {
+    let source = r#"
+theorem unsigned_words() {
+    ensures forall (unused: Integer) {
+        (if 4294967295u32 == 0u32 { 9u32 } else { 3u32 }) == 3u32
+    } by { intro() { close(); } }
+    ensures forall (unused: Integer) {
+        (if 4294967295u32 != 0u32 { 9u32 } else { 3u32 }) == 9u32
+    } by { intro() { close(); } }
+}
+"#;
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &[]).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, original, raised.
+    let records = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert!(
+        records.iter().any(|fields| fields
+            .get(7)
+            .is_some_and(|raised| raised.contains("4294967295u32 == 0u32"))),
+        "the closed guard is raised: {records:#?}"
+    );
+    let differing = records
+        .iter()
+        .filter(|fields| fields.first() != Some(&"same"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every goal round-trips: {differing:#?}"
+    );
+}
+
 /// A goal that reads memory at an earlier program point still names a
 /// model-field value minted later on the path. Every part of the raised
 /// proposition looks the value's origin up in the raised state's mint log,
