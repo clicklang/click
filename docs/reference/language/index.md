@@ -1160,6 +1160,11 @@ local, a struct field, a pointer `result`, or an `address(p)`) or a
 floating-point value among its arithmetic operands, and a comparison without
 arithmetic between machine values, keep their C meaning; the latter has the
 same truth either way (`mdtests/pointer_operands_keep_their_c_meaning.md`).
+To keep the C meaning of a comparison whose operand does arithmetic, convert
+that operand to its own type: in `n == (a + b) as uint64` the cast is not
+arithmetic at the comparison's top, and its operand is C's `uint64` sum. An
+expansion writes a machine comparison over arithmetic this way
+(`mdtests/a_machine_equality_over_arithmetic_expands_with_its_operand_cast.md`).
 Arithmetic on an address is pointer-word arithmetic, such as a tag added to
 an aligned address
 (`mdtests/address_arithmetic_keeps_its_c_meaning_under_integer_arithmetic.md`,
