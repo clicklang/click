@@ -1504,6 +1504,7 @@ fn assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
         let mut key = assumptions.clone();
         key.equality_graph = assumptions.equality_graph.identity_only();
         key.atomic_connection_facts = crate::persistent::PersistentMap::default();
+        key.fact_admission = Default::default();
         key.atomic_ground_facts = crate::kernel::fact_collections::ScanSet::default();
         key.atomic_quantified_facts = crate::kernel::fact_collections::ScanSet::default();
         key.explicit_memory_boundaries = Default::default();
@@ -9418,6 +9419,7 @@ impl PureFactContext {
     }
 
     fn adjust_atomic_connection_fact(&mut self, proposition: &Proposition) {
+        self.fact_admission.admit(proposition);
         // These scalar dependencies already live in the shared syntax index;
         // this fragment has no state, block, or algebraic dependencies.
         if let Proposition::ConditionIs(condition, _) = proposition
@@ -9537,6 +9539,12 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 fact.as_ref()
             })
+    }
+
+    /// The order `fact` was admitted in, when it is one of this context's
+    /// facts. Planning orders its selections by it.
+    pub(in crate::kernel) fn admission_ordinal(&self, fact: &Proposition) -> Option<u64> {
+        self.fact_admission.ordinal(fact)
     }
 
     fn rebuild_atomic_connection_facts(&mut self) {
@@ -9865,6 +9873,7 @@ impl PureFactContext {
         // Only retained typing metadata is consulted by selected load-variable key.
         let mut restricted = Self::new();
         restricted.reasoning_policy = self.reasoning_policy;
+        restricted.fact_admission = self.fact_admission.clone();
         restricted.execution_variable_ceiling = self.execution_variable_ceiling.clone();
         restricted.variable_widths = self.variable_widths.clone();
         restricted
