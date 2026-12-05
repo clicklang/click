@@ -2208,10 +2208,6 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                 close();
                                             }
                                             let { sibling: s, up: u } = unfold(c);
-                                            have defined(parent->rb_left) by {
-                                                rewrite(parent, frame_identity);
-                                                close();
-                                            }
                                             match s.model {
                                                 RbTree::Empty => {
                                                     unfold(s);
@@ -2263,7 +2259,6 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                     let { right: sibling_l,
                                                             left: sibling_r } = unfold(s);
                                                     have separate(memory(node->__rb_parent_color), memory(parent->rb_left->__rb_parent_color)) by {
-                                                        rewrite(parent, frame_identity);
                                                         close();
                                                     }
                                                     have node != parent->rb_left by deduce(
