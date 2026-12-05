@@ -3526,7 +3526,12 @@ impl Elaborator<'_> {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => self.declared_name_array(name),
+            )) => self.declared_name_array(name).or_else(|| {
+                Some((
+                    SurfaceArray::Name(name.clone()),
+                    typing.point_local_array_element_type(name)?,
+                ))
+            }),
             // A pointer-valued pure call steps by its result's pointee, as
             // lowering reads it at the current state: `slice::as_ptr(s)[1]`
             // reads the element at offset 1. A call whose result has no
