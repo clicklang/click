@@ -449,6 +449,68 @@ fn rewrite_with_admitted_equality(
     exact
 }
 
+/// The native comparison an Integer comparison of two computed observations
+/// of one 32- or 64-bit format reads, built from the observed roots without
+/// exporting them. `None` for any other comparison.
+fn native_comparison_of_computed_observations(
+    root: &KernelTerm,
+    value: bool,
+) -> Option<Proposition> {
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = root.node()
+    else {
+        return None;
+    };
+    let observed = arguments.each_ref().map(|argument| match argument.node() {
+        KernelTermNode::MachineObservation { format, operand }
+            if matches!(format.format().bits(), 32 | 64)
+                && !matches!(
+                    operand.node(),
+                    KernelTermNode::Variable(_)
+                        | KernelTermNode::MemoryLoad { .. }
+                        | KernelTermNode::MachineLiteral(_)
+                ) =>
+        {
+            Some((*format, operand))
+        }
+        _ => None,
+    });
+    let [Some((format, left)), Some((right_format, right))] = observed else {
+        return None;
+    };
+    if format != right_format {
+        return None;
+    }
+    use crate::kernel::machine_integer::Relation;
+    let (relation, left, right) =
+        crate::kernel::machine_integer::comparison::order_integer_operands(
+            *operator,
+            [left, right],
+            value,
+        );
+    let (relation, truth) = match relation {
+        Relation::Equal => (CompareRelation::Equal, true),
+        Relation::NotEqual => (CompareRelation::Equal, false),
+        Relation::Less => (CompareRelation::LessThan, true),
+        Relation::LessEqual => (CompareRelation::LessEqual, true),
+    };
+    let condition = crate::kernel::StoredConditionTerm::machine_compare_views(
+        format,
+        relation,
+        [
+            crate::kernel::MachineOperandView::Shared(left),
+            crate::kernel::MachineOperandView::Shared(right),
+        ],
+    );
+    condition
+        .producer_view()
+        .constant()
+        .is_none()
+        .then(|| Proposition::condition_is(condition, truth))
+}
+
 /// The native comparison a rewritten Integer reading of observations of one
 /// machine format reads, or the reading itself when it compares anything
 /// else, such as `to_integer(a) + to_integer(b)`.
@@ -624,6 +686,21 @@ fn rewrite_with_admitted_equality_reading(
                                 )
                                 .unwrap_or_else(|| Proposition::ConditionIs(condition, value));
                                 results.push((claim, true));
+                                continue;
+                            }
+                            // A rewritten Integer comparison of two computed
+                            // observations of one 32- or 64-bit format is the native
+                            // comparison, as lowering spells its written form:
+                            // rewriting `result` in `to_integer(result) ==
+                            // to_integer(x + 4)` gives `(x + 3) == (x + 4)`. It is
+                            // built from the two observed roots, so its cost does
+                            // not depend on their size. A leaf operand keeps the
+                            // Integer form, and a literal takes its form from
+                            // `canonical_observation_form`.
+                            if let Some(native) = condition.root().and_then(|root| {
+                                native_comparison_of_computed_observations(root, value)
+                            }) {
+                                results.push((native, true));
                                 continue;
                             }
                             if matches!(
