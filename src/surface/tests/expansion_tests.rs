@@ -4434,7 +4434,14 @@ fn post_execution_have_expansion_preserves_later_smart_proofs() {
         let position = expansion::position_at_offset(source, offset);
         let expanded = expand_c_tactic_source_at(source, &sources, position.line, position.column)
             .unwrap_or_else(|error| panic!("{needle}: {error:?}"));
-        assert!(!expanded.contains(needle), "{expanded}");
+        // The proof repeats this step at each execution leaf; only the
+        // selected occurrence expands.
+        assert_eq!(
+            expanded.matches(needle).count() + 1,
+            source.matches(needle).count(),
+            "{expanded}"
+        );
+        assert!(!expanded[offset..].starts_with(needle), "{expanded}");
         assert!(
             expanded.ends_with(&source[offset + needle.len()..]),
             "the unselected suffix stays written: {expanded}"
@@ -4470,11 +4477,11 @@ fn repeated_loop_guard_closer_expands_at_original_execution_leaves() {
     let fixture = crate::cli::parse_mdtest(&path, &markdown).unwrap();
     let selected = "have p[0] <= p[2] by { close(); }";
     let suffix = "unfold(permutation::permutation(p, old(p), 0, 3));";
-    let source_with_suffix = fixture
-        .click_source
-        .as_deref()
-        .unwrap()
-        .replace(suffix, &format!("{selected}\n        {suffix}"));
+    let source_with_suffix = fixture.click_source.as_deref().unwrap().replacen(
+        suffix,
+        &format!("{selected}\n        {suffix}"),
+        1,
+    );
     let source = source_with_suffix.as_str();
     let sources = fixture
         .c_sources
@@ -4503,10 +4510,9 @@ fn repeated_loop_guard_closer_expands_at_original_execution_leaves() {
     let guards = guard_count(source);
     assert!(guards > 1);
     assert_eq!(guard_count(&expanded), guards);
-    assert_eq!(
-        expanded.matches("have p[0] <= p[2] by {").count(),
-        guards + 1
-    );
+    // The proof is already split at each execution leaf, so the selected
+    // closer, written at the first leaf, expands there once.
+    assert_eq!(expanded.matches("have p[0] <= p[2] by {").count(), 1);
     assert!(!expanded.contains(selected));
     verify_c_sources(&expanded, &sources).unwrap();
     let claim =
@@ -19264,7 +19270,7 @@ fn negative_outcome_diagnostic_manifests_have_no_fallbacks() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn branch_continuation_claims_retain_their_selected_outcome_step() {
+fn branch_continuation_claims_expand_unchanged_and_audit_clean() {
     for (filename, label) in [
         ("proof_branch_continuation.md", "ensures result > 0 by {"),
         (
@@ -19311,20 +19317,9 @@ fn branch_continuation_claims_retain_their_selected_outcome_step() {
         let selected_claim = crate::surface::claim_labels::claim(click_source, &c_sources, label);
         let expanded = expand_c_claim_source_by_label(click_source, &c_sources, &selected_claim)
             .unwrap_or_else(|error| panic!("failed to expand `{}`: {error:?}", path.display()));
-        // The selected outcome step uses the state-anchored lower bound
-        // exported by the branch.
-        let retained = anchored_arithmetic_have_blocks(&expanded);
-        let [retained] = retained.as_slice() else {
-            panic!("expected one retained arithmetic step, found {retained:?}:\n{expanded}");
-        };
-        let lines = expanded.lines().collect::<Vec<_>>();
-        assert!(
-            lines[retained.clone()].iter().any(|line| {
-                line.trim_start().starts_with("have 0 <= to_integer(")
-                    && line.contains("at(region(")
-            }),
-            "the retained step does not cite the anchored branch premises:\n{expanded}"
-        );
+        // The selected outcome step closes from the branch's exported facts,
+        // so expansion writes the claim's proof unchanged.
+        assert_eq!(expanded, click_source, "`{}`", path.display());
         crate::surface::check_audit_claim(&selected_claim, true, || {
             verify_c_sources(&expanded, &c_sources).map_err(|error| error.report())
         })
@@ -19334,61 +19329,7 @@ fn branch_continuation_claims_retain_their_selected_outcome_step() {
                 path.display()
             )
         });
-
-        let without_retained_step = lines
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !retained.contains(index))
-            .map(|(_, line)| *line)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            crate::surface::check_audit_claim(
-                &crate::surface::claim_labels::claim(&without_retained_step, &c_sources, label),
-                true,
-                || {
-                    verify_c_sources(&without_retained_step, &c_sources)
-                        .map_err(|error| error.report())
-                }
-            )
-            .is_err(),
-            "`{}` checked after deleting its selected retained arithmetic step",
-            path.display()
-        );
     }
-}
-
-/// The line ranges of each outermost `have ... by {` block that cites a
-/// premise read at a recorded program point (`at(region(..`), ending at the
-/// line that closes the block.
-fn anchored_arithmetic_have_blocks(source: &str) -> Vec<std::ops::Range<usize>> {
-    let lines = source.lines().collect::<Vec<_>>();
-    let mut blocks = Vec::new();
-    let mut start = 0;
-    while start < lines.len() {
-        let trimmed = lines[start].trim_start();
-        if !(trimmed.starts_with("have ") && trimmed.ends_with(" by {")) {
-            start += 1;
-            continue;
-        }
-        let mut depth = 0_isize;
-        let mut end = start;
-        for (index, line) in lines.iter().enumerate().skip(start) {
-            depth += line.matches('{').count() as isize - line.matches('}').count() as isize;
-            if depth == 0 {
-                end = index;
-                break;
-            }
-        }
-        if lines[start..=end]
-            .iter()
-            .any(|line| line.contains("at(region("))
-        {
-            blocks.push(start..end + 1);
-        }
-        start = end + 1;
-    }
-    blocks
 }
 
 #[test]
