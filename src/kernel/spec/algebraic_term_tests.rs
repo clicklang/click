@@ -278,6 +278,84 @@ fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {
 }
 
 #[test]
+fn boolean_match_casts_and_conditionals_keep_typed_operands() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut matched = value_or_match(SpecAlgebraicExpression {
+        algebraic_type: maybe_type(),
+        node: SpecAlgebraicExpressionNode::Variable(Variable(7032)),
+    });
+    let SpecExpression::AlgebraicMatch { arms, .. } = &mut matched else {
+        unreachable!()
+    };
+    let boolean = |value| SpecExpression::value(ProgramValue::bool_constant(value));
+    arms[0].body = boolean(true);
+    arms[1].body = SpecExpression::If {
+        condition: Box::new(SpecProposition::Comparison {
+            left: SpecExpression::ProgramExpression(ProgramExpression::Variable("value".into())),
+            operator: ComparisonOperator::LessThan,
+            right: SpecExpression::value(int32(0)),
+        }),
+        then_branch: Box::new(boolean(true)),
+        else_branch: Box::new(boolean(false)),
+    };
+
+    let condition = SpecProposition::Comparison {
+        left: SpecExpression::value(int32(OldMachineTerm::var(Variable(7034)))),
+        operator: ComparisonOperator::LessThan,
+        right: SpecExpression::value(int32(0)),
+    };
+    let conditional = |else_branch| SpecExpression::If {
+        condition: Box::new(condition.clone()),
+        then_branch: Box::new(matched.clone()),
+        else_branch: Box::new(else_branch),
+    };
+    let evaluate = |expression, disabled| {
+        let mut execution = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut execution);
+        evaluation.machine_result_production_disabled = disabled;
+        evaluate_spec_expression_paths_with_loop_entry_in(
+            &ExecutionState::new(),
+            expression,
+            None,
+            &PureFactContext::new(),
+            &mut evaluation,
+        )
+    };
+    let exports = || {
+        (
+            KernelTermExport::machine_export_count(),
+            crate::kernel::KernelMatch::scalar_output_count(),
+        )
+    };
+    let expressions = [
+        SpecExpression::Cast(Box::new(matched.clone()), ProgramType::Int8),
+        SpecExpression::Cast(Box::new(matched.clone()), ProgramType::UInt64),
+        conditional(boolean(false)),
+    ];
+    let before = exports();
+    let retained = expressions.each_ref().map(|expression| {
+        let mut paths = evaluate(expression, false).unwrap();
+        assert_eq!(paths.len(), 1);
+        let path = paths.pop().unwrap();
+        assert!(path.value.shared().is_some());
+        path
+    });
+    assert_eq!(exports(), before);
+    for (expression, retained) in expressions.iter().zip(retained) {
+        let mut native = evaluate(expression, true).unwrap();
+        assert_eq!(native.len(), 1);
+        let native = native.pop().unwrap();
+        assert_eq!(retained.value.into_native(), native.value.into_native());
+        assert_eq!(retained.facts, native.facts);
+        assert_eq!(retained.obligations, native.obligations);
+    }
+    assert!(matches!(
+        evaluate(&conditional(SpecExpression::value(int32(0))), false),
+        Err(ExecutionLimit::MixedBoolArms)
+    ));
+}
+
+#[test]
 fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(7031);
