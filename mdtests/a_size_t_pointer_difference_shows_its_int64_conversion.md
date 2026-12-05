@@ -6,7 +6,10 @@
 value converts that word from `int64` to `uint64`. The goal printed it as
 `(end as uint64 - b->content as uint64) as uint64`, a conversion from
 `uint64` that lowers to the subtraction alone. It now shows the `int64`
-reading: `(... - ...) as int64 as uint64`.
+reading: `(... - ...) as int64 as uint64`. `end`, the read pointer plus a
+`size_t` index, printed as `byte_offset(old(b->content), old(b->offset))`,
+which does not parse: `byte_offset` takes only a constant byte count. It now
+prints as `old(b->content) + old(b->offset)`.
 
 ```c filename=a_size_t_pointer_difference_shows_its_int64_conversion.c
 #include <stddef.h>
@@ -55,5 +58,5 @@ void consume(parse_buffer * const b) {
 ```
 
 ```expect
-fail: left side evaluated to (byte_offset(old(b->content), old(b->offset)) as uint64 - at(statement(2).exit, b->content) as uint64) as int64 as uint64, right side evaluated to 7
+fail: left side evaluated to ((old(b->content) + old(b->offset)) as uint64 - at(statement(2).exit, b->content) as uint64) as int64 as uint64, right side evaluated to 7
 ```

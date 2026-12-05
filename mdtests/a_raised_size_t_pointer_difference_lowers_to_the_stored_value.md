@@ -1,7 +1,8 @@
 # A raised `size_t` pointer difference lowers to the stored value
 
 The stored value of `b->offset = (size_t)(end - b->content)` is written
-back as the printer raises it, with both conversions
+back exactly as the printer raises it: the read pointer plus its index and
+both conversions
 (`a_size_t_pointer_difference_shows_its_int64_conversion.md`). `rewrite`
 uses only an exact available fact, so it accepts the equality only when the
 written form lowers to the same term the store produced.
@@ -49,8 +50,8 @@ void consume(parse_buffer * const b) {
         preserve(memory(b->content), statement(2));
     }
     step();
-    have b->offset == ((program::end as uint64 - b->content as uint64) as int64) as uint64 by {
-        rewrite(b->offset, ((program::end as uint64 - b->content as uint64) as int64) as uint64);
+    have b->offset == ((old(b->content) + old(b->offset)) as uint64 - at(statement(2).exit, b->content) as uint64) as int64 as uint64 by {
+        rewrite(b->offset, ((old(b->content) + old(b->offset)) as uint64 - at(statement(2).exit, b->content) as uint64) as int64 as uint64);
         close();
     }
 }

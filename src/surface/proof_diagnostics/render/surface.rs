@@ -2342,14 +2342,27 @@ impl Printer<'_> {
         // A pointer read from memory is the place it was read from.
         if let Some(read) = pointer.as_loaded_value() {
             let place = self.pointer_cell(&read.point, &read.defining_address, depth);
-            return Some(
-                if matches!(read.displacement.view(), OffsetView::Constant(0)) {
-                    place
-                } else {
+            return Some(match read.displacement.view() {
+                OffsetView::Constant(0) => place,
+                // An element index past the read pointer is that pointer
+                // plus the index, `b->content + b->offset`: `byte_offset`
+                // takes only a constant byte count.
+                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                    let index = self.bitvector_operand(
+                        index.operand_view_preserving_casts(),
+                        None,
+                        depth + 1,
+                    )?;
+                    spelled(
+                        format!("{} + {}", operand(place, ADD), operand(index, MULTIPLY)),
+                        ADD,
+                    )
+                }
+                _ => {
                     let offset = self.offset(read.displacement.shared(), depth);
                     atom(format!("byte_offset({}, {offset})", place.text))
-                },
-            );
+                }
+            });
         }
         // The result of a pointer-valued pure call is that call, and an
         // address past it is that call plus an element offset, or a byte
