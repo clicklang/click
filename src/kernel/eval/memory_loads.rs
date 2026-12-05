@@ -224,13 +224,18 @@ fn admit_program_read_cases(
     if cases.len() < 2 && cases.iter().all(|case| case.facts.len() <= first_case_fact) {
         return cases;
     }
-    // The case facts assumed so far along the current chain: each with the
-    // context after it, or `None` once the facts refuse a comparison.
-    let mut chain: Vec<((Proposition, bool), Option<PureFactContext>)> = Vec::new();
+    struct Premise {
+        proposition: Proposition,
+        interval_guard: bool,
+        redundant: bool,
+        // None records a comparison the preceding premises refused.
+        context: Option<PureFactContext>,
+    }
+    let mut chain: Vec<Premise> = Vec::new();
     cases
         .into_iter()
         .enumerate()
-        .filter_map(|(case_number, case)| {
+        .filter_map(|(case_number, mut case)| {
             let is_interval_guard = |offset| {
                 compact.is_some_and(|compact| {
                     (compact.first_guard..compact.guard_ends[case_number])
@@ -242,35 +247,65 @@ fn admit_program_read_cases(
                 .iter()
                 .zip(&case_facts)
                 .enumerate()
-                .take_while(|(offset, (((assumed, was_guard), _), fact))| {
-                    *was_guard == is_interval_guard(*offset) && assumed == fact.proposition()
+                .take_while(|(offset, (premise, fact))| {
+                    premise.interval_guard == is_interval_guard(*offset)
+                        && &premise.proposition == fact.proposition()
                 })
                 .count();
             chain.truncate(shared);
             for (offset, fact) in case_facts.iter().enumerate().skip(shared) {
                 crate::instrumentation::record_deterministic_work(1);
                 let Some(context) = (match chain.last() {
-                    Some((_, context)) => context.as_ref(),
+                    Some(premise) => premise.context.as_ref(),
                     None => Some(assumptions),
                 }) else {
                     break;
                 };
                 let is_guard = is_interval_guard(offset);
-                let refused = if is_guard {
+                let (refused, redundant) = if is_guard {
                     let Proposition::ConditionIs(condition, truth) = fact.proposition() else {
                         unreachable!("compact read guard is a typed comparison");
                     };
-                    context.decide_boolean_operand(condition.producer_view()) == Some(!*truth)
+                    let decided = context.decide_boolean_operand(condition.producer_view());
+                    (decided == Some(!*truth), decided == Some(*truth))
                 } else {
-                    address_case_refused(fact, context)
+                    (address_case_refused(fact, context), false)
                 };
-                let admitted = (!refused).then(|| context.clone().assume_execution_pure_fact(fact));
-                chain.push(((fact.proposition().clone(), is_guard), admitted));
+                let context = (!refused).then(|| {
+                    if redundant {
+                        // The preceding premises already establish this guard.
+                        // Keep reasoning from those premises, so a later check
+                        // cannot rely on an omitted guard as an extra assumption.
+                        context.clone()
+                    } else {
+                        context.clone().assume_execution_pure_fact(fact)
+                    }
+                });
+                chain.push(Premise {
+                    proposition: fact.proposition().clone(),
+                    interval_guard: is_guard,
+                    redundant,
+                    context,
+                });
             }
-            chain
+            if chain
                 .last()
-                .is_none_or(|(_, context)| context.is_some())
-                .then_some(case)
+                .is_some_and(|premise| premise.context.is_none())
+            {
+                return None;
+            }
+            if chain.iter().any(|premise| premise.redundant) {
+                let kept = (0..case.facts.len())
+                    .filter(|index| {
+                        index
+                            .checked_sub(first_case_fact)
+                            .and_then(|offset| chain.get(offset))
+                            .is_none_or(|premise| !premise.redundant)
+                    })
+                    .collect::<Vec<_>>();
+                case.facts = case.facts.selected(&kept);
+            }
+            Some(case)
         })
         .collect()
 }
@@ -3042,12 +3077,12 @@ fn canonicalized_pointer_value_from_int_cell(
     Some(ProgramValue::Pointer(result))
 }
 
-/// Only constant runs of the same read-only object can account for this
-/// read. The residual can therefore go straight to the ordinary checks
-/// after the unresolved-cell scan, without materializing any run slots.
+/// Every possibly aliasing stored value is a constant run or an exact
+/// cell of this read-only object. The residual can go straight to the
+/// ordinary checks after the scan, without materializing run slots.
 struct CompactIndexRead {
     index: crate::kernel::SharedMachineIntegerTerm,
-    intervals: Vec<(u64, u64, ProgramValue)>,
+    intervals: Vec<(u64, u64, ExecutionValue)>,
 }
 
 fn compact_index_read(
@@ -3065,12 +3100,11 @@ fn compact_index_read(
         return None;
     }
     let candidates = AliasCandidates::of_block(&pointer.base);
-    if candidates.entries(memory.cells.concrete()).next().is_some()
-        || candidates.entries(&memory.union_cells).next().is_some()
-    {
+    if candidates.entries(&memory.union_cells).next().is_some() {
         return None;
     }
-    let mut index: Option<crate::kernel::SharedMachineIntegerTerm> = None;
+    let mut index = None;
+    let mut index_origin = None;
     let mut intervals = Vec::new();
     let width = i64::from(value_type.byte_width());
     for run in memory.cells.candidate_runs(&candidates) {
@@ -3086,11 +3120,11 @@ fn compact_index_read(
         else {
             return None;
         };
+        let run_offset = run.base().offset.as_const()?;
         if run.element_type() != value_type
             || i64::from(run.element_width()) != width
             || scale != width
             || shift.rem_euclid(width) != 0
-            || run.base().offset.as_const().is_none()
             || !memory.access_in_bounds(run.base(), value_type.byte_width())
             || !memory.access_in_bounds(
                 &run.slot_pointer(run.count().checked_sub(1)?),
@@ -3102,14 +3136,41 @@ fn compact_index_read(
         // Each constant run base leaves the same single operand in the
         // original pointer. Only the displacement relative to the run differs.
         index.get_or_insert(operand);
+        index_origin.get_or_insert(i128::from(run_offset) + i128::from(shift));
         let first_slot = i128::from(shift / width);
         for (low, high) in run.live_intervals().intervals() {
             crate::instrumentation::record_deterministic_work(1);
             let low = u64::try_from((i128::from(low) - first_slot).max(0)).ok()?;
             let high = u64::try_from((i128::from(high) - first_slot).max(0)).ok()?;
             if low < high {
-                intervals.push((low, high, value_type.read_cell(value)?));
+                intervals.push((low, high, value_type.read_cell(value)?.into()));
             }
+        }
+    }
+    // A few exact cells can fill run holes or extend the covered prefix.
+    // Limit this mixed representation by segment count, regardless of the
+    // number of slots in any run. Sparse tables keep the existing evaluator.
+    const MAX_MIXED_SEGMENTS: usize = 8;
+    let origin = index_origin?;
+    for (visited, (address, cell)) in candidates.entries(memory.cells.concrete()).enumerate() {
+        crate::instrumentation::record_deterministic_work(1);
+        if visited >= MAX_MIXED_SEGMENTS
+            || intervals.len() >= MAX_MIXED_SEGMENTS
+            || address.base != pointer.base
+            || cell.program_type() != value_type
+            || !memory.access_in_bounds(address, value_type.byte_width())
+        {
+            return None;
+        }
+        let offset = i128::from(address.offset.as_const()?) - origin;
+        let width = i128::from(width);
+        if offset.rem_euclid(width) != 0 {
+            return None;
+        }
+        let slot = offset / width;
+        if slot >= 0 {
+            let slot = u64::try_from(slot).ok()?;
+            intervals.push((slot, slot.checked_add(1)?, cell.value().clone()));
         }
     }
     intervals.sort_by_key(|(low, _, _)| *low);
@@ -3142,12 +3203,12 @@ impl CompactIndexRead {
         let mut paths = Vec::new();
         let mut add_case = |condition,
                             case_facts: ExecutionFacts,
-                            value: Option<ProgramValue>,
+                            value: Option<ExecutionValue>,
                             guards: &[Proposition]| {
             let first_non_guard = case_facts.len();
             let cases = if let Some(value) = value {
                 vec![ExpressionPath {
-                    outcome: ExpressionOutcome::Value(value.into()),
+                    outcome: ExpressionOutcome::Value(value),
                     facts: case_facts,
                     obligations: obligations.clone(),
                 }]
@@ -3220,14 +3281,18 @@ mod compact_index_read_tests {
         block: &str,
         width: u32,
         runs: &[ConstantRun],
+        stores: &[(u32, ProgramValue)],
         test: impl FnOnce(&KernelTerm, &ProgramPoint, Address),
     ) {
         let _session = crate::kernel::VerificationSession::enter();
         let block = AddressBase::from(block);
         let base = Address::new(block.clone(), AddressOffset::constant(0));
-        let memory = SymbolicMemory::new()
+        let mut memory = SymbolicMemory::new()
             .with_read_only_block(block, width * 4)
             .seed_fresh_declared_runs(&base, runs);
+        for (offset, value) in stores {
+            memory = memory.store(base.offset_by_bytes(*offset), value.clone());
+        }
         let index =
             KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(992_104));
         let pointer = base.with_offset(AddressOffset::int64_scaled(
@@ -3287,6 +3352,7 @@ mod compact_index_read_tests {
             "global:compact-pair",
             2,
             &[run(0, 1, 1000), run(4, 1, 1024)],
+            &[],
             |index, point, pointer| {
                 let (cases, admission) = formed(point, &pointer);
                 assert_eq!(cases.len(), 3);
@@ -3310,10 +3376,50 @@ mod compact_index_read_tests {
                 // Repeat the sibling after both cases were visited.
                 expect(CompareRelation::Equal, 1, &[1024]);
 
-                assert_eq!(
-                    cases[0].facts.facts_from(0)[0].proposition(),
-                    &comparison(index, CompareRelation::LessThan, 1)
-                );
+                let first_cut = comparison(index, CompareRelation::LessThan, 1);
+                assert_eq!(cases[0].facts.facts_from(0)[0].proposition(), &first_cut);
+                let exact_zero = PureFactContext::new().assume_proposition(comparison(
+                    index,
+                    CompareRelation::Equal,
+                    0,
+                ));
+                let decided =
+                    admit_program_read_cases(cases.clone(), 0, &exact_zero, Some(&admission));
+                assert!(!decided[0].facts.contains_proposition(&first_cut));
+                let in_bounds = PureFactContext::new().assume_proposition(comparison(
+                    index,
+                    CompareRelation::LessThan,
+                    2,
+                ));
+                let undecided = admit_program_read_cases(cases, 0, &in_bounds, Some(&admission));
+                assert!(undecided[0].facts.contains_proposition(&first_cut));
+            },
+        );
+    }
+
+    #[test]
+    fn compact_index_read_preserves_an_overwritten_run_slot() {
+        probe(
+            "global:compact-mixed",
+            3,
+            &[run(0, 3, 1000)],
+            &[(4, value(1024))],
+            |index, point, pointer| {
+                let (cases, admission) = formed(point, &pointer);
+                assert_eq!(cases.len(), 4);
+                for (slot, expected) in [(0, 1000), (1, 1024), (2, 1000)] {
+                    let context = PureFactContext::new().assume_proposition(comparison(
+                        index,
+                        CompareRelation::Equal,
+                        slot,
+                    ));
+                    let admitted =
+                        admit_program_read_cases(cases.clone(), 0, &context, Some(&admission));
+                    assert_eq!(
+                        outcomes(admitted),
+                        [ExpressionOutcome::Value(value(expected))]
+                    );
+                }
             },
         );
     }
@@ -3324,6 +3430,7 @@ mod compact_index_read_tests {
             "local:compact-hole",
             3,
             &[run(0, 1, 1000), run(8, 1, 1024)],
+            &[],
             |index, point, pointer| {
                 let (cases, admission) = formed(point, &pointer);
                 assert_eq!(cases.len(), 4);
@@ -3368,31 +3475,42 @@ mod compact_index_read_tests {
 
     #[test]
     fn compact_index_read_case_count_and_work_do_not_grow_with_width() {
-        let mut samples = Vec::new();
-        for width in [64, 512] {
-            probe(
-                "global:compact-scale",
-                width,
-                &[run(0, width, 0)],
-                |index, point, pointer| {
-                    let context = PureFactContext::new().assume_proposition(comparison(
-                        index,
-                        CompareRelation::LessThan,
-                        u64::from(width),
-                    ));
-                    let ((cases, admission), formation_work) =
-                        measure_deterministic_work(|| formed(point, &pointer));
-                    assert_eq!(cases.len(), 2);
-                    let (admitted, admission_work) = measure_deterministic_work(|| {
-                        admit_program_read_cases(cases, 0, &context, Some(&admission))
-                    });
-                    assert_eq!(outcomes(admitted), [ExpressionOutcome::Value(value(0))]);
-                    samples.push((formation_work, admission_work));
-                },
-            );
-        }
-        eprintln!("compact index read work (formation, admission) at 64 and 512: {samples:?}");
-        assert_eq!(samples[0], samples[1]);
+        let check = |stores: &[(u32, ProgramValue)], values: &[u32]| {
+            let mut samples = Vec::new();
+            for width in [64, 512] {
+                probe(
+                    "global:compact-scale",
+                    width,
+                    &[run(0, width, 0)],
+                    stores,
+                    |index, point, pointer| {
+                        let context = PureFactContext::new().assume_proposition(comparison(
+                            index,
+                            CompareRelation::LessThan,
+                            u64::from(width),
+                        ));
+                        let ((cases, admission), formation_work) =
+                            measure_deterministic_work(|| formed(point, &pointer));
+                        assert_eq!(cases.len(), values.len() + 1);
+                        let (admitted, admission_work) = measure_deterministic_work(|| {
+                            admit_program_read_cases(cases, 0, &context, Some(&admission))
+                        });
+                        assert_eq!(
+                            outcomes(admitted),
+                            values
+                                .iter()
+                                .map(|bits| ExpressionOutcome::Value(value(*bits)))
+                                .collect::<Vec<_>>()
+                        );
+                        samples.push((formation_work, admission_work));
+                    },
+                );
+            }
+            eprintln!("compact index read work (formation, admission) at 64 and 512: {samples:?}");
+            assert_eq!(samples[0], samples[1]);
+        };
+        check(&[], &[0]);
+        check(&[(0, value(1024))], &[1024, 0]);
     }
 }
 
