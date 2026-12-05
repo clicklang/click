@@ -3195,6 +3195,35 @@ fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
     }
 }
 
+/// A viewable fact about a field of a parameter the loop reassigns is read
+/// in the loop head's memory, at the parameter's entry value. It is never
+/// raised as a range of the current `rb` in the current memory: that lowers
+/// to another fact.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in a debug build; verifies a loop mdtest under the audit"]
+fn a_viewable_field_of_a_reassigned_parameter_never_raises_at_the_current_state() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_viewable_field_of_a_reassigned_parameter_keeps_its_loop_head.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let viewable = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(2) == Some("MemoryLoadable"))
+        .collect::<Vec<_>>();
+    assert!(!viewable.is_empty(), "{lines:#?}");
+    for line in viewable {
+        let outcome = line.split('\t').next().unwrap();
+        assert!(matches!(outcome, "same" | "unraised"), "{line}");
+    }
+}
+
 /// A field of a struct-pointer parameter the loop reassigns is read at its
 /// declared offset. C pointer arithmetic on the parameter steps by its
 /// struct, so the read raises as the field, never as `node + k` counted in

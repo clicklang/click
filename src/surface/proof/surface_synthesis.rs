@@ -492,6 +492,12 @@ fn range_struct_owners(
         .iter()
         .zip(parameter_binding.arguments)
     {
+        // A parameter's name spells its entry value only while its local
+        // still holds that value; a loop that reassigns it holds another.
+        let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+        if !parameter_names_its_argument(&name, argument, state) {
+            continue;
+        }
         if let (Some(layout), Some(base)) = (
             parameter
                 .pointee_struct_layout()
@@ -499,9 +505,7 @@ fn range_struct_owners(
             argument.pointer_literal(),
         ) {
             owners.push(StructOwner {
-                base: ProgramExpression::Variable(crate::surface::surface_parameter_binding(
-                    parameter.binding_name(),
-                )),
+                base: ProgramExpression::Variable(name),
                 pointer: base.clone(),
                 layout: layout.clone(),
             });
@@ -2191,6 +2195,55 @@ fn raise_written_word(
     }
 }
 
+/// The range a viewable fact covers, spelled with `state`'s names.
+fn synthesize_viewable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    wide: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    if wide {
+        synthesize_wide_zero_based_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    } else {
+        synthesize_zero_based_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    }
+    .or_else(|| {
+        if wide {
+            return None;
+        }
+        synthesize_named_range_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+    .or_else(|| {
+        synthesize_loaded_base_viewable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+}
+
 /// `loadable(<base>[0..n])`: the whole named region, its byte count a
 /// multiple of the `int32` cell the segment counts in. The start index is
 /// zero, so the pointer's own offset is folded into the printed base.
@@ -2890,6 +2943,10 @@ fn named_pointer_bases<'a>(
         .filter_map(move |(parameter, argument)| {
             let base = argument.pointer_literal()?;
             let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+            // A reassigned parameter's name no longer spells its entry value.
+            if state.is_some_and(|state| !parameter_names_its_argument(&name, argument, state)) {
+                return None;
+            }
             if base.is_wide() {
                 return named(name, base);
             }
@@ -3701,53 +3758,56 @@ fn synthesize_surface_atomic_proposition(
         ..
     } = proposition
     {
-        let loadable = if *wide {
-            synthesize_wide_zero_based_loadable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        } else {
-            synthesize_zero_based_loadable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }
-        .or_else(|| {
-            if *wide {
-                return None;
-            }
-            synthesize_named_range_loadable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })
-        .or_else(|| {
-            synthesize_loaded_base_viewable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })?;
-        if state.memory() == memory {
-            return Some(loadable);
-        }
-        let at_entry = SYNTHESIS_ENTRY_STATE.with(|slot| {
+        // A range viewable at a recorded point that is neither this state,
+        // the entry, nor the reference state is spelled with that point's
+        // own names, `at(point, viewable(..))`. A memory no point names has
+        // no spelling here: the bare range would read the current memory.
+        let entry_memory = SYNTHESIS_ENTRY_STATE.with(|slot| {
             slot.borrow()
                 .as_ref()
                 .is_some_and(|entry| entry.memory() == memory)
         });
-        if at_entry {
+        let reference_memory = SYNTHESIS_REFERENCE_STATE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|(retained_state, _)| retained_state.memory() == memory)
+        });
+        if state.memory() != memory && !entry_memory && !reference_memory {
+            let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let slot = slot.borrow();
+                let (selector, recorded) = slot
+                    .as_ref()?
+                    .point_reading_memory(&crate::kernel::intern_memory_ref(memory))?;
+                Some((selector.clone(), recorded.clone()))
+            })?;
+            if recorded.memory() != memory {
+                return None;
+            }
+            let loadable = synthesize_viewable_segment(
+                base,
+                bytes.operand_view(),
+                *wide,
+                parameter_binding,
+                &recorded,
+                bound_variables,
+            )?;
+            return Some(SyntaxProposition::At {
+                selector,
+                proposition: Box::new(loadable),
+            });
+        }
+        let loadable = synthesize_viewable_segment(
+            base,
+            bytes.operand_view(),
+            *wide,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
+        if state.memory() == memory {
+            return Some(loadable);
+        }
+        if entry_memory {
             return Some(SyntaxProposition::At {
                 selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Function,
@@ -3756,18 +3816,11 @@ fn synthesize_surface_atomic_proposition(
                 proposition: Box::new(loadable),
             });
         }
-        let program_point_selector = SYNTHESIS_REFERENCE_STATE.with(|slot| {
-            let slot = slot.borrow();
-            let (retained_state, selector) = slot.as_ref()?;
-            (retained_state.memory() == memory).then(|| selector.clone())
-        });
-        return Some(if let Some(selector) = program_point_selector {
-            SyntaxProposition::At {
-                selector,
-                proposition: Box::new(loadable),
-            }
-        } else {
-            loadable
+        let selector = SYNTHESIS_REFERENCE_STATE
+            .with(|slot| slot.borrow().as_ref().map(|(_, selector)| selector.clone()))?;
+        return Some(SyntaxProposition::At {
+            selector,
+            proposition: Box::new(loadable),
         });
     }
     if let Proposition::Not(body) = proposition {
