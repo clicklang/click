@@ -127,6 +127,152 @@ enum TypeOwner {
     Nothing,
     /// A type parameter's abstract type resource, `T(v)`.
     Abstract(String),
+    /// An instance of a generic crate struct one of whose fields is a value
+    /// of a type parameter, `Wrap<T>(w)`: its derived type resource.
+    Struct(DerivedStruct),
+}
+
+/// A type argument of a generic struct's instance, as what its value owns.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum OwnedArgument {
+    /// Nothing: a scalar, a `Copy` type parameter or a crate struct.
+    Nothing,
+    /// A type parameter's abstract type resource, `T`.
+    Abstract(String),
+    /// A box of the type named, its type resource `Box<R>`.
+    Box(String),
+}
+
+/// The derived type resource of a generic crate struct's instance: what
+/// each field owns, the field holding a value of a type argument owning what
+/// that argument's value owns. It is transparent: `Wrap<T>(w)` is written as
+/// its fields' resources, `T(w.value)`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DerivedStruct {
+    fields: Vec<(String, OwnedArgument)>,
+}
+
+/// A type argument written at `source`, `T`, `u32`, `m::Cell` or
+/// `Box<u32>`: its importer name and what its value owns.
+fn type_argument(
+    source: &[Spanned],
+    struct_layouts: &BTreeMap<String, RecordLayout>,
+    parameters: &TypeParameters,
+) -> Option<(String, OwnedArgument)> {
+    let path = source
+        .iter()
+        .map(|(token, _)| token.clone())
+        .collect::<Vec<_>>();
+    if let Some(name) = path_type_name(&path) {
+        let owned = if abstract_box_argument(&name, struct_layouts, parameters)
+            && !parameters.copy.contains(&name)
+        {
+            OwnedArgument::Abstract(name.clone())
+        } else {
+            OwnedArgument::Nothing
+        };
+        return Some((name, owned));
+    }
+    // A box, `Box<R>`, of a scalar or a crate struct.
+    if is_ident(source.first(), "Box")
+        && matches!(source.get(1), Some((Token::LessThan, _)))
+        && matches!(source.last(), Some((Token::GreaterThan, _)))
+    {
+        let (inner, _) = type_argument(&source[2..source.len() - 1], struct_layouts, parameters)?;
+        return Some((resource_name(&inner, false), OwnedArgument::Box(inner)));
+    }
+    None
+}
+
+/// The generic crate structs' own layouts, by path: each one's type
+/// parameters and its layout at them, for a struct one of whose fields is a
+/// value of a type parameter, `Wrap<T>`'s `value`.
+type GenericLayouts<'a> = BTreeMap<String, (Vec<String>, &'a RecordLayout)>;
+
+fn generic_layouts(struct_layouts: &BTreeMap<String, RecordLayout>) -> GenericLayouts<'_> {
+    struct_layouts
+        .iter()
+        .filter(|(_, layout)| {
+            layout
+                .fields()
+                .values()
+                .any(|field| matches!(field.interface_type(), InterfaceType::Parameter(_)))
+        })
+        .map(|(name, layout)| {
+            let (path, own) = crate::languages::rust::names::split_type_arguments(name);
+            (path, (own, layout))
+        })
+        .collect()
+}
+
+/// The derived type resource of the generic crate struct at `path` applied
+/// to the arguments between `open` and `close`, or `None` when no field of
+/// the struct is a value of a type parameter whose argument owns anything.
+fn derived_struct(
+    source: &[Spanned],
+    path: &[Token],
+    open: usize,
+    close: usize,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
+    generics: &GenericLayouts<'_>,
+    parameters: &TypeParameters,
+) -> Option<DerivedStruct> {
+    let base = path_type_name(path)?;
+    // The argument list with each `>>` as two `>`, without the outer `<` and
+    // `>`: `Wrap<Box<u32>>`'s is `Box < u32 >`.
+    let mut list = Vec::new();
+    for spanned in &source[open + 1..=close] {
+        match spanned {
+            (Token::ShiftRight, position) => {
+                list.push((Token::GreaterThan, position.clone()));
+                list.push((Token::GreaterThan, position.clone()));
+            }
+            other => list.push(other.clone()),
+        }
+    }
+    list.pop();
+    let mut arguments = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    for at in 0..=list.len() {
+        match list.get(at).map(|(token, _)| token) {
+            Some(Token::LessThan) => depth += 1,
+            Some(Token::GreaterThan) => depth = depth.checked_sub(1)?,
+            Some(Token::Comma) if depth == 0 => {
+                arguments.push(type_argument(&list[start..at], struct_layouts, parameters)?);
+                start = at + 1;
+            }
+            None => arguments.push(type_argument(&list[start..at], struct_layouts, parameters)?),
+            _ => {}
+        }
+    }
+    // The struct's generic layout, at its own parameters: which field holds
+    // a value of which parameter.
+    let (own, generic) = generics
+        .get(&base)
+        .filter(|(own, _)| own.len() == arguments.len())?;
+    // A struct holding a box, a list's node, owns what its box owns in turn,
+    // a recursive resource that is not derived yet: its sidecar states it.
+    if generic
+        .fields()
+        .values()
+        .any(|field| field.boxed().is_some() || field.interface_type().is_pointer())
+    {
+        return None;
+    }
+    let fields = generic
+        .fields_in_order()
+        .into_iter()
+        .filter_map(|(field, layout)| match layout.interface_type() {
+            InterfaceType::Parameter(parameter) => {
+                let index = own.iter().position(|name| name == parameter.term_name())?;
+                let owned = arguments.get(index)?.1.clone();
+                (owned != OwnedArgument::Nothing).then(|| (field.to_string(), owned))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    (!fields.is_empty()).then_some(DerivedStruct { fields })
 }
 
 /// A clause naming what a value of a type owns, `consumes T(x);`, at the
@@ -136,6 +282,7 @@ fn type_applied_clause(
     source: &[Spanned],
     index: usize,
     struct_layouts: &BTreeMap<String, RecordLayout>,
+    generics: &GenericLayouts<'_>,
     declared: &BTreeSet<String>,
     parameters: &TypeParameters,
 ) -> Option<(TypeOwner, usize, usize)> {
@@ -178,12 +325,24 @@ fn type_applied_clause(
         .map(|(token, _)| token.clone())
         .collect::<Vec<_>>();
     let name = path_type_name(&path)?;
-    // A crate struct owns what its own type resource holds, which is not
-    // derived yet (`design/abstract-types.md`, step 5): it owns nothing here,
-    // as a struct's box did before.
-    let owner = if super::rust_syntax::rust_scalar_type(&name).is_some()
+    // An instance of a generic crate struct owns what its fields' values
+    // own, its derived type resource; any other crate struct owns nothing
+    // here, as a struct's box did before.
+    let owner = if generic && path.len() > 1 {
+        match derived_struct(
+            source,
+            &path,
+            path_end,
+            at - 1,
+            struct_layouts,
+            generics,
+            parameters,
+        ) {
+            Some(derived) => TypeOwner::Struct(derived),
+            None => TypeOwner::Nothing,
+        }
+    } else if super::rust_syntax::rust_scalar_type(&name).is_some()
         || struct_layouts.contains_key(&name)
-        || (generic && path.len() > 1)
         || parameters.copy.contains(&name)
     {
         TypeOwner::Nothing
@@ -419,6 +578,7 @@ pub(super) fn write_type_resources(
         })
         .collect::<BTreeSet<_>>();
     let parameters = type_parameters(&source)?;
+    let generics = generic_layouts(struct_layouts);
     // The type parameters whose abstract type resource, `T(v)`, is named.
     let mut abstract_owners = BTreeSet::<String>::new();
     // The receiver of the inherent `impl` block the cursor is in, until its
@@ -434,9 +594,14 @@ pub(super) fn write_type_resources(
         // types.md`, section 3): nothing for a scalar or a crate struct that
         // holds no box, whose clause is not written, and for a type parameter
         // its abstract type resource, the resource `T`.
-        if let Some((owner, open, semicolon)) =
-            type_applied_clause(&source, index, struct_layouts, &declared, &parameters)
-        {
+        if let Some((owner, open, semicolon)) = type_applied_clause(
+            &source,
+            index,
+            struct_layouts,
+            &generics,
+            &declared,
+            &parameters,
+        ) {
             match owner {
                 TypeOwner::Nothing => {
                     index = semicolon + 1;
@@ -447,6 +612,43 @@ pub(super) fn write_type_resources(
                     output.push((Token::Ident(parameter.clone()), source[index + 1].1.clone()));
                     abstract_owners.insert(parameter);
                     index = open;
+                    continue;
+                }
+                TypeOwner::Struct(derived) => {
+                    // What each field's value owns, with the clause's access:
+                    // `consumes Wrap<T>(w);` is `consumes T(w.value);`.
+                    let value = &source[open + 1..semicolon - 1];
+                    for (field, owned) in &derived.fields {
+                        let resource = match owned {
+                            OwnedArgument::Nothing => continue,
+                            OwnedArgument::Abstract(parameter) => {
+                                abstract_owners.insert(parameter.clone());
+                                parameter.clone()
+                            }
+                            OwnedArgument::Box(record) => {
+                                note(record, false);
+                                resource_name(record, false)
+                            }
+                        };
+                        let position = source[index].1.clone();
+                        output.push(source[index].clone());
+                        output.push((Token::Ident(resource), position.clone()));
+                        output.push((Token::LParen, position.clone()));
+                        output.push((Token::LParen, position.clone()));
+                        // A value a box holds, `*result`, is read through
+                        // the box as Rust writes it, `result.value`.
+                        let value = match value {
+                            [(Token::Star, _), pointer @ ..] => pointer,
+                            _ => value,
+                        };
+                        output.extend(value.iter().cloned());
+                        output.push((Token::RParen, position.clone()));
+                        output.push((Token::Dot, position.clone()));
+                        output.push((Token::Ident(field.clone()), position.clone()));
+                        output.push((Token::RParen, position.clone()));
+                        output.push((Token::Semicolon, position));
+                    }
+                    index = semicolon + 1;
                     continue;
                 }
             }
@@ -574,9 +776,14 @@ pub(super) fn write_type_resources(
                 clause.push((Token::Semicolon, position.clone()));
             }
             // What the box's value owns, `owns T(*self);`, at the boxed type.
-            if let Some((owner, open, _)) =
-                type_applied_clause(&clause, 0, struct_layouts, &declared, &parameters)
-            {
+            if let Some((owner, open, _)) = type_applied_clause(
+                &clause,
+                0,
+                struct_layouts,
+                &generics,
+                &declared,
+                &parameters,
+            ) {
                 match owner {
                     TypeOwner::Nothing => continue,
                     TypeOwner::Abstract(parameter) => {
@@ -586,6 +793,10 @@ pub(super) fn write_type_resources(
                         );
                         abstract_owners.insert(parameter);
                     }
+                    // A box holds no generic struct's instance here: its
+                    // argument is a crate struct, a scalar, a box or a type
+                    // parameter.
+                    TypeOwner::Struct(_) => continue,
                 }
             } else if let Some((inner, inner_optional, open)) =
                 written_type_resource(&clause, 1, struct_layouts, &parameters)?

@@ -117,3 +117,26 @@ fn owned_generics::discard_nested(x: u32) -> u32 {
     fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
     step_until(function.exit);
 }
+
+// A generic struct owns what its fields' values own: `Wrap<T>(w)` is
+// `T(w.value)`, and a `u32` field owns nothing. A by-value `w: Wrap<T>` and
+// a result `-> Wrap<T>` move it with no clause written, as `x: T` moves
+// `T(x)`. Dropping `w` is the abstract drop, `mem::drop<Wrap<T>>`, which
+// consumes `Wrap<T>(w)`. At `Wrap<Box<u32>>` it is the box's resource:
+// `wrap_nested` moves its box into a `Wrap` and frees it by dropping that.
+
+fn owned_generics::wrap_value<T>(value: T) -> owned_generics::Wrap<T> {
+    ensures result.value == value;
+    ensures result.count == 1u32;
+}
+
+fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {
+}
+
+fn owned_generics::wrap_nested(x: u32) -> u32 {
+    ensures result == x;
+} by {
+    step_until(statement(0).call(1).entry);
+    fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
+    step_until(function.exit);
+}

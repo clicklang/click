@@ -5426,6 +5426,23 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("owned_generics::discard_box") && !output.contains("panicked"),
         "the abstract drop consumes `T(*b)`: {output}"
     );
+    // Dropping a `Wrap<T>` consumes what it owns, `T(w.value)`, so
+    // `discard_wrap` cannot also hand it back.
+    let wrapped = "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n}";
+    assert!(OWNED_GENERICS_SIDECAR.contains(wrapped));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
+        wrapped,
+        "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n    \
+         consumes owned_generics::Wrap<T>(w);\n    produces T(old(w.value));\n}",
+        1,
+    ));
+    assert!(
+        !verified
+            && output.contains("owned_generics::discard_wrap")
+            && output.contains("missing resource fact")
+            && !output.contains("panicked"),
+        "dropping a `Wrap<T>` consumes `T(w.value)`: {output}"
+    );
 }
 
 const BORROWED_BOX_SIDECAR: &str =
