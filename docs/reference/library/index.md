@@ -9973,6 +9973,22 @@ axiom uint8_pointer_add_address_uint64(p: uint8*, index: uint64) {
 
 **Axiom:** trusted, not proved. A `size_t` index such as `p + n` with `size_t n`.
 
+### `integer::uint8_pointer_distance_of_offset_uint64`
+
+```click
+axiom uint8_pointer_distance_of_offset_uint64(p: uint8*, q: uint8*, k: uint64) {
+    requires p != 0 and q != 0;
+    requires same_allocation(p, q);
+    requires q == p + k;
+    ensures to_integer(q - p) == to_integer(k);
+}
+```
+
+**Axiom:** trusted, not proved. Two byte pointers into one allocation, one
+formed from the other by an offset, are that offset apart (C11 6.5.6p9).
+Pointer equality relates addresses, not the element coordinates a
+subtraction reads, so `e == p + 6u64` alone does not give `e - p == 6`.
+
 ### `integer::int8_pointer_add_address_int32`
 
 ```click
