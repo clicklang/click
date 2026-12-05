@@ -30,3 +30,46 @@ fn post_execution_fold_body_proofs_expand_and_retain() {
             .is_err()
     );
 }
+
+/// Unfolding a fold function puts the last index into the body's written
+/// comparison. `k == 0` over an `int32` index becomes the native
+/// `(hi - 1) == 0`, the comparison its spelling lowers to, never the Integer
+/// comparison of its observations, which no spelling lowers to.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a nightly mdtest (3.9s) under the audit"]
+fn an_unfolded_fold_body_comparison_stays_native() {
+    let (source, _) = super::expansion_tests::mdtest_sources(
+        "mdtests/fold_function_is_nonnegative_by_induction.md",
+    );
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_click_theorems(&source).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, raised spelling.
+    let unfolded = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"unfold"))
+        .filter(|fields| {
+            fields
+                .get(6)
+                .is_some_and(|raised| raised.contains("to_integer(hi - 1) == 0"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !unfolded.is_empty(),
+        "unfold substitutes the last index: {lines:#?}"
+    );
+    assert!(
+        unfolded.iter().all(|fields| fields[0] == "same"),
+        "the unfolded body comparison round-trips: {unfolded:#?}"
+    );
+    let differing = lines
+        .iter()
+        .filter(|line| line.split('\t').next() != Some("same"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every record round-trips: {differing:#?}"
+    );
+}
