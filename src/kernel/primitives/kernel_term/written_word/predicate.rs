@@ -1,4 +1,5 @@
 //! Borrow the structural identity of a written predicate operand.
+use super::exact_key::ExactWrittenKey;
 use super::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use std::cmp::Ordering;
@@ -55,6 +56,16 @@ impl<'a> PredicateWord<'a> {
             return None;
         };
         Self::from_view(MachineOperandView::Shared(producer.root()?))
+    }
+
+    fn exact_written_key(self) -> Option<ExactWrittenKey<'a>> {
+        match self {
+            Self::Native(word) => ExactWrittenKey::from_native(word),
+            Self::Root(root) if matches!(root.node(), KernelTermNode::WrittenMachine(_)) => {
+                ExactWrittenKey::from_slot(root.node().written_word_slot()?)
+            }
+            _ => None,
+        }
     }
 
     fn compare_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
@@ -126,10 +137,20 @@ impl Ord for PredicateWord<'_> {
             (Self::Native(a), Self::Native(b)) => a.cmp(b),
             (Self::Root(left), Self::Root(right)) if left == right => Ordering::Equal,
             (Self::Root(root), right) => {
+                if let Some(left) = self.exact_written_key()
+                    && let Some(right) = right.exact_written_key()
+                {
+                    return left.cmp(&right);
+                }
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 PredicateWord::Native(&word).cmp(&right)
             }
             (left, Self::Root(root)) => {
+                if let Some(right) = other.exact_written_key()
+                    && let Some(left) = left.exact_written_key()
+                {
+                    return left.cmp(&right);
+                }
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 left.cmp(&PredicateWord::Native(&word))
             }
@@ -201,7 +222,9 @@ impl Hash for PredicateWord<'_> {
             Self::Native(word) => word.hash(state),
             Self::Root(root) => {
                 let operand = MachineOperandView::Shared(root);
-                if let Some(leaf) = operand.written_leaf() {
+                if let Some(key) = self.exact_written_key() {
+                    key.hash(state);
+                } else if let Some(leaf) = operand.written_leaf() {
                     ScalarAtom::written(leaf).hash(state);
                 } else if !root.hash_leaf_binary_as_word(state) {
                     let written = operand.written_predicate_operand();
