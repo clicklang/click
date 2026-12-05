@@ -11701,6 +11701,14 @@ impl ExecutionState {
         crate::kernel::reasoning::execution_state_variable_bound(self);
     }
 
+    /// This state with the instance `identity` recorded as first named
+    /// `name` by its source binder. Provenance only; see
+    /// [`ResourceContext::with_instance_source_name`].
+    pub(crate) fn with_instance_source_name(mut self, identity: InstanceId, name: &str) -> Self {
+        self.resources = self.resources.with_instance_source_name(identity, name);
+        self
+    }
+
     pub fn with_resource_context(mut self, resources: ResourceContext) -> Self {
         // ResourceContext owns the canonical persistent dependency root. The
         // ExecutionState field is only a shared mirror, so replacing a context does

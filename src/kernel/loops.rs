@@ -3352,6 +3352,7 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        let joined = joined.with_source_name_of(&base);
         // The join mints the exit's model: the instance is held from the
         // loop's exit point on.
         let joined_at = successor.program_point().id();
@@ -6105,33 +6106,6 @@ pub(super) enum LoopResourceFailure {
         fact: ResourceFact,
         state: ExecutionState,
     },
-    /// A loop binder matched more than one owned instance; the surface
-    /// spells the candidates by the proof scope's names.
-    AmbiguousBinder {
-        binder: String,
-        resource: String,
-        candidates: Vec<InstanceId>,
-    },
-}
-
-/// The refusal for a loop binder that matches `count` owned instances,
-/// naming the candidates when the caller can spell them.
-pub fn ambiguous_loop_binder_message(
-    binder: &str,
-    resource: &str,
-    count: usize,
-    names: Option<&[String]>,
-) -> String {
-    let choices = names.map_or_else(String::new, |names| {
-        let names = names
-            .iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>();
-        format!(" ({}). Use the intended enclosing binder", names.join(", "))
-    });
-    format!(
-        "loop binder `{binder}` matches {count} owned `{resource}` instances at its arguments; a loop binder must name exactly one{choices}"
-    )
 }
 
 impl LoopResourceFailure {
@@ -6147,11 +6121,6 @@ impl LoopResourceFailure {
             | Self::Contract(message)
             | Self::Tactic(message) => message.clone(),
             Self::Unheld { .. } => Self::UNHELD.to_string(),
-            Self::AmbiguousBinder {
-                binder,
-                resource,
-                candidates,
-            } => ambiguous_loop_binder_message(binder, resource, candidates.len(), None),
         }
     }
 }
@@ -7466,21 +7435,24 @@ fn rebind_one_loop_binder_instance(
             .filter(|instance| !claimed.contains(&instance.identity) && arguments_match(instance))
             .cloned()
             .collect::<Vec<_>>();
-        let candidate_identities = candidates
-            .iter()
-            .map(|instance| instance.identity)
-            .collect::<Vec<_>>();
         let Some(selected) = candidates.pop() else {
             return Err(LoopResourceFailure::Tactic(format!(
                 "loop binder `{binder}` has no owned `{name}` instance at its arguments here"
             )));
         };
         if !candidates.is_empty() {
-            return Err(LoopResourceFailure::AmbiguousBinder {
-                binder: binder.to_string(),
-                resource: name.to_string(),
-                candidates: candidate_identities,
+            let count = candidates.len() + 1;
+            let names = candidates
+                .iter()
+                .chain(std::iter::once(&selected))
+                .map(|instance| instance.source_name().map(|name| format!("`{name}`")))
+                .collect::<Option<Vec<_>>>();
+            let choices = names.map_or_else(String::new, |names| {
+                format!(" ({}). Use the intended enclosing binder", names.join(", "))
             });
+            return Err(LoopResourceFailure::Tactic(format!(
+                "loop binder `{binder}` matches {count} owned `{name}` instances at its arguments; a loop binder must name exactly one{choices}"
+            )));
         }
         selected
     };
@@ -7493,7 +7465,8 @@ fn rebind_one_loop_binder_instance(
         selected.schema.clone(),
         selected.fields.clone(),
         selected.resource_arguments().to_vec(),
-    ) else {
+    )
+    .map(|rebound| rebound.with_source_name_of(&selected)) else {
         return Err(format!(
             "loop binder `{binder}` names an instance whose fields do not match its schema"
         )
@@ -7761,7 +7734,8 @@ pub(crate) fn loop_state_with_head_binder_models(
             held.schema.clone(),
             head.fields.clone(),
             held.resource_arguments().to_vec(),
-        ) else {
+        )
+        .map(|compared| compared.with_source_name_of(&held)) else {
             continue;
         };
         let Some(resources) = state.resources().clone().without_fact_incrementally(
@@ -7825,7 +7799,8 @@ fn havoc_loop_binder_instance_fields(
             instance.schema.clone(),
             fields,
             instance.resource_arguments().to_vec(),
-        ) else {
+        )
+        .map(|havoced| havoced.with_source_name_of(&instance)) else {
             continue;
         };
         let held = ResourceFact::own(Resource::Instance(instance));

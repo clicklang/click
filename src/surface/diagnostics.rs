@@ -1269,27 +1269,8 @@ pub(super) fn describe_proof_context(
 
 /// A loop head the kernel could not build, spelled over the head state's
 /// locals.
-pub(super) fn describe_loop_head_refusal(
-    refusal: &crate::kernel::LoopHeadRefusal,
-    scope: &crate::surface::ProofScopeNames,
-) -> String {
+pub(super) fn describe_loop_head_refusal(refusal: &crate::kernel::LoopHeadRefusal) -> String {
     let (proposition, context, state) = match refusal {
-        crate::kernel::LoopHeadRefusal::AmbiguousBinder {
-            binder,
-            resource,
-            candidates,
-        } => {
-            let names = candidates
-                .iter()
-                .map(|identity| scope.name_of(*identity).map(str::to_string))
-                .collect::<Option<Vec<_>>>();
-            return crate::kernel::ambiguous_loop_binder_message(
-                binder,
-                resource,
-                candidates.len(),
-                names.as_deref(),
-            );
-        }
         crate::kernel::LoopHeadRefusal::Message(message)
         | crate::kernel::LoopHeadRefusal::Contract(message)
         | crate::kernel::LoopHeadRefusal::Tactic(message)

@@ -241,7 +241,6 @@ pub(crate) use functions::{
     resource_clause_stall_note, unmatched_instance_body_views,
 };
 pub use loops::LoopBinder;
-pub use loops::ambiguous_loop_binder_message;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
 pub(crate) use loops::memory_range_bounds_refusal;

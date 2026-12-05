@@ -1186,13 +1186,17 @@ impl<'a> Proof<'a> {
         // instance it folds or unfolds, and on unfold each child: a named
         // child by its name, an unnamed one by its path such as
         // `r.child.item`, the spelling the opening gives it.
+        // The state records the same names on the instances, so a kernel
+        // refusal about them can spell them.
         let scope = &mut execution.presentation.recorded_states;
         scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
+        after = after.with_instance_source_name(instance.identity(), &binding.name);
         if unfold && let Some(children) = binding.child_bindings.as_ref() {
             for (_, name, identity) in children.iter() {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(child) = after.resource_instance_at_path(*identity, &[]) {
                     scope.bind_scope_name(name, *identity, child.name());
+                    after = after.with_instance_source_name(*identity, name);
                 }
             }
         }
@@ -1200,6 +1204,7 @@ impl<'a> Proof<'a> {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(child) = after.resource_instance_at_path(identity, &[]) {
                 scope.bind_scope_name(&path, identity, child.name());
+                after = after.with_instance_source_name(identity, &path);
             }
         }
         let updated_branch = if let Some(goal) = outcome {

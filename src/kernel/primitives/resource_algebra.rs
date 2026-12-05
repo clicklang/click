@@ -1868,6 +1868,40 @@ impl ResourceContext {
             .collect()
     }
 
+    /// This context with the instance `identity` names recorded as first
+    /// named `name` by its source binder. Provenance only: the fact compares
+    /// equal before and after, so no index changes; an instance held other
+    /// than once, or already named, is left as it is.
+    pub(crate) fn with_instance_source_name(&self, identity: InstanceId, name: &str) -> Self {
+        let Some(entries) = self.storage.index.instances.get(&identity) else {
+            return self.clone();
+        };
+        if entries.len() != 1 {
+            return self.clone();
+        }
+        let Some(entry) = entries.iter().next().copied() else {
+            return self.clone();
+        };
+        let ResourceFact::Own(Resource::Instance(instance), quantity) = self.fact(entry) else {
+            return self.clone();
+        };
+        if instance.source_name().is_some() {
+            return self.clone();
+        }
+        let named = ResourceFact::Own(
+            Resource::Instance(instance.clone().with_source_name(name)),
+            quantity.clone(),
+        );
+        let mut storage = (*self.storage).clone();
+        storage.facts = storage.facts.with_inserted(entry, named);
+        // A materialized listing would hold the unnamed fact; the next legacy
+        // enumeration builds it again, as for any new state.
+        storage.materialized = std::sync::OnceLock::new();
+        let mut context = self.clone();
+        context.storage = std::sync::Arc::new(storage);
+        context
+    }
+
     pub fn owned_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
         let entries = self.storage.index.instances.get(&identity)?;
         if entries.len() != 1 {

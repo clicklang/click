@@ -1104,13 +1104,6 @@ pub enum LoopHeadRefusal {
         fact: ResourceFact,
         state: ExecutionState,
     },
-    /// A loop binder that matches more than one owned instance; the surface
-    /// spells `candidates` by the proof scope's names.
-    AmbiguousBinder {
-        binder: String,
-        resource: String,
-        candidates: Vec<crate::kernel::InstanceId>,
-    },
 }
 
 impl From<String> for LoopHeadRefusal {
@@ -1257,15 +1250,6 @@ pub(crate) fn loop_phase_preservation_contexts(
             super::loops::LoopResourceFailure::Evaluation(message) => {
                 LoopHeadRefusal::ResourceEvaluation(message.clone())
             }
-            super::loops::LoopResourceFailure::AmbiguousBinder {
-                binder,
-                resource,
-                candidates,
-            } => LoopHeadRefusal::AmbiguousBinder {
-                binder: binder.clone(),
-                resource: resource.clone(),
-                candidates: candidates.clone(),
-            },
             super::loops::LoopResourceFailure::Unheld { fact, state } => {
                 LoopHeadRefusal::UnheldResource {
                     fact: fact.clone(),

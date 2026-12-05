@@ -233,10 +233,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     let diagnostic = ClickError::new(format!(
                         "{}, `maintain` phase: {}{}",
                         environment.frontier_loop_source.loop_place(),
-                        crate::surface::diagnostics::describe_loop_head_refusal(
-                            &refusal,
-                            context.recorded_states.scope_names(),
-                        ),
+                        crate::surface::diagnostics::describe_loop_head_refusal(&refusal),
                         crate::surface::diagnostics::describe_execution_statement_site()
                     ));
                     match refusal {
@@ -249,7 +246,6 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                             diagnostic.with_proof_refusal(ProofRefusal::Contract)
                         }
                         crate::kernel::LoopHeadRefusal::Tactic(_)
-                        | crate::kernel::LoopHeadRefusal::AmbiguousBinder { .. }
                         | crate::kernel::LoopHeadRefusal::GuardEvaluation(_) => {
                             diagnostic.with_proof_refusal(ProofRefusal::Tactic)
                         }
