@@ -4047,12 +4047,23 @@ fn synthesize_surface_atomic_proposition(
         .flatten();
     // A 64-bit equality the source wrote between `unsigned long` reads is
     // spelled unsigned throughout; see [`wide_equality_is_unsigned`].
-    let unsigned_equality = format == MachineIntegerType::Int64
+    let wide_equality = format == MachineIntegerType::Int64
         && relation == CompareRelation::Equal
-        && narrow_operand.is_none()
-        && wide_equality_is_unsigned(
-            [left, right].map(|term| wide_operand_sign(term, parameter_binding, state)),
-        );
+        && narrow_operand.is_none();
+    // A variable is classified by the spelling that names it, and that same
+    // spelling is the operand an unsigned equality writes.
+    let named = [left, right].map(|term| {
+        wide_equality
+            .then(|| named_wide_variable(term, parameter_binding, state, bound_variables))
+            .flatten()
+    });
+    let unsigned_equality = wide_equality
+        && wide_equality_is_unsigned([0, 1].map(|index| {
+            named[index].as_ref().map_or_else(
+                || wide_operand_sign([left, right][index], parameter_binding, state),
+                |(_, sign)| *sign,
+            )
+        }));
     let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
         if let Some((widening, (narrow, unsigned))) = narrow_operand
@@ -4194,10 +4205,14 @@ fn synthesize_surface_atomic_proposition(
     // Both operands are synthesized before either refusal is read, as
     // they were before the conversion: synthesis charges work.
     let (surface_left, surface_right) = if unsigned_equality {
-        let unsigned = |term| {
-            synthesize_unsigned_wide_operand(term, parameter_binding, state, bound_variables)
+        let [named_left, named_right] = named;
+        let unsigned = |term, named: Option<(SyntaxTerm, WideOperandSign)>| match named {
+            Some((spelled, _)) => Some(spelled),
+            None => {
+                synthesize_unsigned_wide_operand(term, parameter_binding, state, bound_variables)
+            }
         };
-        (unsigned(left), unsigned(right))
+        (unsigned(left, named_left), unsigned(right, named_right))
     } else {
         (operand(left), operand(right))
     };
@@ -6242,6 +6257,15 @@ fn declared_cell_type(
     }) {
         return Some(ty);
     }
+    // A scalar local's read retains its declaration on the address.
+    if let AddressBase::AutomaticLocal { binding, .. } = &pointer.base
+        && pointer.offset == crate::kernel::AddressOffset::constant(0)
+        && binding.array_shape().is_none()
+        && binding.struct_name().is_none()
+        && let Some(ty) = binding.program_type()
+    {
+        return Some(ty);
+    }
     let owned_name: Option<crate::kernel::BindingName> = match &pointer.base {
         AddressBase::AutomaticLocal { binding, .. } => Some(binding.clone().into()),
         AddressBase::Concrete(block) => block
@@ -6382,6 +6406,70 @@ fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<Pro
             .as_ref()?
             .call_result_type_naming_integer(crate::kernel::MachineOperandView::Old(term))
     })
+}
+
+/// A variable that `wide_operand_sign` cannot classify, spelled by the
+/// ordinary routes, with the sign of the declared type that spelling names:
+/// a resource field's declared type, or the local or parameter a name
+/// resolves to, as lowering resolves it. A logical binder or an unnamed
+/// variable is left to `wide_operand_sign`.
+fn named_wide_variable(
+    term: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<(SyntaxTerm, WideOperandSign)> {
+    let variable = term.written_variable()?;
+    if folds::binder_name(false, *variable).is_some()
+        || bound_variables.contains_key(variable)
+        || wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
+    {
+        return None;
+    }
+    let spelled = synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?;
+    let sign = match spelled_declared_type(&spelled, parameter_binding, state)? {
+        ProgramType::UInt64 => WideOperandSign::Unsigned,
+        _ => WideOperandSign::Signed,
+    };
+    Some((spelled, sign))
+}
+
+/// The declared type of the value a raised scalar spelling names.
+fn spelled_declared_type(
+    spelled: &SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ProgramType> {
+    let named = |name: crate::kernel::BindingName| {
+        let locals = state.locals();
+        locals
+            .scalar_object_type(name.clone())
+            // A local kept in memory holds its one value in an object.
+            .or_else(|| locals.held_value_local(name.clone()).map(|(ty, _)| ty))
+            .or_else(|| {
+                let name = name.source_spelling()?;
+                let parameter = match parameter_binding.index {
+                    Some(index) => parameter_binding.parameters.get(index.position(name)?),
+                    None => parameter_binding
+                        .parameters
+                        .iter()
+                        .find(|parameter| parameter.name() == name),
+                }?;
+                Some(parameter.interface_type().to_kernel_type())
+            })
+    };
+    match spelled {
+        SyntaxTerm::ResourceField(access) => match &access.click_type {
+            Some(ClickType::Program(interface_type)) => Some(interface_type.to_kernel_type()),
+            _ => None,
+        },
+        SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
+            spelled_declared_type(expression, parameter_binding, state)
+        }
+        SyntaxTerm::ProgramBinding(name) => named(name.as_str().into()),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => named(name.clone()),
+        _ => None,
+    }
 }
 
 /// Whether a 64-bit equality is the unsigned comparison the source wrote:
