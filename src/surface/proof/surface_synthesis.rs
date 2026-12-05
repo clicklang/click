@@ -4111,10 +4111,18 @@ fn synthesize_surface_atomic_proposition(
         // A `uint32` equality's constant whose word reads negative as an
         // `int32` is written as its `uint32` value: the word it compares is
         // the same either way, but `-56` beside a `uint32` value would read
-        // as a claim it cannot satisfy. Smaller constants read alike.
+        // as a claim it cannot satisfy. A smaller constant reads alike beside
+        // a `uint32` expression, which gives it that type; beside another
+        // literal nothing does, so it keeps its suffix: `0u32 != 4000000000u32`,
+        // not `0 != 4000000000u32`.
+        let sibling = if std::ptr::eq(term, left) {
+            right
+        } else {
+            left
+        };
         if unsigned_word_equality
             && let Some(bits) = term.constant32()
-            && bits >= 1 << 31
+            && (bits >= 1 << 31 || sibling.constant32().is_some())
         {
             return Some(SyntaxTerm::ProgramExpression(
                 crate::kernel::program_expression::uint32_literal(bits),
