@@ -1302,7 +1302,10 @@ void caller(struct node* child, int32* slot) {
             .map(|(outcome, _, _)| outcome.as_str())
             .collect::<Vec<_>>();
         assert!(!returned.is_empty(), "{lines:#?}");
-        assert!(returned.iter().all(|outcome| *outcome == "same"), "{lines:#?}");
+        assert!(
+            returned.iter().all(|outcome| *outcome == "same"),
+            "{lines:#?}"
+        );
         assert!(
             !lines
                 .iter()
