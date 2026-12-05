@@ -625,12 +625,22 @@ pub(in crate::kernel) fn apply_program_add(
     // not clear by construction, the carrier records the carry check for a
     // later cast to discharge; facts never decide the evaluated word
     // (`docs/internals/raise-lower-principle.md#lowering-is-fact-stable`).
-    // Zero additions lose the carrier.
+    // Zero additions lose the carrier. A variable tag, such as `color & 1`,
+    // is bounded by its own structure, as `|` bounds one, and may change
+    // every bit of that bound.
     let tag_source = match (&left, &right) {
         (ProgramValue::PointerInteger(record), tag)
-        | (tag, ProgramValue::PointerInteger(record)) => {
+        | (tag, ProgramValue::PointerInteger(record))
+            if !matches!(tag, ProgramValue::PointerInteger(_)) =>
+        {
             promote_program_path_value(tag.clone(), MachineIntegerType::UInt64)
-                .and_then(|bits| bits.uint64_as_const())
+                .and_then(|bits| {
+                    bits.uint64_as_const().or_else(|| {
+                        super::pointer_tags::tag_bound(crate::kernel::MachineOperandView::Old(
+                            &bits,
+                        ))
+                    })
+                })
                 .filter(|tag| *tag > 0 && *tag < 8)
                 .and_then(|tag| {
                     let mut retained = record.clone();
