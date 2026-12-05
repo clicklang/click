@@ -385,8 +385,9 @@ uint8 bool_to_u8(bool b) {
             crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
         });
         assert!(
-            lines.iter().all(|line| !line.starts_with("unlowered\t")
-                && !line.contains("result == true")),
+            lines
+                .iter()
+                .all(|line| !line.starts_with("unlowered\t") && !line.contains("result == true")),
             "{lines:#?}"
         );
     }
@@ -414,7 +415,10 @@ theorem unfolded(a: uint64, d: uint64) {
         });
         assert!(
             lines.iter().any(|line| line.starts_with("same\t")
-                && line.split('\t').nth(6).is_some_and(|fact| fact.contains("if "))),
+                && line
+                    .split('\t')
+                    .nth(6)
+                    .is_some_and(|fact| fact.contains("if "))),
             "{lines:#?}"
         );
         assert!(
