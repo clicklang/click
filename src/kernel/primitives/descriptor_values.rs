@@ -15,6 +15,19 @@ pub struct StoredMachineTerm(RetainedProgramValue);
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 struct RetainedUInt64(StoredMachineTerm);
 
+impl RetainedUInt64 {
+    fn accepts_read(point: &ProgramPoint, kind: LoadKind) -> bool {
+        Some(kind) == LoadKind::of_type(ProgramType::UInt64) && point.read_version_id().is_some()
+    }
+
+    fn is_stored_read(value: &RetainedProgramValue) -> bool {
+        value.written_machine_read().is_some_and(|(carrier, read)| {
+            let (point, _, kind) = read.written_read_parts();
+            carrier == MachineIntegerType::UInt64 && Self::accepts_read(point, kind)
+        })
+    }
+}
+
 impl TryFrom<ProgramValue> for RetainedUInt64 {
     type Error = ProgramValue;
 
@@ -26,10 +39,7 @@ impl TryFrom<ProgramValue> for RetainedUInt64 {
             OldMachineTerm::RetainedLiteral(_) => word
                 .written_literal_bits()
                 .is_some_and(|(format, _)| format.format().bits() <= 64),
-            OldMachineTerm::MemoryLoad(point, _, kind) => {
-                Some(*kind) == LoadKind::of_type(ProgramType::UInt64)
-                    && point.point().read_version_id().is_some()
-            }
+            OldMachineTerm::MemoryLoad(point, _, kind) => Self::accepts_read(point.point(), *kind),
             _ => false,
         };
         if !supported {
@@ -299,6 +309,15 @@ mod tests {
             let roots = [&retained[2], &retained[3]].map(|value| value.0.producer_root().unwrap());
             assert_ne!(roots[0], roots[1]);
             assert_eq!(retained[2], retained[3]);
+            for value in [&retained[2], &retained[3]] {
+                let stored = StoredProgramValue::from(value.0.clone());
+                assert!(stored.machine_literal().is_none());
+                assert!(!value.0.has_written_output());
+
+                let (_, word) = stored.value().written_machine().unwrap();
+                assert!(word.written_input_view().written_literal().is_none());
+                assert!(value.0.has_written_output());
+            }
             for (root, expected) in roots.iter().zip(&points) {
                 let (selected, address, kind) = root.written_read_descriptor().unwrap();
                 assert!(selected.written_read_key() == expected.written_read_key());
@@ -582,6 +601,9 @@ impl StoredProgramValue {
             };
             let carrier = MachineIntegerType::from_program_type(self.program_type())?;
             return KernelMachineLiteral::from_term_bits(format, bits).constant_at(carrier);
+        }
+        if RetainedUInt64::is_stored_read(&self.0) {
+            return None;
         }
         let (format, word) = self.value().written_machine()?;
         word.written_input_view()

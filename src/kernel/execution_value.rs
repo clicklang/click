@@ -2243,6 +2243,19 @@ impl RetainedProgramValue {
         self.0.value.root()
     }
 
+    pub(in crate::kernel) fn written_machine_read(
+        &self,
+    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                carrier,
+                written: WrittenMachineProducer::Read { read, .. },
+                ..
+            } => Some((*carrier, read)),
+            _ => None,
+        }
+    }
+
     /// The thin pointer's written address and whether it is also its provenance.
     pub(crate) fn written_thin_pointer_address(&self) -> Option<(Address, bool)> {
         let StoredProgramPayload::Value(value) = &self.0.value else {
