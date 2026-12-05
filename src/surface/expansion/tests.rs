@@ -2986,7 +2986,9 @@ fn wide_arithmetic_reads_listed_bounds_at_their_named_state() {
         .expect("state bridges must expand");
         assert!(!expanded.contains("deduce"), "{expanded}");
         verify_c_sources(&expanded, &sources).expect("state bridges must independently verify");
-        let missing_bound = source.replace("to_integer(at(before, n)) <= 16;", "");
+        let missing_bound =
+            source.replace("                to_integer(at(before, n)) <= 16,\n", "");
+        assert_ne!(missing_bound, source);
         verify_c_sources(&missing_bound, &sources)
             .expect_err("a historical upper bound cannot be inferred from type bounds");
         let false_result = source.replace("result <= 12", "result <= 11");
