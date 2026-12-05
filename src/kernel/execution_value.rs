@@ -2217,6 +2217,17 @@ impl RetainedProgramValue {
         }))
     }
 
+    pub(in crate::kernel) fn from_uint64_read(read: WrittenMachineRead) -> Self {
+        Self::from_payload(StoredProgramPayload::Machine {
+            carrier: MachineIntegerType::UInt64,
+            written: WrittenMachineProducer::Read {
+                read,
+                root: Default::default(),
+            },
+            output: Default::default(),
+        })
+    }
+
     pub(in crate::kernel) fn from_machine_word(
         carrier: MachineIntegerType,
         word: OldMachineTerm,

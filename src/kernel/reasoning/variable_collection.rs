@@ -3760,7 +3760,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn collect_machine_read_variables(
+pub(in crate::kernel) fn collect_machine_read_variables(
     point: &crate::kernel::ProgramPoint,
     pointer: &Address,
     kind: LoadKind,

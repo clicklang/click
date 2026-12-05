@@ -130,6 +130,10 @@ impl StoredMachineTerm {
             }
         }
     }
+    pub(in crate::kernel) fn from_uint64_read(read: WrittenMachineRead) -> Self {
+        Self(RetainedProgramValue::from_uint64_read(read))
+    }
+
     pub(in crate::kernel) fn format(&self) -> MachineIntegerType {
         MachineIntegerType::from_program_type(self.0.program_type()).expect("machine descriptor")
     }
