@@ -555,15 +555,12 @@ impl ExecutionValue {
     pub(in crate::kernel) fn machine(
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-        let format = MachineIntegerType::from_program_type(self.program_type())?;
         match self {
-            Self::Native(value) => {
-                let (crate::kernel::integer_c_value!(term)) = value else {
-                    return None;
-                };
-                Some((format, term.into()))
-            }
-            Self::Shared(term) => Some((format, MachineOperandView::Shared(term))),
+            Self::Native(value) => value.machine_operand(),
+            Self::Shared(term) => Some((
+                MachineIntegerType::from_program_type(self.program_type())?,
+                MachineOperandView::Shared(term),
+            )),
         }
     }
 }
@@ -1190,6 +1187,77 @@ mod storage_contract_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_operand_keeps_outer_carrier_and_casts_selected_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
+        let cell = Address::symbolic(Variable(997_567));
+        for selected in [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ] {
+            let value = ExecutionValue::Native(ProgramValue::Int64(OldMachineTerm::Cast {
+                spelling: MachineCastSpelling::Generic,
+                from: MachineIntegerType::Int32,
+                to: MachineIntegerType::UInt64,
+                value: Box::new(OldMachineTerm::read_named(
+                    selected.clone(),
+                    cell.clone(),
+                    LoadKind::Int32,
+                )),
+            }));
+            let (outer, operand) = value.machine().unwrap();
+            assert_eq!(outer, MachineIntegerType::Int64);
+            let (spelling, from, to, read) = operand.cast().unwrap();
+            assert_eq!(spelling, MachineCastSpelling::Generic);
+            assert_eq!(from, MachineIntegerType::Int32);
+            assert_eq!(to, MachineIntegerType::UInt64);
+            let (at, address, kind) = read.written_read_point().unwrap();
+            assert!(at.written_read_key() == selected.written_read_key());
+            assert_eq!((address, kind), (cell.clone(), LoadKind::Int32));
+        }
+    }
+
+    #[test]
+    fn machine_operand_requires_explicit_numeric_projection_for_complete_pointer_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::symbolic(Variable(997_568));
+        let provenance = Address::symbolic(Variable(997_569));
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+            .with_provenance(provenance.clone());
+        let kind = PointerIntegerKind::Word {
+            changed_bits: 4,
+            unchecked: vec![WordTagCheck {
+                term: OldMachineTerm::var(Variable(997_570)),
+                mask: 3,
+                kind: WordTagCheckKind::CarryFree,
+            }],
+        };
+        let value = ExecutionValue::Native(ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::uint64_constant(17))),
+            pointer: Box::new(pointer),
+            kind: kind.clone(),
+        }));
+        assert_eq!(value.program_type(), ProgramType::UInt64);
+        assert!(value.machine().is_none());
+        let (format, operand) = value
+            .native_payload()
+            .unwrap()
+            .numeric_value()
+            .machine_operand()
+            .unwrap();
+        assert_eq!(format, MachineIntegerType::UInt64);
+        assert_eq!(operand.written_literal_bits(), Some((format, 17)));
+        let ProgramValue::PointerInteger(record) = value.into_native() else {
+            panic!("complete pointer word");
+        };
+        assert_eq!(record.pointer.program_type(), ProgramType::Int32Pointer);
+        assert_eq!(record.pointer.address(), &address);
+        assert_eq!(record.pointer.provenance(), &provenance);
+        assert_eq!(record.kind, kind);
+    }
 
     #[test]
     fn local_machine_leaf_keys_leave_written_output_cold() {
@@ -1940,6 +2008,10 @@ impl StoredProgramPayload {
             return Self::Value(native.into());
         };
         let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
+        Self::from_machine_word(carrier, word)
+    }
+
+    fn from_machine_word(carrier: MachineIntegerType, word: OldMachineTerm) -> Self {
         if let Some(root) = KernelTerm::from_written_machine_leaf(carrier, &word) {
             return Self::Value(root.into());
         }
@@ -2132,6 +2204,13 @@ impl RetainedProgramValue {
         }))
     }
 
+    pub(in crate::kernel) fn from_machine_word(
+        carrier: MachineIntegerType,
+        word: OldMachineTerm,
+    ) -> Self {
+        Self::from_payload(StoredProgramPayload::from_machine_word(carrier, word))
+    }
+
     pub(in crate::kernel) fn written_arithmetic(&self) -> Option<crate::kernel::PredicateWord<'_>> {
         use crate::kernel::PredicateWord;
 
@@ -2228,6 +2307,19 @@ impl RetainedProgramValue {
 
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         self.0.value.root()
+    }
+
+    pub(in crate::kernel) fn written_machine_read(
+        &self,
+    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                carrier,
+                written: WrittenMachineProducer::Read { read, .. },
+                ..
+            } => Some((*carrier, read)),
+            _ => None,
+        }
     }
 
     /// The thin pointer's written address and whether it is also its provenance.

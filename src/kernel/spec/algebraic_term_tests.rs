@@ -1410,6 +1410,110 @@ fn algebraic_runtime_enum_handoffs_preserve_selected_roots_and_refusals() {
 }
 
 #[test]
+fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let cell = Address::symbolic(Variable(999_763));
+    let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
+    let witnessed = maybe_constructor(Some(ProgramValue::Int32(word.clone())));
+    let construct = |field| {
+        crate::kernel::KernelConstructor {
+            algebraic_type: witnessed.algebraic_type.clone(),
+            variant: "Some".into(),
+            fields: vec![field],
+        }
+        .into_term()
+    };
+    let direct_field = KernelTerm::owned_imported_scalar(ProgramType::Int32, word.clone());
+    let KernelTermNode::ImportedScalar(input) = direct_field.node() else {
+        panic!("owned scalar field");
+    };
+    let direct = construct(direct_field.clone());
+    let application = SharedPureApplication::intern(
+        "enum_field_read".into(),
+        vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(23))),
+        ],
+    );
+    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+    let field = &call.children()[0];
+    let slot = field.written_machine_slot().unwrap();
+    let exact_slot = construct(field.clone());
+    let symbolic = maybe_variable(Variable(999_764));
+    let context_with = |constructor| {
+        PureFactContext::new().assume_proposition(Proposition::Equal(
+            Term::Algebraic(symbolic.clone().into()),
+            Term::Algebraic(constructor),
+        ))
+    };
+    let with_witness = context_with(witnessed.into());
+    let wrong_variant = context_with(maybe_constructor(None).into());
+    let symbolic = KernelTermImport::default().algebraic(&symbolic);
+    let empty = PureFactContext::new();
+    let project = |root, assumptions| {
+        let expression = ProgramExpression::EnumField {
+            value: Box::new(ProgramExpression::value(SpecValue::Shared(root))),
+            variant: "Some".into(),
+            index: 0,
+        };
+        let mut paths = crate::kernel::eval::evaluate_expression_value_paths(
+            &state,
+            &expression,
+            assumptions,
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        paths.pop().unwrap()
+    };
+    for (root, assumptions) in [
+        (direct, &empty),
+        (exact_slot, &empty),
+        (symbolic.clone(), &with_witness),
+        (
+            KernelTerm::program_parameter(symbolic.clone()),
+            &with_witness,
+        ),
+    ] {
+        let path = project(root, assumptions);
+        assert!(path.facts.is_empty() && path.obligations.is_empty());
+        let ExpressionOutcome::Value(value) = path.outcome else {
+            panic!("selected enum field");
+        };
+        assert_eq!(value.program_type(), ProgramType::Int32);
+        let (carrier, operand) = value.written_machine().unwrap();
+        assert_eq!(carrier, MachineIntegerType::Int32);
+        let (read, address, kind) = operand.written_read_point().unwrap();
+        assert!(read.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (cell.clone(), LoadKind::Int32));
+    }
+    assert!(!input.has_cached_exact_read_word());
+    assert!(!direct_field.has_cached_native_argument());
+    assert!(!field.has_cached_native_argument());
+    assert!(!slot.has_written_machine_output());
+    assert!(!application.has_written_scalar_argument_output(0));
+    assert!(!application.has_written_scalar_argument_output(1));
+    assert!(!application.has_native_call_output());
+    for assumptions in [&empty, &wrong_variant] {
+        assert!(matches!(
+            project(symbolic.clone(), assumptions).outcome,
+            ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(_))
+        ));
+    }
+
+    let scalar =
+        KernelTerm::machine_word_call(MachineIntegerType::Int32, "not_enum".into(), vec![]);
+    let exports = KernelTermExport::machine_export_count();
+    assert!(matches!(
+        project(scalar, &empty).outcome,
+        ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn algebraic_program_conditionals_preserve_existing_refusals() {
     let _session = crate::kernel::VerificationSession::enter();
     let ty = maybe_type();

@@ -2649,6 +2649,8 @@ pub(super) fn evaluate_program_enum_field_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
+    use crate::kernel::execution_value::ExecutionValue;
+
     let mut paths = Vec::new();
     for path in super::retained_expression::evaluate_expression_value_paths(
         state,
@@ -2673,15 +2675,26 @@ pub(super) fn evaluate_program_enum_field_paths(
             } else if let Some(field) = constructor.field(variant, index) {
                 if field.ty() == &KernelType::Integer {
                     ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+                } else if let Some(read) = field
+                    .written_machine_slot()
+                    .and_then(|slot| slot.written_operand_root())
+                    .filter(|read| {
+                        read.ty() == field.ty()
+                            && matches!(read.node(), KernelTermNode::MemoryLoad { .. })
+                    })
+                {
+                    // The slot already owns the selected read and its carrier.
+                    ExpressionOutcome::Value(read.clone().into())
+                } else if let KernelTermNode::ImportedScalar(input) = field.node()
+                    && let Some((carrier, read)) = input.exact_machine_read()
+                    && let Some(root) = read.producer(carrier)
+                {
+                    ExpressionOutcome::Value(root.into())
                 } else if field.requires_native_argument_input() {
                     let value = field
                         .program_value_native_compat()
                         .expect("program enum field");
-                    ExpressionOutcome::Value(
-                        crate::kernel::execution_value::ExecutionValue::retain_native(
-                            value.clone(),
-                        ),
-                    )
+                    ExpressionOutcome::Value(ExecutionValue::retain_native(value.clone()))
                 } else {
                     ExpressionOutcome::Value(field.clone().into())
                 }
@@ -2695,12 +2708,38 @@ pub(super) fn evaluate_program_enum_field_paths(
             });
             continue;
         }
-        // Unknown variants retain the existing fact-witness authority boundary.
-        let outcome = match outcome
-            .map_value(crate::kernel::execution_value::ExecutionValue::into_native)
-        {
-            ExpressionOutcome::Value(ProgramValue::Parameter(term)) => {
-                let known = known_enum_constructor(&term, &facts, assumptions);
+        // Only algebraic scrutinees need a constructor witness. Inspect the
+        // retained carrier before opening its algebraic compatibility view.
+        let outcome = match outcome {
+            ExpressionOutcome::Value(value) => {
+                let term = match &value {
+                    ExecutionValue::Native(ProgramValue::Parameter(term)) => Some(term.as_ref()),
+                    ExecutionValue::Shared(root) => match root.ty() {
+                        KernelType::Algebraic(_) => root.algebraic_native_term(),
+                        KernelType::Program(ProgramType::Parameter(_)) => match root.node() {
+                            KernelTermNode::ProgramParameter { operand } => {
+                                operand.algebraic_native_term()
+                            }
+                            _ => match root.written_argument() {
+                                Some(PureFunctionArgument::Value(ProgramValue::Parameter(
+                                    term,
+                                ))) => Some(term.as_ref()),
+                                _ => None,
+                            },
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(term) = term else {
+                    paths.push(ExpressionPath {
+                        outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                        facts,
+                        obligations,
+                    });
+                    continue;
+                };
+                let known = known_enum_constructor(term, &facts, assumptions);
                 // A value of a type of one variant, as a tuple is, is always
                 // that variant: its field is the projection match, as a
                 // contract's `t.0` is.
@@ -2709,7 +2748,7 @@ pub(super) fn evaluate_program_enum_field_paths(
                     && matches!(term.algebraic_type.variants.as_ref(), [only] if only.name == variant)
                     && let Some(field) = crate::kernel::spec::one_variant_field_match(
                         state,
-                        &term,
+                        term,
                         index,
                         assumptions,
                         budget,
@@ -2722,24 +2761,21 @@ pub(super) fn evaluate_program_enum_field_paths(
                     });
                     continue;
                 }
-                match &known.unwrap_or_else(|| term.as_ref().clone()).node {
-                    node @ AlgebraicTermNode::Constructor {
-                        variant: actual, ..
-                    } if actual == variant => enum_constructor_field(node, variant, index),
+                match &known.as_ref().unwrap_or(term).node {
+                    AlgebraicTermNode::Constructor {
+                        variant: actual,
+                        fields,
+                    } if actual == variant => enum_constructor_field(fields.get(index)),
                     _ => ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(format!(
                         "a field of `{}::{variant}` is read from a value not known to be that variant",
                         term.algebraic_type.name
                     ))),
                 }
             }
-            ExpressionOutcome::Value(_) => {
-                ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
-            }
             outcome => outcome,
         };
         paths.push(ExpressionPath {
-            outcome: outcome
-                .map_value(crate::kernel::execution_value::ExecutionValue::retain_native),
+            outcome,
             facts,
             obligations,
         });
@@ -2748,24 +2784,19 @@ pub(super) fn evaluate_program_enum_field_paths(
     Ok(paths)
 }
 
-/// Field `index` of `node`, a constructor of `variant`: a program value, or
-/// the value a C local of a nested enum holds.
+/// A selected constructor field is a program value or a nested enum value.
 fn enum_constructor_field(
-    node: &AlgebraicTermNode,
-    variant: &str,
-    index: usize,
-) -> ExpressionOutcome<ProgramValue> {
-    match node {
-        AlgebraicTermNode::Constructor {
-            variant: actual,
-            fields,
-        } if actual == variant => match fields.get(index) {
-            Some(AlgebraicValue::Program(field)) => ExpressionOutcome::Value(field.clone()),
-            Some(AlgebraicValue::Algebraic(field)) => {
-                ExpressionOutcome::Value(ProgramValue::Parameter(Box::new(field.clone())))
-            }
-            _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-        },
+    field: Option<&AlgebraicValue>,
+) -> ExpressionOutcome<crate::kernel::execution_value::ExecutionValue> {
+    use crate::kernel::execution_value::ExecutionValue;
+
+    match field {
+        Some(AlgebraicValue::Program(field)) => {
+            ExpressionOutcome::Value(ExecutionValue::retain_native(field.clone()))
+        }
+        Some(AlgebraicValue::Algebraic(field)) => {
+            ExpressionOutcome::Value(KernelTermImport::default().algebraic(field).into())
+        }
         _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
     }
 }
