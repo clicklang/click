@@ -7577,9 +7577,6 @@ impl<'a> TermRewrite<'a> {
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
-        let written = std::cell::OnceCell::new();
-        let written =
-            || written.get_or_init(|| operands.map(MachineOperandView::written_predicate_operand));
         let cited = self
             .logical_conditions
             .filter(|conditions| !conditions.is_empty())
@@ -7590,14 +7587,9 @@ impl<'a> TermRewrite<'a> {
                 if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
                     return None;
                 }
-                [true, false].into_iter().find(|truth| {
-                    graph.knows_int32_add_overflow_views(
-                        written()
-                            .each_ref()
-                            .map(|word| MachineOperandView::Old(word.as_ref())),
-                        *truth,
-                    )
-                })
+                [true, false]
+                    .into_iter()
+                    .find(|truth| graph.knows_int32_add_overflow_views(operands, *truth))
             });
         if let Some(truth) = cited {
             return Some(StoredConditionTerm::constant(truth));
@@ -7629,7 +7621,8 @@ impl<'a> TermRewrite<'a> {
                 [&left, &right].map(MachineOperandView::Shared),
             )));
         }
-        let operands = written().each_ref().map(|operand| self.bits(operand));
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        let operands = written.each_ref().map(|operand| self.bits(operand));
         Some(self.finish_condition(StoredConditionTerm::written_overflow(
             format,
             operation,
