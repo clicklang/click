@@ -297,7 +297,7 @@ fn algebraic_equality_lookup_descends_constructor_fields() {
         algebraic_type: algebraic_type.clone(),
         node: AlgebraicTermNode::PureFunctionApplication {
             name: "shape_left".into(),
-            arguments: vec![PureFunctionArgument::Algebraic(value)],
+            arguments: vec![PureFunctionArgument::algebraic(value)],
         },
     };
     let source = Proposition::Equal(
@@ -346,7 +346,7 @@ fn algebraic_symbolic_reflexivity_checks_well_formed_terms() {
         algebraic_type: ty.clone(),
         node: AlgebraicTermNode::PureFunctionApplication {
             name: "opaque".to_string(),
-            arguments: vec![PureFunctionArgument::Algebraic(variable.clone())],
+            arguments: vec![PureFunctionArgument::algebraic(variable.clone())],
         },
     };
     let matched = AlgebraicTerm {
@@ -401,7 +401,7 @@ fn algebraic_symbolic_reflexivity_checks_well_formed_terms() {
     );
     let mut malformed_call = call;
     if let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = &mut malformed_call.node {
-        *arguments = vec![PureFunctionArgument::Algebraic(maybe_constructor(
+        *arguments = vec![PureFunctionArgument::algebraic(maybe_constructor(
             &ty,
             "Some",
             vec![ProgramValue::UInt32(OldMachineTerm::constant(0))],

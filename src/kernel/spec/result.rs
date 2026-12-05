@@ -708,7 +708,7 @@ impl SpecCallArgument {
                     );
                 }
                 if matches!(value.ty(), KernelType::Algebraic(_)) {
-                    return PureFunctionArgument::Algebraic(
+                    return PureFunctionArgument::algebraic(
                         KernelTermExport::default()
                             .algebraic(&value)
                             .expect("algebraic argument compatibility boundary"),

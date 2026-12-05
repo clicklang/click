@@ -244,7 +244,7 @@ mod tests {
             };
             arms[0].body = OldMachineTerm::ClickFunctionApplication {
                 name: "read".into(),
-                arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
+                arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                     algebraic_type: crate::kernel::AlgebraicType::parameter("Other".into()),
                     node: AlgebraicTermNode::Variable(Variable(bound)),
                 })],

@@ -247,7 +247,7 @@ fn all_integer_argument_types_follow_model_aliases_without_losing_tags() {
     let arg = |ty: M, model: &AlgebraicTerm| {
         ty.value_from_term(OldMachineTerm::ClickFunctionApplication {
             name: "inner".into(),
-            arguments: vec![PureFunctionArgument::Algebraic(model.clone())],
+            arguments: vec![PureFunctionArgument::algebraic(model.clone())],
         })
     };
     let call = |arg| OldMachineTerm::ClickFunctionApplication {

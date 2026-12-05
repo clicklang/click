@@ -921,7 +921,7 @@ fn pure_function_application_retains_symbolic_algebraic_argument() {
     };
     assert_eq!(
         arguments,
-        &[PureFunctionArgument::Algebraic(AlgebraicTerm {
+        &[PureFunctionArgument::algebraic(AlgebraicTerm {
             algebraic_type,
             node: AlgebraicTermNode::Variable(Variable(61)),
         })]

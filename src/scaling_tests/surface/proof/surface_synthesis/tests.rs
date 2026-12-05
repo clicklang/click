@@ -611,7 +611,7 @@ fn common_match_surface_work_tracks_selected_body_without_exports() {
             panic!()
         };
         let mut import = KernelTermImport::default();
-        let scrutinee = import.argument(&PureFunctionArgument::Algebraic(scrutinee));
+        let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
         let bound = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991950));
         let mut body = bound.clone();
         for _ in 0..size {
@@ -672,7 +672,7 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
                 );
             }
             let mut import = KernelTermImport::default();
-            let scrutinee = import.argument(&PureFunctionArgument::Algebraic(
+            let scrutinee = import.argument(&PureFunctionArgument::algebraic(
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]),
             ));
             let ty = KernelType::Program(ProgramType::Int32);
