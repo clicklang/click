@@ -212,6 +212,8 @@ impl SymbolicField {
 
 struct Entry {
     name: String,
+    /// The type of a value of the layout held whole, keyed by its content.
+    value_type: TypeParameterName,
     fields: Vec<(String, AccessExtent)>,
     field_types: Vec<Option<super::ProgramType>>,
     fixed_offsets: Vec<Option<u32>>,
@@ -279,31 +281,31 @@ impl SymbolicLayoutName {
             .into_iter()
             .map(|field| (field.name, field.extent))
             .collect::<Vec<_>>();
+        // The layout's identity is its content: two programs' layouts of one
+        // name with different fields are different layouts with different
+        // terms, and the name a layout's terms carry does not depend on what
+        // else the process has seen.
+        let key = content_key(name, &fields, &field_types, &fixed_offsets, prefix_end);
+        let value_type = TypeParameterName::intern_keyed(name, &key);
+        let size_term: Arc<str> = value_type.size_call_name().into();
         with_registry(|registry| {
-            if let Some(index) = registry.layouts.iter().position(|known| {
-                crate::instrumentation::record_deterministic_work(1);
-                known.name == name
-                    && known.field_types == field_types
-                    && known.fixed_offsets == fixed_offsets
-                    && known.prefix_end == prefix_end
-                    && known.fields == fields
-            }) {
-                return Self(index as u32);
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(&(id, None)) = registry.terms.get(&size_term) {
+                let known = registry.layouts[id.0 as usize];
+                assert!(
+                    known.fields == fields
+                        && known.field_types == field_types
+                        && known.fixed_offsets == fixed_offsets
+                        && known.prefix_end == prefix_end,
+                    "symbolic layout key collision for `{name}`"
+                );
+                return id;
             }
             let id = Self(registry.layouts.len() as u32);
-            // A second layout of one name, from another program, keeps
-            // distinct terms.
-            let suffix = if registry.layouts.iter().any(|known| known.name == name) {
-                format!("#{}", id.0)
-            } else {
-                String::new()
-            };
-            // The size is the struct type's own `sizeof`, the one a value of
-            // the type held whole reaches ([`Self::value_type`]).
-            let size_term: Arc<str> = TypeParameterName::intern(name).size_call_name().into();
+            let term_name = value_type.term_name();
             let offset_terms = fields
                 .iter()
-                .map(|(field, _)| Arc::<str>::from(format!("offsetof<{name}{suffix}, {field}>")))
+                .map(|(field, _)| Arc::<str>::from(format!("offsetof<{term_name}, {field}>")))
                 .collect::<Vec<_>>();
             registry.terms.insert(size_term.clone(), (id, None));
             for (index, term) in offset_terms.iter().enumerate() {
@@ -313,6 +315,7 @@ impl SymbolicLayoutName {
             }
             registry.layouts.push(Box::leak(Box::new(Entry {
                 name: name.to_string(),
+                value_type,
                 fields,
                 field_types,
                 fixed_offsets,
@@ -332,7 +335,7 @@ impl SymbolicLayoutName {
     /// result: an object of the struct's size, whose fields this layout
     /// places.
     pub fn value_type(self) -> TypeParameterName {
-        TypeParameterName::intern(self.name())
+        self.entry().value_type
     }
 
     /// The struct type's name, as Surface spells it.
@@ -536,10 +539,12 @@ impl SymbolicLayoutName {
 
 /// The Surface spelling of a size, alignment or offset term: `sizeof(T)`
 /// for `sizeof<T>`, `alignof(T)` for `alignof<T>`, `offsetof(L, f)` for
-/// `offsetof<L, f>`. `None` for any other application, or a layout whose
-/// terms carry a collision suffix.
+/// `offsetof<L, f>`. `None` for any other application. A symbolic layout's
+/// terms carry its content key, `sizeof<Cell<T>@k>`; the spelling drops it,
+/// `sizeof(Cell<T>)`, which the program that declares `Cell<T>` reads back
+/// as its own layout's term. This is the one place the key is dropped.
 pub fn layout_term_spelling(name: &str, arguments: usize) -> Option<String> {
-    if arguments != 0 || name.contains('#') {
+    if arguments != 0 {
         return None;
     }
     for function in ["sizeof", "alignof"] {
@@ -548,10 +553,135 @@ pub fn layout_term_spelling(name: &str, arguments: usize) -> Option<String> {
             .and_then(|rest| rest.strip_prefix('<'))
             .and_then(|rest| rest.strip_suffix('>'))
         {
-            return Some(format!("{function}({inner})"));
+            return Some(format!("{function}({})", without_content_key(inner)));
         }
     }
     let inner = name.strip_prefix("offsetof<")?.strip_suffix('>')?;
     let (layout, field) = inner.rsplit_once(", ")?;
-    Some(format!("offsetof({layout}, {field})"))
+    Some(format!(
+        "offsetof({}, {field})",
+        without_content_key(layout)
+    ))
+}
+
+fn without_content_key(name: &str) -> &str {
+    name.rsplit_once('@').map_or(name, |(name, _)| name)
+}
+
+/// A layout's content key: a hash of its name and fields, each field type
+/// spelled by the names its types' terms carry, never by interned ids, so
+/// the key is the same in every process.
+fn content_key(
+    name: &str,
+    fields: &[(String, AccessExtent)],
+    field_types: &[Option<super::ProgramType>],
+    fixed_offsets: &[Option<u32>],
+    prefix_end: u32,
+) -> String {
+    let content = format!("{name}|{fields:?}|{field_types:?}|{fixed_offsets:?}|{prefix_end}");
+    let content = with_type_term_names(&content);
+    // FNV-1a: fixed, so the key does not depend on the build or the process.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in content.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// `text` with each `TypeParameterName(N)` a type's derived `Debug` writes
+/// replaced by that type's term name.
+fn with_type_term_names(text: &str) -> String {
+    const MARK: &str = "TypeParameterName(";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(MARK) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + MARK.len()..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        match after[..digits].parse::<u32>() {
+            Ok(id) if after[digits..].starts_with(')') => {
+                out.push_str("type ");
+                out.push_str(TypeParameterName::from_id(id).term_name());
+                rest = &after[digits + 1..];
+            }
+            _ => {
+                out.push_str(MARK);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::ProgramType;
+
+    /// Two programs declare different layouts of one name, `Cell<T>`. Each
+    /// layout's size and offset terms resolve to that layout, whichever was
+    /// interned last, and spell as the name the program wrote.
+    #[test]
+    fn layouts_of_one_name_keep_their_own_terms() {
+        let parameter = ProgramType::Parameter(TypeParameterName::intern("T"));
+        let counted = || {
+            SymbolicLayoutName::intern(
+                "CollidingCell<T>",
+                vec![
+                    ("value".into(), parameter),
+                    ("reads".into(), ProgramType::UInt64),
+                ],
+            )
+        };
+        let plain = || {
+            SymbolicLayoutName::intern(
+                "CollidingCell<T>",
+                vec![
+                    ("value".into(), parameter),
+                    ("flag".into(), ProgramType::Int32),
+                ],
+            )
+        };
+        let first = counted();
+        let first_size = first.size_term();
+        let second = plain();
+        assert_ne!(first, second);
+        assert_ne!(first.value_type(), second.value_type());
+        assert_eq!(first.value_type().name(), "CollidingCell<T>");
+        assert_ne!(first_size, second.size_term());
+        for layout in [first, second] {
+            assert_eq!(
+                SymbolicLayoutName::of_term(&layout.size_term()),
+                Some((layout, None))
+            );
+            assert_eq!(
+                SymbolicLayoutName::of_term(&layout.offset_term(1)),
+                Some((layout, Some(1)))
+            );
+            assert_eq!(
+                TypeParameterName::of_size_term(&layout.size_term()),
+                Some(layout.value_type())
+            );
+            let OldMachineTerm::PureFunctionApplication { name, arguments } = layout.size_term()
+            else {
+                panic!("a layout's size is a term");
+            };
+            assert_eq!(
+                layout_term_spelling(&name, arguments.len()).as_deref(),
+                Some("sizeof(CollidingCell<T>)")
+            );
+        }
+        // Interning again, after the other layout, names the same terms.
+        assert_eq!(counted(), first);
+        assert_eq!(counted().size_term(), first_size);
+        let OldMachineTerm::PureFunctionApplication { name, .. } = second.offset_term(1) else {
+            panic!("a field's offset is a term");
+        };
+        assert_eq!(
+            layout_term_spelling(&name, 0).as_deref(),
+            Some("offsetof(CollidingCell<T>, flag)")
+        );
+    }
 }
