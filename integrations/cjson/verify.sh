@@ -53,7 +53,7 @@ project = {
             "sources": {
                 "cJSON.c": {
                     "projection": "dependency-closure",
-                    "functions": ["cJSON_IsNumber", "parse_string", "buffer_skip_whitespace"],
+                    "functions": ["cJSON_IsNumber", "parse_string", "buffer_skip_whitespace", "parse_hex4"],
                 },
             },
         },
@@ -68,3 +68,4 @@ cp "$integration_dir"/cjson-*.click "$work_dir/source/"
 "${CLICK:-click}" verify --locked "$work_dir/source/cjson-is-number-tag.click"
 "${CLICK:-click}" verify --locked "$work_dir/source/cjson-parse-string-empty.click"
 "${CLICK:-click}" verify --locked "$work_dir/source/cjson-buffer-skip-whitespace.click"
+"${CLICK:-click}" verify --locked "$work_dir/source/cjson-parse-hex4.click"
