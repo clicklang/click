@@ -9762,15 +9762,18 @@ impl std::fmt::Debug for AllocationSize {
 
 impl AllocationSize {
     pub(crate) fn from_value(value: crate::kernel::ExecutionValue) -> Option<Self> {
-        let kind = match value.program_type() {
-            ProgramType::Int32 => AllocationSizeKind::Int32,
-            ProgramType::UInt64 => AllocationSizeKind::UInt64,
+        use crate::kernel::execution_value::OwnedIntegerOperand;
+        let (carrier, operand) = value.into_written_integer().ok()?;
+        let kind = match carrier {
+            MachineIntegerType::Int32 => AllocationSizeKind::Int32,
+            MachineIntegerType::UInt64 => AllocationSizeKind::UInt64,
             _ => return None,
         };
-        Some(Self {
-            bytes: StoredMachineTerm::from_value(value)?,
-            kind,
-        })
+        let bytes = match operand {
+            OwnedIntegerOperand::Written(word) => StoredMachineTerm::new(carrier, word),
+            OwnedIntegerOperand::Retained(producer) => producer,
+        };
+        Some(Self { bytes, kind })
     }
 
     pub fn new(bytes: OldMachineTerm, kind: AllocationSizeKind) -> Self {

@@ -4,6 +4,25 @@ use super::prelude::*;
 pub(in crate::kernel) mod storage_keys;
 use storage_keys::ProgramStorageKey;
 
+/// An extracted scalar keeps its producer until a native-only caller asks
+/// for a word. Pointer provenance stays on the original program value.
+pub(in crate::kernel) enum OwnedIntegerOperand {
+    Written(OldMachineTerm),
+    Retained(StoredMachineTerm),
+}
+
+impl From<OldMachineTerm> for OwnedIntegerOperand {
+    fn from(word: OldMachineTerm) -> Self {
+        Self::Written(word)
+    }
+}
+
+impl From<StoredMachineTerm> for OwnedIntegerOperand {
+    fn from(producer: StoredMachineTerm) -> Self {
+        Self::Retained(producer)
+    }
+}
+
 #[derive(Clone, Debug, Eq)]
 pub enum ExecutionValue {
     Native(ProgramValue),
@@ -36,6 +55,33 @@ impl PartialEq for ExecutionValue {
             }
             _ => false,
         }
+    }
+}
+
+impl ProgramValue {
+    /// Move the exact integer word and its declared carrier. Non-integers,
+    /// including complete pointer records, are returned intact.
+    pub(in crate::kernel) fn into_written_integer(
+        self,
+    ) -> Result<(MachineIntegerType, OwnedIntegerOperand), Self> {
+        let ty = self.program_type();
+        let word = match self {
+            Self::UInt64(word) => return Ok((MachineIntegerType::UInt64, word.into())),
+            Self::Int8(word)
+            | Self::Int16(word)
+            | Self::Int32(word)
+            | Self::Int64(word)
+            | Self::Int128(word)
+            | Self::UInt8(word)
+            | Self::UInt16(word)
+            | Self::UInt32(word)
+            | Self::UInt128(word) => word,
+            value => return Err(value),
+        };
+        Ok((
+            MachineIntegerType::from_program_type(ty).expect("integer carrier"),
+            word.into(),
+        ))
     }
 }
 
@@ -486,6 +532,26 @@ impl ExecutionValue {
             },
         }
     }
+    /// Transfer a scalar into a consumer that can keep its selected producer.
+    pub(in crate::kernel) fn into_written_integer(
+        self,
+    ) -> Result<(MachineIntegerType, OwnedIntegerOperand), Self> {
+        match self {
+            Self::Native(value) => value.into_written_integer().map_err(Self::Native),
+            value @ Self::Shared(_) if value.is_pointer_integer() => Err(value),
+            Self::Shared(root) => {
+                let KernelType::Program(program_type) = root.ty() else {
+                    return Err(Self::Shared(root));
+                };
+                let Some(format) = MachineIntegerType::from_program_type(*program_type) else {
+                    return Err(Self::Shared(root));
+                };
+                let producer = StoredMachineTerm::from_root(root).expect("integer producer");
+                Ok((format, producer.into()))
+            }
+        }
+    }
+
     pub(in crate::kernel) fn machine(
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
@@ -2294,3 +2360,79 @@ impl PartialEq for RetainedProgramValue {
     }
 }
 impl Eq for RetainedProgramValue {}
+
+#[cfg(test)]
+mod owned_integer_tests {
+    use super::*;
+
+    #[test]
+    fn owned_integer_transfer_keeps_selected_reads_and_refuses_complete_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let cell = Address::symbolic(Variable(1_047_040));
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        for selected in [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ] {
+            let read = KernelMemoryRead::at(selected.clone(), &cell);
+            let root = read.scalar_operand(format, kind);
+            let (carrier, owned) = ExecutionValue::Shared(root.clone())
+                .into_written_integer()
+                .unwrap();
+            assert_eq!(carrier, format);
+            let OwnedIntegerOperand::Retained(producer) = owned else {
+                panic!("owned typed producer");
+            };
+            assert!(!producer.has_written_output());
+            let ExecutionValue::Shared(rebuilt) = producer.into_value() else {
+                panic!("retained execution producer");
+            };
+            assert_eq!(rebuilt, root);
+            let (point, address, read_kind) = MachineOperandView::Shared(&rebuilt)
+                .written_read_point()
+                .expect("selected read");
+            assert!(point.written_read_key() == selected.written_read_key());
+            assert_eq!((address, read_kind), (cell.clone(), kind));
+            assert!(!root.has_cached_native_argument());
+        }
+
+        let complete = ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)).complete_word(cell);
+        let input = ExecutionValue::from(complete);
+        let Err(returned) = input.clone().into_written_integer() else {
+            panic!("complete pointer words keep their envelope");
+        };
+        assert_eq!(returned, input);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn owned_native_integer_transfer_preserves_the_carrier_and_word() {
+        use MachineIntegerType as Format;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            Format::Int8,
+            Format::UInt8,
+            Format::Int16,
+            Format::UInt16,
+            Format::Int32,
+            Format::UInt32,
+            Format::Int64,
+            Format::UInt64,
+        ] {
+            let word = OldMachineTerm::var(Variable(1_047_042));
+            let raw = wrap_exact_machine_value(format, word.clone());
+            let (carrier, OwnedIntegerOperand::Written(written)) =
+                raw.into_written_integer().unwrap()
+            else {
+                panic!("owned written word");
+            };
+            assert_eq!(carrier, format);
+            assert_eq!(written, word);
+        }
+    }
+}
