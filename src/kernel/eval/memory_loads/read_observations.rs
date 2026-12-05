@@ -343,12 +343,21 @@ pub(super) fn for_operand(
         return observation(id);
     }
     let (point, pointer, kind) = operand.written_read_parts()?;
-    let cached = match operand {
-        MachineOperandView::Shared(term) => {
-            STATE.with(|state| state.borrow().terms.get(&term.id()).copied())
-        }
+    let term = match operand {
+        MachineOperandView::Shared(term) => Some(term),
         MachineOperandView::Old(_) => None,
     };
+    for_read_parts(point, pointer, kind, term)
+}
+
+pub(super) fn for_read_parts(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+    term: Option<&crate::kernel::KernelTerm>,
+) -> Option<ScalarReadObservation> {
+    let cached =
+        term.and_then(|term| STATE.with(|state| state.borrow().terms.get(&term.id()).copied()));
     // Inspection is not an access observation. In particular, retaining the
     // conservative width of an unseen descriptor would widen a later typed
     // producer, and retaining this state would steal its first live origin.
@@ -362,7 +371,7 @@ pub(super) fn for_operand(
         });
     };
     if cached.is_none()
-        && let MachineOperandView::Shared(term) = operand
+        && let Some(term) = term
     {
         remember_term(term, id);
     }
