@@ -908,6 +908,8 @@ const REVERSE_DESTRUCTOR_SOURCE: &str =
     include_str!("fixtures/cpp-verification/reverse-destructor-order/restore_twice.cpp");
 const REVERSE_DESTRUCTOR_SIDECAR: &str =
     include_str!("fixtures/cpp-verification/reverse-destructor-order/restore_twice.click");
+const REVERSE_DESTRUCTOR_PROOF: &str =
+    include_str!("fixtures/cpp-verification/reverse-destructor-order/restore_twice_proved.click");
 const NESTED_SCOPE_DESTRUCTOR_SOURCE: &str =
     include_str!("fixtures/cpp-verification/nested-scope-destructor/scoped_restore.cpp");
 const NESTED_SCOPE_DESTRUCTOR_SIDECAR: &str =
@@ -5660,7 +5662,7 @@ fn modular_caller_observes_captured_result_and_restored_entry_value() {
 fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
     let project = Project::reverse_destructor_order();
     let sidecar = project.directory.join("demo.click");
-    fs::write(&sidecar, REVERSE_DESTRUCTOR_SIDECAR).unwrap();
+    fs::write(&sidecar, REVERSE_DESTRUCTOR_PROOF).unwrap();
     refresh_import(&project.config()).expect("export reverse cleanup on both C++ return edges");
     fs::remove_file(&project.exporter).expect("make the frontend unavailable after refresh");
 
@@ -5719,7 +5721,7 @@ fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify both return values and reverse-order restoration");
 
-    let execute = project_tactic_source_position(
+    let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&import),
         &claims::claim_in_project(
@@ -5727,14 +5729,6 @@ fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
             &ProgramInputs::program(&import),
             "‸ensures early == true implies result == 7",
         ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
     )
     .expect("expand the proof across both ordered cleanup lists");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
