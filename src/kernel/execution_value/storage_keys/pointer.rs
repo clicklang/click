@@ -296,7 +296,13 @@ thread_local! {
     static POINTERS: std::cell::RefCell<crate::id_hash::U64Map<PointerStorageKey>> = Default::default();
 }
 pub(in crate::kernel) fn offset_for_root(source: &SharedAddressOffset) -> OffsetKey {
-    if !matches!(source.node(), KernelAddressOffset::Add(_)) {
+    // A constant or variable leaf is its own key. A scaled index's key
+    // interns its index term, so it is memoized like a sum: ordered index
+    // probes compare the same offset many times.
+    if matches!(
+        source.node(),
+        KernelAddressOffset::Constant(_) | KernelAddressOffset::Variable(_)
+    ) {
         return OffsetKey::shared(source);
     }
     OFFSETS.with(|keys| {
