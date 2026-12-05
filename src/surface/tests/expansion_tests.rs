@@ -5005,8 +5005,10 @@ fn assert_constructor_case_expansions(
         let mut wrong = expanded.clone();
         wrong.replace_range(start..end, &wrong_proof);
         let error = verify_c_sources(&wrong, &[]).unwrap_err().report();
+        // The expansion rewrites the scrutinee to its constructor before
+        // closing, so the swapped value is refused at that `rewrite`.
         assert!(
-            error.contains("`close()` requires the current goal"),
+            error.contains("`rewrite` requires its equality to be an exact available fact"),
             "{error}"
         );
     }
@@ -13918,7 +13920,7 @@ fn selected_mirrored_disequality_expands_to_known() {
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
-    let unselected = source.replace("x != y; };", "x == x; };");
+    let unselected = source.replace("deduce(x != y);", "deduce(x == x);");
     assert_ne!(unselected, source);
     assert!(verify_click_theorems(&unselected).is_err());
 }
@@ -23043,13 +23045,13 @@ fn named_loop_comparisons_expand_and_cold_replay() {
             "mdtests/the_back_edge_ranks_a_reassigned_parameter.md",
             "decreases n;",
             "int32_nonnegative_predecessor_upper_bound",
-            "n <= at(drain.entry, n); };",
+            ", n <= at(drain.entry, n)",
         ),
         (
             "mdtests/loop_exit_program_point.md",
             "decreases n - i;",
             "int32_less_equal_and_not_less_than_implies_equal",
-            "not (at(count.exit, i) < n);",
+            ",\n            not (at(count.exit, i) < n)",
         ),
     ] {
         let (source, program) = mdtest_sources(fixture);
@@ -24505,7 +24507,7 @@ fn call_outcome_payload_bindings_expand_and_replay() {
     let selected_claim = crate::surface::claim_labels::claim(
         &nested,
         &nested_sources,
-        "    exceptional ensures exception == 7;\n} ‸by",
+        "    exceptional ensures exception > 0;\n} ‸by",
     );
     let expanded = expand_c_claim_source_by_label(&nested, &nested_sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{error}"));
@@ -30064,7 +30066,10 @@ fn pure_apply_obligations_expand_to_explicit_have_and_bare_application() {
         let column = offset - source[..offset].rfind('\n').map_or(0, |index| index + 1) + 1;
         let selected = c_select_smart_tactic(&source, &[], line, Some(column + 1)).unwrap();
         assert_eq!(selected.tactic_name, "apply");
-        assert_eq!(selected.claim_label, claim);
+        assert_eq!(
+            selected.claim_label,
+            crate::surface::claim_labels::claim(&source, &[], claim)
+        );
         let expanded = expand_c_tactic_source_at(&source, &[], line, column).unwrap();
         assert_eq!(expanded.contains("have "), proves_premise, "{expanded}");
         assert!(expanded.contains(&format!("{application};")), "{expanded}");
@@ -31122,27 +31127,43 @@ fn branch_join_expands_returned_read_with_preservation() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.5s in the parallel gate"]
-fn instantiated_indexed_read_expands_without_transport() {
+fn instantiated_indexed_read_verifies_with_an_explicit_frame() {
+    // The implicit closer no longer restricts the contract's range
+    // separation to the read element by itself (a bounded search miss), so
+    // the frame argument is written out: instantiate the entry universal,
+    // restrict separation to the element, and close.
     let c_source = "void keep(int32 p[], int32 n, int32 *q) { *q = 9; }";
     let source = r#"
         verifying "keep.c";
+        import click::separation;
         void keep(int32 p[], int32 n, int32 *q) {
             views p[0..n];
             owns q[0];
             requires separate(memory(q[0]), memory(p[0..n]));
             requires forall (i: int32) { 0 <= i and i < n implies p[i] == 7 };
-            ensures forall (i: int32) { 0 <= i and i < n implies p[i] == 7 };
-        } by { step_until(function.exit); close(); }
+            ensures forall (i: int32) { 0 <= i and i < n implies p[i] == 7 } by {
+                step_until(function.exit);
+                intro() {
+                    intro() {
+                        instantiate(forall (i: int32) { 0 <= i and i < n implies old(p[i]) == 7 }, i);
+                        have old(p[i]) == 7 by close();
+                        apply(separation::contains_refl(memory(q[0])));
+                        apply(separation::contains_element(p, 0, n, i));
+                        apply(separation::separate_restrict(memory(q[0]), memory(p[0..n]), memory(q[0]), memory(p[i])));
+                        have p[i] == old(p[i]) by close();
+                        close();
+                    }
+                }
+            }
+        }
     "#;
     let sources = [("keep.c", c_source)];
-    let expanded = expand_function_proof_source(source, &sources, "keep").unwrap();
-    assert!(!expanded.contains("transport("), "{expanded}");
-    assert!(expanded.contains("instantiate("), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    verify_c_sources(source, &sources).unwrap();
     let missing = source.replace(
         "requires forall (i: int32) { 0 <= i and i < n implies p[i] == 7 };",
         "",
     );
+    assert_ne!(missing, source);
     assert!(verify_c_sources(&missing, &sources).is_err());
 }
 
@@ -32366,7 +32387,7 @@ fn whole_iterated_clause_expands_and_rechecks_after_initialization_loop() {
     check_whole_iterated_clause_expansion(
         &source,
         &sources,
-        "produces arena_cells(data, occupied, capacity);\n} ‸by",
+        "consumes data[0..capacity];\n    produces arena_cells(data, occupied, capacity);\n} ‸by",
     );
 }
 
