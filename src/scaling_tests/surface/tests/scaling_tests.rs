@@ -12591,3 +12591,62 @@ fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow(
         assert!(work <= 4, "{size}: lookup {work}");
     }
 }
+
+/// A byte view of a call result or an allocation is typed from that one
+/// region's retained state, so naming the last of `count` regions does not
+/// grow with the regions before it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: six whole verifications, 5 s in a debug build"]
+fn region_byte_views_type_from_their_own_region() {
+    use crate::instrumentation::measure_deterministic_work;
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let call_result = |count: usize| {
+        let program = format!(
+            "struct holder {{ uint8* p; }};\nuint8* make(void);\nvoid f(struct holder* h) {{\n{}}}\n",
+            "    h->p = make();\n    free(h->p);\n".repeat(count)
+        );
+        let last = 2 * (count - 1);
+        let source = format!(
+            "extern uint8* make() {{ produces allocation(result, 2); produces result[0..2]; ensures result[1] == 9u8; }}\n\
+             verifying \"probe.c\";\n\
+             void f(struct holder* h) {{ owns h->p; }} by {{\n    step_until(statement({}).entry);\n    have statement({last}).call(make, 0).result[1] == 9u8 by {{ close(); }}\n    step_until(function.exit);\n}}\n",
+            last + 1
+        );
+        (source, program)
+    };
+    let allocation = |count: usize| {
+        let program = format!(
+            "struct holder {{ uint8* p; }};\nuint8* make(void);\nvoid f(struct holder* h) {{\n{}    uint8* b = malloc(2);\n    if (b == 0) {{ return; }}\n    b[1] = 9;\n    free(b);\n}}\n",
+            "    h->p = make();\n    free(h->p);\n".repeat(count - 1)
+        );
+        let last = 2 * (count - 1);
+        let source = format!(
+            "extern uint8* make() {{ produces allocation(result, 2); produces result[0..2]; }}\n\
+             verifying \"probe.c\";\n\
+             void f(struct holder* h) {{ owns h->p; }} by {{\n    step_until(statement({}).entry);\n    branch {{ true => {{ step(); }} false => {{}} }}\n    step();\n    have statement({last}).allocation[1] == 9u8 by {{ close(); }}\n    step_until(function.exit);\n}}\n",
+            last + 1
+        );
+        (source, program)
+    };
+    for (name, build) in [
+        (
+            "call result",
+            &call_result as &dyn Fn(usize) -> (String, String),
+        ),
+        ("allocation", &allocation),
+    ] {
+        let mut samples = Vec::new();
+        for count in [4, 8, 16] {
+            let (source, program) = build(count);
+            let (result, work) = measure_deterministic_work(|| {
+                verify_c_sources(&source, &[("probe.c", program.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{name} {count}: {}", error.message()));
+            samples.push(work);
+        }
+        for pair in samples.windows(2) {
+            assert!(pair[1] <= pair[0] * 3, "{name}: {samples:?}");
+        }
+    }
+}
