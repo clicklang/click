@@ -695,6 +695,20 @@ impl StoredMemoryValue {
         };
         stored.with_observed(self.is_observed())
     }
+    pub(in crate::kernel) fn with_checked_machine_read(
+        &self,
+        producer: &StoredMachineTerm,
+    ) -> Option<Self> {
+        let (carrier, read) = producer.exact_written_read()?;
+        (self.program_type() == carrier.program_type()).then(|| {
+            Self(std::sync::Arc::new(StoredMemoryData {
+                word_output: Default::default(),
+                value: StoredProgramPayload::from_written_read(carrier, read.clone()),
+                key: Default::default(),
+                observed: self.is_observed(),
+            }))
+        })
+    }
     pub(crate) fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
             Ok(data) => data.value.into_value(),

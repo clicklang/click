@@ -571,6 +571,11 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let union_cells = std::mem::take(&mut canonical.union_cells);
     for ((pointer, program_type), value) in union_cells.iter() {
         let key = canonicalize_pointer_loads(pointer);
+        if let Some(value) = canonicalize_stored_uint64_read(value) {
+            std::sync::Arc::make_mut(&mut canonical.union_cells)
+                .insert((key, *program_type), value);
+            continue;
+        }
         let mapped = match value.native() {
             ProgramValue::PointerInteger(record) => {
                 ProgramValue::PointerInteger(PointerIntegerValue {
@@ -3454,15 +3459,7 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     // The memo outlives a function's verification, so a lookup charges as
     // if cold: its probe's key comparisons charge nothing, and a hit charges
     // the entry's computation once per function (see `MemoCharge`).
-    if let Some((hit, charge)) = without_charging(|| {
-        ATOMIC_LOADS_CACHE.with(|cache| {
-            cache
-                .borrow()
-                .get(key)
-                .map(|(word, charge)| (word.written().clone(), charge.clone()))
-        })
-    }) {
-        MemoCharge::hit(&charge);
+    if let Some(hit) = atomic_load_memo_hit(key, |word| word.written().clone()) {
         return hit;
     }
     let ((result, slot), charge) = MemoCharge::compute([], || match compute() {
@@ -3479,6 +3476,72 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     });
     without_charging(|| {
         ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), (slot, charge)));
+    });
+    result
+}
+
+fn atomic_load_memo_hit<T>(
+    key: &CanonicalWordKey,
+    inspect: impl FnOnce(&crate::kernel::WrittenWordSlot) -> T,
+) -> Option<T> {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    let (result, charge) = without_charging(|| {
+        ATOMIC_LOADS_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .get(key)
+                .map(|(word, charge)| (inspect(word), charge.clone()))
+        })
+    })?;
+    MemoCharge::hit(&charge);
+    Some(result)
+}
+
+/// Canonicalize a union view that already owns an exact UInt64 read. Only
+/// checked read results cross back into storage through this entry point.
+fn canonicalize_stored_uint64_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    use crate::kernel::WrittenWordSlot;
+
+    if value.program_type() != ProgramType::UInt64 {
+        return None;
+    }
+    let input = StoredMachineTerm::from_uint64_read(value.written_machine_read()?.clone());
+    let (_, read) = input.exact_written_read()?;
+    let (point, address, kind) = read.written_read_parts();
+    let (load, _) = read.identity();
+    let key = canonical_read_key(point, address, kind, &load);
+    if let Some(result) = atomic_load_memo_hit(&key, |slot| match slot {
+        WrittenWordSlot::Produced(producer) => value.with_checked_machine_read(producer),
+        _ => None,
+    }) {
+        return result;
+    }
+
+    let (slot, charge) = MemoCharge::compute([], || {
+        crate::instrumentation::measure_operation(
+            "kernel",
+            "canonical form",
+            "canonicalize atomic loads: miss",
+            || {
+                #[cfg(test)]
+                ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
+                match canonicalize_root_read(point, address, kind, &load) {
+                    Some(CanonicalReadValue::Written(word)) => WrittenWordSlot::from(word),
+                    Some(CanonicalReadValue::UInt64Read(read)) => {
+                        WrittenWordSlot::Produced(StoredMachineTerm::from_uint64_read(read))
+                    }
+                    None => WrittenWordSlot::Produced(input.clone()),
+                }
+            },
+        )
+    });
+    let result = match &slot {
+        WrittenWordSlot::Produced(producer) => value.with_checked_machine_read(producer),
+        _ => None,
+    };
+    without_charging(|| {
+        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key, (slot, charge)));
     });
     result
 }
@@ -3590,12 +3653,29 @@ pub(in crate::kernel) enum CanonicalWordInput {
     Rewrite(Option<CanonicalWordKey>),
 }
 
+fn canonical_read_key(
+    point: &ProgramPoint,
+    address: &Address,
+    kind: LoadKind,
+    load: &Load,
+) -> CanonicalWordKey {
+    CanonicalWordKey::SelectedAtom(
+        ScalarAtom::Read(load.clone(), kind),
+        CanonicalSource::Read(point.clone(), address.clone()),
+    )
+}
+
 pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalWordInput {
     use CanonicalWordInput::{Rewrite, Unchanged};
     if let Some(atom) = ScalarAtom::native(term) {
         let source = match term {
-            OldMachineTerm::MemoryLoad(point, cell, _) => {
-                CanonicalSource::Read(point.point().clone(), cell.address().clone())
+            OldMachineTerm::MemoryLoad(point, cell, kind) => {
+                return Rewrite(Some(canonical_read_key(
+                    point.point(),
+                    cell.address(),
+                    *kind,
+                    cell.load(),
+                )));
             }
             OldMachineTerm::PureApplicationCount(app) => CanonicalSource::Count(app.clone()),
             OldMachineTerm::SharedLeaf(leaf) => CanonicalSource::Root(leaf.root().clone()),

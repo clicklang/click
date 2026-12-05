@@ -1294,6 +1294,113 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
 }
 
 #[test]
+fn exact_written_read_borrows_only_a_held_registration() {
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point()
+        .for_exact_read();
+    let address = Address::symbolic(Variable(997_114));
+    let cell = crate::kernel::KernelMemoryRead::at(point, &address);
+    let format = MachineIntegerType::UInt64;
+    let kind = LoadKind::Bits64;
+    let bare = cell.scalar_operand(format, kind);
+    let descriptor = StoredMachineTerm::from_root(bare.clone()).unwrap();
+    let held = cell.written_read(kind);
+    let owned = StoredMachineTerm::from_uint64_read(held.clone());
+    let loads = crate::kernel::interned_load_contents();
+    let exports = KernelTermExport::machine_export_count();
+    assert!(descriptor.exact_written_read().is_none());
+    assert!(!bare.has_cached_machine_leaf());
+    let (carrier, read) = owned.exact_written_read().expect("held load");
+    assert_eq!(carrier, format);
+    assert_eq!(read.identity(), held.identity());
+    assert!(!owned.has_written_output());
+    assert_eq!(crate::kernel::interned_load_contents(), loads);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    bare.machine_read_leaf().expect("compatibility leaf");
+    assert!(descriptor.exact_written_read().is_none());
+}
+
+#[test]
+fn union_read_canonicalization_reuses_the_cold_owned_memo_result() {
+    use crate::kernel::eval::{scalar_read_for_exact_cell_at, written_read_observation};
+    use crate::kernel::memory_history::{
+        atomic_canonicalization_keeps_owned_uint64, atomic_canonicalization_term_visits,
+        canonical_memory_deep, reset_atomic_canonicalization_term_visits,
+    };
+
+    let _session = VerificationSession::enter();
+    let kind = LoadKind::Bits64;
+    let source = Address::symbolic(Variable(997_115));
+    let intermediate = SymbolicMemory::local_pointer("union_count_source");
+    let initial = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(intermediate.base.clone(), 8))
+        .begin_function_entry_memory();
+    let selected = initial.program_point().for_exact_read();
+    let source_word = scalar_read_for_exact_cell_at(&selected, &source, kind, 8);
+    let expected_read = WrittenMachineRead::from_word(source_word.clone()).unwrap();
+    let initial_memory = initial.memory().clone().store_retained(
+        intermediate.clone(),
+        KernelTerm::owned_imported_scalar(ProgramType::UInt64, source_word.clone()).into(),
+    );
+    let state = initial.with_memory(initial_memory);
+    let input = scalar_read_for_exact_cell_at(&state.program_point(), &intermediate, kind, 8);
+    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, input.clone());
+    let make_union = |name, observed| {
+        let cell = SymbolicMemory::local_pointer(name);
+        let mut memory = SymbolicMemory::new().store_retained_union_views(
+            cell.clone(),
+            8,
+            vec![(cell.clone(), ProgramType::UInt64, root.clone().into())],
+        );
+        let key = (cell, ProgramType::UInt64);
+        if observed {
+            std::sync::Arc::make_mut(&mut memory.union_cells)
+                .insert(key.clone(), StoredMemoryValue::observed(root.clone()));
+        }
+        (memory, key)
+    };
+    let first = make_union("union_first", false);
+    let second = make_union("union_second", true);
+    let exports = KernelTermExport::machine_export_count();
+    let loads = crate::kernel::interned_load_contents();
+    reset_atomic_canonicalization_term_visits();
+    for (index, (memory, key)) in [first, second].into_iter().enumerate() {
+        let original = memory.union_cells.get(&key).unwrap();
+        let canonical = canonical_memory_deep(&memory);
+        let actual = canonical.union_cells.get(&key).unwrap();
+        let read = actual.written_machine_read().expect("checked union view");
+        let (point, address, read_kind) = read.written_read_parts();
+        assert!(point.written_read_key() == selected.written_read_key());
+        assert_eq!((address, read_kind), (&source, kind));
+        assert_eq!(read.identity(), expected_read.identity());
+        assert_eq!(written_read_observation(read).bytes, 8);
+        assert_eq!(actual.program_type(), ProgramType::UInt64);
+        assert_eq!(actual.is_observed(), index == 1);
+        let expected = ProgramValue::UInt64(source_word.clone());
+        let expected = if index == 1 {
+            StoredMemoryValue::observed(expected)
+        } else {
+            StoredMemoryValue::from(expected)
+        };
+        assert_eq!(actual.cmp(&expected), std::cmp::Ordering::Equal);
+        assert_eq!(hash(actual), hash(&expected));
+        for value in [original, actual] {
+            let StoredProgramPayload::Machine { output, .. } = &value.0.value else {
+                panic!("owned read");
+            };
+            assert!(output.get().is_none());
+            assert!(value.0.word_output.get().is_none());
+        }
+        assert!(atomic_canonicalization_keeps_owned_uint64(&input));
+        assert_eq!(atomic_canonicalization_term_visits(), 1);
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(crate::kernel::interned_load_contents(), loads);
+}
+
+#[test]
 fn deep_canonicalization_keeps_distinct_written_reads_of_equal_memories() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
