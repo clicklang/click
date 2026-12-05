@@ -136,6 +136,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .step_error("selected disjunction has no retained Surface spelling")
                     })?;
 
+            if std::env::var_os("CLICK_K_CASES_TRACE").is_some() {
+                eprintln!(
+                    "KSOURCE source={:?} surface={}",
+                    source,
+                    crate::surface::printing::source_click_proposition(&source_surface)
+                );
+            }
             let (_, body) = disjunction_proof(search_input, &source, &source_surface)?;
             if let Some(proof) = publish(body)? {
                 return Ok(proof);

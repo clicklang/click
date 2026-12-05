@@ -106,6 +106,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         if proof.facts().contains(&kernel) {
             return Ok(proof.clone());
         }
+        if std::env::var_os("CLICK_K_CASES_TRACE").is_some() {
+            eprintln!(
+                "KCASES surface={} kernel={:?}",
+                crate::surface::printing::source_click_proposition(disjunction),
+                kernel
+            );
+        }
         let scope = proof.driver().open_have(disjunction.clone())?;
         let refusal = || {
             scope.body().step_error(format!(
