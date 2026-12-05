@@ -1942,6 +1942,10 @@ impl StoredProgramPayload {
             return Self::Value(native.into());
         };
         let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
+        Self::from_machine_word(carrier, word)
+    }
+
+    fn from_machine_word(carrier: MachineIntegerType, word: OldMachineTerm) -> Self {
         if let Some(root) = KernelTerm::from_written_machine_leaf(carrier, &word) {
             return Self::Value(root.into());
         }
@@ -2132,6 +2136,13 @@ impl RetainedProgramValue {
             value,
             key: Default::default(),
         }))
+    }
+
+    pub(in crate::kernel) fn from_machine_word(
+        carrier: MachineIntegerType,
+        word: OldMachineTerm,
+    ) -> Self {
+        Self::from_payload(StoredProgramPayload::from_machine_word(carrier, word))
     }
 
     pub(in crate::kernel) fn written_arithmetic(&self) -> Option<crate::kernel::PredicateWord<'_>> {

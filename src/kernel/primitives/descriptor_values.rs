@@ -66,8 +66,7 @@ impl StoredMachineTerm {
     }
 
     pub(crate) fn new(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        Self::from_value(crate::kernel::wrap_exact_machine_value(ty, value).into())
-            .expect("machine descriptor")
+        Self(RetainedProgramValue::from_machine_word(ty, value))
     }
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
@@ -283,12 +282,19 @@ mod tests {
                 };
                 let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::Bits64);
                 let stored = StoredMachineTerm::new(MachineIntegerType::UInt64, native.clone());
+                let wrapped =
+                    StoredMachineTerm::from_value(ProgramValue::UInt64(native.clone()).into())
+                        .unwrap();
                 fn hash(value: &impl Hash) -> u64 {
                     let mut state = std::collections::hash_map::DefaultHasher::new();
                     value.hash(&mut state);
                     state.finish()
                 }
                 assert_eq!(hash(&native), hash(&stored));
+                assert_eq!(stored, wrapped);
+                assert_eq!(hash(&stored), hash(&wrapped));
+                assert_eq!(stored.producer_root(), wrapped.producer_root());
+                assert!(!wrapped.has_written_output());
                 stored
             });
             assert_eq!(first.cmp(&second), std::cmp::Ordering::Equal);
@@ -379,6 +385,11 @@ mod tests {
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             for value in &values {
                 let stored = StoredMachineTerm::new(ty, value.clone());
+                let wrapped = StoredMachineTerm::from_value(
+                    crate::kernel::wrap_exact_machine_value(ty, value.clone()).into(),
+                )
+                .unwrap();
+                assert_eq!(stored, wrapped);
                 let root = stored.root().expect("typed descriptor leaf");
                 assert_eq!(root.ty(), &KernelType::Program(ty.program_type()));
                 assert_eq!(
