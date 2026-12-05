@@ -476,6 +476,25 @@ fn owner_field_pointer(
     }
 }
 
+/// The address the parser lowers a written member read `base->field` to:
+/// the field's place, narrowed to the field as the C frontend's member
+/// address is. A raised field read lowers through this address, so it must
+/// be the parser's; a pointer converted from the field's word checks its
+/// complete read against it.
+fn owner_member_pointer(
+    base: &ProgramExpression,
+    field: &crate::languages::interface::RecordField,
+) -> ProgramExpression {
+    let pointer = owner_field_pointer(base, field.offset_bytes());
+    if field.byte_width() == 0 {
+        return pointer;
+    }
+    ProgramExpression::Subobject {
+        pointer: Box::new(pointer),
+        width: field.byte_width(),
+    }
+}
+
 /// A range base synthesis can name: a parameter or local by its spelling,
 /// or a pointer field read through a struct-pointer parameter or local.
 struct NamedRangeBase {
@@ -659,7 +678,7 @@ fn field_pointer_bases(
                 _ => continue,
             };
             let lowered = ProgramExpression::TypedLoad {
-                pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                pointer: Box::new(owner_member_pointer(&owner.base, field)),
                 value_type,
                 volatile: false,
                 pointee_constant: false,
@@ -7533,14 +7552,7 @@ fn synthesize_parameter_field_pointer_value(
             let base_expression = ProgramExpression::Variable(
                 crate::surface::surface_parameter_binding(parameter.binding_name()),
             );
-            let lowered_pointer = if field.offset_bytes() == 0 {
-                base_expression.clone()
-            } else {
-                ProgramExpression::PointerOffsetBytes {
-                    pointer: Box::new(base_expression.clone()),
-                    bytes: field.offset_bytes().into(),
-                }
-            };
+            let lowered_pointer = owner_member_pointer(&base_expression, field);
             return Some(SyntaxTerm::Field {
                 pointee_struct: None,
                 base: Box::new(program_operand(base_expression)),
@@ -7585,7 +7597,7 @@ fn synthesize_parameter_field_pointer_value(
                 field: field_name.clone(),
                 field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
-                    pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                    pointer: Box::new(owner_member_pointer(&owner.base, field)),
                     value_type,
                     volatile: false,
                     pointee_constant: field.pointee_is_constant(),
@@ -9529,7 +9541,7 @@ fn synthesize_local_struct_pointer_field(
                 field: field_name.clone(),
                 field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
-                    pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                    pointer: Box::new(owner_member_pointer(&owner.base, field)),
                     value_type,
                     volatile: false,
                     pointee_constant: field.pointee_is_constant(),
@@ -9861,14 +9873,7 @@ fn synthesize_parameter_field_load_matching(
         let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
             parameter.binding_name(),
         ));
-        let field_pointer = if offset_bytes == 0 {
-            base.clone()
-        } else {
-            ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(base.clone()),
-                bytes: offset_bytes.into(),
-            }
-        };
+        let field_pointer = owner_member_pointer(&base, field);
         return Some(SyntaxTerm::Field {
             pointee_struct: None,
             base: Box::new(program_operand(base)),
@@ -9931,7 +9936,7 @@ fn synthesize_local_field_load_matching(
             field: field_name.clone(),
             field_type: Some(field.interface_type()),
             lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                pointer: Box::new(owner_member_pointer(&owner.base, field)),
                 value_type,
                 volatile: false,
                 pointee_constant: field.pointee_is_constant(),
@@ -11006,19 +11011,14 @@ fn synthesize_integer_pointer_cast(
             Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read), mask),
             None => read,
         };
-        let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
-        Some(crate::surface::lowering::contract_c_unary(
+        // The node the parser builds for the written cast, so the raised
+        // cast lowers as the written one does.
+        crate::surface::lowering::contract_expression_as_program_expression(&word)?;
+        Some(crate::surface::lowering::click_cast_term(
             word,
-            ProgramExpression::Cast {
-                expression: Box::new(operand),
-                target_type,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct_size: None,
-                pointee_struct: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            target_type,
+            false,
+            false,
         ))
     };
     if let Some(read_at_cast) = read_at_cast {

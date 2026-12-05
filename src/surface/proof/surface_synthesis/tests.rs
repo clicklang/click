@@ -709,6 +709,82 @@ fn an_integer_converted_pointer_is_spelled_as_its_conversion() {
     );
 }
 
+/// A pointer converted from an entry-state field word raises as the tree
+/// the parser builds for its written spelling: the member read narrowed to
+/// its field, and the conversion as a written Click cast. A different tree
+/// for the same text can lower differently.
+#[test]
+fn an_entry_field_word_conversion_raises_as_its_parsed_tree() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let function = syntax::parse_function(
+        "struct Node { uint64 bits; struct Node* next; }; \
+         void probe(struct Node* n, int32* other) {}",
+    )
+    .unwrap();
+    let parameters = function.parameters().to_vec();
+    let layout = parameters[0]
+        .pointee_struct_layout()
+        .or_else(|| parameters[0].struct_layout())
+        .expect("the parameter points to a struct")
+        .clone();
+    let base = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(981_401)), 4),
+    );
+    let other = Address::symbolic(Variable(981_402));
+    let arguments = [
+        ProgramExpression::value(ProgramValue::pointer(base.clone())),
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            other.clone(),
+            ProgramType::Int32Pointer,
+        )),
+    ];
+    let entry = ExecutionState::new()
+        .with_local("n", ProgramValue::pointer(base.clone()))
+        .with_local(
+            "other",
+            ProgramValue::typed_pointer(other, ProgramType::Int32Pointer),
+        )
+        .begin_function_entry_memory();
+    let post = entry.clone().with_memory(entry.memory().clone().store(
+        base,
+        ProgramValue::UInt64(OldMachineTerm::uint64_constant(8)),
+    ));
+    let file = crate::surface::parser::parse_with_layouts_and_aggregate_objects(
+        "void probe(struct Node* n, int32* other) { \
+         requires old(((n->bits & 18446744073709551612u64) as (int32 *))) == other; \
+         ensures true; }",
+        crate::surface::parser::ProgramLayouts {
+            struct_layouts: [("Node".to_string(), layout)].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let Requirement::Proposition(written) = &file.function_blocks()[0].requires()[0] else {
+        panic!("expected a proposition");
+    };
+    let points = RecordedStates::new();
+    let original = relower_written_proposition_with_states(written, &entry, &post, &points)
+        .expect("the entry conversion lowers");
+    let raised = synthesize_surface_proposition_at_entry_and_post(
+        &original,
+        ParameterBinding::new(&parameters, &arguments),
+        &entry,
+        &post,
+    )
+    .expect("the entry conversion has a spelling");
+    assert_eq!(
+        format!("{raised:?}"),
+        format!("{written:?}"),
+        "{}",
+        crate::surface::printing::source_click_proposition(&raised)
+    );
+    assert_eq!(
+        relower_written_proposition_with_states(&raised, &entry, &post, &points),
+        Ok(original),
+    );
+}
+
 fn relower_written_proposition_with_states(
     surface: &SyntaxProposition,
     pre_state: &ExecutionState,
