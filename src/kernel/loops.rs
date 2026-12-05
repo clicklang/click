@@ -3352,6 +3352,7 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        let joined = joined.with_source_name_of(&base);
         // The join mints the exit's model: the instance is held from the
         // loop's exit point on.
         let joined_at = successor.program_point().id();
@@ -7444,10 +7445,7 @@ fn rebind_one_loop_binder_instance(
             let names = candidates
                 .iter()
                 .chain(std::iter::once(&selected))
-                .map(|instance| {
-                    crate::kernel::model_fields::registered_instance_spelling(instance.identity)
-                        .map(|name| format!("`{name}`"))
-                })
+                .map(|instance| instance.source_name().map(|name| format!("`{name}`")))
                 .collect::<Option<Vec<_>>>();
             let choices = names.map_or_else(String::new, |names| {
                 format!(" ({}). Use the intended enclosing binder", names.join(", "))
@@ -7467,7 +7465,8 @@ fn rebind_one_loop_binder_instance(
         selected.schema.clone(),
         selected.fields.clone(),
         selected.resource_arguments().to_vec(),
-    ) else {
+    )
+    .map(|rebound| rebound.with_source_name_of(&selected)) else {
         return Err(format!(
             "loop binder `{binder}` names an instance whose fields do not match its schema"
         )
@@ -7735,7 +7734,8 @@ pub(crate) fn loop_state_with_head_binder_models(
             held.schema.clone(),
             head.fields.clone(),
             held.resource_arguments().to_vec(),
-        ) else {
+        )
+        .map(|compared| compared.with_source_name_of(&held)) else {
             continue;
         };
         let Some(resources) = state.resources().clone().without_fact_incrementally(
@@ -7799,7 +7799,8 @@ fn havoc_loop_binder_instance_fields(
             instance.schema.clone(),
             fields,
             instance.resource_arguments().to_vec(),
-        ) else {
+        )
+        .map(|havoced| havoced.with_source_name_of(&instance)) else {
             continue;
         };
         let held = ResourceFact::own(Resource::Instance(instance));

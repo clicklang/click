@@ -63,6 +63,9 @@ pub(crate) struct MemoryStateLabels {
     source_memories: Vec<(SymbolicMemory, String, StateNaming)>,
     current_point: Option<crate::kernel::program_point::ProgramPointId>,
     current_state: Option<ExecutionState>,
+    /// The proof's scope where the rendered state was reached, which names
+    /// the instance holding a model-field value.
+    scope_names: crate::surface::ProofScopeNames,
     source_points: HashMap<crate::kernel::program_point::ProgramPointId, (String, StateNaming)>,
     unnamed_points: HashMap<crate::kernel::program_point::ProgramPointId, usize>,
     /// Persistent source-point index, consulted only while printing. Older
@@ -488,8 +491,43 @@ impl MemoryStateLabels {
         self.current_state.as_ref()?.model_field_origin(variable)
     }
 
+    /// What `variable` is the function-entry count of in the state being
+    /// rendered.
+    pub(crate) fn population_entry_count(
+        &self,
+        variable: Variable,
+    ) -> Option<crate::kernel::model_fields::PopulationEntryCount> {
+        self.current_state
+            .as_ref()?
+            .population_entry_count(variable)
+    }
+
+    /// Names instances by the binders of the proof scope the rendered state
+    /// was reached in.
+    pub(crate) fn register_scope_names(&mut self, scope: &crate::surface::ProofScopeNames) {
+        self.scope_names = scope.clone();
+    }
+
+    /// The binder that holds a model-field value: the scope's name for its
+    /// instance, else the binder a recorded move gave it.
+    fn model_field_owner(
+        &self,
+        holder: &crate::kernel::model_fields::ModelFieldHolder,
+    ) -> Option<String> {
+        self.scope_names
+            .name_of(holder.identity)
+            .map(str::to_owned)
+            .or_else(|| holder.owner.as_deref().map(str::to_owned))
+    }
+
     pub(crate) fn model_field_surface(&self, variable: Variable) -> Option<String> {
-        self.model_field_origin(variable)?.surface()
+        let origin = self.model_field_origin(variable)?;
+        if let Some(entry) = origin.entry_surface() {
+            return Some(entry);
+        }
+        let holder = origin.current_holder();
+        let owner = self.model_field_owner(&holder)?;
+        Some(format!("{owner}.{}", holder.field))
     }
 
     pub(crate) fn register_current_state(&mut self, state: &ExecutionState) {
@@ -1017,7 +1055,7 @@ impl MemoryStateLabels {
         variable: Variable,
         term: &AlgebraicTerm,
     ) -> Option<String> {
-        use crate::kernel::{ResourceFieldValue, model_fields};
+        use crate::kernel::ResourceFieldValue;
         let holder = self.model_field_origin(variable)?.current_holder();
         let instance = self
             .current_state
@@ -1033,7 +1071,7 @@ impl MemoryStateLabels {
         if held != term {
             return None;
         }
-        let owner = holder.owner?;
+        let owner = self.model_field_owner(&holder)?;
         Some(format!("{owner}.{}", holder.field))
     }
 
@@ -4174,7 +4212,8 @@ mod tests {
     fn shared_printer_distinguishes_successive_model_field_values() {
         let _session = crate::kernel::VerificationSession::enter();
         let identity = crate::kernel::InstanceId::from_variable(Variable(988000));
-        crate::kernel::model_fields::register_instance_spelling(identity, "c");
+        let mut scope = crate::surface::ProofScopeNames::default();
+        scope.insert("c".into(), (identity, "counter".into()));
         // The rendered state's path minted each of them.
         let mut state = ExecutionState::new();
         state.record_model_field_origins(
@@ -4226,6 +4265,7 @@ mod tests {
         let _typed = super::TypedNotationScope::enter();
         let mut labels = MemoryStateLabels::default();
         labels.register_current_state(&state);
+        labels.register_scope_names(&scope);
         let rendered = super::render_proposition_labeled(&fact, &mut labels);
         assert!(rendered.contains("value A=c.value"), "{rendered}");
         assert!(rendered.contains("value B=c.value"), "{rendered}");

@@ -2909,6 +2909,7 @@ impl<'a> Proof<'a> {
                     &[equality.as_ref()],
                     "the equality was stated",
                     ParameterBinding::new(&parameters, &arguments),
+                    &self.scope_names(),
                 )
             {
                 reason.push_str(&format!("\n  {mismatch}"));

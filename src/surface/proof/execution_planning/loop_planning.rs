@@ -407,6 +407,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
                 item.proposition(),
                 &context.state,
                 true,
+                context.recorded_states.scope_names(),
             )
         }) {
             return ClickError::new(format!(

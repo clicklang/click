@@ -13701,10 +13701,15 @@ pub struct ResourceInstance {
 /// Where a resource instance's model was minted, and by which kind of mint,
 /// recorded where the mint allocates it. A fact can name an instance that its
 /// binder no longer holds; the surface names it as it was at this point.
+/// It also keeps the source binder that first named the instance, so a
+/// refusal can name the instances it is about as the proof did.
 /// Provenance only: two instances compare, hash and order alike whatever
 /// their introductions.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct InstanceIntroduction(Option<Arc<IntroducedAt>>);
+pub(crate) struct InstanceIntroduction {
+    at: Option<Arc<IntroducedAt>>,
+    source_name: Option<Arc<str>>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IntroducedAt {
@@ -13723,17 +13728,20 @@ impl InstanceIntroduction {
         minted_by: &crate::kernel::model_fields::ModelMint,
         mint_id: Option<crate::kernel::model_fields::MintId>,
     ) -> Self {
-        Self(point.map(|point| {
-            Arc::new(IntroducedAt {
-                point,
-                minted_by: minted_by.clone(),
-                mint_id,
-            })
-        }))
+        Self {
+            at: point.map(|point| {
+                Arc::new(IntroducedAt {
+                    point,
+                    minted_by: minted_by.clone(),
+                    mint_id,
+                })
+            }),
+            source_name: None,
+        }
     }
 
     pub(crate) fn get(&self) -> Option<&IntroducedAt> {
-        self.0.as_deref()
+        self.at.as_deref()
     }
 }
 
@@ -13817,10 +13825,39 @@ impl ResourceInstance {
         })
     }
 
-    /// This instance, recorded as minted at `introduction`.
+    /// This instance, recorded as minted at `introduction`. A source name
+    /// already recorded stays.
     pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+        let source_name = self.introduction.source_name.take();
         self.introduction = introduction;
+        if self.introduction.source_name.is_none() {
+            self.introduction.source_name = source_name;
+        }
         self
+    }
+
+    /// The source binder that first named this instance, if one has.
+    pub(crate) fn source_name(&self) -> Option<&str> {
+        self.introduction.source_name.as_deref()
+    }
+
+    /// This instance named `name` by its source binder, unless a binder
+    /// already named it: the first name an instance is given is the one it
+    /// keeps.
+    pub(crate) fn with_source_name(mut self, name: &str) -> Self {
+        if self.introduction.source_name.is_none() {
+            self.introduction.source_name = Some(Arc::from(name));
+        }
+        self
+    }
+
+    /// This instance named as `source` is, for an instance rebuilt from it:
+    /// only the source name carries over, not where the model was minted.
+    pub(crate) fn with_source_name_of(self, source: &Self) -> Self {
+        match source.source_name() {
+            Some(name) => self.with_source_name(name),
+            None => self,
+        }
     }
 
     pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {

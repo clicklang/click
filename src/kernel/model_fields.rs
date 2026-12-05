@@ -153,7 +153,10 @@ impl ModelFieldOrigin {
             field_index: self.field_index,
             owner: match &self.minted_by {
                 ModelMint::ContractEntry { owner } => Some(owner.clone()),
-                _ => registered_instance_spelling(self.identity),
+                // Any other mint is spelled by the binder that names the
+                // instance where the value is read, which only the proof's
+                // scope knows.
+                _ => None,
             },
         }
     }
@@ -171,14 +174,6 @@ thread_local! {
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static OPENED_CHILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static NEXT_MINT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static INSTANCE_SPELLINGS: std::cell::RefCell<
-        std::collections::HashMap<InstanceId, Arc<str>>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
-    /// The population whose function-entry count each variable is, so a
-    /// diagnostic spells it `old(count(R(p, _)))`.
-    static POPULATION_ENTRY_COUNTS: std::cell::RefCell<
-        std::collections::HashMap<Variable, PopulationEntryCount>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// The default identity of a child exposed from this exact owned occurrence.
@@ -209,26 +204,6 @@ pub(super) fn opened_child_identity(
             Some(identity)
         })
     })
-}
-
-/// Records the name a reader wrote for one resource instance — the contract's
-/// binder, `c`. The surface supplies it where it resolves a field access,
-/// because an instance identity is a kernel variable and only the surface knows
-/// what it was called.
-pub(crate) fn register_instance_spelling(identity: InstanceId, spelling: &str) {
-    INSTANCE_SPELLINGS.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        if registry.len() >= MAX_REGISTERED {
-            registry.clear();
-        }
-        registry
-            .entry(identity)
-            .or_insert_with(|| Arc::from(spelling));
-    });
-}
-
-pub(crate) fn registered_instance_spelling(identity: InstanceId) -> Option<Arc<str>> {
-    INSTANCE_SPELLINGS.with(|registry| registry.borrow().get(&identity).cloned())
 }
 
 /// The minted field variables of one instance, with what each stands for:
@@ -326,50 +301,17 @@ pub(crate) struct PopulationEntryCount {
     pub(crate) member: Option<Arc<[crate::kernel::AlgebraicValue]>>,
 }
 
-/// Records that `variable` is the function-entry count of a population.
-pub(crate) fn register_population_entry_count(variable: Variable, count: PopulationEntryCount) {
-    POPULATION_ENTRY_COUNTS.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        if registry.len() >= MAX_REGISTERED {
-            registry.clear();
-        }
-        registry.insert(variable, count);
-    });
+/// How many mints this session has drawn, which a reusable session captures
+/// and restores with its other counters.
+pub(crate) fn mint_count() -> u64 {
+    NEXT_MINT.with(std::cell::Cell::get)
 }
 
-pub(crate) fn registered_population_entry_count(
-    variable: Variable,
-) -> Option<PopulationEntryCount> {
-    POPULATION_ENTRY_COUNTS.with(|registry| registry.borrow().get(&variable).cloned())
-}
-
-/// The model-field registry as one value a reusable session captures and
-/// restores.
-#[derive(Clone)]
-pub(crate) struct ModelFieldRegistryState {
-    spellings: std::collections::HashMap<InstanceId, Arc<str>>,
-    entry_counts: std::collections::HashMap<Variable, PopulationEntryCount>,
-    next_mint: u64,
-}
-
-pub(crate) fn capture_model_field_registry() -> ModelFieldRegistryState {
-    ModelFieldRegistryState {
-        spellings: INSTANCE_SPELLINGS.with(|registry| registry.borrow().clone()),
-        entry_counts: POPULATION_ENTRY_COUNTS.with(|registry| registry.borrow().clone()),
-        next_mint: NEXT_MINT.with(std::cell::Cell::get),
-    }
-}
-
-pub(crate) fn restore_model_field_registry(state: &ModelFieldRegistryState) {
-    INSTANCE_SPELLINGS.with(|registry| *registry.borrow_mut() = state.spellings.clone());
-    POPULATION_ENTRY_COUNTS.with(|registry| *registry.borrow_mut() = state.entry_counts.clone());
-    NEXT_MINT.with(|next| next.set(state.next_mint));
+pub(crate) fn reset_mints(count: u64) {
+    NEXT_MINT.with(|next| next.set(count));
 }
 
 pub(crate) fn clear_model_field_registry() {
     OPENED_CHILD_IDS.with(|registry| registry.borrow_mut().clear());
     OPENED_CHILD_COUNT.with(|count| count.set(0));
-    INSTANCE_SPELLINGS.with(|registry| registry.borrow_mut().clear());
-    POPULATION_ENTRY_COUNTS.with(|registry| registry.borrow_mut().clear());
-    NEXT_MINT.with(|next| next.set(0));
 }

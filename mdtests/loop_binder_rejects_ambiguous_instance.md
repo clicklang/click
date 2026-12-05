@@ -46,5 +46,5 @@ int32 spin(int32 n) {
 ```
 
 ```expect
-fail: loop binder `t` matches 2 owned `tag` instances at its arguments
+fail: loop binder `t` matches 2 owned `tag` instances at its arguments; a loop binder must name exactly one (`a`, `b`). Use the intended enclosing binder
 ```

@@ -656,7 +656,6 @@ pub(in crate::surface) fn entry_model_field_origins(
                 },
             ));
         }
-        crate::kernel::model_fields::register_instance_spelling(instance, &spelling);
     }
     origins
 }
@@ -6518,9 +6517,6 @@ impl AnnotationLowerer<'_> {
         } else {
             access.identity
         };
-        if let Some(identity) = identity.instance() {
-            crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
-        }
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
                 state
