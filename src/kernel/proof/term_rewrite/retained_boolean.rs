@@ -579,6 +579,77 @@ mod tests {
         assert_eq!(rewritten, Some(Proposition::condition_is(expected, false)));
     }
 
+    #[test]
+    fn overflow_read_batch_keeps_written_operand_order_and_sibling_selection() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let points = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ];
+        let addresses = [992183, 992185].map(|id| Address::symbolic(Variable(id)));
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(992184));
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let reads: [KernelTerm; 2] = std::array::from_fn(|index| {
+                KernelTerm::scalar_read_descriptor(format, &points[index], &addresses[index], kind)
+                    .unwrap()
+            });
+            let bits = 1 << (format.format().bits() - 1);
+            let replacement = OldMachineTerm::literal_word(format, bits);
+            for selected in [0, 1] {
+                let sibling = 1 - selected;
+                let source = OldMachineTerm::read_named(
+                    points[selected].clone(),
+                    addresses[selected].clone(),
+                    kind,
+                );
+                for choice in [false, true] {
+                    let mut operands = reads.clone();
+                    if choice {
+                        operands[selected] = KernelTerm::machine_if_shared(
+                            format,
+                            [guard.clone(), reads[0].clone(), reads[1].clone()],
+                        );
+                    }
+                    let field = StoredConditionTerm::written_overflow(
+                        format,
+                        OverflowOperation::Subtract,
+                        operands.each_ref().map(MachineOperandView::Shared),
+                    );
+                    let input = Proposition::condition_is(field, false);
+                    let exports = KernelTermExport::machine_export_count();
+                    let result = TermRewrite::comparison_read_batch(
+                        &input,
+                        [(source.clone(), replacement.clone())],
+                    )
+                    .expect("overflow read replay");
+                    let Proposition::ConditionIs(result, false) = result else {
+                        panic!("expected the written overflow predicate");
+                    };
+                    let (actual_format, operation, slots) =
+                        result.producer_view().overflow().unwrap();
+                    assert_eq!(
+                        (actual_format, operation),
+                        (format, OverflowOperation::Subtract)
+                    );
+                    let expected_sibling = MachineOperandView::Shared(&reads[sibling]);
+                    let replaced = if choice {
+                        let (actual_guard, arms) = slots[selected].conditional_view().unwrap();
+                        assert!(actual_guard.syntax_equal(BooleanOperandView::Shared(&guard)));
+                        assert!(arms[sibling].same_written_cell(expected_sibling));
+                        arms[selected]
+                    } else {
+                        slots[selected]
+                    };
+                    assert_eq!(replaced.written_literal_bits(), Some((format, bits)));
+                    assert!(slots[sibling].same_written_cell(expected_sibling));
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                }
+            }
+        }
+    }
+
     fn cases() -> Vec<StoredConditionTerm> {
         let a = crate::kernel::StoredConditionTerm::variable(Variable(992100));
         let b = crate::kernel::StoredConditionTerm::variable(Variable(992101));
