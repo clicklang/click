@@ -1989,6 +1989,17 @@ fn integer_store_bits(step: &MemoryDerivation) -> Option<(LoadKind, &OldMachineT
     }
 }
 
+fn integer_store_kind(step: &MemoryDerivation) -> Option<LoadKind> {
+    if let MemoryDerivation::Store { value, .. } = step
+        && value.written_machine_read().is_some()
+    {
+        // This checks the kind written to the destination cell. The source
+        // read keeps its own descriptor, including a slice count's kind.
+        return LoadKind::of_type(value.program_type());
+    }
+    integer_store_bits(step).map(|(kind, _)| kind)
+}
+
 impl PartialEq for PathLink {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -3067,7 +3078,7 @@ impl ProgramPoint {
         kind: LoadKind,
     ) -> Option<Self> {
         self.indexed_version(pointer, kind.byte_width(), |store| {
-            integer_store_bits(store).is_some_and(|(stored_kind, _)| stored_kind == kind)
+            integer_store_kind(store) == Some(kind)
         })
     }
 
@@ -3247,7 +3258,7 @@ impl ProgramPoint {
             && detached.seen_memory_arena_id() == self.seen_memory_arena_id()
             && self.indexed_write().is_some_and(|write| {
                 matches!(write.as_ref(), MemoryDerivation::Store { pointer, .. } if pointer == address)
-                    && integer_store_bits(&write).is_some_and(|(stored, _)| stored == kind)
+                    && integer_store_kind(&write) == Some(kind)
             })
     }
 
