@@ -1283,6 +1283,37 @@ fn push_selected_cell_equation(
     }
 }
 
+/// A read kept at its written address with the cell the facts selected for
+/// it: every symbolic read of the written address carries that cell's value
+/// as its side equation, whichever retained form names the read.
+#[allow(clippy::too_many_arguments)]
+fn with_selected_cell_equation(
+    mut path: ExpressionPath<ExecutionValue>,
+    cell: Option<ExecutionValue>,
+    pointer: &Address,
+    value_type: ProgramType,
+    assumptions: &PureFactContext,
+    source: Option<&LoadSourceId>,
+    purpose: LoadPurpose,
+    site: &ProgramPoint,
+) -> ExpressionPath<ExecutionValue> {
+    if let (Some(cell), ExpressionOutcome::Value(value)) = (cell, &path.outcome) {
+        let value = value.clone();
+        push_selected_cell_equation(
+            &value,
+            &cell,
+            pointer,
+            value_type,
+            &mut path.facts,
+            assumptions,
+            source,
+            purpose,
+            site,
+        );
+    }
+    path
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LoadPurpose {
     Program,
@@ -2031,13 +2062,7 @@ fn evaluate_retained_memory_load_case(
             found
         },
     ) {
-        if selected_through_alias.get()
-            && keeps_written_cell
-            && value_type.pointee_type().is_some()
-            && value.pointer().is_some_and(|pointer| {
-                assumptions.pointer_domain(pointer)
-                    == crate::kernel::assumptions::PointerDomain::Unknown
-            })
+        if selected_through_alias.get() && keeps_written_cell && value_type.pointee_type().is_some()
         {
             // Facts reached this cell through an alias of the written
             // address. The read stays at the written address, and the
@@ -2121,13 +2146,23 @@ fn evaluate_retained_memory_load_case(
         if let Some(origin) = origin
             && let Some(version) = origin.entry_cell_version(&pointer, value_type)
         {
-            return vec![evaluate_retained_indexed_read(
+            let path = evaluate_retained_indexed_read(
                 version,
                 origin,
-                pointer,
+                pointer.clone(),
                 value_type,
                 facts,
                 obligations,
+            );
+            return vec![with_selected_cell_equation(
+                path,
+                alias_selected.take(),
+                &pointer,
+                value_type,
+                assumptions,
+                source,
+                purpose,
+                site,
             )];
         }
         let Some(value) = symbolic_value(
@@ -2149,11 +2184,20 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         };
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value),
-            facts,
-            obligations,
-        }];
+        return vec![with_selected_cell_equation(
+            ExpressionPath {
+                outcome: ExpressionOutcome::Value(value),
+                facts,
+                obligations,
+            },
+            alias_selected.take(),
+            &pointer,
+            value_type,
+            assumptions,
+            source,
+            purpose,
+            site,
+        )];
     }
 
     let mut memory = memory.clone();
@@ -2247,13 +2291,23 @@ fn evaluate_retained_memory_load_case(
         if let Some(origin) = origin
             && let Some(version) = origin.entry_cell_version(&pointer, value_type)
         {
-            return vec![evaluate_retained_indexed_read(
+            let path = evaluate_retained_indexed_read(
                 version,
                 origin,
-                pointer,
+                pointer.clone(),
                 value_type,
                 facts,
                 obligations,
+            );
+            return vec![with_selected_cell_equation(
+                path,
+                alias_selected.take(),
+                &pointer,
+                value_type,
+                assumptions,
+                source,
+                purpose,
+                site,
             )];
         }
         let Some(value) = symbolic_value(&memory, &mut facts, assumptions) else {
@@ -2267,24 +2321,20 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         };
-        if let Some(cell) = alias_selected.take() {
-            push_selected_cell_equation(
-                &value,
-                &cell,
-                &pointer,
-                value_type,
-                &mut facts,
-                assumptions,
-                source,
-                purpose,
-                site,
-            );
-        }
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value),
-            facts,
-            obligations,
-        }];
+        return vec![with_selected_cell_equation(
+            ExpressionPath {
+                outcome: ExpressionOutcome::Value(value),
+                facts,
+                obligations,
+            },
+            alias_selected.take(),
+            &pointer,
+            value_type,
+            assumptions,
+            source,
+            purpose,
+            site,
+        )];
     }
 
     // A symbolic index into a run of seeded cells reads the run's slot at
@@ -7391,6 +7441,93 @@ mod tests {
                 .any(ExecutionPureFact::is_logical_read_equation),
             "the slot must enter as a read equation"
         );
+    }
+
+    #[test]
+    fn a_pointer_read_reaching_a_bounded_run_slot_through_an_alias_keeps_its_written_address() {
+        // As above, but the slot's pointer has subobject bounds the context
+        // already knows, and the read is made both on the ordinary path and
+        // where external reads prefer their symbolic form. Neither the
+        // known bounds nor the read's path lets the alias choose the term:
+        // the read stays at its written address and the slot enters as a
+        // checked read equation, which carries its bounds to that read.
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_220)), 1, false),
+        );
+        let alias = Address::symbolic(Variable(95_221));
+        let source = intern_memory_ref(&SymbolicMemory::new());
+        let memory = SymbolicMemory::new().with_seeded_cells(
+            owner.clone(),
+            8,
+            ProgramType::Int64Pointer,
+            0,
+            3,
+            source,
+        );
+        let read = |at: &Address, context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                &memory,
+                at.offset_by_bytes(8),
+                ProgramType::Int64Pointer,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one C read expected: {paths:?}");
+            };
+            path.clone()
+        };
+        let slot = match read(&owner, &PureFactContext::new()).outcome {
+            ExpressionOutcome::Value(value) => {
+                value.pointer().cloned().expect("the slot holds a pointer")
+            }
+            outcome => panic!("the owner's read selects its slot: {outcome:?}"),
+        };
+        let bounded = Pointer::new(
+            Address::symbolic(Variable(95_222)),
+            ProgramType::Int64Pointer,
+        )
+        .with_bounds(Some(SubobjectBounds::new(
+            Address::symbolic(Variable(95_223)),
+            OldMachineTerm::var(Variable(95_224)),
+        )));
+        for ordinary in [
+            PureFactContext::new(),
+            PureFactContext::new().prefer_symbolic_external_loads(),
+        ] {
+            let bare = ordinary.assume_execution_pure_fact(
+                &ExecutionPureFact::checked_pointer_value_equation(slot.clone(), bounded.clone()),
+            );
+            assert!(
+                matches!(
+                    bare.pointer_domain(&slot),
+                    crate::kernel::assumptions::PointerDomain::Selected(_)
+                ),
+                "the slot's bounds must be known before the read"
+            );
+            let aliased = bare
+                .clone()
+                .assume_condition_field(StoredConditionTerm::address_equal(&owner, &alias), true);
+            let with = read(&alias, &aliased);
+            let without = read(&alias, &bare);
+            assert_eq!(
+                with.outcome, without.outcome,
+                "the alias changed the lowered read"
+            );
+            assert!(
+                with.facts
+                    .iter()
+                    .any(ExecutionPureFact::is_logical_read_equation),
+                "the slot must enter as a read equation"
+            );
+        }
     }
 
     #[test]
