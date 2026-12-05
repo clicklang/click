@@ -23129,47 +23129,35 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
         &selected_claim,
     )
     .unwrap();
-    let mut bounds = expanded
-        .lines()
-        .zip(expanded.lines().skip(1))
-        .filter(|(line, _)| {
-            let line = line.trim_start();
-            (line.starts_with("have -2147483648 <= to_integer((at(")
-                && line.ends_with(", i) as int32)) by {"))
-                || (line.starts_with("have to_integer((at(")
-                    && line.ends_with(", i) as int32)) <= 2147483647 by {"))
-        })
-        .peekable();
-    assert!(bounds.peek().is_some(), "{expanded}");
-    for (bound, tactic) in bounds {
-        assert_eq!(tactic.trim(), "close();", "{bound}\n{tactic}\n{expanded}");
-    }
+    // The retained loop-entry bounds the sum reads are cited facts.
     for goal in [
-        "have 0 <= to_integer((at(region(4).entry, i) as int32)) by {",
-        "have to_integer((at(region(4).entry, i) as int32)) <= 1 by {",
+        "have (-2147483648 : Integer) <= to_integer(at(region(4).entry, (i as int32))) by {",
+        "have at(loop(0).head, to_integer((i as int32))) < 2 by {",
     ] {
         assert!(
             expanded
                 .lines()
                 .zip(expanded.lines().skip(1))
                 .any(|(line, tactic)| line.trim() == goal && tactic.trim() == "close();"),
-            "the exact cited bound should close with known: {goal}\n{expanded}"
+            "the cited bound should close from held facts: {goal}\n{expanded}"
         );
     }
     assert!(
-        expanded.contains("apply(click::integer::lt_le_predecessor("),
+        expanded.contains("apply(click::integer::lt_step_le("),
         "the native strict upper bound should use Integer discreteness: {expanded}"
     );
     assert!(
-        !expanded.contains("normalize() using"),
+        !expanded.contains("normalize("),
         "all retained interval bounds in this fixture should be ordinary: {expanded}"
     );
-    let increment = " + to_integer((1 as int32)))";
+    // The sum's machine-range endpoints are proved by Integer laws, and its
+    // observation identity, the result equal to the Integer sum, is a held fact.
+    let sum = "to_integer(at(region(4).entry, (i as int32))) + 1)";
     let mut sum_bounds = 0;
     let mut identities = 0;
     for (goal, tactic) in expanded.lines().zip(expanded.lines().skip(1)) {
         let goal = goal.trim_start();
-        if !goal.starts_with("have ") || !goal.contains(increment) {
+        if !goal.starts_with("have ") || !goal.contains(sum) {
             continue;
         }
         if goal.starts_with("have -2147483648 <= ") || goal.ends_with("<= 2147483647 by {") {
@@ -23178,9 +23166,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
                 !tactic.contains("normalize("),
                 "{goal}\n{tactic}\n{expanded}"
             );
-        } else if goal.starts_with("have to_integer(((at(")
-            && goal.contains(", i) + 1) as int32)) == ")
-        {
+        } else if goal.starts_with("have to_integer((i as int32)) == (") {
             identities += 1;
             assert_eq!(tactic.trim(), "close();", "{goal}\n{tactic}\n{expanded}");
         }
@@ -23201,7 +23187,7 @@ fn retained_int32_addition_expands_with_ordinary_bounds() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expands and replays an entire loop contract"]
-fn retained_int32_sum_result_bounds_expand_with_rewrite() {
+fn retained_int32_sum_result_bounds_expand_from_its_identity() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/a_break_exit_counts_the_passes_before_it.md");
     let source = std::fs::read_to_string(&path).unwrap();
@@ -23223,20 +23209,31 @@ fn retained_int32_sum_result_bounds_expand_with_rewrite() {
         &selected_claim,
     )
     .unwrap();
-    for bound in [
-        "have 1 <= to_integer(((at(region(3).entry, i) + 1) as int32)) by {",
-        "have to_integer(((at(region(3).entry, i) + 1) as int32)) <= 1000 by {",
+    // The incremented counter's observation identity and definedness are held
+    // facts, so its result bounds follow from them by Integer laws.
+    for (goal, kept) in [
+        (
+            "have to_integer(((at(loop(0).head, i) + 1) as int32)) == (to_integer((at(loop(0).head, i) as int32)) + to_integer((1 as int32))) by {",
+            "close();",
+        ),
+        (
+            "have defined(((at(loop(0).head, i) + 1) as int32)) by {",
+            "close();",
+        ),
+        (
+            "have (to_integer((at(loop(0).head, i) as int32)) + to_integer((1 as int32))) <= 2147483647 by {",
+            "have (to_integer((at(loop(0).head, i) as int32)) + to_integer((1 as int32))) <= ((1000 : Integer) + (1 : Integer)) by {",
+        ),
     ] {
         assert!(
             expanded
                 .lines()
                 .zip(expanded.lines().skip(1))
-                .any(|(goal, tactic)| {
-                    goal.trim() == bound && tactic.trim_start().starts_with("rewrite(")
-                }),
-            "{bound} should expand with the operation's observation identity\n{expanded}"
+                .any(|(line, tactic)| line.trim() == goal && tactic.trim() == kept),
+            "{goal} should expand to {kept}\n{expanded}"
         );
     }
+    assert!(!expanded.contains("normalize("), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             mdtest.click_source.as_deref().unwrap(),
