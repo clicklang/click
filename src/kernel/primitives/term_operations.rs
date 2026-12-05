@@ -4100,8 +4100,18 @@ impl Address {
         self.with_offset(AddressOffset::constant(0))
     }
 
+    /// The null address. It is built once per thread: every call returns the
+    /// same atom and interned block identity, so callers that need it per
+    /// operand do not intern the null block again. The one build is a fixed
+    /// constant and is not charged, so a call costs the same whether or not
+    /// this thread built it before.
     pub(crate) fn null() -> Self {
-        Address::new("null".into(), AddressOffset::constant(0))
+        thread_local! {
+            static NULL: Address = crate::instrumentation::without_charging(|| {
+                Address::new("null".into(), AddressOffset::constant(0))
+            });
+        }
+        NULL.with(Clone::clone)
     }
 
     /// Whether this pointer is in the null object's block, at any offset.
@@ -5792,6 +5802,7 @@ mod format_range_premise_tests {
         include!(
             "../../scaling_tests/kernel/primitives/term_operations/format_range_premise_tests.rs"
         );
+        include!("../../scaling_tests/kernel/primitives/term_operations/null_address_tests.rs");
     }
 }
 
