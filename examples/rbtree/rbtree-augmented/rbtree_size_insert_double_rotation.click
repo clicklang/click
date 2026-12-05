@@ -214,7 +214,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let root_tag = fold(sized_root_rotation_parent_word(g, 0), { bits: 1u64 });
                     have g->rb_right == 0 by close();
                     let uncle_link = fold(sized_rotation_saved_link(&g->rb_right), { child: 0 as (int32*) });
-                    step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step();
                     have gparent == g by { close(); }
                     have parent == p by { close(); }
                     step(); step(); step();
@@ -312,7 +314,12 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(outer_empty);
                     have separate(memory(node->rb_left), memory(gparent->rb_left));
                     have separate(memory(node->rb_left), memory(node->rb_right));
-                    have separate(memory(node->rb_left), memory(gparent->__rb_parent_color));
+                    have separate(memory(node->rb_left), memory(gparent->__rb_parent_color)) by {
+                        have gparent == g by close();
+                        have separate(memory(node->rb_left), memory(g->__rb_parent_color)) by close();
+                        rewrite(gparent, g);
+                        close();
+                    }
                     have separate(memory(node->rb_left), memory(node->__rb_parent_color));
                     have separate(memory(node->rb_left), memory(root->rb_node));
                     let { metadata: p_size, left: p_empty_left, right: p_empty_right } = unfold(p_leaf);

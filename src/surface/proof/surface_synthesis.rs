@@ -10848,9 +10848,20 @@ fn synthesize_pointer_equality_operand(
         None => {}
     }
     // A pointer converted from an integer word is the written conversion,
-    // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
-    // names its pointer type.
+    // `(word) as (T *)`, unless a C local holds exactly this conversion: the
+    // assignment that made it retains that local's name for it.
     if let Some(operand) = value.integer_cast_operand() {
+        if let Some(local) = state
+            .locals()
+            .pointer_objects_in_block(&value.base)
+            .find_map(|(name, held)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (held == value && has_surface_iterator_binding(name))
+                    .then(|| ProgramExpression::Variable(surface_local_name(name)))
+            })
+        {
+            return Some(SyntaxTerm::ProgramExpression(local));
+        }
         use crate::surface::proof::raise_lower_audit::note_reason;
         // The word is unsigned; spelled from its bare bits, a 64-bit read
         // would default to `int64` and lower with a conversion.
@@ -10915,7 +10926,13 @@ fn synthesize_pointer_equality_operand(
             } else {
                 None
             };
-            synthesize_integer_pointer_cast(word, value.program_type(), mask_on_left, read_at_cast)
+            synthesize_integer_pointer_cast(
+                word,
+                value.program_type(),
+                pointee_struct_tag(value),
+                mask_on_left,
+                read_at_cast,
+            )
         };
         let cast = match &split_origin {
             Some(origin)
@@ -10994,9 +11011,19 @@ fn synthesize_pointer_equality_operand(
 
 /// A historic read's point wraps the complete cast, which Surface parses
 /// as a C expression at that point. A literal mask can move with the read.
+/// The struct a pointer's declared object class names, which a written
+/// conversion spells as `(struct tag *)`.
+fn pointee_struct_tag(pointer: &crate::kernel::Pointer) -> Option<String> {
+    match pointer.object_class()? {
+        crate::kernel::effective_type::CAccessClass::Struct(class) => Some(class.tag().to_string()),
+        _ => None,
+    }
+}
+
 fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
     target_type: ProgramType,
+    pointee_struct: Option<String>,
     mask_on_left: Option<bool>,
     read_at_cast: Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
@@ -11011,14 +11038,29 @@ fn synthesize_integer_pointer_cast(
             Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read), mask),
             None => read,
         };
+        let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
         // The node the parser builds for the written cast, so the raised
         // cast lowers as the written one does.
-        crate::surface::lowering::contract_expression_as_program_expression(&word)?;
-        Some(crate::surface::lowering::click_cast_term(
+        let Some(pointee_struct) = pointee_struct.clone() else {
+            return Some(crate::surface::lowering::click_cast_term(
+                word,
+                target_type,
+                false,
+                false,
+            ));
+        };
+        Some(crate::surface::lowering::contract_c_unary(
             word,
-            target_type,
-            false,
-            false,
+            ProgramExpression::Cast {
+                expression: Box::new(operand),
+                target_type,
+                integer_mode: crate::kernel::IntegerCastMode::Standard,
+                pointee_struct_size: None,
+                pointee_struct: Some(pointee_struct),
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            },
         ))
     };
     if let Some(read_at_cast) = read_at_cast {

@@ -286,7 +286,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let loop_grandparent = fold(mirrored_context_uncle_node_frame(g, above), { color: Color::Black, word: g->__rb_parent_color, right: p, left: u });
                     let { metadata: u_size, left: u_left, right: u_right } = unfold(g_left);
                     let loop_uncle = fold(mirrored_context_uncle_node_frame(u, g), { color: Color::Black, word: u->__rb_parent_color, right: u->rb_right, left: u->rb_left });
-                    step(); step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step(); step();
                     unfold(loop_grandparent); unfold(loop_parent);
                     have gparent == g by close();
                     have parent == p by close();

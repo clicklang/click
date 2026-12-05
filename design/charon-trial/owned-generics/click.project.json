@@ -19,7 +19,10 @@
           "owned_generics::wrap",
           "owned_generics::discard",
           "owned_generics::discard_box",
-          "owned_generics::discard_nested"
+          "owned_generics::discard_nested",
+          "owned_generics::wrap_value",
+          "owned_generics::discard_wrap",
+          "owned_generics::wrap_nested"
         ],
         "files": [
           "owned.rs"

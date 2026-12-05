@@ -4017,6 +4017,12 @@ struct RecordedStates {
     /// order: a load registered in a memory between recorded points is read
     /// at the first recorded memory after it.
     memory_points: imbl::OrdMap<(u32, u32), ProgramPointSelector>,
+    /// The region whose recorded footprint ends at each memory, by that
+    /// exit memory: the first region recorded to change memory and end
+    /// there, so the narrowest of nested regions that end at one write.
+    /// A read is followed back across writes one lookup per write, instead
+    /// of trying recently recorded points in turn.
+    writing_regions: imbl::HashMap<crate::kernel::SharedMemory, CodeRegionRef>,
     /// The recorded point at which each scalar local first held each integer
     /// value, keyed like the locals' held-term index by the value's
     /// fingerprint and the local's name. A value no nearer state names is
@@ -4152,6 +4158,7 @@ impl Default for RecordedStates {
             point_names: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
+            writing_regions: imbl::HashMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
             allocation_results: crate::persistent::PersistentMap::default(),
@@ -5618,6 +5625,43 @@ impl RecordedStates {
         }
     }
 
+    /// Index a region exit under its memory when the region changed memory
+    /// and no region already ends there. One lookup of the region's entry.
+    fn record_writing_region(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let entry = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        }));
+        let Some(before) = self.get(&entry) else {
+            return;
+        };
+        let exit = crate::kernel::intern_memory_ref(state.memory());
+        if crate::kernel::intern_memory_ref(before.memory()) == exit
+            || self.writing_regions.contains_key(&exit)
+        {
+            return;
+        }
+        self.writing_regions.insert(exit, region.clone());
+    }
+
+    /// The region whose recorded footprint ends at `memory` after changing
+    /// it, when one is recorded. One hash lookup.
+    fn region_writing_memory(
+        &self,
+        memory: &crate::kernel::SharedMemory,
+    ) -> Option<&CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.writing_regions.get(memory)
+    }
+
     /// Select a recorded read by its own point and verify the retained view.
     fn point_naming_read(
         &self,
@@ -5911,6 +5955,7 @@ impl RecordedStates {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());
         }
+        self.record_writing_region(&selector, &state);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,
@@ -6015,6 +6060,17 @@ impl RecordedStates {
             && self.memory_points.get(&memory.read_identity()) == Some(&selector)
         {
             self.memory_points.remove(&memory.read_identity());
+        }
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+            && let Some(prior) = prior.as_ref()
+        {
+            let exit = crate::kernel::intern_memory_ref(prior.memory());
+            if self.writing_regions.get(&exit) == Some(region) {
+                self.writing_regions.remove(&exit);
+            }
         }
         if prior.is_some() {
             self.version = std::sync::Arc::new(RecordedStateVersion {

@@ -289,7 +289,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let loop_grandparent = fold(context_uncle_node_frame(g, above), { color: Color::Black, word: g->__rb_parent_color, left: p, right: u });
                     let { metadata: u_size, left: u_left, right: u_right } = unfold(g_right);
                     let loop_uncle = fold(context_uncle_node_frame(u, g), { color: Color::Black, word: u->__rb_parent_color, left: u->rb_left, right: u->rb_right });
-                    step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step();
                     unfold(loop_grandparent); unfold(loop_parent);
                     have gparent == g by close();
                     have parent == p by close();

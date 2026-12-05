@@ -1485,8 +1485,14 @@ from the exact-result bounds
 
 A goal that reads one cell at two version points, such as `owner->cell[0] ==
 owner->phase` right after a store wrote the first side from the second, can
-use a frame proof from a recently recorded point. When search finds ordinary
-separation and preservation steps, expansion writes them into the proof
+use a frame proof. Search follows the read back across the writes since the
+store, one write at a time: each step looks up the region whose recorded
+footprint ends at the current memory, separates its footprint from the read,
+and preserves the read across it. The chain's length is bounded by the
+tactic's work budget and deadline, not by how many points, such as marks,
+were recorded since, so a whole-struct `*dst == *src` after a field-by-field
+copy closes at any width. When search finds ordinary separation and
+preservation steps, expansion writes them into the proof
 ([`solve_frames_a_read_across_a_separate_store.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_frames_a_read_across_a_separate_store.md)).
 
 A goal that held at function entry or at one of the eight most recently
@@ -2779,7 +2785,11 @@ state must hold any resources listed in the interface.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).
 
 A `match ... ensuring` in a `maintain` body rejoins before the rest of
-the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`).
+the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`). The
+rest of the body keeps the facts every arm establishes, including those about
+the head of the pass, spelled `at(loop(i).head, ...)`
+(`mdtests/loop_body_proof_match_shared_continuation.md`), and not a fact only
+some arms establish (`mdtests/loop_body_proof_match_keeps_only_common_facts.md`).
 
 The constructor equation is an entry assumption of the whole function only
 when the `match` ran before any C step. Proposition proof arms use fresh,
