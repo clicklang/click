@@ -4282,6 +4282,13 @@ pub(crate) fn scalar_read_observation(
     read_observations::for_operand(operand)
 }
 
+pub(in crate::kernel) fn written_read_observation(
+    read: &crate::kernel::WrittenMachineRead,
+) -> ScalarReadObservation {
+    let (point, pointer, kind) = read.written_read_parts();
+    read_observations::for_read_parts(point, pointer, kind, None).expect("written read observation")
+}
+
 pub(in crate::kernel) fn scalar_read_origin_for_cell(
     point: &ProgramPoint,
     address: &Address,

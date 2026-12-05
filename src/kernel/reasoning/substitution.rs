@@ -4621,22 +4621,7 @@ impl BitvectorSubstitution<'_> {
                 AlgebraicTermNode::MemoryLoad {
                     point: memory,
                     pointer,
-                } => {
-                    match walk_algebraic_value(
-                        &AlgebraicTermNode::memory_load_carrier_value(
-                            memory,
-                            pointer,
-                            &term.old_form().algebraic_type,
-                        ),
-                        self,
-                    ) {
-                        AlgebraicValue::Program(value) => {
-                            AlgebraicTermNode::memory_load_from_carrier(&value)
-                                .unwrap_or_else(|| term.old_form().node.clone())
-                        }
-                        _ => term.old_form().node.clone(),
-                    }
-                }
+                } => self.algebraic_read(memory, pointer, &term.old_form().algebraic_type),
                 AlgebraicTermNode::Constructor { variant, fields } => {
                     AlgebraicTermNode::Constructor {
                         variant: variant.clone(),
@@ -6894,14 +6879,24 @@ fn substitute_read<'r>(
     from: Variable,
     to: impl Into<MachineOperandView<'r>>,
 ) -> Option<RewrittenScalarRead> {
-    let to = to.into();
-    let (memory, pointer, kind) = operand.written_read_parts()?;
-    let exact = |point: &ProgramPoint, at: &Address, kind: LoadKind, bytes| {
-        RewrittenScalarRead::Cell(
-            crate::kernel::eval::select_exact_scalar_cell(point, at, kind, bytes),
-            kind,
-        )
-    };
+    let parts @ (_, _, kind) = operand.written_read_parts()?;
+    substitute_structural_read(parts, from, to.into(), || {
+        crate::kernel::eval::scalar_read_observation(operand)
+            .expect("structural read")
+            .bytes
+    })
+    .map(|cell| RewrittenScalarRead::Cell(cell, kind))
+}
+
+/// Substitute the address of a structural read. This leaf either selects a
+/// cell at the rewritten address or leaves the original descriptor in place.
+fn substitute_structural_read(
+    (memory, pointer, kind): (&ProgramPoint, &Address, LoadKind),
+    from: Variable,
+    to: MachineOperandView<'_>,
+    observed_width: impl FnOnce() -> u32,
+) -> Option<crate::kernel::KernelMemoryRead> {
+    let exact = crate::kernel::eval::select_exact_scalar_cell;
     let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
     if rewritten_pointer
         .shared()
@@ -6921,9 +6916,34 @@ fn substitute_read<'r>(
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
     // Select the rewritten cell's version at the original read site.
-    let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
-    let point = memory.reread_at_site(&rewritten_pointer, Some(read.bytes));
-    Some(exact(&point, &rewritten_pointer, kind, read.bytes))
+    let bytes = observed_width();
+    let point = memory.reread_at_site(&rewritten_pointer, Some(bytes));
+    Some(exact(&point, &rewritten_pointer, kind, bytes))
+}
+
+impl BitvectorSubstitution<'_> {
+    fn algebraic_read(
+        &self,
+        point: &ProgramPoint,
+        pointer: &Address,
+        ty: &crate::kernel::AlgebraicType,
+    ) -> AlgebraicTermNode {
+        let read = AlgebraicTermNode::written_memory_read(point, pointer, ty);
+        let substitution = BitvectorSubstitution::from_operand(self.from, self.operand());
+        let parts @ (_, _, kind) = read.written_read_parts();
+        // The old algebraic-value and program-value arms only dispatched to
+        // this leaf. All observation and address work still runs here.
+        let rewritten =
+            substitute_structural_read(parts, substitution.from, substitution.operand(), || {
+                crate::kernel::eval::written_read_observation(&read).bytes
+            });
+        let read = rewritten.map_or(read, |cell| cell.written_read(kind));
+        let (point, pointer, _) = read.written_read_parts();
+        AlgebraicTermNode::MemoryLoad {
+            point: point.clone(),
+            pointer: Box::new(pointer.clone()),
+        }
+    }
 }
 
 fn substitute_shared_read(
