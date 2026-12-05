@@ -10465,6 +10465,7 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
                             crate::kernel::assumptions::materialized_execution_facts();
                         let joined = crate::surface::proof::join_arm_effect_facts();
                         let indexed = crate::kernel::indexed_execution_facts();
+                        let merged = crate::kernel::merged_index_facts();
                         let (verified, sample) = scaling_sample(returns, || {
                             crate::surface::proof::without_implicit_solve(|| {
                                 verify_c_sources(&expanded, &[("mark.c", c.as_str())])
@@ -10479,6 +10480,7 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
                                 - materialized,
                             crate::surface::proof::join_arm_effect_facts() - joined,
                             crate::kernel::indexed_execution_facts() - indexed,
+                            crate::kernel::merged_index_facts() - merged,
                         )
                     })
                     .collect::<Vec<_>>()
@@ -10489,11 +10491,13 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
         .unwrap();
     let counters = samples
         .iter()
-        .map(|(_, materialized, joined, indexed)| (*materialized, *joined, *indexed))
+        .map(|(_, materialized, joined, indexed, merged)| {
+            (*materialized, *joined, *indexed, *merged)
+        })
         .collect::<Vec<_>>();
     let samples = samples
         .into_iter()
-        .map(|(sample, _, _, _)| sample)
+        .map(|(sample, _, _, _, _)| sample)
         .collect::<Vec<_>>();
     let named = |sample: &ScalingSample, name: &str| {
         sample
@@ -10534,19 +10538,25 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
             "materialized outcome facts",
             counters
                 .iter()
-                .map(|(materialized, _, _)| *materialized)
+                .map(|(materialized, _, _, _)| *materialized)
                 .collect(),
         ),
         (
             "join arm effects",
-            counters.iter().map(|(_, joined, _)| *joined).collect(),
+            counters.iter().map(|(_, joined, _, _)| *joined).collect(),
         ),
         // Fact streams indexed from scratch when first queried: a path's
         // case facts stay indexed as they grow, and its published streams
         // are not indexed per path.
         (
             "indexed execution facts",
-            counters.iter().map(|(_, _, indexed)| *indexed).collect(),
+            counters.iter().map(|(_, _, indexed, _)| *indexed).collect(),
+        ),
+        // Built indexes merged by appends: a path's published facts keep
+        // the case prefix's shared index and merge in its effects'.
+        (
+            "merged index facts",
+            counters.iter().map(|(_, _, _, merged)| *merged).collect(),
         ),
     ]
 }
@@ -10570,6 +10580,20 @@ fn assert_early_return_finishing_shares_prefixes(sizes: &[usize]) {
                 assert!(
                     *indexed <= premises + 4 * size,
                     "facts indexed from scratch exceed the premises listed: {work:?}; all curves: {curves:?}"
+                );
+            }
+            continue;
+        }
+        // An append merges at most 16 distinct facts into a built index
+        // (`MERGED_APPEND_LIMIT`); a longer indexed stream, such as a path's
+        // effects, is kept as a shared layer. So each path merges a bounded
+        // number of facts, though a run with short effects grows by more
+        // than the doubling ratio below until they reach that limit.
+        if *name == "merged index facts" {
+            for (merged, size) in work.iter().zip(sizes) {
+                assert!(
+                    *merged <= 16 * size,
+                    "appends merged more than a bounded number of facts per path: {work:?}; all curves: {curves:?}"
                 );
             }
             continue;
