@@ -1607,6 +1607,9 @@ pub(in crate::surface) fn synthesize_surface_value(
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
         }
+        ProgramValue::Pointer(pointer) if is_integer_address(pointer.address()) => {
+            integer_converted_pointer(pointer, parameter_binding, state, &BTreeMap::new())
+        }
         ProgramValue::Pointer(pointer) => synthesize_surface_pointer_expression(
             pointer.address(),
             parameter_binding,
@@ -4484,14 +4487,29 @@ fn synthesize_pointer_equality_proposition(
     }
 
     let [left, right] = match pair {
-        PointerEquality::Address(pair) => operands(pair, |address| {
-            synthesize_surface_pointer_expression(
-                &address.export().ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }),
+        PointerEquality::Address(pair) => {
+            let exported = [pair[0].export().ok()?, pair[1].export().ok()?];
+            // A comparison with null compares addresses at every thin pointer
+            // type, so a word converted to an address is spelled
+            // `(word) as (void *)` there.
+            let against_null = exported.contains(&Address::null());
+            operands(&exported, |address| {
+                if against_null && is_integer_address(address) {
+                    return integer_converted_pointer(
+                        &crate::kernel::Pointer::new(address.clone(), ProgramType::VoidPointer),
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    );
+                }
+                synthesize_surface_pointer_expression(
+                    address,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            })
+        }
         PointerEquality::Offset(pair) => operands(pair, |offset| {
             synthesize_surface_pointer_offset(
                 AddressOffset::try_from_ref(offset).ok()?,
@@ -4529,6 +4547,20 @@ fn raise_pointer_comparison(
             let shared_address =
                 left.node().address == right.node().address && !left.same_source_payload(right);
             let operand = |value: &crate::kernel::SharedPointer| {
+                if std::env::var_os("CLICK_DIAG_POINTER").is_some()
+                    && let Ok(exported) = value.export()
+                    && is_integer_address(exported.address())
+                {
+                    eprintln!("{}", {
+                        format!(
+                            "DIAGPROV type={:?} prov={:?} same={}",
+                            exported.program_type(),
+                            exported.provenance(),
+                            exported.provenance() == exported.address()
+                        )
+                        .replace(['\n', '\t'], " ")
+                    });
+                }
                 if let Some(name) = pointer_names::shared_name(value) {
                     return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         name.into(),
@@ -4802,6 +4834,9 @@ fn raise_constructor_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    if is_integer_address(pointer.address()) {
+        return integer_converted_pointer(pointer, parameter_binding, state, bound_variables);
+    }
     synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
         .or_else(|| synthesize_loaded_pointer_value(pointer, parameter_binding, state))
         .map(|expression| {
@@ -5310,6 +5345,14 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::ProgramParameter { .. } => unreachable!("parameter envelope was peeled"),
+        // An integer converted to a pointer is the written conversion at
+        // the pointer's own type, not the kernel's conversion call.
+        Node::PointerCall { value, .. }
+            if let Ok(pointer) = value.export()
+                && is_integer_address(pointer.address()) =>
+        {
+            integer_converted_pointer(&pointer, parameter_binding, state, bound_variables)?
+        }
         Node::PointerCall { call, .. } => recurse(call)?,
         // An array argument is its pointer, spelled as any pointer argument
         // is (a proof name, or `0` for null), read at the view's state.
@@ -5737,6 +5780,9 @@ fn synthesize_surface_resource_argument(
         }
         A::Program(ProgramValue::Pointer(pointer)) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, bound_variables)
+        }
+        A::Program(ProgramValue::Pointer(pointer)) if is_integer_address(pointer.address()) => {
+            integer_converted_pointer(pointer, parameter_binding, state, bound_variables)
         }
         A::Program(ProgramValue::Pointer(pointer)) => synthesize_surface_pointer_expression(
             pointer,
@@ -6455,7 +6501,7 @@ fn synthesize_cell_place(
         return Some(field);
     }
     let address =
-        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+        load_address_expression(pointer, value_type, parameter_binding, state, bound_variables)?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {
@@ -6869,8 +6915,9 @@ fn synthesize_typed_word_read(
     );
     let at_state = |load: &OldMachineTerm, state: &ExecutionState| {
         let (_, pointer, _) = MachineOperandView::Old(load).written_read_parts()?;
-        let address = synthesize_surface_pointer_expression(
+        let address = load_address_expression(
             pointer,
+            value_type,
             parameter_binding,
             state,
             bound_variables,
@@ -7495,14 +7542,17 @@ fn synthesize_surface_bitvector(
                     &kernel_pointer.base,
                     AddressBase::PureFunctionApplication(application)
                         if !application.name().starts_with('$')
+                            || application.name() == "$integer-address"
                 ) {
-                    let pointer = synthesize_surface_pointer_expression(
+                    let value_type = kind.scalar_read_type()?;
+                    let pointer = load_address_expression(
                         kernel_pointer,
+                        value_type,
                         parameter_binding,
                         state,
                         bound_variables,
                     )?;
-                    return Some(synthesize_memory_load(pointer, kind.scalar_read_type()?));
+                    return Some(synthesize_memory_load(pointer, value_type));
                 }
                 let pointer = synthesize_surface_pointer(
                     kernel_pointer,
@@ -8878,13 +8928,28 @@ fn parameter_element_pointer(
         None => element_width,
         Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is
-        // spelled only at its own address.
-        Some(crate::kernel::LayoutSize::Of(_)) => {
-            return (pointer
-                .element_index_from_base_with_width(base, 1)?
-                .as_const()
-                == Some(0))
-            .then_some(SyntaxTerm::ProgramExpression(name));
+        // spelled at its own address, and a field at a layout term,
+        // `p + offsetof(L, f)`, as that field's address, `&p->f`.
+        Some(crate::kernel::LayoutSize::Of(layout)) => {
+            let at_object = |offset: &AddressOffset| {
+                pointer
+                    .with_offset(offset.clone())
+                    .element_index_from_base_with_width(base, 1)
+                    .and_then(|bytes| bytes.as_const())
+                    == Some(0)
+            };
+            if at_object(&pointer.offset) {
+                return Some(SyntaxTerm::ProgramExpression(name));
+            }
+            let (rest, field_layout, field) =
+                crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
+            let start = rest.cloned().unwrap_or_else(|| AddressOffset::constant(0));
+            return (field_layout == layout && at_object(&start)).then(|| {
+                SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+                    pointer: Box::new(name),
+                    bytes: crate::kernel::LayoutOffset::Field(layout, field),
+                })
+            });
         }
     };
     named_element_pointer(
@@ -8896,6 +8961,151 @@ fn parameter_element_pointer(
         state,
         bound_variables,
     )
+}
+
+/// The point a raised word is read at: none, the current state, the entry
+/// state (`old`), or one named point (`at(L, ..)`).
+#[derive(Clone, PartialEq)]
+enum WordPoint {
+    Constant,
+    Current,
+    Entry,
+    Named(ProgramPointSelector),
+}
+
+impl WordPoint {
+    fn join(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (WordPoint::Constant, point) | (point, WordPoint::Constant) => Some(point),
+            (left, right) if left == right => Some(left),
+            _ => None,
+        }
+    }
+}
+
+/// A raised integer word read at one point, with the `old` or `at` around
+/// its reads taken off, and that point: `old(x) & 3` is `x & 3` at the
+/// entry state, and `old(*old(*p))` is `*(*p)` there. A word that reads at
+/// two points has none.
+fn word_at_one_point(word: &SyntaxTerm) -> Option<(SyntaxTerm, WordPoint)> {
+    word_read_at(word, &WordPoint::Current)
+}
+
+/// `word_at_one_point` inside a word whose reads take `ambient`: the
+/// current state, or the point an enclosing `old` or `at` selects.
+fn word_read_at(word: &SyntaxTerm, ambient: &WordPoint) -> Option<(SyntaxTerm, WordPoint)> {
+    let binary = |left: &SyntaxTerm,
+                  right: &SyntaxTerm,
+                  build: fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm| {
+        let (left, left_point) = word_read_at(left, ambient)?;
+        let (right, right_point) = word_read_at(right, ambient)?;
+        Some((
+            build(Box::new(left), Box::new(right)),
+            left_point.join(right_point)?,
+        ))
+    };
+    // A point selected inside another selection is a second point, unless it
+    // is the same one, `old(old(x))`.
+    let nested = |inner: &SyntaxTerm, point: WordPoint| {
+        if *ambient != WordPoint::Current && *ambient != point {
+            return None;
+        }
+        let (inner, inner_point) = word_read_at(inner, &point)?;
+        Some((inner, inner_point.join(point)?))
+    };
+    match word {
+        SyntaxTerm::Old(inner) => nested(inner, WordPoint::Entry),
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => nested(expression, WordPoint::Named(selector.clone())),
+        SyntaxTerm::IntegerLiteral(_) => Some((word.clone(), WordPoint::Constant)),
+        // A load reads memory at the ambient point, through a pointer read
+        // at the same point.
+        SyntaxTerm::MemoryLoad { pointer, .. } => {
+            let (pointer, point) = word_read_at(pointer, ambient)?;
+            let mut load = word.clone();
+            if let SyntaxTerm::MemoryLoad { pointer: slot, .. } = &mut load {
+                **slot = pointer;
+            }
+            Some((load, point.join(ambient.clone())?))
+        }
+        // A member read, `p->word`, and a conversion keep the operand they
+        // were lowered from, so they are taken whole when nothing inside
+        // them selects another point.
+        SyntaxTerm::Field { .. } | SyntaxTerm::CUnary { .. } if !syntax_term_has_point(word) => {
+            Some((word.clone(), ambient.clone()))
+        }
+        SyntaxTerm::ProgramExpression(expression) => Some((
+            word.clone(),
+            if written_literal(expression) {
+                WordPoint::Constant
+            } else {
+                ambient.clone()
+            },
+        )),
+        SyntaxTerm::Add(left, right) => binary(left, right, SyntaxTerm::Add),
+        SyntaxTerm::Subtract(left, right) => binary(left, right, SyntaxTerm::Subtract),
+        SyntaxTerm::Multiply(left, right) => binary(left, right, SyntaxTerm::Multiply),
+        SyntaxTerm::BitwiseAnd(left, right) => binary(left, right, SyntaxTerm::BitwiseAnd),
+        SyntaxTerm::BitwiseOr(left, right) => binary(left, right, SyntaxTerm::BitwiseOr),
+        SyntaxTerm::BitwiseXor(left, right) => binary(left, right, SyntaxTerm::BitwiseXor),
+        SyntaxTerm::ShiftLeft(left, right) => binary(left, right, SyntaxTerm::ShiftLeft),
+        SyntaxTerm::ShiftRight(left, right) => binary(left, right, SyntaxTerm::ShiftRight),
+        SyntaxTerm::BitwiseNot(inner) => {
+            let (inner, point) = word_read_at(inner, ambient)?;
+            Some((SyntaxTerm::BitwiseNot(Box::new(inner)), point))
+        }
+        _ => None,
+    }
+}
+
+/// Whether an expression is a written integer literal, read at no point.
+fn written_literal(expression: &ProgramExpression) -> bool {
+    let ProgramExpression::Value(value) = expression else {
+        return false;
+    };
+    value
+        .value()
+        .written_machine()
+        .and_then(|(_, word)| word.written_input_view().written_leaf())
+        .is_some_and(|leaf| matches!(leaf, crate::kernel::WrittenMachineLeaf::Literal(..)))
+}
+
+/// Whether a raised term selects a point anywhere inside it.
+fn syntax_term_has_point(term: &SyntaxTerm) -> bool {
+    match term {
+        SyntaxTerm::Old(_) | SyntaxTerm::At { .. } => true,
+        SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::BitwiseAnd(left, right)
+        | SyntaxTerm::BitwiseOr(left, right)
+        | SyntaxTerm::BitwiseXor(left, right)
+        | SyntaxTerm::ShiftLeft(left, right)
+        | SyntaxTerm::ShiftRight(left, right) => {
+            syntax_term_has_point(left) || syntax_term_has_point(right)
+        }
+        SyntaxTerm::BitwiseNot(inner) => syntax_term_has_point(inner),
+        SyntaxTerm::Field { base, .. } => syntax_term_has_point(base),
+        SyntaxTerm::MemoryLoad { pointer, .. } => syntax_term_has_point(pointer),
+        SyntaxTerm::CUnary { operand, .. } => syntax_term_has_point(operand),
+        SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::ProgramExpression(_) => false,
+        // Any other form is not part of a word this route spells.
+        _ => true,
+    }
+}
+
+/// `term` read at `point`: itself, `old(term)` or `at(L, term)`.
+fn term_at_word_point(point: WordPoint, term: SyntaxTerm) -> SyntaxTerm {
+    match point {
+        WordPoint::Constant | WordPoint::Current => term,
+        WordPoint::Entry => SyntaxTerm::Old(Box::new(term)),
+        WordPoint::Named(selector) => SyntaxTerm::At {
+            selector,
+            expression: Box::new(term),
+        },
+    }
 }
 
 /// A pointer into the object `name` names, whose address is `base`, at
@@ -8961,6 +9171,19 @@ fn named_element_pointer(
                         ),
                         inner => synthesize_byte_offset(inner, bytes),
                     };
+                }
+                // A constant count of elements added to a pointer that
+                // already has an index, `(p + k) + 3`.
+                OffsetView::Constant(bytes)
+                    if bytes > 0
+                        && bytes % i64::from(element_width) == 0
+                        && let Ok(count) = u32::try_from(bytes / i64::from(element_width))
+                        && count <= i32::MAX as u32 =>
+                {
+                    let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        ProgramValue::Int32(OldMachineTerm::constant(count)),
+                    ));
+                    return Some(sum(inner_pointer()?, count));
                 }
                 // An index added to a pointer that already has one.
                 OffsetView::Int32Scaled { index, byte_width }
@@ -9342,15 +9565,99 @@ fn synthesize_pointer_equality_operand(
     if value.is_wide() {
         return slices::raise_slice(value, parameter_binding, state, bound_variables);
     }
+    if std::env::var_os("CLICK_DIAG_POINTER").is_some() && is_integer_address(value.address()) {
+        eprintln!(
+            "DIAGOP type={:?} prov={:?} castop={}",
+            value.program_type(),
+            value.provenance(),
+            value.integer_cast_operand().is_some()
+        );
+    }
     if let Some(name) = pointer_names::native_name(&ProgramValue::Pointer(value.clone())) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
         )));
     }
-    // A pointer converted from an integer word is the written conversion,
-    // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
-    // names its pointer type.
-    if let Some(operand) = value.integer_cast_operand() {
+    if value.integer_cast_operand().is_some() {
+        return integer_converted_pointer(value, parameter_binding, state, bound_variables);
+    }
+    let address_read = value
+        .address()
+        .as_loaded_value()
+        .filter(|read| matches!(read.displacement.view(), OffsetView::Constant(0)));
+    // An address can survive a later store while the complete pointer's
+    // provenance still names the earlier read. Spell that value at the
+    // version point of the read that introduced its domain.
+    if let Some(origin) = value.complete_read_source() {
+        return synthesize_point_read(
+            &origin.point,
+            &origin.defining_address,
+            value.program_type(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    // A load is one load at every pointer type; the value being raised is
+    // this decoding of it, at the type it was decoded at.
+    if let Some(read) = address_read {
+        return synthesize_point_read(
+            &read.point,
+            &read.defining_address,
+            value.program_type(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    let mut expression = synthesize_pointer_equality_address(
+        value.address(),
+        value.program_type(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    // A literal can carry the complete admitted pointer. Rebuilding it from
+    // the address alone discards its declaration's qualifiers and domain.
+    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
+        && held
+            .value()
+            .pointer()
+            .is_some_and(|p| p.address() == value.address())
+    {
+        *held = ProgramValue::Pointer(value.clone()).into();
+    }
+    Some(expression)
+}
+
+/// A pointer converted from an integer word is the written conversion,
+/// `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
+/// names its pointer type.
+fn integer_converted_pointer(
+    value: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let Some(operand) = value.integer_cast_operand() else {
+        // A conversion whose word is not a written machine value is spelled
+        // from the word its address retains.
+        let AddressBase::PureFunctionApplication(application) = &value.address().base else {
+            return None;
+        };
+        let [word] = application.arguments() else {
+            return None;
+        };
+        let mut importer = crate::kernel::KernelTermImport::default();
+        let word = raise_call_argument(
+            &crate::kernel::KernelTermImport::argument(&mut importer, word),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
+        return synthesize_integer_pointer_cast(word, value.program_type(), None, None);
+    };
+    {
         use crate::surface::proof::raise_lower_audit::note_reason;
         // The word is unsigned; spelled from its bare bits, a 64-bit read
         // would default to `int64` and lower with a conversion.
@@ -9433,55 +9740,39 @@ fn synthesize_pointer_equality_operand(
                 "integer-converted pointer: its word is not a C expression at one point".into()
             });
         }
-        return cast;
+        cast
     }
-    let address_read = value
-        .address()
-        .as_loaded_value()
-        .filter(|read| matches!(read.displacement.view(), OffsetView::Constant(0)));
-    // An address can survive a later store while the complete pointer's
-    // provenance still names the earlier read. Spell that value at the
-    // version point of the read that introduced its domain.
-    if let Some(origin) = value.complete_read_source() {
-        return synthesize_point_read(
-            &origin.point,
-            &origin.defining_address,
-            value.program_type(),
-            parameter_binding,
-            state,
-            bound_variables,
-        );
-    }
-    // A load is one load at every pointer type; the value being raised is
-    // this decoding of it, at the type it was decoded at.
-    if let Some(read) = address_read {
-        return synthesize_point_read(
-            &read.point,
-            &read.defining_address,
-            value.program_type(),
-            parameter_binding,
-            state,
-            bound_variables,
-        );
-    }
-    let mut expression = synthesize_pointer_equality_address(
-        value.address(),
-        value.program_type(),
-        parameter_binding,
-        state,
-        bound_variables,
-    )?;
-    // A literal can carry the complete admitted pointer. Rebuilding it from
-    // the address alone discards its declaration's qualifiers and domain.
-    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
-        && held
-            .value()
-            .pointer()
-            .is_some_and(|p| p.address() == value.address())
+}
+
+/// Whether an address is an integer word converted to a pointer,
+/// `$integer-address(w)`, at the conversion itself.
+fn is_integer_address(pointer: &Address) -> bool {
+    matches!(&pointer.base, AddressBase::PureFunctionApplication(application)
+        if application.name() == "$integer-address" && application.arguments().len() == 1)
+        && matches!(pointer.offset.view(), OffsetView::Constant(0))
+}
+
+/// The address a load of `value_type` reads through. An address converted
+/// from an integer word is the written conversion at the load's own pointer
+/// type, `load<T>((w) as (T *))`; any other is the address's spelling.
+fn load_address_expression(
+    pointer: &Address,
+    value_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if is_integer_address(pointer)
+        && let Some(pointer_type) = value_type.pointer_to()
     {
-        *held = ProgramValue::Pointer(value.clone()).into();
+        return integer_converted_pointer(
+            &crate::kernel::Pointer::new(pointer.clone(), pointer_type),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
     }
-    Some(expression)
+    synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
 }
 
 /// A historic read's point wraps the complete cast, which Surface parses
@@ -9496,6 +9787,11 @@ fn synthesize_integer_pointer_cast(
         (SyntaxTerm::BitwiseAnd(left, right), Some(true)) => (*right, Some((left, true))),
         (SyntaxTerm::BitwiseAnd(left, right), Some(false)) => (*left, Some((right, false))),
         (word, _) => (word, None),
+    };
+    let masked = match &mask {
+        Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask.clone(), Box::new(read.clone())),
+        Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read.clone()), mask.clone()),
+        None => read.clone(),
     };
     let cast = |read| {
         let word = match mask {
@@ -9521,17 +9817,37 @@ fn synthesize_integer_pointer_cast(
     if let Some(read_at_cast) = read_at_cast {
         return cast(read_at_cast);
     }
-    match read {
-        SyntaxTerm::At {
-            selector,
-            expression,
-        } => Some(SyntaxTerm::At {
-            selector,
-            expression: Box::new(cast(*expression)?),
-        }),
-        SyntaxTerm::Old(expression) => Some(SyntaxTerm::Old(Box::new(cast(*expression)?))),
-        read => cast(read),
+    // A word read at one point is converted at that point, so the cast
+    // reads a current expression there: `old((x & 3u64) as (T *))` for
+    // `old(x) & 3u64`, and `old((x + (x & 1u64)) as (T *))` for a word whose
+    // reads are all at entry.
+    if let Some((word, point)) = word_at_one_point(&masked) {
+        let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
+        return Some(term_at_word_point(
+            point,
+            crate::surface::lowering::contract_c_unary(
+                word,
+                ProgramExpression::Cast {
+                    expression: Box::new(operand),
+                    target_type,
+                    integer_mode: crate::kernel::IntegerCastMode::Standard,
+                    pointee_struct_size: None,
+                    pointee_struct: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                },
+            ),
+        ));
     }
+    // A word that reads at two points, or in a form the rewrite does not
+    // place, keeps its cast over its reads.
+    let diag = std::env::var_os("CLICK_DIAG_POINTER").is_some().then(|| format!("{masked:?}"));
+    let result = cast(read);
+    if result.is_none() && let Some(diag) = diag {
+        crate::surface::proof::raise_lower_audit::note_reason(|| format!("DIAGWORD {diag}").replace(['\n','\t'], " "));
+    }
+    result
 }
 
 fn synthesize_pointer_equality_address(
@@ -9620,7 +9936,7 @@ fn synthesize_surface_pointer_expression(
                 "pointer unspelled: base {}, offset {}",
                 variant(format!("{:?}", pointer.base)),
                 variant(format!("{:?}", pointer.offset))
-            )
+            ) + &if std::env::var_os("CLICK_DIAG_POINTER").is_some() { format!(" DIAG {pointer:?}").replace(['\n','\t'], " ") } else { String::new() }
         });
     }
     if raised.is_none()
