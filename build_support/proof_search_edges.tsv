@@ -966,7 +966,8 @@ src/surface/proof/smart_closures/float_intervals.rs	search	ProofSearch::try_roun
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_struct_field_equality	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_written_field_equalities	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_unchanged_struct_operand	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_struct_field_store_bridge	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_unchanged_struct_operand	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_written_field_equalities	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_written_field_equalities	try_struct_field_equality	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_written_field_equalities	try_unchanged_struct_operand	1
