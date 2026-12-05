@@ -2012,7 +2012,7 @@ fn explicit_step_scales_near_linearly_with_unrelated_ambient_facts() {
 
 /// A call step whose fast path leaves the callee's precondition open, proved
 /// by a written `by` body of simple tactics and checked with the implicit
-/// `solve` off, as an expanded proof is. Unrelated context facts mention the
+/// `close()` off, as an expanded proof is. Unrelated context facts mention the
 /// same variable, so a search over the context would visit every one.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -4887,7 +4887,7 @@ fn many_clause_bundle_grows_at_most_quadratically() {
     }
 }
 
-/// `solve` closes a chain of equal opaque applications. Function arity stays
+/// `close()` closes a chain of equal opaque applications. Function arity stays
 /// fixed so the unrelated-query axis measures ambient facts independently
 /// of the cost of lowering a contract with more parameters.
 #[test]
@@ -4898,7 +4898,7 @@ fn solve_equality_chain_is_linear_and_unrelated_queries_are_flat() {
         sample
             .named_work
             .iter()
-            .filter(|(name, _)| name.ends_with("tactic `solve`"))
+            .filter(|(name, _)| name.ends_with("tactic `close()`"))
             .map(|(_, work)| *work)
             .sum::<usize>()
     };
@@ -7833,7 +7833,7 @@ fn atomic_retained_evidence_expands_without_unrelated_conditions() {
     }
 }
 
-/// A failing `solve` over a chain `x0 <= x1 <= ... <= xN` does about the same
+/// A failing `close()` over a chain `x0 <= x1 <= ... <= xN` does about the same
 /// work however long the chain is. Its bound selection visits a fixed
 /// number of variables and plans the certificate before spelling a premise,
 /// and its upper-bound split nests a fixed number of times, reads its
@@ -8042,7 +8042,7 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("smart tactic `solve`")
+                    .get("smart tactic `close()`")
                     .unwrap_or_else(|| panic!("the fan-out's paths were not solved: {sample:?}")),
                 named_work: BTreeMap::new(),
             });
@@ -8322,7 +8322,7 @@ fn long_proof_else_spines_parse_on_a_small_stack_and_restore_block_bindings() {
 }
 
 /// A linear goal that one stated fact decides is proved by arithmetic from
-/// selected premises before `solve` searches chains of rewrites through the
+/// selected premises before `close()` searches chains of rewrites through the
 /// equalities connected to the goal's atoms, so each such equality costs a
 /// constant. Measured 2026-11-11: about 3,300 units an equality (27,041 at
 /// 4, 66,431 at 16). With the chain search first the same goals cost 54,008

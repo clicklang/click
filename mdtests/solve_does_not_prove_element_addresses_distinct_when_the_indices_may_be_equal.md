@@ -1,8 +1,8 @@
-# `solve` does not prove element addresses distinct when the indices may be equal
+# `close()` does not prove element addresses distinct when the indices may be equal
 
-`0 <= j` admits `j == 0`, where `&q[j]` is `&q[0]`. `solve`'s element-address
-strategy states `j != 0` and its nested `solve` misses, so the strategy
-declines and `solve` reports its ordinary bounded miss.
+`0 <= j` admits `j == 0`, where `&q[j]` is `&q[0]`. `close()`'s element-address
+strategy states `j != 0` and its nested `close()` misses, so the strategy
+declines and `close()` reports its ordinary bounded miss.
 
 ```c filename=solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.c
 int may_equal(int *q, int j) { return 0; }

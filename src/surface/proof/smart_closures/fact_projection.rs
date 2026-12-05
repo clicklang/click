@@ -57,8 +57,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let closed = if matches!(body.as_slice(), [ProofTactic::CloseByFact]) {
                 attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
             } else {
-                attempt::candidate_outcome(scope.driver().try_authoritative_linear_script(&body))?
-                    .flatten()
+                // The script's own closers check its leaves; a `cases` whose
+                // disjunction its lowering does not find is refused rather
+                // than searched for, which would select this source again.
+                attempt::candidate_outcome(super::super::without_implicit_solve(|| {
+                    scope.driver().try_authoritative_linear_script(&body)
+                }))?
+                .flatten()
             };
             let Some(closed) = closed else {
                 return Ok(None);

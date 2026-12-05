@@ -7,7 +7,7 @@ adds `at(function.entry, head(a)) == at(function.entry, a[0u64])`, the
 defining equation at that point. `unfold` used to refuse a call inside
 `at(...)` with "unfold requires a defined predicate application".
 
-`solve` uses the same form to evaluate a call a postcondition names at the
+`close()` uses the same form to evaluate a call a postcondition names at the
 call's entry, such as `fprintf`'s `format_length`.
 
 ```c filename=unfold_at_a_point_opens_a_pure_function_there.c

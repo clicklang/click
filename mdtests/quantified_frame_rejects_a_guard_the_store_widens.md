@@ -38,5 +38,5 @@ void clear(int32 *v, int32 *w, int32 n, int32 i) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

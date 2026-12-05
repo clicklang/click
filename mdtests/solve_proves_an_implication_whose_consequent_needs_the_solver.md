@@ -4,7 +4,7 @@ Under Integer specification arithmetic, `b->cap == old(b->cap) + 1` compares exa
 Integers, so proving it needs the operation identity
 `to_integer(old(b->cap) + 1) == to_integer(old(b->cap)) + 1`, which only the
 solver finds. As a claim under `result == 1 implies`, the antecedent reads
-`true` on the growing path and `solve` misses the consequent. The implicit closer then
+`true` on the growing path and `close()` misses the consequent. The implicit closer then
 introduces the antecedent and runs the solver on the consequent. The function
 shape is the owned-vector example's `vector_grow`.
 

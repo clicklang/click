@@ -1,7 +1,7 @@
 # solve refuses a uint32 difference that may wrap
 
 `3 - x <u 4 - x` is false at `x == 4`, where `3 - x` wraps to `UINT_MAX`.
-The descent lemma requires `x <u 4`; `x <=u 4` is not that fact, so `solve`
+The descent lemma requires `x <u 4`; `x <=u 4` is not that fact, so `close()`
 leaves the goal open.
 
 ```click

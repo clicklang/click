@@ -15,5 +15,5 @@ theorem wrong_injective_field(first: int32, left: int32, right: int32) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

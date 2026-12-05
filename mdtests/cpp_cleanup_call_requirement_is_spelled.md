@@ -3,7 +3,7 @@
 A local with a destructor wraps the calls after it in a cleanup edge that
 destroys it when a call throws. The call under that wrapper is still the
 source call: its precondition is spelled from the callee's written clause, so
-the implicit `solve` a bare `step()` runs can prove it, as for a plain call.
+the implicit closer a bare `step()` runs can prove it, as for a plain call.
 
 ```cpp filename=cleanup_requirement.cpp function=caller profile=normal_only
 struct Cell { int value; };

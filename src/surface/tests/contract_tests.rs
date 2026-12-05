@@ -1570,7 +1570,7 @@ fn outcome_solve_spells_a_call_postcondition_across_two_states() {
     // each call the caller's `p->x` is a fresh cell related to its previous
     // value only by that certified fact, and no single frontier position
     // denotes both operands. Two calls make the caller's outcome a chain of
-    // two such facts, so the outcome `solve` must cite them as premises,
+    // two such facts, so the outcome `close()` must cite them as premises,
     // spelled with one anchor per operand, and close through the checked
     // linear search, never the planner.
     let touch_source = r#"

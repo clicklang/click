@@ -4,7 +4,7 @@ After `init(pool, 1)`, `pool` is reached through the resource `control(pool)`
 that `init` produced, so `defined(pool->capacity - 1)` lowers to the
 subtraction's overflow condition together with the definedness of the read.
 The callee explicitly exports the typed validity of its written capacity cell.
-`solve` retains `defined(pool->capacity)` separately from the arithmetic
+`close()` retains `defined(pool->capacity)` separately from the arithmetic
 bounds on the exact difference. Those ordinary facts establish the complete
 definedness goal.
 

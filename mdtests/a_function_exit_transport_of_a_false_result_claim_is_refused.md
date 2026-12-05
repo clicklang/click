@@ -24,5 +24,5 @@ int32 is_less(uint32 a, uint32 b) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

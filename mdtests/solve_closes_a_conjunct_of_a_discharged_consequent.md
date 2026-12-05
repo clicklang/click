@@ -1,4 +1,4 @@
-# `solve` closes a conjunct of a discharged implication's consequent
+# `close()` closes a conjunct of a discharged implication's consequent
 
 The goal `c == 2` is one conjunct of the consequent of `a != 0 implies
 (b == 1 and c == 2)`, and the antecedent `a != 0` is a precondition. The

@@ -2,7 +2,7 @@
 
 Converting between `int64` and `uint64` changes no bit, so the signed
 reading is negative exactly when the unsigned reading exceeds the signed
-maximum `9223372036854775807`. `solve` proves each direction from the other, at every
+maximum `9223372036854775807`. `close()` proves each direction from the other, at every
 width alike.
 
 ```click

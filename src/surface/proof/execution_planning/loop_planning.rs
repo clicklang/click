@@ -1752,7 +1752,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             } else if let Some((tactic_index, source_index)) = region_solve {
                 (tactic_index, source_index, "solve", "smart")
             } else {
-                // The implicit bundle closer plans a default `solve` body.
+                // The implicit bundle closer plans a default `close()` body.
                 // Its premise selection is smart work even when the first
                 // checked member happens to close by `close()`.
                 let (at, name) = match source.preserve_source_index {
@@ -1803,7 +1803,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             }
         });
         let bundle_checkpoint = leaf.checkpoint();
-        // A region-level `solve` is a Surface planner. Establish each named
+        // A region-level `close()` is a Surface planner. Establish each named
         // invariant through the checked proposition Proof before asking the
         // kernel to close the bundle. In particular, upper-bound extension
         // now becomes a nested proof `if` here instead of recursive search in
@@ -2126,7 +2126,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                 ..ProofCertificateBuilder::default()
             };
             // A region whose invariants are already closed has a
-            // legitimately empty closer: the selected `solve` contributes no
+            // legitimately empty closer: the selected `close()` contributes no
             // surface tactics and its exact expansion removes it.
             if let Some(selected) = region_solve.map(|(_, source)| source)
                 && let Some(outer) = expansion_capture.as_deref_mut()

@@ -372,6 +372,34 @@ pub struct VerificationSessionState {
     opening_witnesses: u64,
 }
 
+/// The kernel tables of the session a returned error was built in, which
+/// its report reads: the path-graph nodes its facts' points name, the memory
+/// arena whose derivations say which state a read is of, and the registries
+/// that name loads and model fields. A report renders lazily, possibly on
+/// another thread or after this thread's tables moved on, so the error keeps
+/// them. Taken once per error that leaves a verification entry point, at one
+/// handle per table entry; never per step.
+#[derive(Clone)]
+pub(crate) struct ReportSessionTables(VerificationSessionState);
+
+impl ReportSessionTables {
+    pub(crate) fn capture() -> Self {
+        Self(VerificationSession::capture_state())
+    }
+
+    /// Makes these this thread's tables, whatever session they belong to,
+    /// and returns the tables they replaced. Unlike
+    /// [`VerificationSession::restore_state`], which a session uses on its
+    /// own tables, this crosses generations: the caller reinstalls what it
+    /// returns once the report is rendered.
+    pub(crate) fn install(self) -> Self {
+        let previous = VerificationSession::capture_state();
+        VERIFICATION_SESSION_GENERATION.with(|generation| generation.set(self.0.generation));
+        install_session_tables(&self.0);
+        Self(previous)
+    }
+}
+
 /// One verification's worth of kernel thread-local state.
 ///
 /// The kernel keeps per-thread tables that are correct only within one
@@ -493,24 +521,7 @@ impl VerificationSession {
             return false;
         }
 
-        resource_conjunction::restore(&state.conjunctions);
-        spec::required_constructions::restore_required_constructions(&state.required_constructions);
-        primitives::restore_memory_arena(&state.arena);
-        primitives::program_point::session_nodes::restore(&state.point_nodes);
-        eval::restore_load_variable_registry(&state.loads);
-        model_fields::restore_model_field_registry(&state.model_fields);
-        primitives::restore_block_registries(&state.blocks);
-        quantifiers::reset_opening_witnesses(state.opening_witnesses);
-        reasoning::clear_memory_lacks_variable();
-        eval::clear_load_canonicalization_caches();
-        memory_history::clear_canonical_form_caches();
-        reasoning::memory_resolution::clear_canonical_memory_cache();
-        reasoning::memory_resolution::clear_memory_resolution_memos();
-        assumptions::clear_assumption_memos();
-        primitives::clear_machine_observation_memo();
-        api::clear_borrowed_input_root_memo();
-        reasoning::variable_collection::clear_shared_memory_variables();
-        functions::clear_automatic_lifetime_retirement();
+        install_session_tables(state);
         true
     }
 
@@ -521,6 +532,29 @@ impl VerificationSession {
     pub fn is_fresh(&self) -> bool {
         self.fresh
     }
+}
+
+/// Installs `state`'s tables on this thread and drops every memo cache, so
+/// nothing interned, named, or memoized under the tables it replaces remains.
+fn install_session_tables(state: &VerificationSessionState) {
+    resource_conjunction::restore(&state.conjunctions);
+    spec::required_constructions::restore_required_constructions(&state.required_constructions);
+    primitives::restore_memory_arena(&state.arena);
+    primitives::program_point::session_nodes::restore(&state.point_nodes);
+    eval::restore_load_variable_registry(&state.loads);
+    model_fields::restore_model_field_registry(&state.model_fields);
+    primitives::restore_block_registries(&state.blocks);
+    quantifiers::reset_opening_witnesses(state.opening_witnesses);
+    reasoning::clear_memory_lacks_variable();
+    eval::clear_load_canonicalization_caches();
+    memory_history::clear_canonical_form_caches();
+    reasoning::memory_resolution::clear_canonical_memory_cache();
+    reasoning::memory_resolution::clear_memory_resolution_memos();
+    assumptions::clear_assumption_memos();
+    primitives::clear_machine_observation_memo();
+    api::clear_borrowed_input_root_memo();
+    reasoning::variable_collection::clear_shared_memory_variables();
+    functions::clear_automatic_lifetime_retirement();
 }
 
 /// Drops every memoized answer that may depend on which locals the session

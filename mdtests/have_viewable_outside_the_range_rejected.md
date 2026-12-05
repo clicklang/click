@@ -20,5 +20,5 @@ theorem range_not_inside_a_viewable_range(v: int32[], lo: int32, hi: int32, k: i
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

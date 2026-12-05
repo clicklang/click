@@ -1286,7 +1286,7 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
 
 /// A bare `step()` whose call precondition no fact states exactly
 /// (`memcmp`'s per-byte `defined` requirement, from the caller's viewed
-/// range) proves it by the implicit `solve` and records no hidden derivation.
+/// range) proves it by the implicit closer and records no hidden derivation.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
@@ -1312,7 +1312,7 @@ fn bare_step_proves_an_open_obligation_by_implicit_solve() {
     crate::surface::proof::without_implicit_solve(|| {
         verify_c_sources(click_source, &[("compare.c", c_source)])
     })
-    .expect_err("with the implicit `solve` off, the open obligation is refused");
+    .expect_err("with the implicit closer off, the open obligation is refused");
 }
 
 #[test]

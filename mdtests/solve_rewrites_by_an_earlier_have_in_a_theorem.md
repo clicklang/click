@@ -1,7 +1,7 @@
 # The implicit closer rewrites by an earlier `have` in a theorem
 
 A theorem with no C has no execution frontier to record spellings on, yet
-the implicit closer and `solve` cite a premise by its written form. A `have` there is
+the implicit closer and `close()` cite a premise by its written form. A `have` there is
 spelled where the proof stands, as one in a C proof is, so the implicit closer can rewrite
 `black(v)` by `v == Walk::At(d, rest)` and close it by the requirement. The
 requirement alone does not do it: `same` has to be unfolded first, which the

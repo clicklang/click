@@ -35,5 +35,5 @@ void mark_inside(int32 *v, int32 lo, int32 hi, int32 j, int32 n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

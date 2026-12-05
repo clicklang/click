@@ -123,7 +123,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .open_have(surface_guard.as_ref().clone())
                 .ok()?;
             // The guard is a side condition of the listed fact: prefer the
-            // other listed premises, and otherwise decide it as `solve` would.
+            // other listed premises, and otherwise decide it as `close()` would.
             let proved = if others.is_empty() {
                 None
             } else {

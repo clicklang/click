@@ -32,5 +32,5 @@ void clear_pair(int32 *a, int32 n, int32 j) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

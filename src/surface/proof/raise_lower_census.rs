@@ -5,7 +5,7 @@
 //! steps a person could have written, so whatever those steps cite or prove
 //! must be writable (`docs/internals/raise-lower-principle.md`). Under
 //! [`capture`], each checked step records one line per fact it adds, and per
-//! goal it leaves focused, saying whether premise raising (the route `solve`
+//! goal it leaves focused, saying whether premise raising (the route `close()`
 //! takes, `ProofSearch::resolve_solve_premises`) spells it. Tests assert on
 //! those lines. Over the corpus, `click audit raise-lower` measures the
 //! canonical raiser instead.
@@ -1504,7 +1504,7 @@ void pack(struct node* p, struct node* id) {
     #[ignore = "nightly: 2.1s in the parallel gate"]
     fn a_rewritten_goal_with_no_written_template_is_spelled() {
         // `unfold(Adds(&add3))` opens a contract's obligation, which no written
-        // proposition spells; the goals the rewrites inside `solve` leave are
+        // proposition spells; the goals the rewrites inside `close()` leave are
         // spelled from the kernel goal instead.
         let c = "int32 add3(int32 x) { return x + 3; }";
         let click = r#"verifying "f.c";

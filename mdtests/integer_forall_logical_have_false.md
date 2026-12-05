@@ -12,5 +12,5 @@ theorem integer_forall_logical_have_false() {
 ```
 
 ```expect
-fail: tactic 1 > have body tactic 1: `solve` failed
+fail: tactic 1 > have body tactic 1: `close()` failed
 ```

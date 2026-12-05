@@ -24,7 +24,7 @@ fn refused_integer_equality_does_not_rebuild_connected_order_facts() {
                 true,
             );
         }
-        // `solve` is slow part, and its condition match reads each fact a
+        // `close()` is slow part, and its condition match reads each fact a
         // bounded number of times; rebuilding the connected order facts per
         // fact would be quadratic.
         let (derivation, work) = crate::instrumentation::measure_deterministic_work(|| {
