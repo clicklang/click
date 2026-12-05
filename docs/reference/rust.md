@@ -1989,10 +1989,14 @@ the drop. The fixture's `discard_nested` frees both boxes of a
 `Box<Box<u32>>` through `discard_box`'s `mem::drop<T>`, and `drop_nested`
 frees them as `Box::drop<u32>(*b)` and then `Box::drop<Box<u32>>(b)`, over
 the boxes' allocations and cells, unfolded from the `Box<Box<u32>>(b)` the
-generic `boxed` returns. A generic `discard_box<T>(b: Box<T>)` consuming
+generic `boxed` returns. A box of a generic struct holds the library's
+`Box<T>` clauses at the struct, so `Box<Wrap<T>>(b)` holds `T((*b).value)`:
+the fixture's `discard_boxed_wrap<T>` drops its box by `mem::drop<Wrap<T>>`
+of the struct and `Box::drop`, and `boxed_wrap_nested` frees both boxes of a
+`Box<Wrap<Box<u32>>>`. A generic `discard_box<T>(b: Box<T>)` consuming
 `Box<T>(b)` cannot also hand `T(*b)` back. A sidecar type resource whose box
-holds a name that is not a crate struct, a Rust scalar, a box, or a type
-parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
+holds a name that is not a crate struct, a Rust scalar, a box, a generic
+struct instance, or a type parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
 is a type error.
 
 Click `==` is equality of values, never executed. A value of a type whose
