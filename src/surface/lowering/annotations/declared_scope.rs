@@ -250,10 +250,15 @@ impl TypeScope for DeclaredScope<'_> {
             ..self.clone()
         })))
     }
+    /// A local of the state an enclosing `at` reads: an object local's
+    /// declared type, or the type of the value a held-value local keeps in
+    /// memory, as the lowering context's point environment binds it. One
+    /// name has one binding, so at most one of the two answers.
     fn point_local_type(&self, name: &str) -> Option<ProgramType> {
-        self.retained_states?
-            .get(self.point.as_ref()?)?
+        let state = self.retained_states?.get(self.point.as_ref()?)?;
+        state
             .local_object_type(name)
+            .or_else(|| state.locals().held_value_local(name).map(|(ty, _)| ty))
     }
     /// Inside `at(selector, ..)` a call result is the one recorded at
     /// `selector`, as the lowering context's point environment reads it.

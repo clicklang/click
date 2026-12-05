@@ -4242,6 +4242,32 @@ fn charon_held_value_locals_are_spelled_by_name() {
     }
 }
 
+// A held-value local named under `at` reads the local of the state that point
+// selects, even after it has left scope: at `constructed`'s exit a proof can
+// write `o` as it was when `shrink` was called, the spelling the verifier
+// gives that fact.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Charon import"]
+fn charon_held_value_local_lowers_at_a_point_after_its_scope() {
+    let p = Project::from_fixture("design/charon-trial/held-values");
+    let before = "    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }\n}";
+    let after = "    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }
+    step_until(function.exit);
+    have size(at(statement(1).call(held_values::shrink, 0).entry, o)) == x by {
+        rewrite(at(statement(1).call(held_values::shrink, 0).entry, o), Option<u32>::Some(x));
+        close();
+    }
+    close();
+}";
+    assert!(HELD_VALUE_SIDECAR.contains(before), "{before}");
+    let sidecar = HELD_VALUE_SIDECAR.replacen(before, after, 1);
+    fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
 const BOOL_FLAG_SIDECAR: &str = include_str!("../design/charon-trial/bool-flags/flag.click");
 
 // A claim on a `bool` local and the program's own test of it are one fact:
