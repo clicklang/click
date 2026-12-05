@@ -42,7 +42,10 @@ fn entry_setup_work_per_by_value_argument_is_constant() {
     };
     let work = [1usize, 8, 64].map(measure);
     eprintln!("entry setup work at 1/8/64 by-value arguments: {work:?}");
-    assert!(work[0] > 0 && work[0] < work[1] && work[1] < work[2], "{work:?}");
+    assert!(
+        work[0] > 0 && work[0] < work[1] && work[1] < work[2],
+        "{work:?}"
+    );
     let first = (work[1] - work[0]) / 7;
     let second = (work[2] - work[1]) / 56;
     assert!(

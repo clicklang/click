@@ -1392,7 +1392,10 @@ void caller(struct node* child, int32* slot) {
             .map(|(outcome, _, _)| outcome.as_str())
             .collect::<Vec<_>>();
         assert!(!separations.is_empty(), "{lines:#?}");
-        assert!(separations.iter().all(|outcome| *outcome == "same"), "{lines:#?}");
+        assert!(
+            separations.iter().all(|outcome| *outcome == "same"),
+            "{lines:#?}"
+        );
     }
 
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
