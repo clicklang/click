@@ -32,6 +32,31 @@ pub(super) fn typed_let_program_value(
     }
 }
 
+fn cast_pure_function_array_pointer(
+    pointer: SpecExpression,
+    destination: ProgramType,
+) -> SpecExpression {
+    use crate::kernel::{AddressBase, ExecutionValue, OffsetTree, OffsetView};
+    use ProgramType::{Int8Pointer, UInt8Pointer};
+    if let SpecExpression::Value(value) = &pointer
+        && let ExecutionValue::Native(ProgramValue::Pointer(literal)) = value.value()
+        && matches!(literal.address().base, AddressBase::StringLiteral { .. })
+        && matches!(literal.address().offset.view(), OffsetView::Constant(0))
+        && matches!(
+            (literal.program_type(), destination),
+            (Int8Pointer, UInt8Pointer) | (UInt8Pointer, Int8Pointer)
+        )
+    {
+        // A cast between character pointers keeps the existing byte view.
+        // Form this literal's typed value once so each lowering of the
+        // elaborated call receives the same exact producer.
+        return SpecExpression::value(ProgramValue::Pointer(
+            literal.clone().with_type(destination),
+        ));
+    }
+    SpecExpression::Cast(Box::new(pointer), destination)
+}
+
 // Each lowering context binds its quantifier, fold and `match` variables as
 // its own producer, counting from zero, so they are separate from every other
 // identity and from another context's, whatever their numbers.
@@ -8597,7 +8622,7 @@ impl AnnotationLowerer<'_> {
                         && let Some(pointer_type) = view.pointer_to()
                     {
                         array_ref.pointer =
-                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                            cast_pure_function_array_pointer(array_ref.pointer, pointer_type);
                         array_ref.element_type = *view;
                     }
                     Ok(object_pointer_argument(
@@ -8728,7 +8753,7 @@ impl AnnotationLowerer<'_> {
                             && let Some(pointer_type) = expected_element_type.pointer_to()
                         {
                             array_ref.pointer =
-                                SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                                cast_pure_function_array_pointer(array_ref.pointer, pointer_type);
                             array_ref.element_type = expected_element_type;
                         }
                         Ok(crate::kernel::SpecPureFunctionArgument::ArrayRef {
