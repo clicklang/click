@@ -73,7 +73,7 @@ fn order_path_edge_work_is_independent_of_endpoint_size() {
         // rbtree proofs: keying it from its view re-interns the whole model.
         let large = OldMachineTerm::ClickFunctionApplication {
             name: "model_size".into(),
-            arguments: vec![crate::kernel::PureFunctionArgument::Algebraic(tree_model(
+            arguments: vec![crate::kernel::PureFunctionArgument::algebraic(tree_model(
                 size,
             ))],
         };

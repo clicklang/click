@@ -311,12 +311,10 @@ impl PureApplicationArgumentKey {
                 crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
             );
         }
-        if let PureFunctionArgument::Algebraic(AlgebraicTerm {
-            algebraic_type,
-            node: AlgebraicTermNode::Variable(variable),
-        }) = argument
+        if let PureFunctionArgument::Algebraic(value) = argument
+            && let AlgebraicTermNode::Variable(variable) = &value.node
         {
-            return Self::AlgebraicVariable(algebraic_type.clone(), *variable);
+            return Self::AlgebraicVariable(value.algebraic_type.clone(), *variable);
         }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),
@@ -3600,7 +3598,7 @@ mod tests {
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)])
                     .algebraic_type;
             let calls = points.each_ref().map(|point| {
-                let argument = PureFunctionArgument::Algebraic(AlgebraicTerm {
+                let argument = PureFunctionArgument::algebraic(AlgebraicTerm {
                     algebraic_type: algebraic_type.clone(),
                     node: AlgebraicTermNode::Constructor {
                         variant: "Arm".into(),
@@ -3617,11 +3615,10 @@ mod tests {
             });
             assert_eq!(calls[0].identity(), calls[1].identity());
             for (call, point) in calls.iter().zip(&points).rev() {
-                let PureFunctionArgument::Algebraic(AlgebraicTerm {
-                    node: AlgebraicTermNode::Constructor { fields, .. },
-                    ..
-                }) = call.argument(0)
-                else {
+                let PureFunctionArgument::Algebraic(value) = call.argument(0) else {
+                    panic!("retained constructor");
+                };
+                let AlgebraicTermNode::Constructor { fields, .. } = &value.node else {
                     panic!("retained constructor");
                 };
                 let [AlgebraicValue::Program(ProgramValue::Int32(word))] = fields.as_slice() else {

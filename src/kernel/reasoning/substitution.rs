@@ -1906,7 +1906,7 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
         ),
         PureFunctionArgument::Value(value) => PureFunctionArgument::Value(s.program_value(value)),
         PureFunctionArgument::Algebraic(value) => {
-            PureFunctionArgument::Algebraic(s.algebraic_term(value))
+            PureFunctionArgument::algebraic(s.algebraic_term(value))
         }
         PureFunctionArgument::ArrayRef {
             point,
@@ -10385,7 +10385,7 @@ mod integer_mixed_quantifier_tests {
     fn algebraic_projection(algebraic_type: &AlgebraicType, variable: Variable) -> IntegerTerm {
         IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "projection".into(),
-            vec![PureFunctionArgument::Algebraic(algebraic_variable(
+            vec![PureFunctionArgument::algebraic(algebraic_variable(
                 algebraic_type,
                 variable,
             ))],

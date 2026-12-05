@@ -57,10 +57,13 @@ resources that the operation did not name.
 
 Work must also be deterministic. Candidate buckets and index reconstruction
 iterate in admission order (pointer-class fact sources, pointer provenances,
-and opaque-bounds aliases each retain an admission ordinal); allocation
-addresses and state hash order never decide which candidate a
-short-circuit search tries first, because that changes charged work between
-identical runs. Trace source locations are resolved together in one source
+and opaque-bounds aliases each retain an admission ordinal, and a
+`PureFactContext` keeps one per fact, by which the connected premises a
+planner selects are listed); allocation addresses, state hash order and
+interned ids never decide which candidate a short-circuit search tries
+first, because that changes charged work between identical runs. Interned
+ids are process-global: their order depends on what other sessions in the
+process interned first. Trace source locations are resolved together in one source
 walk per claim and shared by every step.
 
 ## Construction, not re-validation

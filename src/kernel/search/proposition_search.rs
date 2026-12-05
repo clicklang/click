@@ -2463,6 +2463,19 @@ fn connected_atomic_premises(
             selected.insert(fact);
         }
     }
+    // The selection's order is the order the arithmetic engine and the
+    // planners try premises in, so it decides which certificate they find
+    // and the work it costs. `selected` is ordered by interned ids, which
+    // depend on what other sessions in the process interned first; order by
+    // the explicit sources, then by admission instead
+    // (`docs/internals/verification-efficiency.md`).
+    let mut selected = selected.into_iter().collect::<Vec<_>>();
+    selected.sort_by_cached_key(
+        |fact| match sources.iter().position(|source| source == fact) {
+            Some(index) => (0, index as u64),
+            None => (1, context.admission_ordinal(fact).unwrap_or(u64::MAX)),
+        },
+    );
     let mut conditions = Vec::new();
     let mut propositions = Vec::new();
     for fact in selected {

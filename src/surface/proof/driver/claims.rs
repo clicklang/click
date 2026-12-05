@@ -2887,7 +2887,7 @@ fn fold_produced_resources<'a>(
 /// the path's tactics continue after this closer; a closer that leaves a
 /// claim it acts on open is refused.
 #[allow(clippy::too_many_arguments)]
-fn close_post_execution_claims_with_solve<'a, 'e>(
+fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     post_tactic: &PostExecutionTactic,
     deferred: &DeferredPostExecutionTactic,
     tactic_index: &usize,
@@ -2896,7 +2896,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     require_explicit_closers: bool,
     function_block: &std::sync::Arc<FunctionBlock>,
     parsed_function: &crate::languages::interface::ImportedFunction,
-    function: &ProgramFunction,
+    function: &'f ProgramFunction,
     arguments: &[ProgramExpression],
     claims: &[FunctionClaimRef<'_>],
     spec_definitions: SpecDefinitions<'_>,
@@ -2912,6 +2912,9 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     rewrite_claim_equalities: &[Vec<SyntaxProposition>],
     rewritten_claim_proofs: &[Option<(Proof<'a>, ProofCheckpoint<'a>)>],
     outcome: &mut FunctionOutcome,
+    // The path's shared return views: valid while `outcome` and
+    // `path_requirements` are unchanged, so a transition here clears them.
+    return_claim_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'f>>>,
     outcome_proof: &mut Option<Proof<'a>>,
     opened_claim: &mut Option<OpenedClaimProof<'a>>,
     closures: &mut Vec<ClaimClosure<'e>>,
@@ -3087,6 +3090,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         match required_outcome(outcome_proof)?.apply_outcome_contract_resources() {
             Ok(transitioned) => {
                 *outcome = transitioned.focused_outcome_state()?;
+                *return_claim_context = None;
                 *resource_transition_applied = true;
                 *outcome_proof = Some(transitioned);
             }
@@ -3331,7 +3335,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         }
         if !direct_claims.is_empty() {
             let direct_certificate = crate::kernel::with_search_attempt_rollback(|| {
-                let attempt = || -> Result<
+                let mut attempt = || -> Result<
                             Option<(
                                 Proof<'_>,
                                 ProofCertificate,
@@ -3506,7 +3510,6 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                     Vec::new(),
                 )
             } else {
-                let mut claim_goal_context = None;
                 let claim_goals = direct_claims
                     .iter()
                     .map(|(claim_index, _, _)| {
@@ -3520,7 +3523,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                             &assumptions_from_propositions(
                                 path_requirements,
                             ),
-                            &mut claim_goal_context, Some(claims[*claim_index]),
+                            return_claim_context, Some(claims[*claim_index]),
                         ).map(|forms| forms.into_iter().flatten().collect())
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -4775,6 +4778,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     | ProofTactic::ArithmeticUsing(_)
                                     | ProofTactic::Preserve(_)
                             ) | PostExecutionTactic::Both(_)
+                                // Solve closers clear the views themselves when
+                                // they transition the outcome.
+                                | PostExecutionTactic::Solve
+                                | PostExecutionTactic::ImplicitSolve
+                                | PostExecutionTactic::Deduce(_)
                         ) {
                             return_claim_context = None;
                         }
@@ -4937,6 +4945,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     &rewrite_claim_equalities,
                                     &rewritten_claim_proofs,
                                     &mut outcome,
+                                    &mut return_claim_context,
                                     &mut outcome_proof,
                                     &mut opened_claim,
                                     &mut closures,

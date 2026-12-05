@@ -1670,7 +1670,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ))
                             }
                             PureFunctionArgument::Algebraic(value) => {
-                                PureFunctionArgument::Algebraic(rewrite_algebraic(
+                                PureFunctionArgument::algebraic(rewrite_algebraic(
                                     value,
                                     rewrite_term,
                                     rewrite_pointer,

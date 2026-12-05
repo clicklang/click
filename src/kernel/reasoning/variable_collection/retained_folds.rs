@@ -1116,7 +1116,7 @@ mod tests {
         let condition = crate::kernel::StoredConditionTerm::algebraic_equal(&native, &other);
         let guard = condition.kernel_operand();
         let root = KernelTermImport::default().algebraic(&native);
-        let argument = PureFunctionArgument::Algebraic(native.clone());
+        let argument = PureFunctionArgument::algebraic(native.clone());
         for mode in [
             FoldVariableRead::IntegerFree,
             FoldVariableRead::ExpressionFree,
@@ -1133,7 +1133,7 @@ mod tests {
             assert_eq!(actual, expected, "{mode:?}");
             let mut actual = BTreeSet::new();
             collect_argument(
-                &PureFunctionArgument::Algebraic(other.clone()),
+                &PureFunctionArgument::algebraic(other.clone()),
                 mode,
                 &mut expected,
                 &mut SeenTerms::default(),
@@ -1180,7 +1180,7 @@ mod tests {
                 name: "algebraic_reader_modes".into(),
                 arguments: vec![
                     PureFunctionArgument::Integer(fold.into()),
-                    PureFunctionArgument::Algebraic(nested),
+                    PureFunctionArgument::algebraic(nested),
                     PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(
                         Variable(999715),
                     ))),
@@ -1241,7 +1241,7 @@ mod tests {
                 ] {
                     let mut expected = BTreeSet::new();
                     collect_argument(
-                        &PureFunctionArgument::Algebraic(native.clone()),
+                        &PureFunctionArgument::algebraic(native.clone()),
                         mode,
                         &mut expected,
                         &mut SeenTerms::default(),
@@ -1930,7 +1930,7 @@ mod mixed_argument_tests {
             ProgramType::Int32Pointer,
         ));
         let arguments = [
-            PureFunctionArgument::Algebraic(value.clone()),
+            PureFunctionArgument::algebraic(value.clone()),
             PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(value))),
             PureFunctionArgument::Value(pointer.clone()),
             PureFunctionArgument::ArrayRef {

@@ -28,6 +28,18 @@ struct LocalConstant {
 }
 
 impl EqualityGraph {
+    /// The constant `term` takes in `context`'s equalities, if one is found.
+    ///
+    /// Each query starts from an empty active set and local memo, so its
+    /// answer is a function of the context and the term alone. A cycle cut
+    /// or the recursion bound inside it makes the misses of the terms on that
+    /// path path-dependent within the query, so those are counted in the
+    /// query's own `cuts` and kept out of the shared miss memo. They are not
+    /// noted as incomplete reasoning outside the query: the query's own
+    /// answer does not depend on its caller's path, and noting them would
+    /// keep every enclosing memo from recording a refusal that recomputing
+    /// returns again. Incompleteness noted by reasoning the query calls
+    /// still propagates.
     pub(in crate::kernel) fn wide_constant(
         &self,
         context: &PureFactContext,
@@ -38,8 +50,10 @@ impl EqualityGraph {
             term: V<'_>,
             active: &mut BTreeSet<(bool, u64)>,
             memo: &mut BTreeMap<(bool, u64), LocalConstant>,
+            cuts: &mut u64,
         ) -> Option<u64> {
             let epoch = crate::kernel::assumptions::incomplete_reasoning_epoch();
+            let cuts_before = *cuts;
             if !crate::kernel::assumptions::implicit_consulted_premises_capturing()
                 && let Some(value) = context.equality_graph.uint64_constant_view(term)
             {
@@ -69,14 +83,16 @@ impl EqualityGraph {
                 // A miss that a cycle cut produced is a miss only on the path
                 // that cut it. Reading it again repeats that incompleteness,
                 // so the reader's own miss is not recorded as complete either.
+                // The cut is this query's own, counted in `cuts`.
                 if memoized.incomplete {
-                    crate::kernel::assumptions::note_incomplete_reasoning();
+                    *cuts += 1;
                 }
                 return memoized.value;
             }
             // Preserve the existing contextual evaluator's bounded recursion.
+            // The cut is local to this query: see `wide_constant`.
             if active.len() >= 128 || !active.insert(identity) {
-                crate::kernel::assumptions::note_incomplete_reasoning();
+                *cuts += 1;
                 return None;
             }
             crate::instrumentation::record_deterministic_work(1);
@@ -114,11 +130,11 @@ impl EqualityGraph {
                     let count = context
                         .known_signed_constant_after_normalization_view(right)
                         .map(|a| u64::from(a as u32))
-                        .or_else(|| evaluate(context, right, active, memo));
-                    evaluate(context, left, active, memo).zip(count)
+                        .or_else(|| evaluate(context, right, active, memo, cuts));
+                    evaluate(context, left, active, memo, cuts).zip(count)
                 } else {
-                    evaluate(context, left, active, memo)
-                        .zip(evaluate(context, right, active, memo))
+                    evaluate(context, left, active, memo, cuts)
+                        .zip(evaluate(context, right, active, memo, cuts))
                 };
                 value = operands.and_then(|(a, b)| {
                     if format == MachineIntegerType::Int64 {
@@ -158,20 +174,20 @@ impl EqualityGraph {
                     Cast::Int64FromUInt32 | Cast::UInt64From32 => context
                         .known_signed_constant_after_normalization_view(inner)
                         .map(|a| u64::from(a as u32)),
-                    Cast::UInt64FromInt64 => evaluate(context, inner, active, memo),
+                    Cast::UInt64FromInt64 => evaluate(context, inner, active, memo, cuts),
                     Cast::UInt32From64 => {
-                        evaluate(context, inner, active, memo).map(|a| u64::from(a as u32))
+                        evaluate(context, inner, active, memo, cuts).map(|a| u64::from(a as u32))
                     }
                     Cast::Generic => None,
                 };
             } else if let Some((MachineIntegerType::UInt64, MachineUnaryOp::BitwiseNot, inner)) =
                 term.unary()
             {
-                value = evaluate(context, inner, active, memo).map(|a| !a);
+                value = evaluate(context, inner, active, memo, cuts).map(|a| !a);
             }
             if value.is_none() {
                 for (equal, source) in context.equality_graph.wide_constant_neighbors(term) {
-                    value = evaluate(context, equal, active, memo);
+                    value = evaluate(context, equal, active, memo, cuts);
                     if value.is_some() {
                         record_implicit_consulted_premises(context, source);
                         break;
@@ -180,7 +196,8 @@ impl EqualityGraph {
             }
             active.remove(&identity);
             let incomplete = value.is_none()
-                && epoch != crate::kernel::assumptions::incomplete_reasoning_epoch();
+                && (epoch != crate::kernel::assumptions::incomplete_reasoning_epoch()
+                    || *cuts != cuts_before);
             memo.insert(identity, LocalConstant { value, incomplete });
             if value.is_none()
                 && !incomplete
@@ -198,7 +215,13 @@ impl EqualityGraph {
             value
         }
         let _scope = crate::kernel::assumptions::PureFactContextIdScope::enter(context);
-        evaluate(context, term, &mut BTreeSet::new(), &mut BTreeMap::new())
+        evaluate(
+            context,
+            term,
+            &mut BTreeSet::new(),
+            &mut BTreeMap::new(),
+            &mut 0,
+        )
     }
 }
 
@@ -468,6 +491,54 @@ mod tests {
         facts_context.wide_constant_from_equalities(&OldMachineTerm::add_at(ty, p, doubled));
         assert_eq!(facts_context.wide_constant_from_equalities(&query), Some(5));
         assert_eq!(context().wide_constant_from_equalities(&query), Some(5));
+    }
+
+    /// A cycle cut inside one query is that query's own: it keeps the cut
+    /// term's miss out of the shared memo, but the query's answer depends on
+    /// the context and term alone, so enclosing memos may still record a
+    /// refusal built on it.
+    #[test]
+    fn a_cycle_cut_inside_a_query_is_not_incomplete_reasoning_outside_it() {
+        use crate::kernel::{
+            CompareRelation, MachineOperandView, Proposition, StoredConditionTerm, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::UInt64;
+        let p = OldMachineTerm::var(Variable(995_911));
+        let m = OldMachineTerm::var(Variable(995_912));
+        let one = OldMachineTerm::uint64_constant(1);
+        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison(
+                    ty,
+                    CompareRelation::Equal,
+                    [left, right].map(MachineOperandView::Old),
+                ),
+                true,
+            )
+        };
+        // p and m define each other and neither has a literal: every
+        // evaluation of p cuts the cycle back to p.
+        let context = [
+            equal(&p, &OldMachineTerm::add_at(ty, m.clone(), one.clone())),
+            equal(&m, &OldMachineTerm::subtract_at(ty, p.clone(), one)),
+        ]
+        .into_iter()
+        .fold(PureFactContext::new(), PureFactContext::assume_proposition);
+        let query = OldMachineTerm::add_at(
+            ty,
+            p,
+            OldMachineTerm::multiply_at(ty, m, OldMachineTerm::uint64_constant(2)),
+        );
+        EqualityGraph::clear_constant_query_memos();
+        let epoch = crate::kernel::assumptions::incomplete_reasoning_epoch();
+        assert_eq!(context.wide_constant_from_equalities(&query), None);
+        assert_eq!(
+            crate::kernel::assumptions::incomplete_reasoning_epoch(),
+            epoch,
+            "a query's own cycle cut must not reach enclosing memos"
+        );
+        assert_eq!(context.wide_constant_from_equalities(&query), None);
     }
 }
 
