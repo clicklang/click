@@ -2880,7 +2880,7 @@ fn covering_claim(function_block: &FunctionBlock, claim: ContractProofClaim) -> 
     }
 }
 
-/// The written grouped proof's span, or, for the implicit `solve` that
+/// The written grouped proof's span, or, for the implicit closer that
 /// covers omitted claim proofs, an insertion after the contract block.
 fn find_grouped_proof_edit(
     tokens: &[SourceToken],
@@ -4680,7 +4680,7 @@ fn select_source_tactic_entry<'e>(
     line: usize,
     column: Option<usize>,
 ) -> Result<&'e SourceTacticEntry, SmartTacticSelectionError> {
-    // A smart tactic written inside a smart site that owns it (the `solve`
+    // A smart tactic written inside a smart site that owns it (the `close()`
     // of a smart `have`) is an alias of that site; the line lists the site
     // once.
     let selectable = |entry: &SourceTacticEntry| entry.smart || entry.has_implicit_obligations;

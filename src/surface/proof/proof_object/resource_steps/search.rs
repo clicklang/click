@@ -48,10 +48,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         (lowered == *selected).then_some(ProofStep::UnfoldResource(clause))
     }
 
-    /// `solve`'s automatic opening (design/proof-reuse.md R4): the `unfold`
+    /// `close()`'s automatic opening (design/proof-reuse.md R4): the `unfold`
     /// of the one folded resource whose body holds `missing`, applied, so
-    /// that `solve` can retry a C operation refused for want of it. `None`
-    /// when no held resource's body holds it, or more than one does: `solve`
+    /// that `close()` can retry a C operation refused for want of it. `None`
+    /// when no held resource's body holds it, or more than one does: `close()`
     /// never chooses which resource to open. A written `step()` never calls
     /// this.
     pub(in crate::surface::proof) fn try_open_for_missing_resource(

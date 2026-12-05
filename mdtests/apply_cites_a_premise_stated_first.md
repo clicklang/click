@@ -2,7 +2,7 @@
 
 A pure theorem application exposes its formal premises as obligations. A
 preceding `have` makes their implicit proofs immediate; otherwise ordinary
-`solve` attempts them. Explicit `apply using` still requires selected evidence
+`close()` attempts them. Explicit `apply using` still requires selected evidence
 (`apply_does_not_prove_a_missing_premise.md`).
 
 ```click

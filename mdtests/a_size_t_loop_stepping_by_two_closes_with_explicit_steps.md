@@ -8,7 +8,7 @@ invariant `i + 2 <= length`, and that `length - i` decreases.
 Arithmetic reads `int32` and `Integer` goals, so each fact is a lemma
 proved through `to_integer`: the omitted proof states the 64-bit premises in Integer
 order (the strict loop condition among them), observes the sums and
-differences once they are shown not to wrap, and `solve` carries the Integer
+differences once they are shown not to wrap, and `close()` carries the Integer
 conclusion back to the 64-bit order.
 
 ```c filename=a_size_t_loop_stepping_by_two_closes_with_explicit_steps.c

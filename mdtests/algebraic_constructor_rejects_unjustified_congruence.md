@@ -15,5 +15,5 @@ theorem unjustified_congruence(left: int32, right: int32) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

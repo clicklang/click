@@ -308,7 +308,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         })())
     }
 
-    /// `solve`'s route for a disequality goal `a != b`: a linear refutation
+    /// `close()`'s route for a disequality goal `a != b`: a linear refutation
     /// of `a == b` leaves `a` on one side of `b`, so prove `a < b`, or else
     /// `b < a`, by selected-premise arithmetic, and refute `a == b` from it.
     pub(in crate::surface::proof) fn try_disequality_by_selected_refutation(
@@ -557,10 +557,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
     }
 
-    /// The equality-by-bounds closure as `solve` tries it early. A plain
+    /// The equality-by-bounds closure as `close()` tries it early. A plain
     /// 64-bit equality, with no sum or difference on either side, waits for
-    /// `solve`'s other strategies and the wide-equality route after them:
-    /// proving it by bounds here would run a nested `solve` for each bound
+    /// `close()`'s other strategies and the wide-equality route after them:
+    /// proving it by bounds here would run a nested `close()` for each bound
     /// ahead of them.
     pub(in crate::surface::proof) fn try_equality_by_bounds_early(
         search_input: &Proof<'a>,
@@ -583,7 +583,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// Close an `Integer` equality goal `l == r` by proving `l <= r` and
-    /// `r <= l` with `solve` on each stated fact and joining them with
+    /// `r <= l` with `close()` on each stated fact and joining them with
     /// `equal_from_bounds`. Any miss leaves the proof unchanged.
     pub(in crate::surface::proof) fn try_equality_by_bounds(
         search_input: &Proof<'a>,
@@ -594,7 +594,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// [`Self::try_equality_by_bounds`], also for a plain 32-bit
-    /// equality when `plain_32_bit`: `solve`'s last route, after the indexed
+    /// equality when `plain_32_bit`: `close()`'s last route, after the indexed
     /// native-reading route has missed, as it does for an Integer fact such
     /// as `to_integer(i) + 1 == 2`.
     pub(in crate::surface::proof) fn equality_by_bounds(
@@ -649,7 +649,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // once inside each bound's `have`, where the first bound's proof of
         // them would be dropped when its `have` closes.
         // Each bound opens with only the fast path for its lowering
-        // requirements: proving them with the implicit `solve` would reach
+        // requirements: proving them with the implicit closer would reach
         // this split again for the same equality, without end. A requirement
         // the fast path misses leaves the bound unopened, and the split misses.
         let Ok(scope) = crate::surface::without_implicit_solve(|| {
@@ -714,7 +714,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     /// A goal that restates an available fact through one connected
     /// equality, such as `f(Node(..)) == 1` beside `f(t) == 1` and
-    /// `t == Node(..)`: one `rewrite` and `close()`. `solve` tries it
+    /// `t == Node(..)`: one `rewrite` and `close()`. `close()` tries it
     /// before the connected-equality chain, which would prove it too, at
     /// greater cost. At most `SINGLE_REWRITES` rewrites.
     pub(in crate::surface::proof) fn try_single_rewrite_closure(
@@ -753,7 +753,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let mut forms = Vec::new();
             if let Some(unanchored) = unanchored_equality(&surface)
                 && let Ok(lowered) =
-                    search_input.lower_surface_proposition(&unanchored, "`solve` rewrite equality")
+                    search_input.lower_surface_proposition(&unanchored, "`close()` rewrite equality")
             {
                 forms.extend(oriented_forms(lowered, unanchored));
             }
@@ -784,7 +784,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     /// Rewrite the goal by the equality facts connected to it until
     /// `close()` or another checked closer finishes it: the
-    /// congruence step `solve` takes only once its decider has selected the
+    /// congruence step `close()` takes only once its decider has selected the
     /// premises, here offered every connected equality, algebraic `==` facts
     /// included. Each rewrite is an ordinary checked step.
     pub(in crate::surface::proof) fn try_connected_equality_chain_closure(
@@ -890,7 +890,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// The same search over equalities a step selected or listed instead
-    /// of the goal's connected facts: `solve`'s premises from its
+    /// of the goal's connected facts: `close()`'s premises from its
     /// derivation, or a `deduce` list. Each equality is used at most
     /// once, so the chain is as long as the list allows, and `closers`
     /// says what may close a rewritten goal.
@@ -1034,10 +1034,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Ok(None)
     }
 
-    /// `solve` on a goal about the fields of a value that two connected facts
+    /// `close()` on a goal about the fields of a value that two connected facts
     /// equate to constructor applications, `t == Node(c, r)` and
     /// `t == Node(Black, Empty)`: it states `Node(c, r) == Node(Black, Empty)`,
-    /// proved by rewriting each application to `t`, and `solve` then reads the
+    /// proved by rewriting each application to `t`, and `close()` then reads the
     /// fields' equalities (or the constructors' mismatch) from it. At most
     /// `CONSTRUCTOR_EQUATIONS` connected equations are paired.
     pub(in crate::surface::proof) fn try_constructor_join_closure(
@@ -1132,7 +1132,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Ok(None)
     }
 
-    /// `solve` on a goal that is a condition inside a function's definition,
+    /// `close()` on a goal that is a condition inside a function's definition,
     /// given a fact `f(args) == k` whose arguments decide the definition's
     /// `match`es: `is_rb(left) == 1` from `is_rb(Node(.., left, right)) == 1`.
     /// Where every way through the definition's `if`s that does not take
@@ -1176,7 +1176,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let fact = match unanchored_equality(&fact) {
                 Some(unanchored)
                     if search_input
-                        .lower_surface_proposition(&unanchored, "`solve` definition fact")
+                        .lower_surface_proposition(&unanchored, "`close()` definition fact")
                         .is_ok_and(|lowered| lowered == kernel) =>
                 {
                     unanchored
@@ -1450,7 +1450,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if crate::surface::printing::identity_click_proposition(&condition) == goal.text
                     || (same_shape(&condition, goal.surface)
                         && search_input
-                            .lower_surface_proposition(&condition, "`solve` definition condition")
+                            .lower_surface_proposition(&condition, "`close()` definition condition")
                             .is_ok_and(|lowered| lowered == *goal.kernel))
                 {
                     *meets_goal = true;
@@ -1875,7 +1875,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             allow_function_unfold,
         } = closers
         {
-            // The typed atomic closure decides the rewritten goal as `solve`
+            // The typed atomic closure decides the rewritten goal as `close()`
             // does, so it shares the solve-closure allowance with the
             // function-unfold solve below: one unit covers both decisions
             // on one rewritten goal. Once the allowance is spent, only the
@@ -2076,8 +2076,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     /// `try_machine_goal_through_integer` for a 64-bit equality goal. Its
     /// `Integer` reading is proved before the type is known, so it costs
-    /// more than the other machine goals; `solve` tries it last, after
-    /// `solve` and its rewrite search.
+    /// more than the other machine goals; `close()` tries it last, after
+    /// `close()` and its rewrite search.
     pub(in crate::surface::proof) fn try_wide_equality_through_integer(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -2129,7 +2129,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             }
         }
-        // Without a stated definedness fact this is the selected-premise arithmetic `solve`
+        // Without a stated definedness fact this is the selected-premise arithmetic `close()`
         // already ran on the goal. Plain 32-bit equality, with no sum or
         // difference to observe, already has the indexed native-reading
         // arithmetic route; re-entering it by bounds repeats equality-by-bounds

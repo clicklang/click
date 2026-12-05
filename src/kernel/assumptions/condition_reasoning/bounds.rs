@@ -928,7 +928,7 @@ impl PureFactContext {
 }
 
 impl SelectedFacts<'_> {
-    /// Every order fact, for `solve`'s order search (`has_selected_order_path`,
+    /// Every order fact, for `close()`'s order search (`has_selected_order_path`,
     /// `selected_increment_preserves_order`). Fast walks read
     /// `OrderFactsByLower` instead.
     pub(in crate::kernel) fn condition_order_facts(&self) -> std::rc::Rc<Vec<OrderFact>> {

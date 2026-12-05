@@ -28,5 +28,5 @@ int32 pick(int32 a, int32 b) {
 ```
 
 ```expect
-fail: `solve` failed for `6:3 (in pick)`: could not establish `old(a) < old(b)`
+fail: `close()` failed for `6:3 (in pick)`: could not establish `old(a) < old(b)`
 ```

@@ -151,11 +151,11 @@ fn explicit_nonnegative_add_definedness_certifies_the_whole_contract() {
     let without_definedness =
         click_source.replace("                have defined(value + amount);\n", "");
     assert_ne!(without_definedness, click_source);
-    // Definedness is a requirement the implicit `solve` proves under a bare
+    // Definedness is a requirement the implicit closer proves under a bare
     // `step()`; checked cold, as an expansion is, the simple step alone
     // must not rediscover the omitted overflow proof.
     verify_c_sources(&without_definedness, &[("add_nonnegative.c", c_source)])
-        .expect("the implicit `solve` proves the step's definedness requirement");
+        .expect("the implicit closer proves the step's definedness requirement");
     let error = crate::surface::proof::without_implicit_solve(|| {
         verify_c_sources(&without_definedness, &[("add_nonnegative.c", c_source)])
     })

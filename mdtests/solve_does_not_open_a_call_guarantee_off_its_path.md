@@ -1,11 +1,11 @@
-# `solve` does not open a call guarantee off its path
+# `close()` does not open a call guarantee off its path
 
 The companion of `solve_opens_a_call_guarantee_under_its_path_condition.md`
 asks for the guarantee's consequent on the branch where `r != 0`. There the
 antecedent `r == 0` is not available, and the consequent is false: `probe`
 returned 1 without writing `cell[1]`, which need not equal
 `at(before_probe, cell[0])`. Modus ponens needs the antecedent exactly, so
-`solve` refuses.
+`close()` refuses.
 
 ```c filename=probe.c
 int32 probe(int32 *cell) {

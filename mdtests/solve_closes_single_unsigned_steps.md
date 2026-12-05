@@ -1,9 +1,9 @@
 # solve closes single unsigned steps
 
-An unsigned order is a `uint32` order, whose wrapping steps `solve`'s
+An unsigned order is a `uint32` order, whose wrapping steps `close()`'s
 arithmetic does not relate. A goal that is one step of
 `uint32` arithmetic from an exact fact is closed with the lemma that states
-that step, so `solve` does not need the lemma named.
+that step, so `close()` does not need the lemma named.
 
 ```click
 theorem predecessor(x: uint32) {

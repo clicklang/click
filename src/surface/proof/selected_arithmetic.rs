@@ -1,4 +1,4 @@
-//! `solve` on an `Integer` fact whose atoms observe machine values.
+//! `close()` on an `Integer` fact whose atoms observe machine values.
 //!
 //! Selected-premise arithmetic reads linear `Integer` claims. A proof about `to_integer(i)`
 //! usually also needs what the program knows about `i` itself: `i < n` for
@@ -49,7 +49,7 @@ impl Drop for MachineEqualityBridgeScope {
     }
 }
 
-/// How many rewrites `solve`'s connected-equality chain takes before closing.
+/// How many rewrites `close()`'s connected-equality chain takes before closing.
 const REWRITE_DEPTH: usize = 3;
 
 /// How many connected equalities the search offers, and how many checked
@@ -58,23 +58,23 @@ const REWRITE_DEPTH: usize = 3;
 const REWRITE_EQUALITIES: usize = 64;
 const REWRITE_ATTEMPTS: usize = 256;
 
-/// How many rewritten goals the search decides as `solve` does, after the
-/// cheap closers miss: the typed atomic closure, then `solve` unfolding and
+/// How many rewritten goals the search decides as `close()` does, after the
+/// cheap closers miss: the typed atomic closure, then `close()` unfolding and
 /// computing what a rewrite exposes. Each such goal spends one unit.
 const REWRITE_SOLVE_CLOSURES: usize = 8;
 
-/// How many rewrites `solve`'s single-rewrite strategy tries, each followed
+/// How many rewrites `close()`'s single-rewrite strategy tries, each followed
 /// by `close()`: a goal that restates a fact through one equation.
 const SINGLE_REWRITES: usize = 16;
 
-/// How many connected constructor equations `solve` pairs.
+/// How many connected constructor equations `close()` pairs.
 const CONSTRUCTOR_EQUATIONS: usize = 16;
 
-/// How many connected function facts `solve` reads a goal out of, and how
+/// How many connected function facts `close()` reads a goal out of, and how
 /// many leaves of one definition's conditional tree it splits down to.
 const DEFINITION_FACTS: usize = 16;
 const DEFINITION_LEAVES: usize = 16;
-/// How many applications at a definition's ends `solve` follows into their
+/// How many applications at a definition's ends `close()` follows into their
 /// own definitions on the way to one end.
 const DEFINITION_UNFOLDS: usize = 4;
 
@@ -138,7 +138,7 @@ enum Establish {
     /// A fixed sequence of steps.
     Steps(Vec<ProofStep>),
     /// The term-by-term observation of `left + right` or `left - right`:
-    /// a signed operation once it is defined, which `solve` proves when it is
+    /// a signed operation once it is defined, which `close()` proves when it is
     /// not already a fact, and an unsigned one once it stays in range.
     Operation {
         operation: SyntaxTerm,
@@ -169,7 +169,7 @@ fn observed_operation_format(
 #[cfg(test)]
 thread_local! {
     static BRIDGE_ESTABLISHMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Rewritten goals a connected chain search decided as `solve` does.
+    /// Rewritten goals a connected chain search decided as `close()` does.
     static CHAIN_SOLVE_DECISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Connected chain searches entered.
     static CHAIN_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -239,7 +239,7 @@ fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerFormat) 
     .collect()
 }
 
-/// What `solve`'s connected-equality chain may still spend.
+/// What `close()`'s connected-equality chain may still spend.
 struct RewriteBudget {
     attempts: usize,
     solve_closures: usize,
@@ -253,13 +253,13 @@ struct RewriteBudget {
 /// How the rewrite search closes each goal it reaches.
 #[derive(Clone, Copy)]
 pub(in crate::surface::proof) enum RewriteClosers<'p> {
-    /// Check the goal against the context, then try a bounded nested `solve`.
+    /// Check the goal against the context, then try a bounded nested `close()`.
     Ambient,
     /// The early goal-local route: direct/typed closure and optional
-    /// function unfolding, without restarting all of `solve` before arithmetic.
+    /// function unfolding, without restarting all of `close()` before arithmetic.
     GoalLocal { allow_function_unfold: bool },
     /// Try direct, typed atomic, and goal-local closure on the premises that
-    /// `solve` selected, without restarting premise selection.
+    /// `close()` selected, without restarting premise selection.
     Selected,
     /// Try a goal-local or atomic proof from the listed premises.
     Listed(&'p [(Proposition, SyntaxProposition)]),
@@ -491,7 +491,7 @@ impl<'a> Proof<'a> {
     }
 }
 
-/// The proof `if`s `solve` writes through a definition, and their ends.
+/// The proof `if`s `close()` writes through a definition, and their ends.
 enum DefinitionPlan {
     Split {
         condition: SyntaxProposition,
@@ -752,7 +752,7 @@ theorem identity(x: {ty}) {{
         check_listed_operation_identity("uint64", "x > 0u64", "x - 1u64");
     }
 
-    /// `solve` plans a product's in-range identity at a format other than
+    /// `close()` plans a product's in-range identity at a format other than
     /// `int32`. At `uint16` the lower bound `0 <= to_integer(a) *
     /// to_integer(b)` is no fact; it comes from the operands' type ranges by
     /// an explicit product-lower-bound library application. The expansion
@@ -867,7 +867,7 @@ theorem successor_identity(x: int32) {
         crate::surface::verify_click_theorems(&expanded).unwrap();
     }
 
-    /// `solve` reaches its simplification before splitting a plain 64-bit
+    /// `close()` reaches its simplification before splitting a plain 64-bit
     /// equality into its two bounds, each of which would run a nested search.
     #[test]
     fn selected_arithmetic_leaves_a_plain_64_bit_equality_to_general_solve() {
@@ -920,7 +920,7 @@ theorem black_color_is_black(color: Color) {
         .unwrap();
     }
 
-    /// The connected-equality rewrite search is `solve`'s, so `close()` alone
+    /// The connected-equality rewrite search is `close()`'s, so `close()` alone
     /// proves what used to need `close()`.
     #[test]
     fn solve_runs_the_connected_equality_rewrite_search() {

@@ -26,5 +26,5 @@ void mark_global(int32 v[], int32 n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

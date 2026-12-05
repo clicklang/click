@@ -1,7 +1,7 @@
 # solve proves a constructor disequality from a call-produced field
 
 `parent_attach` produces the instance `link` and ensures
-`link.link == ParentLink::Linked(kid)`. `solve` proves
+`link.link == ParentLink::Linked(kid)`. `close()` proves
 `link.link != ParentLink::Empty` from it: synthesis spells the produced
 field and the constructor, the equality rewrites the goal, and
 normalization decides the two constructors differ. The same reasoning lets

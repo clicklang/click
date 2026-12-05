@@ -1046,7 +1046,7 @@ impl SelectedFacts<'_> {
         let Some(_proof) = SelectedFactReasoningGuard::enter(condition, value) else {
             return false;
         };
-        // A slow-part scan: only `solve` reaches this, and a certificate
+        // A slow-part scan: only `close()` reaches this, and a certificate
         // runs it again over the step's retained premises alone.
         self.condition_facts
             .stored_explicit_input()

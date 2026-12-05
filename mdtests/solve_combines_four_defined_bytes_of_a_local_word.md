@@ -1,4 +1,4 @@
-# `solve` uses the four defined bytes of a local `uint32`
+# `close()` uses the four defined bytes of a local `uint32`
 
 The helper’s contract certifies each byte separately. The caller can use all
 four facts at the same point to read the declared word.

@@ -1,4 +1,4 @@
-# `solve` does not supply a conjunct a guarded universal lacks
+# `close()` does not supply a conjunct a guarded universal lacks
 
 Dropping conjuncts of a guarded universal yields only the conjuncts it
 states. A requirement that every byte is defined says nothing about the

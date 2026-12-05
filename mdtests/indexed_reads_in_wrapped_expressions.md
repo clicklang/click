@@ -1,7 +1,7 @@
 # Indexed reads inside shifts, casts, and other expressions
 
 The contract separates a global store from the indexed read `a[0]`.
-Each proof leaves a comparison involving that read to `solve`. Expansion
+Each proof leaves a comparison involving that read to `close()`. Expansion
 identifies the read, preserves it across the store, and rewrites the
 comparison using the preserved equality.
 

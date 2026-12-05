@@ -1191,7 +1191,7 @@ const ORDERED_PAIR_CLICK: &str = r#"
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by control_batch_10")]
 fn smart_have_splits_an_unfolded_predicate_conjunction_goal() {
-    // The `have`'s smart `solve` closes a predicate body that unfolds to a
+    // The `have`'s smart `close()` closes a predicate body that unfolds to a
     // conjunction of scalar bounds. The constructed certificate must split
     // the conjunction into per-conjunct `have` certificates; before the
     // split, the whole-conjunction goal had no explicit simple certificate.
@@ -1274,7 +1274,7 @@ fn fixed_state_have_certifies_a_post_call_fact_across_a_later_store() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
 fn grouped_outcome_solve_splits_an_unfold_active_conjunction_ensure() {
-    // The final `solve` certifies `ordered_pair(pair)` while `unfold` is
+    // The final `close()` certifies `ordered_pair(pair)` while `unfold` is
     // active, so the kernel goal is already the body conjunction while the
     // surface goal is the predicate call. The certificate must unfold the
     // surface goal in step and split the conjunction.

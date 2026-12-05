@@ -1,8 +1,8 @@
-# `solve` plans a narrow comparison through its operation identity
+# `close()` plans a narrow comparison through its operation identity
 
 `let n: int8 = v + 1;` is the native `int8` sum, and a comparison of two
 8- or 16-bit values is lowered natively at their format (rule K8), so
-`to_integer(n) <= to_integer(u)` is the goal `int8 <=(v + 1i8, u)`. `solve`
+`to_integer(n) <= to_integer(u)` is the goal `int8 <=(v + 1i8, u)`. `close()`
 reads it, as at 32 and 64 bits, through its Integer reading and the sum's
 in-range identity `to_integer(n) == to_integer(v) + 1`, whose bounds follow
 from `v < u`. The planner reads the narrow comparison through its `int32`
