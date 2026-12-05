@@ -544,10 +544,7 @@ uint64 spell(const uint8* b, uint64 n) {
         assert!(trace.contains("could not establish `false`"), "{trace}");
         assert!(trace.contains("\ngoal: false\n"), "{trace}");
         assert!(trace.contains(" = b + uint64("), "{trace}");
-        assert!(
-            trace.contains(" = at(statement(2).statement(0).entry, v)"),
-            "{trace}"
-        );
+        assert!(trace.contains(" = at(loop(0).head, v)"), "{trace}");
         assert!(!trace.contains("external argument address base"), "{trace}");
         assert!(!trace.contains("<symbol "), "{trace}");
     }

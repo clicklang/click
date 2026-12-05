@@ -24012,6 +24012,7 @@ fn resource_closers_cannot_return_one_unit_as_both_borrowed_and_produced() {
 #[ignore = "nightly: 4s in the parallel gate"]
 fn authority_named_parent_keeps_actual_fields_across_unrelated_owned_call() {
     let source = r#"
+import click::separation;
 spec enum ParentLink { Empty, Linked(struct child*) }
 resource parent(p: struct parent*) {
     field link: ParentLink;
@@ -24051,7 +24052,16 @@ void caller(struct parent* p, struct child* kid) {
 } by {
     let { link: link } = step(attach);
     have p->kid == kid by close();
+    // A cell kept across a call is carried by an explicit `preserve`.
+    have separate(memory(kid->payload), memory(p->kid)) by close();
+    mark before_clear;
     step();
+    have contains(memory(kid->payload), statement(1).footprint) by close();
+    apply(separation::contains_refl(memory(p->kid)));
+    apply(separation::separate_restrict(memory(kid->payload), memory(p->kid), statement(1).footprint, memory(p->kid)));
+    have p->kid == at(before_clear, p->kid) by {
+        preserve(memory(p->kid), statement(1));
+    }
     have p->kid == kid by close();
     step_until(function.exit);
     close();
@@ -24081,6 +24091,9 @@ void caller(struct parent* p, struct child* kid) {
     let project = project_for(source);
     verify_c_project(&project, &c)
         .expect("a named parent's actual field identity survives the unrelated call");
+    let owners =
+        crate::surface::claim_owners(Some(&project), source, &ProgramInputs::Bundle(c.to_vec()))
+            .unwrap();
     for site in
         project_smart_tactic_source_sites(&project, &ProgramInputs::Bundle(c.to_vec())).unwrap()
     {
@@ -24092,7 +24105,7 @@ void caller(struct parent* p, struct child* kid) {
             position.column,
         )
         .unwrap();
-        let owner = site.claim_label.rsplit_once('.').unwrap().0;
+        let owner = &owners[&site.claim_label];
         verify_expanded_project_function_source(
             source,
             &expanded,
