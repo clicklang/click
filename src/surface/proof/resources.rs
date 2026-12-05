@@ -803,6 +803,7 @@ pub(in crate::surface) fn pair_instance_body_clause_presentations(
     resource_environment: &ResourceEnvironment,
     click_function_environment: &ClickFunctionEnvironment,
     instance: &ResourceInstance,
+    instance_name: Option<&str>,
     records: &[crate::kernel::ResourceBodyClauseRecord],
     function_values: &ProgramValueBindings,
     proof_bindings: Option<&[String]>,
@@ -875,9 +876,8 @@ pub(in crate::surface) fn pair_instance_body_clause_presentations(
             substitutions.insert(name.clone(), SyntaxTerm::Binding(proof_name.clone()));
         }
     }
-    let instance_name =
-        crate::kernel::model_fields::registered_instance_spelling(instance.identity())
-            .ok_or_else(|| ClickError::new("resource body clause instance has no source name"))?;
+    let instance_name = instance_name
+        .ok_or_else(|| ClickError::new("resource body clause instance has no source name"))?;
     let substitutions = crate::surface::lowering::ContractSubstitutions::with_body_instance(
         &substitutions,
         instance_name.to_string(),

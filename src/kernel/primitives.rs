@@ -12916,6 +12916,56 @@ pub(super) enum ConditionMatchKey {
     OverflowAdd([NumericWordKey; 2]),
 }
 
+/// `PureFactContext::condition_facts_by_sides`: condition facts filed by
+/// their [`ConditionMatchKey`], read only by exact key.
+///
+/// The map orders its keys by a hash taken when a key is filed or looked up,
+/// then by the key's own order, so two different keys order in one
+/// comparison instead of a walk of both keys to their first difference. The
+/// hash reads interned identities, so that order can differ between runs
+/// and threads. Hash comparisons charge no work; only a hash tie, in
+/// practice the key found, runs the key's charged comparison, so a lookup
+/// charges the same whatever the map's shape. This type offers only exact
+/// lookup and insertion: never iterate it in key order.
+#[derive(Clone, Default)]
+pub(super) struct ConditionSideIndex(
+    crate::persistent::PersistentMap<
+        (u64, ConditionMatchKey),
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
+    >,
+);
+
+impl ConditionSideIndex {
+    fn hash(key: &ConditionMatchKey) -> u64 {
+        let mut state = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(key, &mut state);
+        std::hash::Hasher::finish(&state)
+    }
+
+    pub(super) fn get(
+        &self,
+        key: &ConditionMatchKey,
+    ) -> Option<&crate::persistent::PersistentMap<WrittenConditionKey, bool>> {
+        let hash = Self::hash(key);
+        self.0
+            .get_by(|(stored_hash, stored)| hash.cmp(stored_hash).then_with(|| key.cmp(stored)))
+    }
+
+    pub(super) fn with_inserted(
+        &self,
+        key: ConditionMatchKey,
+        facts: crate::persistent::PersistentMap<WrittenConditionKey, bool>,
+    ) -> Self {
+        Self(self.0.with_inserted((Self::hash(&key), key), facts))
+    }
+}
+
+impl std::fmt::Debug for ConditionSideIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "ConditionSideIndex({} keys)", self.0.len())
+    }
+}
+
 /// The block and first symbolic atom (canonical) of a memory base; see
 /// `ResourceContextIndex::owned_memory_by_root`.
 pub(super) type MemoryBaseRoot = (AddressBase, Option<AddressOffset>);
@@ -13674,10 +13724,15 @@ pub struct ResourceInstance {
 /// Where a resource instance's model was minted, and by which kind of mint,
 /// recorded where the mint allocates it. A fact can name an instance that its
 /// binder no longer holds; the surface names it as it was at this point.
+/// It also keeps the source binder that first named the instance, so a
+/// refusal can name the instances it is about as the proof did.
 /// Provenance only: two instances compare, hash and order alike whatever
 /// their introductions.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct InstanceIntroduction(Option<Arc<IntroducedAt>>);
+pub(crate) struct InstanceIntroduction {
+    at: Option<Arc<IntroducedAt>>,
+    source_name: Option<Arc<str>>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IntroducedAt {
@@ -13696,17 +13751,20 @@ impl InstanceIntroduction {
         minted_by: &crate::kernel::model_fields::ModelMint,
         mint_id: Option<crate::kernel::model_fields::MintId>,
     ) -> Self {
-        Self(point.map(|point| {
-            Arc::new(IntroducedAt {
-                point,
-                minted_by: minted_by.clone(),
-                mint_id,
-            })
-        }))
+        Self {
+            at: point.map(|point| {
+                Arc::new(IntroducedAt {
+                    point,
+                    minted_by: minted_by.clone(),
+                    mint_id,
+                })
+            }),
+            source_name: None,
+        }
     }
 
     pub(crate) fn get(&self) -> Option<&IntroducedAt> {
-        self.0.as_deref()
+        self.at.as_deref()
     }
 }
 
@@ -13790,10 +13848,39 @@ impl ResourceInstance {
         })
     }
 
-    /// This instance, recorded as minted at `introduction`.
+    /// This instance, recorded as minted at `introduction`. A source name
+    /// already recorded stays.
     pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+        let source_name = self.introduction.source_name.take();
         self.introduction = introduction;
+        if self.introduction.source_name.is_none() {
+            self.introduction.source_name = source_name;
+        }
         self
+    }
+
+    /// The source binder that first named this instance, if one has.
+    pub(crate) fn source_name(&self) -> Option<&str> {
+        self.introduction.source_name.as_deref()
+    }
+
+    /// This instance named `name` by its source binder, unless a binder
+    /// already named it: the first name an instance is given is the one it
+    /// keeps.
+    pub(crate) fn with_source_name(mut self, name: &str) -> Self {
+        if self.introduction.source_name.is_none() {
+            self.introduction.source_name = Some(Arc::from(name));
+        }
+        self
+    }
+
+    /// This instance named as `source` is, for an instance rebuilt from it:
+    /// only the source name carries over, not where the model was minted.
+    pub(crate) fn with_source_name_of(self, source: &Self) -> Self {
+        match source.source_name() {
+            Some(name) => self.with_source_name(name),
+            None => self,
+        }
     }
 
     pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
@@ -16877,10 +16964,7 @@ pub struct PureFactContext {
     /// reads the keys its own sides and their recorded-equality classes
     /// spell, so `has_condition_fact` never visits an unrelated fact.
     /// Derived incrementally from `condition_facts`.
-    pub(super) condition_facts_by_sides: crate::persistent::PersistentMap<
-        ConditionMatchKey,
-        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
-    >,
+    pub(super) condition_facts_by_sides: ConditionSideIndex,
     /// Stage 5, rule L-Eq: each `Bool` equality fact `a == b` filed under
     /// both operands, with the fact's truth, so a decision of one operand
     /// reads its partners without visiting any other fact.

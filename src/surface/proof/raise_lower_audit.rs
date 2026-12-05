@@ -2472,6 +2472,34 @@ pass
         );
     }
 
+    /// A by-value struct parameter's field at entry raises as `old(p.a)`,
+    /// the field of the input object the fact reads. Once the body has
+    /// bound its own copy, the bare `p.a` names the copy, so `p.a` (spelled
+    /// from the current state's locals) lowered to a different read.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audits a whole mdtest"]
+    fn a_by_value_parameter_field_at_entry_raises_as_old() {
+        let records = round_trip_records(
+            "a_by_value_struct_parameter_is_one_value_in_its_own_proof.md",
+            include_str!(
+                "../../../mdtests/a_by_value_struct_parameter_is_one_value_in_its_own_proof.md"
+            ),
+        );
+        let fact = "0 <= to_integer(old(p.a)) + 1";
+        let rows = records
+            .iter()
+            .filter(|fields| fields[6] == fact)
+            .map(|fields| (fields[0].as_str(), fields[7].as_str()))
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{records:#?}");
+        assert!(
+            rows.iter()
+                .all(|(outcome, raised)| *outcome == "same" && raised.contains("old(")),
+            "{rows:#?}"
+        );
+    }
+
     /// A `uint32` equality over `uint32` arithmetic,
     /// `to_integer(n + n) == to_integer(n + n)`, raises with observations as
     /// at every other format. The arithmetic given an explicit `uint32` cast,

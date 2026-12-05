@@ -2195,6 +2195,9 @@ fn close_claim_directly_from_outcome<'a>(
     if let FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } = outcome {
         labels.register_current_state(state);
     }
+    if let Some(view) = proof.outcome_fixed_state_view() {
+        labels.register_scope_names(view.fixed_state.recorded_states.scope_names());
+    }
     if let FunctionOutcome::Return { value, .. } = outcome {
         labels.source_retained_result(value);
     }
@@ -2292,6 +2295,9 @@ fn close_claim_directly_from_outcome<'a>(
                             let recorded = proof
                                 .outcome_fixed_state_view()
                                 .map(|view| view.fixed_state.recorded_states);
+                            let scope = recorded
+                                .map(|recorded| recorded.scope_names().clone())
+                                .unwrap_or_default();
                             let read_memory = |value: &StoredProgramValue| {
                                 crate::surface::diagnostics::describe_read_memory(
                                     value,
@@ -2342,6 +2348,7 @@ fn close_claim_directly_from_outcome<'a>(
                                 &left_role,
                                 &right_role,
                                 parameter_binding,
+                                &scope,
                             )
                             .map(|mismatch| format!("; {mismatch}"))
                             .unwrap_or_default();
@@ -2358,6 +2365,10 @@ fn close_claim_directly_from_outcome<'a>(
                             // rather than points on the memory history, so the
                             // tracker is asked about the two states this claim
                             // compares.
+                            let scope = proof
+                                .outcome_fixed_state_view()
+                                .map(|view| view.fixed_state.recorded_states.scope_names().clone())
+                                .unwrap_or_default();
                             let model_field = |value: &StoredProgramValue, role: &str| {
                                 describe_model_field_mismatch(
                                     value,
@@ -2369,6 +2380,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         role
                                     },
                                     parameter_binding,
+                                    &scope,
                                 )
                             };
                             // A separation the path already states is not
@@ -2399,6 +2411,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         &kernel_left,
                                         &stated_facts,
                                         parameter_binding,
+                                        &scope,
                                     )
                                 })
                                 .or_else(|| {
@@ -2406,6 +2419,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         &kernel_right,
                                         &stated_facts,
                                         parameter_binding,
+                                        &scope,
                                     )
                                 })
                                 .or_else(|| {
@@ -7310,7 +7324,10 @@ mod contract_closing_tests {
 /// Puts the contract's named resource binders in the proof's scope, so the
 /// points the proof records name their instances by the binder the reader
 /// wrote. One insert per declared binder.
-fn bind_contract_scope_names(recorded_states: &mut RecordedStates, function: &FunctionBlock) {
+pub(in crate::surface) fn bind_contract_scope_names(
+    recorded_states: &mut RecordedStates,
+    function: &FunctionBlock,
+) {
     let requires = function
         .requires
         .iter()

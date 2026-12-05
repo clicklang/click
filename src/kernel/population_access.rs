@@ -105,6 +105,17 @@ impl ExecutionState {
             .entry_count_population(variable)
             .cloned()
     }
+    /// What `variable` is the function-entry count of in this state, for
+    /// spelling a fact about it `old(count(...))`.
+    pub(crate) fn population_entry_count(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<crate::kernel::model_fields::PopulationEntryCount> {
+        self.population_effects
+            .creation
+            .as_ref()?
+            .entry_count_of(variable)
+    }
     /// Whether this state still counts exactly the imported population
     /// total `variable`.
     pub(crate) fn population_total_unchanged(&self, variable: crate::kernel::Variable) -> bool {

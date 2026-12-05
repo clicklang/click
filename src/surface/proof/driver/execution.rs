@@ -3436,6 +3436,7 @@ fn goal_version_mismatch(proof: &Proof<'_>, goal: Option<&Proposition>) -> Strin
         &premises,
         "the available fact was stated",
         ParameterBinding::default(),
+        &proof.scope_names(),
     )
     .map(|mismatch| format!("\n  {mismatch}"))
     .unwrap_or_default()

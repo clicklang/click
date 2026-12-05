@@ -1398,9 +1398,14 @@ impl FixedStateLowering {
                 .expect("a nonlocal binding has a lexical name")
                 .to_owned();
             if let Some(value) = contract_environment.values.get_retained(&name) {
+                // The entry reads a by-value parameter as its argument, the
+                // input object, never as the body's private copy: `old(p.f)`
+                // names the object the caller passed, whatever marks or steps
+                // came before.
                 if entry_state.locals().get(&name).is_none()
-                    && (result.is_some() || !has_live_aggregate_binding(&entry_state, &name))
-                    && (!preserve_place_bindings || !entry_state.locals().contains_name(&name))
+                    && (has_live_aggregate_binding(&entry_state, &name)
+                        || !preserve_place_bindings
+                        || !entry_state.locals().contains_name(&name))
                 {
                     entry_state =
                         entry_state.with_retained_local(name.clone(), value.clone().into_value());
@@ -1472,19 +1477,21 @@ impl FixedStateLowering {
         state: &ExecutionState,
         result: Option<&ProgramValue>,
     ) -> Self {
-        let bound = |state: &ExecutionState| {
+        // The entry reads a by-value parameter as its argument, the input
+        // object; a running proof's current state reads the body's copy.
+        let bound = |state: &ExecutionState, at_entry: bool| {
             let mut bound = state.clone();
             for (name, value) in contract_environment.values.iter_retained() {
                 if bound.locals().get(name).is_none()
-                    && (result.is_some() || !has_live_aggregate_binding(&bound, name))
+                    && (at_entry || result.is_some() || !has_live_aggregate_binding(&bound, name))
                 {
                     bound = bound.with_retained_local(name.clone(), value.clone().into_value());
                 }
             }
             bound
         };
-        let entry_state = bound(pre_state);
-        let mut lowering_state = bound(state);
+        let entry_state = bound(pre_state, true);
+        let mut lowering_state = bound(state, false);
         if let Some(result) = result {
             lowering_state =
                 lowering_state.with_local(crate::kernel::CONTRACT_RESULT, result.clone());

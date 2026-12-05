@@ -656,7 +656,6 @@ pub(in crate::surface) fn entry_model_field_origins(
                 },
             ));
         }
-        crate::kernel::model_fields::register_instance_spelling(instance, &spelling);
     }
     origins
 }
@@ -6518,9 +6517,6 @@ impl AnnotationLowerer<'_> {
         } else {
             access.identity
         };
-        if let Some(identity) = identity.instance() {
-            crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
-        }
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
                 state
@@ -9689,8 +9685,10 @@ impl AnnotationLowerer<'_> {
             {
                 Ok(SpecExpression::value(pointer))
             }
-            // An entry read names the aggregate place recorded at entry,
-            // including a by-value parameter's private copy. Later automatic
+            // An entry read names the aggregate place recorded at entry. A
+            // proof binds a by-value parameter's argument, the input object,
+            // in the entry values above, so its private copy is read here
+            // only where no argument is bound. Later automatic
             // locals have no entry binding. Static storage also keeps its
             // place in other fixed-memory contexts.
             None if matches!(environment.current_point, SpecPoint::At(_))

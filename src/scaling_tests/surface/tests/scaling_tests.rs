@@ -294,6 +294,41 @@ fn trivial_disjuncts_do_not_spell_unrelated_premises() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refused closes beside 16 to 64 connected equalities take 6.7s"]
+fn definition_closure_spells_only_call_and_constructor_equalities() {
+    // `close()`'s definition-condition strategy reads `f(args) == v` and
+    // `C(..) == v` facts. A refused goal beside many connected equalities
+    // of neither shape must not spell each of them to find that out. The
+    // other strategies spell a capped number of them, reached by 16.
+    let mut raising = Vec::new();
+    for size in [16, 32, 64] {
+        let parameters = (0..size)
+            .map(|i| format!(", y{i}: uint64"))
+            .collect::<String>();
+        let premises = (0..size)
+            .map(|i| format!("requires y{i} == x;\n"))
+            .collect::<String>();
+        let source = format!(
+            "theorem refused(x: uint64{parameters}) {{ {premises} ensures x == 7u64 by close(); }}"
+        );
+        let (result, sample) = scaling_sample(size, || verify_c_sources(&source, &[]));
+        result.expect_err("the claim does not follow");
+        raising.push(
+            sample
+                .named_work
+                .get("operation `solve closure: premise raising`")
+                .copied()
+                .unwrap_or(0),
+        );
+    }
+    assert!(
+        raising.iter().all(|work| *work == raising[0]),
+        "premise raising grew with unrelated-shape equalities: {raising:?}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: constructor closure at three heap-history sizes and cold replay"]
 fn refuted_constructor_guards_do_not_spell_connected_heap_history() {
     // The complete pop/deallocate/refold path remains in
