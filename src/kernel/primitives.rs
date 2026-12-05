@@ -11862,15 +11862,20 @@ impl MintLog {
         self.origins.lookup_comparisons(&variable)
     }
 
-    /// Records the origins of the variables a mint drew. A variable keeps the
-    /// origin of the mint that first drew it on this path.
+    /// Records the origins of the variables a mint drew. A step that drew a
+    /// variable fresh (`fresh`) replaces any origin the path recorded for it
+    /// earlier: the stream reserves only variables live on the path, so an
+    /// earlier value of that name is dead and the new mint is what the path
+    /// holds now. A binding outside execution, such as a contract's entry
+    /// model, keeps the origin the path first recorded.
     fn record_origins(
         &mut self,
         origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+        fresh: bool,
     ) {
         for (variable, origin) in origins {
             crate::instrumentation::record_deterministic_work(1);
-            if self.origins.get(&variable).is_none() {
+            if fresh || self.origins.get(&variable).is_none() {
                 self.origins.insert(variable, Arc::new(origin));
             }
         }
@@ -12243,7 +12248,7 @@ impl ExecutionState {
         if let Some(mint) = mint {
             self.mint_log.mints.push_back(mint);
         }
-        self.mint_log.record_origins(origins);
+        self.mint_log.record_origins(origins, true);
     }
 
     /// Stand for a path that went on to `path`: a function-exit frontier
@@ -12274,7 +12279,7 @@ impl ExecutionState {
         &mut self,
         origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
     ) {
-        self.mint_log.record_origins(origins);
+        self.mint_log.record_origins(origins, false);
     }
 
     /// What a model-field variable this path minted stands for.

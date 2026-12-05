@@ -4768,6 +4768,99 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
 }
 
 #[test]
+fn a_variable_a_later_mint_draws_again_is_spelled_by_the_instance_that_holds_it_now() {
+    // An interface join in a loop body draws `value` for an instance the
+    // body later consumes; the loop's exit join then draws the same, now
+    // dead, variable for `c`. The path holds `value` in `c`, so it is
+    // spelled `c.size`, not by the consumed instance's earlier mint.
+    use crate::kernel::model_fields::{MintId, ModelFieldOrigin, ModelMint};
+    use crate::kernel::{
+        AlgebraicValue, Resource, ResourceContext, ResourceFact, ResourceFieldSchema,
+        ResourceFieldType, ResourceInstance,
+    };
+    let held = crate::kernel::InstanceId::from_variable(Variable(930_201));
+    let consumed = crate::kernel::InstanceId::from_variable(Variable(930_202));
+    let value = Variable(930_203);
+    let schema = ResourceFieldSchema::new(vec![(
+        "size".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let instance = ResourceInstance::new(
+        held,
+        "object".into(),
+        vec![].into(),
+        schema,
+        vec![AlgebraicValue::Program(ProgramValue::Int32(
+            OldMachineTerm::var(value),
+        ))]
+        .into(),
+    )
+    .unwrap();
+    let mut now = ExecutionState::new().with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
+    );
+    let origin = |identity, mint| {
+        (
+            value,
+            ModelFieldOrigin {
+                identity,
+                field: "size".into(),
+                field_index: 0,
+                minted_by: ModelMint::Join,
+                minted_at: None,
+                mint_id: Some(mint),
+                holder: None,
+            },
+        )
+    };
+    let (inner, exit) = (MintId::for_test(930_210), MintId::for_test(930_211));
+    now.record_mint(Some(inner), [origin(consumed, inner)]);
+    now.record_mint(Some(exit), [origin(held, exit)]);
+    assert_eq!(
+        now.model_field_origin(value).map(|origin| origin.identity),
+        Some(held)
+    );
+    // A binding outside execution keeps the origin the path recorded.
+    let mut bound = now.clone();
+    bound.record_model_field_origins([origin(consumed, inner)]);
+    assert_eq!(
+        bound
+            .model_field_origin(value)
+            .map(|origin| origin.identity),
+        Some(held)
+    );
+    let mut recorded_states = RecordedStates::new();
+    recorded_states.bind_scope_name("c", held, "object");
+    let fact = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::var(value),
+            &OldMachineTerm::constant(5),
+        ),
+        true,
+    );
+    let spelled = {
+        let _points = SynthesisRecordedPointsScope::enter(&recorded_states);
+        synthesize_surface_proposition_at_entry_and_post(
+            &fact,
+            ParameterBinding::default(),
+            &now,
+            &now,
+        )
+    }
+    .expect("the value the path holds in `c` must be spelled");
+    let SyntaxProposition::Comparison { left, .. } = &spelled else {
+        panic!("the fact must be spelled as a comparison: {spelled:?}");
+    };
+    assert!(
+        matches!(left, SyntaxTerm::ResourceField(field) if field.owner == "c" && field.field == "size"),
+        "the value must be spelled as `c.size`: {spelled:?}"
+    );
+}
+
+#[test]
 fn recorded_cells_offer_the_points_that_held_a_value_newest_first() {
     // A value two stores put in a cell, between which a store overwrote
     // it, is offered at both points that recorded it there, newest first;

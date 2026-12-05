@@ -12542,6 +12542,28 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
                 "{size}: lookup {comparisons} > {bound}"
             );
         }
+        // A later mint that draws an earlier variable again replaces its
+        // origin in the same constant work as recording a new one.
+        let mut redrawn = state.clone();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            redrawn.record_mint(
+                Some(MintId::for_test(998_000)),
+                [(
+                    Variable(970_000),
+                    ModelFieldOrigin {
+                        identity: crate::kernel::InstanceId::from_variable(Variable(960_001)),
+                        ..origin(970_000).1
+                    },
+                )],
+            );
+        });
+        assert!(work <= 2, "{size}: replacing one origin {work}");
+        assert_eq!(
+            redrawn
+                .model_field_origin(Variable(970_000))
+                .map(|origin| origin.identity),
+            Some(crate::kernel::InstanceId::from_variable(Variable(960_001)))
+        );
         // The preservation pass records the head before the loop's entry;
         // recording the entry names the head's mint, in constant work.
         let mint = MintId::for_test(999_000);
