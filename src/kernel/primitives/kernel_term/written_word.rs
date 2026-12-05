@@ -4,10 +4,12 @@ use crate::kernel::execution_value::{WrittenLeafBinary, WrittenOperandLeaf};
 use std::sync::OnceLock;
 
 mod compound;
+mod exact_call;
 mod exact_key;
 mod predicate;
 use compound::WrittenCompound;
 pub(crate) use compound::WrittenCompoundPart;
+pub(in crate::kernel::primitives) use exact_key::ExactWrittenKey;
 pub(in crate::kernel) use predicate::PredicateWord;
 
 #[derive(Debug)]
@@ -22,6 +24,7 @@ pub(crate) struct WrittenWordCall {
     name: String,
     slots: Box<[WrittenWordSlot]>,
     native: OnceLock<OldMachineTerm>,
+    exact_key: OnceLock<Option<exact_call::ExactCallKey>>,
 }
 
 impl WrittenWordCall {
@@ -30,11 +33,18 @@ impl WrittenWordCall {
             name,
             slots: slots.into_iter().collect(),
             native: OnceLock::new(),
+            exact_key: OnceLock::new(),
         }
     }
 
     pub(in crate::kernel) fn parts(&self) -> (&str, &[WrittenWordSlot]) {
         (&self.name, &self.slots)
+    }
+
+    fn exact_key(&self) -> Option<&exact_call::ExactCallKey> {
+        self.exact_key
+            .get_or_init(|| exact_call::ExactCallKey::from_call(self))
+            .as_ref()
     }
 
     #[cfg(test)]
@@ -380,6 +390,44 @@ impl KernelTermNode {
 
     pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
         self.written_word_input()?.call()
+    }
+
+    pub(in crate::kernel::primitives) fn nested_int32_word_call_key(
+        &self,
+    ) -> Option<ExactWrittenKey<'_>> {
+        let (name, slots) = self.written_word_slots()?;
+        // A call with an unsized child is opaque to the native arithmetic
+        // importer. Reserved floating-point conversions use a separate route.
+        if !slots
+            .iter()
+            .any(|slot| matches!(slot, WrittenWordSlot::Call(_)))
+            || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+                .is_some()
+        {
+            return None;
+        }
+        self.exact_written_call_key()
+    }
+
+    pub(in crate::kernel::primitives) fn exact_written_call_key(
+        &self,
+    ) -> Option<ExactWrittenKey<'_>> {
+        // The checked carrier expects a machine producer, not an imported
+        // observation whose surrounding type boundary may differ.
+        let Self::WrittenMachine(_) = self else {
+            return None;
+        };
+        let call = self.written_word_call_input()?;
+        call.exact_key()
+            .map(|key| ExactWrittenKey::Call(std::borrow::Cow::Borrowed(key)))
+    }
+
+    fn written_word_call_input(&self) -> Option<&WrittenWordCall> {
+        match self.written_word_input()? {
+            WrittenWordInput::Call(call) => Some(call),
+            WrittenWordInput::Word(WrittenWordSlot::Call(call)) => Some(call),
+            WrittenWordInput::Word(_) => None,
+        }
     }
 }
 

@@ -2888,6 +2888,77 @@ impl TermClasses {
             })
     }
 
+    pub(in crate::kernel::equality_graph) fn existing_nested_int32_order(
+        &self,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> Option<bool> {
+        if relation == CompareRelation::Equal {
+            return None;
+        }
+        let kind = Self::machine_comparison_kind(MachineIntegerType::Int32, relation)?;
+        self.existing_nested_int32_predicate(kind, operands, value)
+    }
+
+    pub(in crate::kernel::equality_graph) fn existing_nested_int32_overflow(
+        &self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> Option<bool> {
+        self.existing_nested_int32_predicate(ConditionKind::Int32AddOverflow, operands, value)
+    }
+
+    /// Use graph-local evidence for already interned opaque numeric atoms.
+    /// Unknown operand shapes keep the ordinary registration path.
+    fn existing_nested_int32_predicate(
+        &self,
+        kind: ConditionKind,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> Option<bool> {
+        use crate::kernel::{MachineOperandView as V, SharedMachineIntegerTerm as M};
+
+        if !self.condition_kinds.contains(&(kind, value)) {
+            return Some(false);
+        }
+        let calls = operands.map(|operand| match operand {
+            V::Shared(root) => M::existing_int32_nested_word_call(root),
+            V::Old(_) => None,
+        });
+        if calls.iter().all(Option::is_none) {
+            return None;
+        }
+
+        let existing_atom = |atom| self.nodes.get(&Node::Int32(MachineAtom(atom))).copied();
+        let existing_class = |call: Option<Option<M>>, operand| -> Option<Option<u64>> {
+            if let Some(call) = call {
+                return Some(call.and_then(existing_atom));
+            }
+            let root = match operand {
+                V::Shared(root) => root,
+                V::Old(T::RetainedLiteral(literal)) => literal.root(),
+                _ => return None,
+            };
+            Some(M::existing_int32_literal(root)?.and_then(existing_atom))
+        };
+        let [left, right] = operands;
+        let [left_call, right_call] = calls;
+        let left = existing_class(left_call, left)?;
+        let right = existing_class(right_call, right)?;
+        let (Some(left), Some(right)) = (left, right) else {
+            return Some(false);
+        };
+        let signature = Application::Condition(kind, left, right).signature(self);
+        let truth = if value { 1 } else { 2 };
+        Some(
+            self.signatures
+                .get(&signature)
+                .and_then(|&node| self.condition_truth.get(&self.root(node)))
+                .is_some_and(|known| known & truth != 0),
+        )
+    }
+
     pub(in crate::kernel::equality_graph) fn knows_machine_comparison(
         &mut self,
         format: MachineIntegerType,
