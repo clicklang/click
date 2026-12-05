@@ -3575,7 +3575,10 @@ thread_local! {
         std::collections::HashMap<(Load, LoadKind), ScalarReadComparisonIdentity>,
     > = Default::default();
     static TERM_CACHE: std::cell::RefCell<
-        std::collections::HashMap<crate::kernel::memory_history::CanonicalWordKey, crate::kernel::WrittenWordSlot>,
+        std::collections::HashMap<
+            crate::kernel::memory_history::CanonicalWordKey,
+            (crate::kernel::WrittenWordSlot, std::rc::Rc<crate::instrumentation::MemoCharge>),
+        >,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static LOAD_SUBSTITUTION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -5128,31 +5131,50 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         CanonicalWordInput::Unchanged => return term.clone(),
         CanonicalWordInput::Rewrite(key) => key,
     };
-    if let Some(key) = &key
-        && let Some(hit) =
-            TERM_CACHE.with(|cache| cache.borrow().get(key).map(|word| word.written().clone()))
-    {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    let compute = || {
+        let structural =
+            crate::kernel::memory_history::canonicalize_atomic_loads_for_key(term, key.as_ref());
+        // Register the live observation before its projected form can claim
+        // the load's origin. Keep the established projected canonical identity.
+        if matches!(term, OldMachineTerm::MemoryLoad(..))
+            && matches!(structural, OldMachineTerm::MemoryLoad(..))
+        {
+            canonical_scalar_read(term);
+        }
+        select_scalar_reads(&structural)
+    };
+    let Some(cache_key) = &key else {
+        return compute();
+    };
+    // The memo outlives a function's verification, so a lookup charges as
+    // if cold: its probe's key comparisons charge nothing, and a hit charges
+    // the entry's computation once per function (see `MemoCharge`).
+    if let Some((hit, charge)) = without_charging(|| {
+        TERM_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .get(cache_key)
+                .map(|(word, charge)| (word.written().clone(), charge.clone()))
+        })
+    }) {
+        MemoCharge::hit(&charge);
         return hit;
     }
-    let structural =
-        crate::kernel::memory_history::canonicalize_atomic_loads_for_key(term, key.as_ref());
-    // Register the live observation before its projected form can claim the
-    // load's origin. Keep the established projected canonical identity.
-    if matches!(term, OldMachineTerm::MemoryLoad(..))
-        && matches!(structural, OldMachineTerm::MemoryLoad(..))
-    {
-        canonical_scalar_read(term);
-    }
-    let result = select_scalar_reads(&structural);
-    if let Some(key) = key {
+    let ((result, slot), charge) = MemoCharge::compute([], || {
+        let result = compute();
+        let slot = crate::kernel::WrittenWordSlot::from(result.clone());
+        (result, slot)
+    });
+    without_charging(|| {
         TERM_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.len() >= 100_000 {
                 cache.clear();
             }
-            cache.insert(key, result.clone().into());
+            cache.insert(cache_key.clone(), (slot, charge));
         });
-    }
+    });
     result
 }
 
