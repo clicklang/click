@@ -307,7 +307,7 @@ mod tests {
                             node: AlgebraicTermNode::PureFunctionApplication {
                                 name: "opaque".into(),
                                 arguments: vec![
-                                    PureFunctionArgument::Algebraic(variable(3)),
+                                    PureFunctionArgument::algebraic(variable(3)),
                                     PureFunctionArgument::Value(symbolic_call_result(
                                         ProgramType::Int32Pointer,
                                         Variable(4),

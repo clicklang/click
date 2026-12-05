@@ -3186,7 +3186,7 @@ impl KernelTermExport {
             && let KernelType::Algebraic(ty) = term.ty()
         {
             crate::instrumentation::record_deterministic_work(1);
-            return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {
+            return Ok(PureFunctionArgument::algebraic(AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::Variable(*variable),
             }));
@@ -3228,7 +3228,7 @@ impl KernelTermExport {
                     | KernelTermNode::Variable(_)
             )
         {
-            return self.algebraic(term).map(PureFunctionArgument::Algebraic);
+            return self.algebraic(term).map(PureFunctionArgument::algebraic);
         }
         if let Some(value) = self.values.get(term) {
             return Ok(value.clone());

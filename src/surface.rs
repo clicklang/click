@@ -12084,6 +12084,34 @@ impl ClickError {
         self
     }
 
+    /// Reports a verification stop at the step whose search it left:
+    /// `diagnostic` names that step and its held goal. The diagnostic the
+    /// stop carried, a search candidate's, is kept as a search failure, and
+    /// the candidate's tactic is no longer reported as the failed one.
+    pub(crate) fn with_stop_reported_at_step(
+        mut self,
+        diagnostic: proof_diagnostics::ProofFailureDiagnostic,
+    ) -> Self {
+        if let Some(candidate) = self.diagnostic.replace(std::sync::Arc::new(diagnostic)) {
+            let strategy = match self.failed_tactic {
+                Some(tactic) => format!("checked candidate ({tactic})"),
+                None => "checked candidate".to_owned(),
+            };
+            let mut failures = self.search_failures.as_deref().cloned().unwrap_or_default();
+            failures.push(proof_diagnostics::ProofSearchFailure {
+                strategy,
+                reason: candidate.reason.clone(),
+                kind: "Stopped".to_owned(),
+                diagnostic: Some(candidate),
+                premise_excerpt: None,
+            });
+            self.search_failures = Some(std::sync::Arc::new(failures));
+        }
+        self.failed_tactic = None;
+        self.rendered = std::sync::OnceLock::new();
+        self
+    }
+
     pub fn message(&self) -> &str {
         if let Some(diagnostic) = &self.diagnostic {
             self.rendered.get_or_init(|| {

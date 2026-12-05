@@ -483,7 +483,7 @@ fn constructor_partition_reserves_algebraic_variables_in_opaque_environment_term
         ProgramStatement::Return(ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::ClickFunctionApplication {
                 name: "opaque".into(),
-                arguments: vec![PureFunctionArgument::Algebraic(value.clone())],
+                arguments: vec![PureFunctionArgument::algebraic(value.clone())],
             },
         ))),
     );

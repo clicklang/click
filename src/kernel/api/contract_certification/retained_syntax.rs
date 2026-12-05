@@ -1746,7 +1746,7 @@ mod tests {
     fn algebraic_call(argument: AlgebraicTerm, name: &str) -> AlgebraicTerm {
         let application = crate::kernel::SharedPureApplication::intern(
             "retained_length".into(),
-            vec![A::Algebraic(argument.clone())],
+            vec![A::algebraic(argument.clone())],
         );
         let root = crate::kernel::KernelTermImport::default()
             .machine_call(MachineIntegerType::UInt64, &application);
@@ -1755,7 +1755,7 @@ mod tests {
             node: crate::kernel::AlgebraicTermNode::PureFunctionApplication {
                 name: name.into(),
                 arguments: vec![
-                    A::Algebraic(argument),
+                    A::algebraic(argument),
                     A::SharedMachine(
                         SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root)
                             .unwrap(),

@@ -4868,7 +4868,7 @@ impl PureFactContext {
         let atom = |term: &AlgebraicTerm| {
             SharedPureApplication::intern(
                 "equality:algebraic-edge".into(),
-                vec![PureFunctionArgument::Algebraic(term.clone())],
+                vec![PureFunctionArgument::algebraic(term.clone())],
             )
         };
         let (left_atom, right_atom) = (atom(left), atom(right));
@@ -12199,6 +12199,24 @@ impl ExecutionPureFact {
         Self {
             checked_pointer_read: evidence,
             ..Self::logical_read_equation(value, observed)
+        }
+    }
+
+    /// A C read kept at its written address equals the cell the facts
+    /// selected for it. The written read is the checked producer, so the
+    /// equation carries its evidence, which shares the two values' origin
+    /// and bounds as well as their addresses.
+    pub(in crate::kernel) fn checked_pointer_value_equation(
+        written: Pointer,
+        selected: Pointer,
+    ) -> Self {
+        let evidence = written
+            .address()
+            .as_loaded_value()
+            .map(|read| Box::new((written.address().clone(), read.point, read.defining_address)));
+        Self {
+            checked_pointer_read: evidence,
+            ..Self::logical_pointer_value_equation(written, selected)
         }
     }
 

@@ -193,7 +193,7 @@ fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
         };
         let len = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "click::rust::slice_iter::len::<uint8>".into(),
-            vec![PureFunctionArgument::Algebraic(read)],
+            vec![PureFunctionArgument::algebraic(read)],
         ));
         SharedIntegerTerm::from(IntegerTerm::range_fold(
             int32_index(),

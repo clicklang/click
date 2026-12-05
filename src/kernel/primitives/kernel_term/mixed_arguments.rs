@@ -19,7 +19,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         ProgramType::Int32Pointer,
     );
     let arguments = vec![
-        PureFunctionArgument::Algebraic(algebraic.clone()),
+        PureFunctionArgument::algebraic(algebraic.clone()),
         PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic))),
         PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
         PureFunctionArgument::ArrayRef {

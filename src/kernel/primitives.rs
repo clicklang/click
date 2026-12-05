@@ -5092,12 +5092,98 @@ pub enum PureFunctionArgument {
     /// mathematical observation. Readers borrow its operand view.
     SharedMachine(SharedMachineIntegerTerm),
     Integer(SharedIntegerTerm),
-    Algebraic(AlgebraicTerm),
+    Algebraic(AlgebraicArgument),
     ArrayRef {
         point: Option<ProgramPoint>,
         pointer: ProgramValue,
         element_type: ProgramType,
     },
+}
+
+/// An algebraic call argument. It is immutable and shared by its clones, so
+/// the kernel root its storage key is built from is imported once per
+/// argument value rather than once per key.
+///
+/// The written old form is transitional: readers still borrow it through
+/// `Deref`, and it is removed once every reader uses the root.
+#[derive(Clone)]
+pub struct AlgebraicArgument(std::sync::Arc<AlgebraicArgumentData>);
+
+struct AlgebraicArgumentData {
+    old_form: AlgebraicTerm,
+    key_root: std::sync::OnceLock<crate::kernel::KernelTerm>,
+}
+
+impl AlgebraicArgument {
+    pub fn old_form(&self) -> &AlgebraicTerm {
+        &self.0.old_form
+    }
+
+    pub fn into_old_form(self) -> AlgebraicTerm {
+        match std::sync::Arc::try_unwrap(self.0) {
+            Ok(data) => data.old_form,
+            Err(shared) => shared.old_form.clone(),
+        }
+    }
+
+    /// The exact-field import of this argument, from which its storage key
+    /// is built: imported on first use and shared by every clone.
+    pub(in crate::kernel) fn key_root(&self) -> &crate::kernel::KernelTerm {
+        self.0.key_root.get_or_init(|| {
+            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(&self.0.old_form)
+        })
+    }
+}
+
+impl From<AlgebraicTerm> for AlgebraicArgument {
+    fn from(old_form: AlgebraicTerm) -> Self {
+        Self(std::sync::Arc::new(AlgebraicArgumentData {
+            old_form,
+            key_root: std::sync::OnceLock::new(),
+        }))
+    }
+}
+
+impl std::ops::Deref for AlgebraicArgument {
+    type Target = AlgebraicTerm;
+    fn deref(&self) -> &AlgebraicTerm {
+        &self.0.old_form
+    }
+}
+
+impl std::fmt::Debug for AlgebraicArgument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.old_form.fmt(f)
+    }
+}
+
+impl PartialEq for AlgebraicArgument {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.old_form == other.0.old_form
+    }
+}
+
+impl Eq for AlgebraicArgument {}
+
+impl std::hash::Hash for AlgebraicArgument {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.old_form.hash(state)
+    }
+}
+
+impl PartialOrd for AlgebraicArgument {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AlgebraicArgument {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+            return std::cmp::Ordering::Equal;
+        }
+        self.0.old_form.cmp(&other.0.old_form)
+    }
 }
 
 /// A condition rewritten by a rewrite of scalar terms: as the condition of
@@ -5560,6 +5646,11 @@ impl AlgebraicValue {
 }
 
 impl PureFunctionArgument {
+    /// An algebraic argument from its written form.
+    pub fn algebraic(value: AlgebraicTerm) -> Self {
+        Self::Algebraic(value.into())
+    }
+
     /// Numeric identity for typed argument matching. The stored argument keeps
     /// its exact producer payload; only checking asks for this observation.
     pub(crate) fn machine_identity(&self) -> Option<SharedMachineIntegerTerm> {

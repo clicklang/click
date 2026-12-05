@@ -9134,7 +9134,7 @@ fn evaluate_spec_algebraic_argument_paths_in(
             .map(|path| SpecPureFunctionArgumentPath {
                 value: match path.value {
                     AlgebraicResult::Imported(root) => {
-                        SpecCallArgument::Native(PureFunctionArgument::Algebraic(
+                        SpecCallArgument::Native(PureFunctionArgument::algebraic(
                             AlgebraicResult::Imported(root).into_native_compat(),
                         ))
                     }

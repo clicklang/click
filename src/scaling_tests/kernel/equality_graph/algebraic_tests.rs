@@ -75,7 +75,7 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
     let (a, b) = (variable(&ty, 80), variable(&ty, 81));
     let getter = |model| OldMachineTerm::ClickFunctionApplication {
         name: "pending".into(),
-        arguments: vec![PureFunctionArgument::Algebraic(model)],
+        arguments: vec![PureFunctionArgument::algebraic(model)],
     };
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {

@@ -314,9 +314,12 @@ fn wide_checking_syntax_growing_prefixes_retain_shared_work() {
     }
 }
 
+/// A guard that substitution changes is rebuilt as lowering builds a written
+/// guard comparison: `k == 0` with `k` replaced by `n - 1` is the native
+/// `(n - 1) == 0`, the comparison its spelling lowers to.
 #[test]
-fn substituted_conditional_guards_match_evaluation_with_linear_work() {
-    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+fn substituted_conditional_guards_are_rebuilt_as_written_with_linear_work() {
+    use crate::kernel::machine_integer::comparison::stored_logical_comparison;
     let samples = [4, 16, 64].map(|size| {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -345,13 +348,14 @@ fn substituted_conditional_guards_match_evaluation_with_linear_work() {
                 format,
                 [guard.kernel_operand(), one.clone(), zero.clone()],
             );
-            let guard = condition_for_operand_views(
+            let guard = stored_logical_comparison(
                 format,
                 CompareRelation::Equal,
                 [
                     MachineOperandView::Shared(&replacement),
                     MachineOperandView::Old(&bound),
                 ],
+                true,
             );
             let rewritten = KernelTerm::machine_if_shared(
                 format,

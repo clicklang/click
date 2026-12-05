@@ -1738,7 +1738,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
             MachineIntegerType::Int32,
             word,
         )),
-        PureFunctionArgument::Algebraic(variable.clone()),
+        PureFunctionArgument::algebraic(variable.clone()),
         PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(variable.clone()))),
     ] {
         values.push(make(AlgebraicTermNode::PureFunctionApplication {

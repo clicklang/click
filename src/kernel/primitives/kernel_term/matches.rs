@@ -38,7 +38,7 @@ fn import_value(import: &mut KernelTermImport, value: &AlgebraicValue) -> Kernel
         }
         AlgebraicValue::Integer(value) => import.integer(&value.clone().into()),
         AlgebraicValue::Algebraic(value) => {
-            import.argument(&PureFunctionArgument::Algebraic(value.clone()))
+            import.argument(&PureFunctionArgument::algebraic(value.clone()))
         }
     }
 }
@@ -50,7 +50,9 @@ fn export_value(
     match export.argument(value)? {
         PureFunctionArgument::Value(value) => Ok(AlgebraicValue::Program(value)),
         PureFunctionArgument::Integer(value) => Ok(AlgebraicValue::Integer(value.as_ref().clone())),
-        PureFunctionArgument::Algebraic(value) => Ok(AlgebraicValue::Algebraic(value)),
+        PureFunctionArgument::Algebraic(value) => {
+            Ok(AlgebraicValue::Algebraic(value.into_old_form()))
+        }
         _ => Err("unsupported match field carrier"),
     }
 }
@@ -439,7 +441,7 @@ impl KernelMatch {
         let arms = arms
             .iter()
             .map(|arm| {
-                let body = import.argument(&PureFunctionArgument::Algebraic(arm.body.clone()));
+                let body = import.argument(&PureFunctionArgument::algebraic(arm.body.clone()));
                 KernelMatchArm::import(
                     import,
                     &arm.variant,
@@ -463,7 +465,7 @@ impl KernelMatch {
         export: &mut KernelTermExport,
     ) -> Result<Box<AlgebraicTerm>, &'static str> {
         match export.argument(&self.arguments[0])? {
-            PureFunctionArgument::Algebraic(value) => Ok(Box::new(value)),
+            PureFunctionArgument::Algebraic(value) => Ok(Box::new(value.into_old_form())),
             _ => Err("expected algebraic scrutinee"),
         }
     }
@@ -1021,7 +1023,7 @@ mod tests {
     #[test]
     fn match_payload_preserves_arm_order_and_rejects_mixed_result_sorts() {
         let scrutinee =
-            KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(scrutinee()));
+            KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee()));
         let arm = |name: &str, ty| {
             (
                 KernelMatchArm {

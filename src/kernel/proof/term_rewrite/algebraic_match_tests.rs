@@ -187,7 +187,7 @@ fn algebraic_match_normalization_work_scales_with_the_selected_expression() {
     for size in [16, 64, 256, 1024] {
         let input = value(AlgebraicTermNode::PureFunctionApplication {
             name: "opaque".into(),
-            arguments: vec![PureFunctionArgument::Algebraic(matched.clone()); size],
+            arguments: vec![PureFunctionArgument::algebraic(matched.clone()); size],
         });
         let mut rewrite = TermRewrite::empty();
         let reduced = rewrite.algebraic(&input);
@@ -199,7 +199,7 @@ fn algebraic_match_normalization_work_scales_with_the_selected_expression() {
         assert!(
             arguments
                 .iter()
-                .all(|arg| arg == &PureFunctionArgument::Algebraic(empty()))
+                .all(|arg| arg == &PureFunctionArgument::algebraic(empty()))
         );
     }
 }
@@ -336,7 +336,7 @@ fn common_match_constructor_reduction_preserves_typed_substitution_and_refusals(
             else {
                 panic!("algebraic result")
             };
-            value
+            value.into_old_form()
         });
         assert_eq!(actual, expected);
     }

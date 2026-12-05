@@ -37,6 +37,9 @@ thread_local! {
     /// entry is neither the function entry nor the current state, and the
     /// ranking members compare the two ends of one iteration.
     static SYNTHESIS_REFERENCE_STATE: std::cell::RefCell<Option<(ExecutionState, ProgramPointSelector)>> = const { std::cell::RefCell::new(None) };
+    /// The mints of the path the outermost proposition is raised against:
+    /// where every part of it looks a model-field value's origin up.
+    static SYNTHESIS_PATH_MINTS: std::cell::RefCell<Option<crate::kernel::MintLog>> = const { std::cell::RefCell::new(None) };
     /// The proof's recorded points. A load registered in a memory that
     /// neither the spelled state nor the entry state reads is spelled at the
     /// point whose memory reads it, found by
@@ -790,6 +793,44 @@ impl Drop for SynthesisReferenceStateScope {
             slot.replace(self.0.take());
         });
     }
+}
+
+/// Holds the raised state's mints for the outermost proposition, so every
+/// part of it looks origins up on that one path.
+struct SynthesisPathMintsScope(bool);
+
+impl SynthesisPathMintsScope {
+    fn enter_outermost(state: &ExecutionState) -> Self {
+        Self(SYNTHESIS_PATH_MINTS.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            slot.is_none()
+                .then(|| *slot = Some(state.mint_log().clone()))
+                .is_some()
+        }))
+    }
+}
+
+impl Drop for SynthesisPathMintsScope {
+    fn drop(&mut self) {
+        if self.0 {
+            SYNTHESIS_PATH_MINTS.with(|slot| slot.borrow_mut().take());
+        }
+    }
+}
+
+/// The origin of a minted model-field value, where it was minted: one
+/// lookup in the mint log of the state the outermost proposition is raised
+/// against, which holds every mint the proposition names. `at(...)` changes
+/// which state memory reads use, not where origins are looked up. A term
+/// raised outside a proposition is its own outermost raise.
+fn model_field_origin_on_path(
+    variable: Variable,
+    state: &ExecutionState,
+) -> Option<crate::kernel::model_fields::ModelFieldOrigin> {
+    SYNTHESIS_PATH_MINTS.with(|slot| match slot.borrow().as_ref() {
+        Some(path) => path.origin(variable).cloned(),
+        None => state.model_field_origin(variable).cloned(),
+    })
 }
 
 /// Spells loads registered at the proof's recorded points while alive.
@@ -1868,6 +1909,7 @@ fn synthesize_surface_proposition_with_bound_variables_unaudited(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let _frame = SurfaceSynthesisFrame::enter("proposition")?;
+    let _path_mints = SynthesisPathMintsScope::enter_outermost(state);
     match proposition {
         Proposition::And(left, right)
         | Proposition::Or(left, right)
@@ -5213,13 +5255,38 @@ fn raise_whole_pointer(
         Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
             synthesize_pointer_equality_operand(pointer, parameter_binding, state, bound_variables)
         }
-        None => synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        ),
+        None => exact_pointer_holder(pointer, state)
+            .map(SyntaxTerm::ProgramExpression)
+            .or_else(|| {
+                synthesize_surface_pointer_expression(
+                    pointer.address(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            }),
     }
+}
+
+/// A C local that holds exactly this pointer names it. Several locals can
+/// hold pointers at one address, such as `rb` and a `container_of` result
+/// converted to another struct type with other bounds. The address routes
+/// name a pointer by its address alone, so they could pick a local whose
+/// name lowers to that other pointer. One probe of the held-address index.
+fn exact_pointer_holder(
+    value: &crate::kernel::Pointer,
+    state: &ExecutionState,
+) -> Option<ProgramExpression> {
+    state
+        .locals()
+        .pointer_objects_at(value.address())
+        .find_map(|(name, held)| {
+            crate::instrumentation::record_deterministic_work(1);
+            (held == value
+                && held.program_type() == value.program_type()
+                && has_surface_iterator_binding(name))
+            .then(|| ProgramExpression::Variable(surface_local_name(name)))
+        })
 }
 
 fn raise_constructor_pointer(
@@ -10897,23 +10964,7 @@ fn synthesize_pointer_equality_operand(
         }
         _ => {}
     }
-    // A C local that holds exactly this pointer names it. Several locals can
-    // hold pointers at one address, such as `rb` and a `container_of`
-    // result converted to another struct type with other bounds; the
-    // address routes below name a pointer by its address alone, so they
-    // could pick a local whose name lowers to that other pointer.
-    if let Some(local) =
-        state
-            .locals()
-            .pointer_objects_at(value.address())
-            .find_map(|(name, held)| {
-                crate::instrumentation::record_deterministic_work(1);
-                (held == value
-                    && held.program_type() == value.program_type()
-                    && has_surface_iterator_binding(name))
-                .then(|| ProgramExpression::Variable(surface_local_name(name)))
-            })
-    {
+    if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
     let mut expression = synthesize_pointer_equality_address(
@@ -11593,7 +11644,7 @@ fn recorded_point_of_pointer_read(
 /// current state's instance holds it at that field, and otherwise the
 /// spelling its mint gives it (`spell_minted_model_field`).
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let origin = state.model_field_origin(variable)?.clone();
+    let origin = model_field_origin_on_path(variable, state)?;
     // The current state holds the value where its last recorded move put it;
     // the earlier states read below hold it where it was minted.
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
@@ -11955,7 +12006,7 @@ fn synthesize_surface_algebraic_unaudited(
             }) {
                 return Some(local);
             }
-            let origin = state.model_field_origin(*variable)?.clone();
+            let origin = model_field_origin_on_path(*variable, state)?;
             // As for a scalar field: the current state holds the value where
             // its last recorded move put it, earlier states where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,

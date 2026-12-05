@@ -3192,7 +3192,7 @@ mod tests {
                     StoredConditionTerm::int32_equal(
                         OldMachineTerm::ClickFunctionApplication {
                             name: "observe".into(),
-                            arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
+                            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                                 algebraic_type: ty.clone(),
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             })],
