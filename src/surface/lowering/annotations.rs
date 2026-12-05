@@ -9689,8 +9689,10 @@ impl AnnotationLowerer<'_> {
             {
                 Ok(SpecExpression::value(pointer))
             }
-            // An entry read names the aggregate place recorded at entry,
-            // including a by-value parameter's private copy. Later automatic
+            // An entry read names the aggregate place recorded at entry. A
+            // proof binds a by-value parameter's argument, the input object,
+            // in the entry values above, so its private copy is read here
+            // only where no argument is bound. Later automatic
             // locals have no entry binding. Static storage also keeps its
             // place in other fixed-memory contexts.
             None if matches!(environment.current_point, SpecPoint::At(_))
