@@ -1174,6 +1174,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut constructors: Vec<(SyntaxTerm, SyntaxTerm, SyntaxProposition)> = Vec::new();
         for equality in equalities {
             check_verification_deadline()?;
+            // Only `f(args) == v` and `C(..) == v` are read below: spell
+            // no other connected equality.
+            if !crate::kernel::search::proposition_search::equality_names_application_or_constructor(
+                equality,
+            ) {
+                continue;
+            }
             let Some((kernel, fact)) = crate::kernel::search::ProofSearch::resolve_solve_premises(
                 search_input,
                 std::slice::from_ref(equality),
