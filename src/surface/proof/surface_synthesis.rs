@@ -4227,6 +4227,30 @@ fn synthesize_surface_atomic_proposition(
             }
         }
     }
+    // A comparison with an arithmetic operand reads as exact Integer
+    // arithmetic of its observations (`docs/reference/language/index.md`). A 64-bit
+    // comparison raised without observation keeps its C meaning written with
+    // each arithmetic operand converted to its own type: the conversion is
+    // the identity, so it lowers to the same word, and its text reparses as
+    // a machine comparison.
+    if !observed.get()
+        && narrow_operand.is_none()
+        && matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
+    {
+        let own = if unsigned_equality || format == MachineIntegerType::UInt64 {
+            ProgramType::UInt64
+        } else {
+            ProgramType::Int64
+        };
+        for expression in [&mut surface_left, &mut surface_right] {
+            if crate::surface::parser::has_arithmetic_spine(expression) {
+                *expression = synthesize_observation_operand(expression.clone(), own)?;
+            }
+        }
+    }
     let comparison = SyntaxProposition::Comparison {
         left: surface_left,
         operator,

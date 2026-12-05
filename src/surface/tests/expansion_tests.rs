@@ -2235,6 +2235,36 @@ fn an_implication_invariant_keeps_its_antecedent_in_an_expanded_maintain() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: machine equality over arithmetic expansion and cold replay"]
+fn a_machine_equality_over_arithmetic_expands_with_its_operand_cast() {
+    let (source, sources) = mdtest_sources(
+        "mdtests/a_machine_equality_over_arithmetic_expands_with_its_operand_cast.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by {");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("{ 1u64 })) as uint64)"),
+        "the sum is written at its own type:\n{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: symbolic loop frame verification, expansion and cold replay"]
 fn symbolic_loop_frame_expands_and_cold_replays() {
     let (source, sources) = mdtest_sources("mdtests/loop_symbolic_disjoint_array_store_frame.md");
