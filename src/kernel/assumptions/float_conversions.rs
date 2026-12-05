@@ -348,8 +348,7 @@ fn collect_predicate_operand_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(A
                 }
             }
             Item::Slot(
-                WrittenWordSlot::Variable(..)
-                | WrittenWordSlot::SharedLeaf(..)
+                WrittenWordSlot::Leaf(..)
                 | WrittenWordSlot::Count(..)
                 | WrittenWordSlot::IntegerConversion(..),
             ) => {}

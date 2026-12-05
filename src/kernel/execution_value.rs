@@ -1637,11 +1637,14 @@ pub(crate) struct WrittenLeafBinary {
     operands: [WrittenOperandLeaf; 2],
 }
 
-#[derive(Clone, Debug)]
+/// The exact identity of a written machine leaf, independent of its carrier.
+/// The discriminants match the corresponding written machine constructors.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[repr(isize)]
 pub(crate) enum WrittenOperandLeaf {
-    Variable(super::RetainedMachineVariable),
-    Literal(SharedMachineLeaf),
-    Shared(SharedMachineLeaf),
+    Literal(SharedMachineLeaf) = 0,
+    Variable(super::RetainedMachineVariable) = 1,
+    Shared(SharedMachineLeaf) = 18,
 }
 
 impl WrittenOperandLeaf {
@@ -1658,6 +1661,16 @@ impl WrittenOperandLeaf {
         match self {
             Self::Variable(variable) => WrittenMachineLeaf::Variable(*variable.variable()),
             Self::Literal(leaf) | Self::Shared(leaf) => leaf.written(),
+        }
+    }
+
+    pub(in crate::kernel) fn argument(
+        &self,
+    ) -> (Option<MachineIntegerType>, MachineOperandView<'_>) {
+        match self {
+            // A bare variable has a declaration, but its slot supplies no format.
+            Self::Variable(variable) => (None, MachineOperandView::Shared(variable.root())),
+            Self::Literal(leaf) | Self::Shared(leaf) => leaf.word_argument(),
         }
     }
 

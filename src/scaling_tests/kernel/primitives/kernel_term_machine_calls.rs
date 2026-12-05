@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::execution_value::WrittenOperandLeaf;
 #[test]
 fn rewriting_pure_machine_calls_visits_shared_arguments_once() {
     let mut samples = Vec::new();
@@ -294,7 +295,7 @@ fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_native_outputs_col
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             let (_, slots) = root.node().written_word_slots().unwrap();
             for (index, slot) in slots.iter().enumerate() {
-                let WrittenWordSlot::Variable(word, output) = slot else {
+                let WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(word), output) = slot else {
                     panic!("unsized variable producer")
                 };
                 assert_eq!(*word.variable(), variable(index));
@@ -359,7 +360,7 @@ fn nested_word_argument_selection_leaves_sibling_calls_cold() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let (_, slots) = sibling.node().written_word_slots().unwrap();
         assert!(slots.iter().all(
-            |slot| matches!(slot, WrittenWordSlot::Variable(_, output) if output.get().is_none())
+            |slot| matches!(slot, WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), output) if output.get().is_none())
         ));
     }
 }
