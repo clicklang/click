@@ -7610,6 +7610,44 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    /// Check the written variable-plus-literal shape whose graph coordinates
+    /// preserve the registered 64-bit read.
+    fn retained_pointer_graph_additions(arguments: &[KernelTerm; 2]) -> bool {
+        let mut has_read = false;
+        for word in arguments {
+            let KernelTermNode::MachineBinary {
+                format: MachineIntegerType::UInt64,
+                operator: MachineBinaryOp::Add,
+                arguments: [base, offset],
+            } = word.node()
+            else {
+                return false;
+            };
+            let KernelTermNode::Variable(name) = base.node() else {
+                return false;
+            };
+            if !matches!(
+                word.ty(),
+                KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+            ) || base.ty() != &KernelType::Program(ProgramType::UInt64)
+                || !matches!(
+                    offset.node(),
+                    KernelTermNode::MachineLiteral(KernelMachineLiteral::UInt64(_))
+                )
+            {
+                return false;
+            }
+            if is_load_variable(name) {
+                if registered_load_kind_for_variable(name) != LoadKind::of_type(ProgramType::UInt64)
+                {
+                    return false;
+                }
+                has_read = true;
+            }
+        }
+        has_read
+    }
+
     fn pointer_comparison_claim(&mut self, root: KernelTerm, truth: bool) -> Proposition {
         // The word constructor can itself reduce a comparison with zero to
         // address equality. Apply the evidence rules to the resulting shape.
@@ -7640,7 +7678,11 @@ impl<'a> TermRewrite<'a> {
             {
                 let retained;
                 let written;
-                let operands = if arguments.iter().all(|word| {
+                let operands = if self.equality_graph.is_some()
+                    && Self::retained_pointer_graph_additions(arguments)
+                {
+                    arguments.each_ref().map(MachineOperandView::Shared)
+                } else if arguments.iter().all(|word| {
                     matches!(
                         word.ty(),
                         KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
@@ -11022,6 +11064,148 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(guards[0].matches_written_field(&le));
         assert!(guards[1].matches_written_field(&lt));
+    }
+
+    #[test]
+    fn pointer_word_claim_queries_registered_additions_without_export() {
+        use crate::kernel::equality_graph::EqualityGraph;
+        use MachineOperandView as V;
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let memory = SymbolicMemory::new();
+        let cell = Address::symbolic(Variable(998_051));
+        let names: [Variable; 2] = std::array::from_fn(|_| {
+            crate::kernel::eval::load_variable_for_exact_cell(
+                &ProgramPoint::starting_at(&memory),
+                &cell,
+                LoadKind::Bits64,
+                8,
+            )
+        });
+        assert_ne!(names[0], names[1]);
+        let reads = names
+            .map(|name| crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap());
+        let read_points = reads
+            .each_ref()
+            .map(|read| V::Shared(read).written_read_point().unwrap().0);
+        assert_ne!(read_points[0].read_key(), read_points[1].read_key());
+
+        let variable = |name| KernelTerm::variable(KernelType::Program(ProgramType::UInt64), name);
+        let bridge = variable(Variable(998_052));
+        let target = variable(Variable(998_053));
+        let add = |base, bits| {
+            KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [base, KernelTerm::machine_word(format, bits)],
+            )
+        };
+        let queries = [0, 7, u128::from(u64::MAX)]
+            .map(|bits| names.map(|name| [add(variable(name), bits), add(target.clone(), bits)]));
+        let native_queries = queries.each_ref().map(|pairs| {
+            pairs.each_ref().map(|pair| {
+                pair.each_ref()
+                    .map(|word| KernelTermExport::condition_machine_operand(word).unwrap())
+            })
+        });
+        let claims = native_queries.each_ref().map(|pairs| {
+            pairs.each_ref().map(|pair| {
+                let addresses = pair.clone().map(Address::from_integer_address);
+                KernelTermImport::for_exact_field_inputs().integer_address_equality(
+                    MachineIntegerType::Int64,
+                    addresses.each_ref().map(Address::shared),
+                )
+            })
+        });
+        let order_graph = EqualityGraph::default();
+        for (claims, pairs) in claims.iter().zip(&native_queries) {
+            for (claim, [left, right]) in claims.iter().zip(pairs) {
+                let le = StoredConditionTerm::uint64_less_equal(left.clone(), right.clone());
+                let lt = StoredConditionTerm::uint64_less_than(left.clone(), right.clone());
+                let both = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+                let sibling = HashMap::from([(le.clone(), true)]);
+                let exports = KernelTermExport::machine_export_count();
+                let mut rewrite = TermRewrite::for_conditions_with_graph(&both, &order_graph);
+                rewrite.collected_conditions = Some(Vec::new());
+                assert_eq!(
+                    rewrite
+                        .pointer_comparison_claim(claim.clone(), true)
+                        .literal_condition(),
+                    Some((true, true)),
+                );
+                assert_eq!(
+                    TermRewrite::for_conditions_with_graph(&sibling, &order_graph)
+                        .pointer_comparison_claim(claim.clone(), true)
+                        .literal_condition(),
+                    None,
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                let guards = rewrite.collected_conditions.as_ref().unwrap();
+                assert_eq!(guards.len(), 2);
+                assert!(guards[0].matches_written_field(&le));
+                assert!(guards[1].matches_written_field(&lt));
+            }
+        }
+        for (selected, name) in names.into_iter().enumerate() {
+            let native_read = OldMachineTerm::var(name);
+            for read in [V::Old(&native_read), V::Shared(&reads[selected])] {
+                let facts = [
+                    [read, V::Shared(&bridge)],
+                    [V::Shared(&bridge), V::Shared(&target)],
+                ];
+                for order in [[0, 1], [1, 0]] {
+                    let parent = EqualityGraph::default();
+                    let checkpoint = parent.read_equality_checkpoint();
+                    let mut branch = parent.clone();
+                    let mut replay = parent.input_root();
+                    for [left, right] in order.map(|i| facts[i]) {
+                        assert!(branch.add_uint64_equality(left, right));
+                    }
+                    assert!(replay.append_inputs_from(&branch));
+                    for graph in [&branch, &replay] {
+                        let delta = graph.read_equalities_since(&checkpoint);
+                        let [Proposition::ConditionIs(premise, true)] = delta.equalities.as_slice()
+                        else {
+                            panic!("one admitted read");
+                        };
+                        let (_, _, [operand, _]) = premise.producer_view().comparison().unwrap();
+                        let (point, address, kind) = operand.written_read_point().unwrap();
+                        assert!(
+                            point.written_read_key() == read_points[selected].written_read_key()
+                        );
+                        assert!(address.shared().same_written_producer(cell.shared()));
+                        assert_eq!(kind, LoadKind::Bits64);
+                    }
+                    for (graph, admitted) in [(&parent, false), (&branch, true), (&replay, true)] {
+                        let legacy = graph.clone();
+                        for (claims, native_pairs) in claims.iter().zip(&native_queries) {
+                            for (index, (root, [left, right])) in
+                                claims.iter().zip(native_pairs).enumerate()
+                            {
+                                let expected = admitted && index == selected;
+                                let exports = KernelTermExport::machine_export_count();
+                                let result =
+                                    TermRewrite::for_conditions_with_graph(&HashMap::new(), graph)
+                                        .pointer_comparison_claim(root.clone(), true);
+                                assert_eq!(
+                                    result.literal_condition(),
+                                    expected.then_some((true, true))
+                                );
+                                if !expected {
+                                    assert!(
+                                        matches!(result, Proposition::ConditionIs(ref field, true)
+                                        if field.root() == Some(root))
+                                    );
+                                }
+                                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                                assert_eq!(legacy.are_uint64_equal(left, right), expected);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
