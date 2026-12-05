@@ -1275,6 +1275,14 @@ impl PureFactContext {
         Self::intrinsic_context().decide_boolean_operand(operand)
     }
 
+    /// [`Self::decide_intrinsic_operand`] with each read kept as written,
+    /// as lowering decides ([`with_reads_as_written`]).
+    pub(in crate::kernel) fn decide_intrinsic_operand_as_written(
+        operand: BooleanOperandView<'_>,
+    ) -> Option<bool> {
+        with_reads_as_written(|| Self::intrinsic_context().decide_boolean_operand(operand))
+    }
+
     pub(super) fn intrinsic_context() -> std::rc::Rc<Self> {
         // Drop the thread-local borrow before deciding: compound guards can
         // ask another intrinsic question recursively.
@@ -3088,6 +3096,9 @@ fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
 fn condition_after_read(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
+    if reads_as_written() {
+        return None;
+    }
     let Proposition::ConditionIs(resolved, true) =
         crate::kernel::eval::comparison_form(&Proposition::condition_is(condition.clone(), true))?
     else {
