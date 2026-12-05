@@ -7807,6 +7807,31 @@ fn synthesize_cell_place(
     if let Some(field) = field.and_then(&spelled) {
         return Some(field);
     }
+    // A byte read of an element of a parameter or local `uint8` pointer is
+    // spelled `p[k]`, as the C source reads it, with no byte view of the
+    // address.
+    if value_type == ProgramType::UInt8
+        && let Some(kind) = crate::kernel::LoadKind::of_type(value_type)
+        && let Some(indexed) = synthesize_parameter_indexed_load(
+            pointer,
+            value_type,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+        .or_else(|| {
+            synthesize_local_indexed_load(
+                pointer,
+                kind,
+                Some(value_type),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+    {
+        return Some((indexed, value_type));
+    }
     let address =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
@@ -8878,6 +8903,7 @@ fn synthesize_surface_bitvector_unaudited(
                 if let Some(indexed) = synthesize_local_indexed_load(
                     kernel_pointer,
                     *kind,
+                    None,
                     parameter_binding,
                     state,
                     bound_variables,
@@ -8961,6 +8987,7 @@ fn synthesize_surface_bitvector_unaudited(
             } else if let Some(indexed_local) = synthesize_local_indexed_load(
                 kernel_pointer,
                 *kind,
+                None,
                 parameter_binding,
                 state,
                 bound_variables,
@@ -9799,9 +9826,54 @@ pub(super) fn bitvector_term_is_load_free(term: &OldMachineTerm) -> bool {
     pointer_indices::load_free(crate::kernel::MachineOperandView::Old(term))
 }
 
+/// `p[index]` for a read of an element of the object a pointer parameter
+/// still names, when the parameter's declared element type is the read's.
+fn synthesize_parameter_indexed_load(
+    pointer: &Address,
+    value_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let _frame = SurfaceSynthesisFrame::enter("parameter-index")?;
+    parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .find_map(|(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            if pointer.base != base.base
+                || parameter.interface_type().pointee_type()?.to_kernel_type() != value_type
+                || !parameter_names_its_argument(
+                    &crate::surface::surface_parameter_binding(parameter.binding_name()),
+                    argument,
+                    state,
+                )
+            {
+                return None;
+            }
+            let index = synthesis_element_index(pointer, base, value_type.byte_width())?;
+            if !pointer_indices::load_free(index.operand_view()) {
+                return None;
+            }
+            Some(SyntaxTerm::Index(
+                Box::new(SyntaxTerm::ProgramExpression(parameter_pointer_name(
+                    parameter, argument,
+                ))),
+                Box::new(pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?),
+            ))
+        })
+}
+
 fn synthesize_local_indexed_load(
     pointer: &Address,
     kind: crate::kernel::LoadKind,
+    exact_element: Option<ProgramType>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -9825,7 +9897,9 @@ fn synthesize_local_indexed_load(
             return None;
         }
         let element_type = view.program_type().pointee_type()?;
-        if crate::kernel::LoadKind::of_type(element_type) != Some(kind) {
+        if crate::kernel::LoadKind::of_type(element_type) != Some(kind)
+            || exact_element.is_some_and(|exact| exact != element_type)
+        {
             return None;
         }
         let element_width = element_type.byte_width();
