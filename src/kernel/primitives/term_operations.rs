@@ -3730,6 +3730,20 @@ impl ProgramValue {
         }
     }
 
+    /// Borrow a plain integer with its outer carrier and its written operand.
+    /// A complete pointer-integer needs an explicit [`Self::numeric_value`] projection.
+    pub(in crate::kernel) fn machine_operand(
+        &self,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        let integer_c_value!(word) = self else {
+            return None;
+        };
+        Some((
+            MachineIntegerType::from_program_type(self.program_type())?,
+            word.into(),
+        ))
+    }
+
     pub(crate) fn pointer(pointer: Address) -> Self {
         Self::typed_pointer(pointer, ProgramType::Int32Pointer)
     }
