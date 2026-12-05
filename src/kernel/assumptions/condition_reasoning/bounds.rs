@@ -539,6 +539,14 @@ impl PureFactContext {
         };
         // Only written terms have a separate canonical spelling. Shared roots
         // are queried directly; their endpoint keys preserve DAG identity.
+        // A constant's bucket holds every bound against that constant
+        // anywhere in the program, so it grows with unrelated input. Its
+        // bounds are read from the other operand's bucket instead (each
+        // caller's sibling search); a chain through a constant's bound and a
+        // derived order needs an explicit intermediate bound.
+        if term.word32_constant().is_some() {
+            return Vec::new();
+        }
         let canonical = match term {
             V::Old(term) => Some(crate::kernel::eval::canonical_term(term)),
             V::Shared(_) => None,
