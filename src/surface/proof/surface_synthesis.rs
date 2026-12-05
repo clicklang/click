@@ -45,6 +45,10 @@ thread_local! {
     /// point whose memory reads it, found by
     /// [`RecordedStates::point_reading_memory`].
     static SYNTHESIS_RECORDED_POINTS: std::cell::RefCell<Option<RecordedStates>> = const { std::cell::RefCell::new(None) };
+    /// The entry of the region whose footprint the proposition being raised
+    /// places a resource in (`contains(X, R.footprint)`): an instance in `X`
+    /// that region consumed or changed is spelled `at(R.entry, b)`.
+    static SYNTHESIS_FOOTPRINT_ENTRY: std::cell::RefCell<Option<ProgramPointSelector>> = const { std::cell::RefCell::new(None) };
     static SURFACE_SYNTHESIS_BUDGET: std::cell::RefCell<Option<SurfaceSynthesisBudget>> =
         const { std::cell::RefCell::new(None) };
     static LAST_SURFACE_SYNTHESIS_EXHAUSTION: std::cell::Cell<Option<&'static str>> =
@@ -3678,19 +3682,40 @@ fn synthesize_surface_atomic_proposition(
         });
     }
     if let Proposition::ResourceContains { parent, child } = proposition {
+        // The other side of a region's footprint is spelled against that
+        // region's entry, which the footprint term names.
+        let footprint_entry = |side: &Resource| {
+            let Resource::Footprint(footprint) = side else {
+                return None;
+            };
+            let region = SYNTHESIS_RECORDED_POINTS
+                .with(|slot| slot.borrow().as_ref()?.footprint_region(footprint))?;
+            Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Entry,
+            }))
+        };
+        let parent_entry = footprint_entry(child);
+        let child_entry = footprint_entry(parent);
         return Some(SyntaxProposition::Contains {
-            parent: synthesize_surface_resource_subject(
-                parent,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            child: synthesize_surface_resource_subject(
-                child,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
+            parent: {
+                let _entry = SynthesisFootprintEntryScope::enter(parent_entry);
+                synthesize_surface_resource_subject(
+                    parent,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            },
+            child: {
+                let _entry = SynthesisFootprintEntryScope::enter(child_entry);
+                synthesize_surface_resource_subject(
+                    child,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            },
         });
     }
     if let Proposition::ResourceSeparate { left, right } = proposition {
@@ -6827,6 +6852,65 @@ fn synthesize_saved_result_range_base(
     })
 }
 
+/// Sets the footprint entry an instance of one side of a `contains` is
+/// spelled at, and restores the outer one on drop.
+struct SynthesisFootprintEntryScope(Option<ProgramPointSelector>);
+
+impl SynthesisFootprintEntryScope {
+    fn enter(entry: Option<ProgramPointSelector>) -> Self {
+        Self(SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.replace(entry)))
+    }
+}
+
+impl Drop for SynthesisFootprintEntryScope {
+    fn drop(&mut self) {
+        let outer = self.0.take();
+        SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| *slot.borrow_mut() = outer);
+    }
+}
+
+/// `at(R.entry, b)` for an instance in region `R`'s footprint: one state
+/// lookup confirms the entry holds this very instance, and one scope lookup
+/// reads the binder that named it there. Otherwise refused with the reason.
+fn spell_instance_at_footprint_entry(
+    instance: &crate::kernel::ResourceInstance,
+    selector: ProgramPointSelector,
+) -> Option<ResourceSubject> {
+    let identity = instance.identity();
+    let name = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        let points = points.as_ref()?;
+        let held = points.get(&selector).is_some_and(|entry| {
+            entry
+                .resource_instance_at_path(identity, &[])
+                .is_some_and(|held| held.is_same_value(instance))
+        });
+        if !held {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: the entry of the region whose footprint holds it does not hold it"
+                    .to_string()
+            });
+            return None;
+        }
+        let name = points.scope_binder_at(&selector, identity).map(str::to_owned);
+        if name.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: no binder names it at the entry of the region whose footprint holds it"
+                    .to_string()
+            });
+        }
+        name
+    })?;
+    Some(ResourceSubject::At {
+        selector,
+        resource: Box::new(ResourceSubject::Instance {
+            name,
+            identity,
+            at: None,
+        }),
+    })
+}
+
 pub(super) fn synthesize_surface_resource_subject(
     resource: &Resource,
     parameter_binding: ParameterBinding<'_>,
@@ -7011,6 +7095,12 @@ pub(super) fn synthesize_surface_resource_subject(
             });
         }
         if instance.introduction().is_none() {
+            // An instance the region whose footprint holds it consumed or
+            // changed is spelled at that region's entry, by the binder that
+            // named it there, when the entry state holds this very instance.
+            if let Some(selector) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone()) {
+                return spell_instance_at_footprint_entry(instance, selector);
+            }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
             });

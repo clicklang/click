@@ -3704,6 +3704,50 @@ fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
     );
 }
 
+/// The recursive call owns `r`'s instance and changes it in place, so after
+/// the step `r` names the new value. The call's footprint fact holds the
+/// instance from before the call, which no mint introduced: it raises as
+/// `at(<call region>.entry, r)`, where the binder named that instance.
+#[test]
+fn a_consumed_unminted_instance_in_a_footprint_raises_at_its_region_entry() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/c_decreases_binder_avoids_recursive_loop.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let footprints = lines
+        .iter()
+        .filter(|line| {
+            line.split('\t').nth(2) == Some("ResourceContains")
+                && line
+                    .split('\t')
+                    .nth(6)
+                    .is_some_and(|fact| fact.contains(".footprint"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        footprints.iter().any(|line| line
+            .split('\t')
+            .nth(7)
+            .is_some_and(|raised| raised.contains(".entry, r)"))),
+        "the consumed instance is spelled at its region entry: {footprints:#?}"
+    );
+    let differing = footprints
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every footprint fact round-trips: {differing:#?}"
+    );
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the
