@@ -1845,9 +1845,7 @@ fn evaluate_retained_memory_load_case(
             found
         },
     ) {
-        if selected_through_alias.get()
-            && keeps_written_cell
-            && value_type.pointee_type().is_some()
+        if selected_through_alias.get() && keeps_written_cell && value_type.pointee_type().is_some()
         {
             // Facts reached this cell through an alias of the written
             // address. The read stays at the written address, and the
@@ -7135,6 +7133,64 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_pointer_read_reaching_a_run_slot_through_an_alias_keeps_its_written_address() {
+        // A run of seeded pointer cells sits at the owner's spelling. A fact
+        // equating another spelling with the owner lets the read reach a
+        // slot through that alias. The C read keeps the address it was
+        // written at, so the term is the one it lowers to without the alias;
+        // one certified read equation relates it to the slot's value.
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_200)), 1, false),
+        );
+        let alias = Address::symbolic(Variable(95_201));
+        let source = intern_memory_ref(&SymbolicMemory::new());
+        let memory = SymbolicMemory::new().with_seeded_cells(
+            owner.clone(),
+            8,
+            ProgramType::Int64Pointer,
+            0,
+            3,
+            source,
+        );
+        let bare = PureFactContext::new();
+        let aliased = bare
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&owner, &alias), true);
+        let read = |context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                &memory,
+                alias.offset_by_bytes(8),
+                ProgramType::Int64Pointer,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one C read expected: {paths:?}");
+            };
+            path.clone()
+        };
+        let with = read(&aliased);
+        let without = read(&bare);
+        assert_eq!(
+            with.outcome, without.outcome,
+            "the alias changed the lowered read"
+        );
+        assert!(
+            with.facts
+                .iter()
+                .any(ExecutionPureFact::is_logical_read_equation),
+            "the slot must enter as a read equation"
+        );
+    }
 
     #[test]
     fn a_pointer_read_over_a_seeded_int32_prefix_does_not_depend_on_alias_facts() {
