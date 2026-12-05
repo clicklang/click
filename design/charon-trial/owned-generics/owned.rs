@@ -27,3 +27,16 @@ pub fn unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
 pub fn wrap(b: Box<u32>) -> Box<Box<u32>> {
     boxed(b)
 }
+
+pub fn discard<T>(x: T) {
+    let _ = x;
+}
+
+pub fn discard_box<T>(b: Box<T>) {
+    let _ = b;
+}
+
+pub fn discard_nested(x: u32) -> u32 {
+    discard_box(boxed(Box::new(x)));
+    x
+}

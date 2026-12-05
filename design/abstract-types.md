@@ -299,7 +299,14 @@ Each step is one pull request.
      memory"); with
      it `wrap`, `boxed` at `Box<u32>`, and `drop_nested`'s `result == x`
      prove from the contracts as written.
-   - 4b: the abstract drop.
+   - 4b, the abstract drop (implemented; `drop_nested`, `discard`,
+     `discard_box` and `discard_nested` in
+     `design/charon-trial/owned-generics`): the library's `mem::drop<T>`,
+     `consumes T(x)`. The importer calls it for the compiler's drop of a
+     value of a type parameter, and for the value in a box of a box or of a
+     type parameter before `Box::drop`. At a concrete box type its contract
+     is the box's resource, the library's own drop glue for a box; a crate
+     struct's derived drop glue at `T` is step 5. Acceptance case 3 holds.
 5. Derived type resources and drop glue for generic structs and enums (case
    4), then a first library container with its own `type` declaration.
 

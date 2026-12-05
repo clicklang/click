@@ -58,6 +58,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Result", "unwrap_or"], CORE_LIBRARY),
     (&["Box", "new"], CORE_LIBRARY),
     (&["Box", "drop"], CORE_LIBRARY),
+    (&["mem", "drop"], CORE_LIBRARY),
 ];
 
 /// The `core_method` of `Box::new`, which moves a value into a new box.
@@ -65,6 +66,9 @@ pub(super) const BOX_NEW: &str = "Box::new";
 
 /// The `core_method` of a box's free, `<Box<T> as Drop>::drop`.
 pub(super) const BOX_DROP: &str = "Box::drop";
+
+/// The `core_method` of `core::mem::drop`, the abstract drop of a value.
+pub(super) const MEM_DROP: &str = "mem::drop";
 
 /// The importer name of the library's `Box` function `method` at the crate
 /// struct `record`, `Box::new<R>`.

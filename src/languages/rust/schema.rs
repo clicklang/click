@@ -896,6 +896,11 @@ pub enum MirTerminator {
         record: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drop_contents: bool,
+        /// The type of the value in the box when it is dropped by the
+        /// abstract drop, `mem::drop<T>(*b)`, before the free: a box or a
+        /// type parameter's value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drop_value: Option<Type>,
         /// Whether `local` is an `Option<Box<R>>`, null for `None`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional: bool,

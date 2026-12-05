@@ -1966,8 +1966,16 @@ the box it frees. A box of a box, `Box<Box<u32>>`, is a `uint32**`, and
 `Box::new` of one moves the inner box's resource into the outer box. A generic
 call at a box type argument, `boxed(Box::new(x))` at `T = Box<u32>`, consumes
 the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
-`T(result)`; the fixture's `drop_nested` imports so, though its drop frees
-only the outer box, and freeing the inner one is later work. A sidecar type resource whose box
+`T(result)`.
+
+Dropping a value drops what it owns. The drop of a value of a type
+parameter is the abstract drop, a call of the library's `mem::drop<T>`,
+which consumes `T(x)`; at an instance it is that type's drop glue. A box
+of a box or of a type parameter drops the value in it the same way,
+`mem::drop<Box<u32>>(*b)`, before `Box::drop` frees the box, so the
+fixture's `drop_nested` and `discard_nested` free both boxes of a
+`Box<Box<u32>>`, and a generic `discard_box<T>(b: Box<T>)` consuming
+`Box<T>(b)` cannot also hand `T(*b)` back. A sidecar type resource whose box
 holds a name that is not a crate struct, a Rust scalar, a box, or a type
 parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
 is a type error.

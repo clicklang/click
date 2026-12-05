@@ -489,9 +489,10 @@ impl Adapter<'_> {
         Ok(name)
     }
 
-    /// The library's `Box` function `method`, `Box::new` or `Box::drop`, at
-    /// the crate struct `record`: its instance `Box::new<R>`, declared so the
-    /// import calls it under the library's contract.
+    /// The library's `Box` function `method`, `Box::new` or `Box::drop`, or
+    /// the abstract drop `mem::drop`, at the type `pointee`: its instance
+    /// `Box::new<R>`, declared so the import calls it under the library's
+    /// contract.
     pub(super) fn box_library_function(&self, method: &str, pointee: &Type) -> String {
         let function = super::standard_library::box_function(method, &boxed_type_name(pointee));
         let boxed = Type::Box {
@@ -499,6 +500,8 @@ impl Adapter<'_> {
         };
         let (parameters, return_type) = if method == super::standard_library::BOX_NEW {
             (vec![("x", pointee.clone())], boxed)
+        } else if method == super::standard_library::MEM_DROP {
+            (vec![("x", pointee.clone())], Type::Unit)
         } else {
             (vec![("b", boxed)], Type::Unit)
         };
@@ -705,6 +708,9 @@ struct Adapter<'a> {
     /// The callable type of each type parameter of the function being
     /// adapted, `F: Fn(i32) -> i32`, by its index; `None` for one that is not.
     callable_parameters: std::cell::RefCell<Vec<Option<Type>>>,
+    /// The type parameters of the function being imported bound by `Copy`,
+    /// whose values have no drop.
+    copy_parameters: std::cell::RefCell<BTreeSet<String>>,
     /// The crate trait method implementations, by the interface function
     /// each implements.
     trait_impl_methods: BTreeMap<a::FunDeclId, String>,
@@ -2580,17 +2586,46 @@ impl BodyAdapter<'_, '_> {
             } if matches!(self.adapter.ty(&place.ty), Ok(Type::FnPointer { .. })) => T::Goto {
                 target: target.index(),
             },
-            // A value of an abstract type parameter: generic code is
-            // instantiated only at the scalar types, whose values have no
-            // drop, so dropping one does nothing at every instance.
+            // A field of a type parameter's type, a generic struct's glue
+            // dropping `self.value`: the struct's derived type resource,
+            // which would hold the field's `T(v)`, is not yet given
+            // (`design/abstract-types.md`, plan step 5), so the drop does
+            // nothing.
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
-            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { .. })) => T::Goto {
-                target: target.index(),
-            },
+            } if place.as_local().is_none()
+                && matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { .. })) =>
+            {
+                T::Goto {
+                    target: target.index(),
+                }
+            }
+            // A value of an abstract type parameter: its drop is the
+            // abstract drop, the library's `mem::drop<T>`, which consumes
+            // what the value owns, `T(x)`, and is the type's drop glue at
+            // each instance.
+            u::TerminatorKind::Drop {
+                kind: a::DropKind::Precise,
+                place,
+                target,
+                ..
+            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { .. })) => {
+                let value_type = self.adapter.ty(&place.ty)?;
+                let function = self
+                    .adapter
+                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
+                T::Call {
+                    function: function.into(),
+                    arguments: vec![self.operand(&a::Operand::Move(place.clone()))?],
+                    owned_arguments: Vec::new(),
+                    destination: None,
+                    target: target.index(),
+                    result: None,
+                }
+            }
             // A `Vec` of scalars: its elements have no drop, and the heap
             // buffer it frees is outside the model, so dropping one has no
             // effect a proof reads.
@@ -2620,6 +2655,21 @@ impl BodyAdapter<'_, '_> {
                 let (Type::Box { pointee } | Type::OptionBox { pointee }) = place_type else {
                     unreachable!()
                 };
+                // A box or a type parameter's value is dropped by the abstract
+                // drop, `mem::drop`, before the free; a `Copy` value has no
+                // drop.
+                let dropped = match &*pointee {
+                    Type::Box { .. } => true,
+                    Type::Parameter { name } => {
+                        !self.adapter.copy_parameters.borrow().contains(name)
+                    }
+                    _ => false,
+                };
+                let drop_value = dropped.then(|| {
+                    self.adapter
+                        .box_library_function(super::standard_library::MEM_DROP, &pointee);
+                    (*pointee).clone()
+                });
                 // A scalar has no glue: its box frees the allocation alone.
                 let drop_contents = if matches!(*pointee, Type::Record { .. }) {
                     let record = self
@@ -2645,6 +2695,7 @@ impl BodyAdapter<'_, '_> {
                     local: self.local(local)?,
                     record: boxed_type_name(&pointee),
                     drop_contents,
+                    drop_value,
                     optional,
                     target: target.index(),
                 }
@@ -2747,6 +2798,7 @@ impl BodyAdapter<'_, '_> {
                         local: self.local(*local)?,
                         record: boxed_type_name(&pointee),
                         drop_contents: false,
+                        drop_value: None,
                         optional: false,
                         target: target.index(),
                     });
@@ -3181,6 +3233,7 @@ pub(super) fn decode_crate(
         user_iterator_nexts: BTreeSet::new(),
         closure_captures: BTreeMap::new(),
         callable_parameters: std::cell::RefCell::new(Vec::new()),
+        copy_parameters: std::cell::RefCell::new(BTreeSet::new()),
         trait_impl_methods: BTreeMap::new(),
         trait_instances: std::cell::RefCell::default(),
         generic_instances: std::cell::RefCell::default(),
@@ -3611,6 +3664,7 @@ pub(super) fn decode_crate(
         // An `impl Fn` parameter's type is the callable its bound names.
         *adapter.callable_parameters.borrow_mut() =
             adapter.callable_type_parameters(&f.generics)?;
+        *adapter.copy_parameters.borrow_mut() = adapter.copy_type_parameters(&f.generics);
         if let a::Body::Extern(_) = &f.body {
             functions.push(adapter.external_function(name, f)?);
             continue;

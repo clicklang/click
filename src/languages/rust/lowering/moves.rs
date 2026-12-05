@@ -522,6 +522,7 @@ pub(super) fn lower(
                 local,
                 record,
                 drop_contents,
+                drop_value,
                 optional,
                 ..
             } => {
@@ -549,6 +550,26 @@ pub(super) fn lower(
                     }
                     program_seq(
                         program_call(destructor, vec![observe_operand(boxed.clone())]),
+                        free,
+                    )
+                } else if let Some(value_type) = drop_value {
+                    // A box or a type parameter's value is dropped by the
+                    // abstract drop, `mem::drop<T>(*b)`, which consumes what
+                    // it owns, `T(*b)`, before the free.
+                    let value = cx.expr(&E::Deref {
+                        reference: Box::new(E::Local {
+                            name: local.clone(),
+                        }),
+                        value_type: value_type.clone(),
+                    })?;
+                    program_seq(
+                        program_call(
+                            super::super::standard_library::box_function(
+                                super::super::standard_library::MEM_DROP,
+                                record,
+                            ),
+                            vec![value],
+                        ),
                         free,
                     )
                 } else {
