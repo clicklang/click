@@ -2047,10 +2047,15 @@ fn evaluate_retained_memory_load_case(
                             &normalized,
                             assumptions,
                         );
+                    // A slot the read's own spelling reaches, at a shift or
+                    // an index of the run's base, is read directly; only a
+                    // read spelled over another base reaches it through an
+                    // alias. A slot the facts select by its index is a fold,
+                    // not an alias, and is decided separately.
                     if !matches!(answer.0, SlotSet::Nothing)
-                        && !matches!(
+                        && matches!(
                             crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
-                            crate::kernel::reasoning::memory_resolution::RunAccess::Shift(_)
+                            crate::kernel::reasoning::memory_resolution::RunAccess::Other
                         )
                     {
                         selected_through_alias.set(true);
@@ -2062,8 +2067,15 @@ fn evaluate_retained_memory_load_case(
             found
         },
     ) {
-        if selected_through_alias.get() && keeps_written_cell && value_type.pointee_type().is_some()
-        {
+        // A 64-bit word read still takes the slot's value, chosen by its
+        // declared type alone. This keeps the old behavior only until a
+        // certified equation between two words carries what the facts know
+        // of the slot's bits to the written read in condition decisions;
+        // then the exclusion goes.
+        let keeps_written_type = value_type.pointee_type().is_some()
+            || MachineIntegerType::from_program_type(value_type)
+                .is_some_and(|format| format.format().bits() < 64);
+        if selected_through_alias.get() && keeps_written_cell && keeps_written_type {
             // Facts reached this cell through an alias of the written
             // address. The read stays at the written address, and the
             // cell's value enters as a side equation below.
@@ -7463,6 +7475,67 @@ mod tests {
     }
 
     #[test]
+    fn an_integer_read_reaching_a_run_slot_through_an_alias_keeps_its_written_address() {
+        // As for a pointer read: an int read whose slot the facts reach only
+        // through an alias lowers to its read at the written address, on
+        // the ordinary path and where external reads prefer their symbolic
+        // form, and the slot's value enters as one certified read equation.
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_230)), 1, false),
+        );
+        let alias = Address::symbolic(Variable(95_231));
+        let source = intern_memory_ref(&SymbolicMemory::new());
+        let memory = SymbolicMemory::new().with_seeded_cells(
+            owner.clone(),
+            4,
+            ProgramType::Int32,
+            0,
+            3,
+            source,
+        );
+        for bare in [
+            PureFactContext::new(),
+            PureFactContext::new().prefer_symbolic_external_loads(),
+        ] {
+            let aliased = bare
+                .clone()
+                .assume_condition_field(StoredConditionTerm::address_equal(&owner, &alias), true);
+            let read = |context: &PureFactContext| {
+                let paths = evaluate_memory_load_paths(
+                    &memory,
+                    alias.offset_by_bytes(4),
+                    ProgramType::Int32,
+                    ExecutionFacts::new(),
+                    Vec::new(),
+                    context,
+                    true,
+                    false,
+                    None,
+                    None,
+                );
+                let [path] = paths.as_slice() else {
+                    panic!("one C read expected: {paths:?}");
+                };
+                path.clone()
+            };
+            let with = read(&aliased);
+            let without = read(&bare);
+            assert_eq!(
+                with.outcome, without.outcome,
+                "the alias changed the lowered read"
+            );
+            assert!(
+                with.facts
+                    .iter()
+                    .any(ExecutionPureFact::is_logical_read_equation),
+                "the slot must enter as a read equation"
+            );
+        }
+    }
+
+    #[test]
     fn a_pointer_read_reaching_a_bounded_run_slot_through_an_alias_keeps_its_written_address() {
         // As above, but the slot's pointer has subobject bounds the context
         // already knows, and the read is made both on the ordinary path and
@@ -9701,7 +9774,10 @@ mod tests {
                 StoredConditionTerm::address_equal(&alias.clone(), &owner.offset_by_bytes(12)),
                 true,
             );
-        for pointer in [indexed, alias] {
+        // The indexed read reaches its slot by its own index; the alias
+        // reaches it only through the facts, so it keeps its written address
+        // and the slot's 7 enters as a read equation.
+        for (pointer, folds) in [(indexed, true), (alias, false)] {
             assert!(memory.known_retained_value(&pointer).is_none());
             let paths = evaluate_memory_load_paths(
                 &memory,
@@ -9718,7 +9794,17 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("expected one scalar program read: {paths:?}");
             };
-            assert_eq!(path.outcome, ExpressionOutcome::Value(int32(7)));
+            if folds {
+                assert_eq!(path.outcome, ExpressionOutcome::Value(int32(7)));
+            } else {
+                assert_ne!(path.outcome, ExpressionOutcome::Value(int32(7)));
+                assert!(
+                    path.facts
+                        .iter()
+                        .any(ExecutionPureFact::is_logical_read_equation),
+                    "the slot must enter as a read equation"
+                );
+            }
         }
     }
 
