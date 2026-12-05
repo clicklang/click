@@ -4,7 +4,7 @@ use super::resource_tracker::cell_source::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{ExecutionFactSource, ExecutionValue};
+use crate::kernel::{ExecutionFactSource, ExecutionValue, StoredMemoryValue};
 
 use std::collections::BTreeSet;
 use std::hash::Hash;
@@ -3962,21 +3962,63 @@ impl CanonicalReadValue {
     }
 }
 
-/// Decode the cell at the selected address. An ordinary retained UInt64
-/// read can supply its checked producer without exporting the stored word.
+/// The stored whole slice supplies its own count producer. Only a completed
+/// SliceCount read can carry a checked load through this path.
+fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachineRead> {
+    if !stored.program_type().is_slice_pointer()
+        || stored.byte_width() != crate::kernel::WIDE_POINTER_BYTE_WIDTH
+    {
+        return None;
+    }
+    let count = stored
+        .value()
+        .shared_pointer()?
+        .selected_element_count_operand()?;
+    let read = match count {
+        crate::kernel::MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
+            WrittenMachineRead::from_word(word.clone()).ok()?
+        }
+        crate::kernel::MachineOperandView::Shared(root) => match root.node() {
+            crate::kernel::KernelTermNode::ImportedScalar(input) => {
+                let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
+                    return None;
+                };
+                read.clone()
+            }
+            node => {
+                let Some(crate::kernel::WrittenWordSlot::Read(read, _)) = node.written_word_slot()
+                else {
+                    return None;
+                };
+                read.clone()
+            }
+        },
+        _ => return None,
+    };
+    let (point, _, kind) = read.written_read_parts();
+    (kind == LoadKind::SliceCount && point.read_version_id().is_some()).then_some(read)
+}
+
+/// Decode the cell at the selected address. A checked read producer can
+/// supply its count or ordinary UInt64 result without exporting the cell.
 fn canonical_read_cell_value(
     memory: &SymbolicMemory,
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<CanonicalReadValue> {
-    if let Some(stored) = memory.cells.concrete().get(pointer)
-        && stored.program_type() == ProgramType::UInt64
-        && LoadKind::of_type(ProgramType::UInt64) == Some(kind)
-        && let Some(read) = stored.written_machine_read()
-    {
-        let (point, _, read_kind) = read.written_read_parts();
-        if read_kind == kind && point.read_version_id().is_some() {
-            return Some(CanonicalReadValue::UInt64Read(read.clone()));
+    if let Some(stored) = memory.cells.concrete().get(pointer) {
+        if kind == LoadKind::SliceCount {
+            if let Some(read) = exact_stored_slice_count(stored) {
+                return Some(CanonicalReadValue::UInt64Read(read));
+            }
+        } else if stored.program_type() == ProgramType::UInt64
+            && LoadKind::of_type(ProgramType::UInt64) == Some(kind)
+            && let Some(read) = stored.written_machine_read()
+        {
+            let (point, _, read_kind) = read.written_read_parts();
+            if read_kind == kind && point.read_version_id().is_some() {
+                return Some(CanonicalReadValue::UInt64Read(read.clone()));
+            }
         }
     }
     let ExpressionOutcome::Value(cell) = memory.load(pointer) else {

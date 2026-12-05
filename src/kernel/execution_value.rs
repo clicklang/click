@@ -745,6 +745,13 @@ impl StoredMemoryValue {
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 match root.retained_observation_producer().node() {
                     KernelTermNode::Match(_) => return None,
+                    // A slice's metadata already has a checked UInt64 type.
+                    // The native scalar width checker has no rule for pointers.
+                    KernelTermNode::Pointer(pointer)
+                        if pointer.node().program_type.is_slice_pointer() =>
+                    {
+                        return None;
+                    }
                     KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
                     KernelTermNode::ApplicationCount(_) | KernelTermNode::ThreadHandle(_) => {
                         Some(CarrierWidth::Bits64)

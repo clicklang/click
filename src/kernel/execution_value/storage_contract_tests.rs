@@ -1201,6 +1201,99 @@ fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
 }
 
 #[test]
+fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
+    use crate::kernel::eval::{
+        capture_load_variable_registry, observed_scalar_read_width, restore_load_variable_registry,
+        scalar_read_for_exact_cell_at, written_read_observation,
+    };
+    use crate::kernel::memory_history::{
+        atomic_canonicalization_keeps_owned_uint64, canonicalize_atomic_loads,
+        clear_canonical_form_caches,
+    };
+
+    let _session = VerificationSession::enter();
+    let empty = capture_load_variable_registry();
+    let empty_loads = crate::kernel::interned_load_contents();
+    let slice_cell = SymbolicMemory::local_pointer("whole_slice_source");
+    let destination = SymbolicMemory::local_pointer("whole_slice_destination");
+    let unrelated_cell = SymbolicMemory::local_pointer("thin_pointer_destination");
+    let data = Pointer::new(
+        Address::symbolic(Variable(997_113)),
+        ProgramType::UInt8Pointer,
+    );
+    let kind = LoadKind::SliceCount;
+    let bytes = crate::kernel::WIDE_POINTER_BYTE_WIDTH;
+    let state = ExecutionState::new()
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block(destination.base.clone(), bytes)
+                .with_block(
+                    unrelated_cell.base.clone(),
+                    crate::kernel::C_POINTER_BYTE_WIDTH,
+                )
+                .store(unrelated_cell.clone(), ProgramValue::Pointer(data.clone())),
+        )
+        .begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let source = scalar_read_for_exact_cell_at(&point, &slice_cell, kind, bytes);
+    let count = KernelTerm::owned_imported_scalar(ProgramType::UInt64, source);
+    let KernelTermNode::ImportedScalar(input) = count.node() else {
+        panic!("exact imported count");
+    };
+    let (carrier, source) = input.exact_machine_read().expect("written count read");
+    assert_eq!(carrier, MachineIntegerType::UInt64);
+    let whole = KernelTerm::shared_pointer_value(data.shared().with_element_count(count.clone()));
+    let memory = state
+        .memory()
+        .clone()
+        .store_retained(destination.clone(), whole.clone().into());
+    let after = state.with_memory(memory);
+    let exact = after.program_point().for_exact_read();
+    let read = scalar_read_for_exact_cell_at(&exact, &destination, kind, bytes);
+    let thin = scalar_read_for_exact_cell_at(&exact, &unrelated_cell, kind, bytes);
+    let scalar = scalar_read_for_exact_cell_at(&exact, &destination, LoadKind::Bits64, 8);
+    let registered = capture_load_variable_registry();
+    let registered_loads = crate::kernel::interned_load_contents();
+    assert!(
+        !input.has_cached_exact_read_word(),
+        "the store keeps the count cold"
+    );
+    let exports = KernelTermExport::machine_export_count();
+
+    for (registry, loads, recorded_width) in [
+        (&empty, &empty_loads, None),
+        (&registered, &registered_loads, Some(bytes)),
+    ] {
+        restore_load_variable_registry(registry);
+        clear_canonical_form_caches();
+        let selected = WrittenMachineRead::from_word(canonicalize_atomic_loads(&read))
+            .expect("selected stored count");
+        let (selected_point, selected_cell, selected_kind) = selected.written_read_parts();
+        assert!(selected_point.written_read_key() == point.written_read_key());
+        assert_eq!((selected_cell, selected_kind), (&slice_cell, kind));
+        assert_eq!(selected.identity(), source.identity());
+        assert!(atomic_canonicalization_keeps_owned_uint64(&read));
+        let observation = written_read_observation(&selected);
+        assert_eq!(observation.bytes, bytes);
+        assert_eq!(
+            observed_scalar_read_width(selected_point, selected_cell, selected_kind),
+            recorded_width
+        );
+        assert!(!input.has_cached_exact_read_word());
+        assert!(!count.has_cached_native_argument());
+        assert!(!whole.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(&crate::kernel::interned_load_contents(), loads);
+    }
+
+    // A scalar read cannot use the slice's count, and a thin cell has none.
+    assert_eq!(canonicalize_atomic_loads(&scalar), scalar);
+    assert_eq!(canonicalize_atomic_loads(&thin), thin);
+    assert!(!atomic_canonicalization_keeps_owned_uint64(&scalar));
+    assert!(!atomic_canonicalization_keeps_owned_uint64(&thin));
+}
+
+#[test]
 fn deep_canonicalization_keeps_distinct_written_reads_of_equal_memories() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
