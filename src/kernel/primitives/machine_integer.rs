@@ -555,14 +555,11 @@ impl MachineIntegerType {
         self,
         value: &ProgramValue,
     ) -> Option<MachineIntegerConstant> {
-        if value.program_type() != self.program_type() {
-            return None;
-        }
-        let term = match value {
-            crate::kernel::integer_c_value!(term) => term,
-            _ => return None,
-        };
-        self.constant_from_term(term)
+        let (format, operand) = value.written_integer_operand()?;
+        (format == self)
+            .then_some(operand)?
+            .written_literal()?
+            .constant_at(self)
     }
 }
 
