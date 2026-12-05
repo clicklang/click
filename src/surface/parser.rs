@@ -13205,7 +13205,9 @@ impl Parser {
             starts.push(start.clone());
             let tactic = self.parse_proof_tactic()?;
             if matches!(tactic, ProofTactic::Finish)
-                && tactics.iter().any(|tactic| matches!(tactic, ProofTactic::Finish))
+                && tactics
+                    .iter()
+                    .any(|tactic| matches!(tactic, ProofTactic::Finish))
             {
                 return Err(self.error_at(
                     Some(start),
