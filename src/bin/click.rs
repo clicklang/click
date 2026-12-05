@@ -545,6 +545,13 @@ uint64 spell(const uint8* b, uint64 n) {
         assert!(trace.contains("\ngoal: false\n"), "{trace}");
         assert!(trace.contains(" = b + uint64("), "{trace}");
         assert!(trace.contains(" = at(loop(0).head, v)"), "{trace}");
+        // The view's quantified read names its binder and spells the address
+        // in place, where that name is in scope.
+        assert!(
+            trace.contains("defined-read(statement(0).entry, state#1, b + uint64(k)*1 bytes)"),
+            "{trace}"
+        );
+        assert!(!trace.contains("source binding unavailable"), "{trace}");
         assert!(!trace.contains("external argument address base"), "{trace}");
         assert!(!trace.contains("<symbol "), "{trace}");
     }
