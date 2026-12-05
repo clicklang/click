@@ -2879,14 +2879,18 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             root.apply_theorem_using(
                 &application,
-                crate::surface::proof::smart_closures::UsingPremises::Written(std::slice::from_ref(&premise)),
+                crate::surface::proof::smart_closures::UsingPremises::Written(
+                    std::slice::from_ref(&premise),
+                ),
             )
         });
         result.unwrap();
         let (repeated, repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
             root.apply_theorem_using(
                 &application,
-                crate::surface::proof::smart_closures::UsingPremises::Written(std::slice::from_ref(&premise)),
+                crate::surface::proof::smart_closures::UsingPremises::Written(
+                    std::slice::from_ref(&premise),
+                ),
             )
         });
         repeated.unwrap();
