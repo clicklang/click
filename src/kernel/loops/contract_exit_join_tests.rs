@@ -25,7 +25,7 @@ fn exit_disjunct_restates_model_getters_without_replacing_history() {
             StoredConditionTerm::int32_equal(
                 OldMachineTerm::ClickFunctionApplication {
                     name: "pending".into(),
-                    arguments: vec![crate::kernel::PureFunctionArgument::Algebraic(model)],
+                    arguments: vec![crate::kernel::PureFunctionArgument::algebraic(model)],
                 },
                 OldMachineTerm::constant(0),
             ),

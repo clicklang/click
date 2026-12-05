@@ -2101,7 +2101,6 @@ struct rb_node* rb_next(struct rb_node* node) {
                                                     let { left: sibling_l,
                                                             right: sibling_r } = unfold(s);
                                                     have separate(memory(node->__rb_parent_color), memory(parent->rb_right->__rb_parent_color)) by {
-                                                        rewrite(parent, frame_identity);
                                                         close();
                                                     }
                                                     have node != parent->rb_right by deduce(

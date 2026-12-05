@@ -7,7 +7,7 @@ fn cached(model: &AlgebraicTerm) -> I {
         M::Int32,
         OldMachineTerm::ClickFunctionApplication {
             name: "cached".into(),
-            arguments: vec![PureFunctionArgument::Algebraic(model.clone())],
+            arguments: vec![PureFunctionArgument::algebraic(model.clone())],
         },
     )
     .unwrap()

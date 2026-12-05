@@ -407,6 +407,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
                 item.proposition(),
                 &context.state,
                 true,
+                context.recorded_states.scope_names(),
             )
         }) {
             return ClickError::new(format!(
@@ -830,7 +831,7 @@ pub(super) fn scoped_loop_exit_facts(
     environment: &ExecutionProofEnvironment<'_>,
     check_interface: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
-    use crate::surface::proof::raise_lower_audit::{self, RoundTrip};
+    use crate::surface::proof::raise_lower_audit;
 
     let recorded_states =
         loop_exit_recorded_states(loop_index, state, iterations, context, environment);
@@ -873,21 +874,28 @@ pub(super) fn scoped_loop_exit_facts(
     };
     let mut written_exports = BTreeSet::new();
     if !claims.is_empty() {
+        // An exit's scope is built when a claim first reaches it: a claim
+        // stops at the first exit that does not state it, so most exits'
+        // scopes are never needed.
         let exit_inputs = exits
             .iter()
-            .map(|(state, facts)| {
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
+        let exit_scopes = exits
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
+        let exit_scope = |index: usize| {
+            let (state, facts) = &exits[index];
+            let (records, available) = exit_inputs[index].get_or_init(|| {
                 let mut available = context.pure_facts.clone();
                 available.extend(facts.iter().map(|fact| fact.proposition().clone()));
                 (
                     loop_exit_recorded_states(loop_index, state, iterations, context, environment),
                     available,
                 )
-            })
-            .collect::<Vec<_>>();
-        let exit_scopes = exits
-            .iter()
-            .zip(&exit_inputs)
-            .map(|((state, _), (records, available))| {
+            });
+            exit_scopes[index].get_or_init(|| {
                 loop_exit_scope(
                     loop_index,
                     state,
@@ -898,7 +906,7 @@ pub(super) fn scoped_loop_exit_facts(
                     environment,
                 )
             })
-            .collect::<Vec<_>>();
+        };
         let lower = |scope: &Proof<'_>, claim| {
             without_open_obligation_probe(|| {
                 scope.lower_surface_proposition_direct(claim, "written loop exit fact")
@@ -909,7 +917,8 @@ pub(super) fn scoped_loop_exit_facts(
                 continue;
             };
             if addresses_in_scope(&joined)
-                && exit_scopes.iter().all(|exit| {
+                && (0..exits.len()).all(|index| {
+                    let exit = exit_scope(index);
                     lower(exit, claim)
                         .is_ok_and(|lowered| exit.facts().has_stated_conjunct(&lowered))
                 })
@@ -935,12 +944,7 @@ pub(super) fn scoped_loop_exit_facts(
             let lowered = without_open_obligation_probe(|| {
                 outer.lower_surface_proposition_direct(&spelling, "loop exit fact")
             });
-            lowered.is_ok_and(|lowered| {
-                matches!(
-                    raise_lower_audit::classify(proposition, &lowered),
-                    RoundTrip::Same | RoundTrip::Polarity
-                )
-            })
+            lowered.is_ok_and(|lowered| raise_lower_audit::denotes_same_fact(proposition, &lowered))
         })
         .collect();
     (admitted, written_exports.into_iter().collect())
@@ -1483,10 +1487,10 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let mut surface_propositions = environment.surface_propositions.clone();
     // The head is recorded first: a name the body entry or the loop entry
     // shares with it, by observation point or memory, stays theirs.
-    record_code_region_program_state(
+    record_loop_program_state(
         &mut recorded_states,
         environment.function_block,
-        CodeRegion::Loop(loop_index),
+        loop_index,
         ProgramPointKind::Head,
         preservation.head_state().clone(),
     );

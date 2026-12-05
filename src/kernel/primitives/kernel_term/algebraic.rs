@@ -214,7 +214,7 @@ impl KernelTermExport {
         }
         fn algebraic(value: PureFunctionArgument) -> Result<AlgebraicTerm, &'static str> {
             match value {
-                PureFunctionArgument::Algebraic(value) => Ok(value),
+                PureFunctionArgument::Algebraic(value) => Ok(value.into_old_form()),
                 _ => Err("expected algebraic match operand"),
             }
         }
@@ -242,7 +242,7 @@ impl KernelTermExport {
                             unreachable!()
                         };
                         let (point, address) = read.parts();
-                        values.push(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                        values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                             algebraic_type: ty.clone(),
                             node: AlgebraicTermNode::MemoryLoad {
                                 point: point.clone(),
@@ -279,7 +279,7 @@ impl KernelTermExport {
                     } else if let (KernelType::Algebraic(ty), KernelTermNode::Variable(variable)) =
                         (root.ty(), root.node())
                     {
-                        values.push(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                        values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                             algebraic_type: ty.clone(),
                             node: AlgebraicTermNode::Variable(*variable),
                         }));
@@ -290,7 +290,7 @@ impl KernelTermExport {
                 Task::If(ty, condition) => {
                     let else_term = algebraic(values.pop().ok_or("else branch")?)?;
                     let then_term = algebraic(values.pop().ok_or("then branch")?)?;
-                    values.push(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                         algebraic_type: ty.clone(),
                         node: AlgebraicTermNode::If {
                             condition: StoredConditionTerm::from_root(condition.clone())
@@ -317,7 +317,7 @@ impl KernelTermExport {
                             .checked_sub(call.arguments.len())
                             .ok_or("missing call argument")?,
                     );
-                    values.push(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                         algebraic_type: call.algebraic_type.clone(),
                         node: AlgebraicTermNode::PureFunctionApplication {
                             name: call.name.clone(),
@@ -342,12 +342,12 @@ impl KernelTermExport {
                                 Ok(AlgebraicValue::Integer(value.as_ref().clone()))
                             }
                             PureFunctionArgument::Algebraic(value) => {
-                                Ok(AlgebraicValue::Algebraic(value))
+                                Ok(AlgebraicValue::Algebraic(value.into_old_form()))
                             }
                             _ => Err("unsupported constructor field"),
                         })
                         .collect::<Result<Vec<_>, _>>()?;
-                    values.push(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                         algebraic_type: constructor.algebraic_type.clone(),
                         node: AlgebraicTermNode::Constructor {
                             variant: constructor.variant.clone(),
@@ -392,7 +392,7 @@ impl KernelTermExport {
                                     AlgebraicValue::Integer(value.as_ref().clone())
                                 }
                                 PureFunctionArgument::Algebraic(value) => {
-                                    AlgebraicValue::Algebraic(value)
+                                    AlgebraicValue::Algebraic(value.into_old_form())
                                 }
                                 _ => return Err("unsupported match declaration"),
                             });
@@ -404,7 +404,7 @@ impl KernelTermExport {
                             binding_names: arm.binding_names.clone(),
                         });
                     }
-                    values.push(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    values.push(PureFunctionArgument::algebraic(AlgebraicTerm {
                         algebraic_type: ty.clone(),
                         node: AlgebraicTermNode::Match { scrutinee, arms },
                     }));

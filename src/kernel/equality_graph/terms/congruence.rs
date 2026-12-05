@@ -963,7 +963,7 @@ impl TermClasses {
                         // A conditional is an atom by its whole identity, as a
                         // scalar conditional is.
                         N::Match { .. } | N::If { .. } => {
-                            values.push(self.opaque_argument(&A::Algebraic(term.clone())));
+                            values.push(self.opaque_argument(&A::algebraic(term.clone())));
                             continue;
                         }
                     }
@@ -1715,7 +1715,7 @@ impl TermClasses {
         // token; identically named but different schemas do not.
         let token = SharedPureApplication::intern(
             "equality:algebraic-type".into(),
-            vec![A::Algebraic(crate::kernel::AlgebraicTerm {
+            vec![A::algebraic(crate::kernel::AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: crate::kernel::AlgebraicTermNode::Variable(Variable(0)),
             })],

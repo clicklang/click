@@ -105,8 +105,8 @@ fn algebraic_closure_preserves_types_constructors_payloads_and_argument_order() 
     };
     let args = |x, y| {
         vec![
-            PureFunctionArgument::Algebraic(x),
-            PureFunctionArgument::Algebraic(y),
+            PureFunctionArgument::algebraic(x),
+            PureFunctionArgument::algebraic(y),
         ]
     };
     let b = variable(&ty, 13);
@@ -131,7 +131,7 @@ fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let (a, b) = (variable(&ty, 20), variable(&ty, 21));
     let call = |v| OldMachineTerm::ClickFunctionApplication {
         name: "model_size".into(),
-        arguments: vec![PureFunctionArgument::Algebraic(v)],
+        arguments: vec![PureFunctionArgument::algebraic(v)],
     };
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&call(a.clone()), &call(b.clone())));
@@ -258,7 +258,7 @@ fn scalar_conflicts_follow_model_congruence() {
     let (a, b) = (variable(&ty, 900), variable(&ty, 901));
     let getter = |v| OldMachineTerm::ClickFunctionApplication {
         name: "pending".into(),
-        arguments: vec![PureFunctionArgument::Algebraic(v)],
+        arguments: vec![PureFunctionArgument::algebraic(v)],
     };
     let value = |v, n| {
         Proposition::condition_is(

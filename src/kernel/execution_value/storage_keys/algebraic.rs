@@ -292,6 +292,14 @@ impl AlgebraicStorageKey {
         }
         Self::list(parts)
     }
+    /// The key of an algebraic call argument, built from the root the
+    /// argument imported once.
+    pub(in crate::kernel) fn argument_native(value: &crate::kernel::AlgebraicArgument) -> Self {
+        if let AlgebraicTermNode::Variable(variable) = &value.node {
+            return Self::variable(&value.algebraic_type, *variable);
+        }
+        for_root(value.key_root())
+    }
     pub(in crate::kernel) fn native(value: &AlgebraicTerm) -> Self {
         if let AlgebraicTermNode::Variable(variable) = &value.node {
             return Self::variable(&value.algebraic_type, *variable);

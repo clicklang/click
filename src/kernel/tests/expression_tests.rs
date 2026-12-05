@@ -4821,6 +4821,60 @@ fn unsigned_narrowing_distributes_constant_subtraction_modulo_the_low_word() {
     }
 }
 
+/// The low-word constructors peel the whole trailing `± literal` chain into
+/// one 32-bit offset, so their result is a fixed point: lowering its raised
+/// form runs the constructor again on the cast's operand, which must give
+/// that same cast back (`string_get_size`'s `snprintf` result was
+/// `((d + 0 + 0 + 0) as uint32)`, which re-lowered to `(d + 0 + 0) as uint32`).
+#[test]
+fn the_low_word_constructors_peel_the_whole_trailing_literal_chain() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let value = OldMachineTerm::var(Variable(983_121));
+    let sum = |terms: &[(MachineBinaryOp, u64)]| {
+        terms.iter().fold(value.clone(), |sum, (op, literal)| {
+            let literal = OldMachineTerm::uint64_constant(*literal);
+            if *op == MachineBinaryOp::Add {
+                OldMachineTerm::uint64_add(sum, literal)
+            } else {
+                OldMachineTerm::uint64_subtract(sum, literal)
+            }
+        })
+    };
+    use MachineBinaryOp::{Add, Subtract};
+    let low = OldMachineTerm::uint32_from_64(value.clone());
+    for (chain, offset) in [
+        (vec![(Add, 1), (Add, 2), (Add, 3)], 6u32),
+        (vec![(Add, 5), (Subtract, 2)], 3),
+        (vec![(Add, 1), (Subtract, 1)], 0),
+        (vec![(Subtract, 1), (Subtract, 1)], 0u32.wrapping_sub(2)),
+    ] {
+        let wide = sum(&chain);
+        assert_eq!(
+            OldMachineTerm::uint32_from_64(wide.clone()),
+            OldMachineTerm::add(low.clone(), OldMachineTerm::constant(offset)),
+            "{chain:?}"
+        );
+        // The shared twin peels the same chain, and re-lowering the cast it
+        // keeps gives that cast back.
+        let shared = crate::kernel::KernelTerm::retained_machine_operand(
+            crate::kernel::MachineIntegerType::UInt64,
+            crate::kernel::MachineOperandView::Old(&wide),
+        );
+        let narrowed = shared.checking_low_word();
+        let cast = match narrowed.node() {
+            crate::kernel::KernelTermNode::MachineBinary {
+                arguments: [cast, _],
+                ..
+            } => cast.clone(),
+            _ => narrowed.clone(),
+        };
+        let crate::kernel::KernelTermNode::MachineCast { operand, .. } = cast.node() else {
+            panic!("{chain:?}: the low word keeps a cast of the variable: {narrowed:?}");
+        };
+        assert_eq!(operand.checking_low_word(), cast, "{chain:?}");
+    }
+}
+
 /// A pointer at `pair + offset` whose subobject bounds are `[pair + start,
 /// pair + start + width)`, as `&pair.first` would carry.
 fn subobject_pointer(offset: i64, start: i64, width: u32) -> Pointer {

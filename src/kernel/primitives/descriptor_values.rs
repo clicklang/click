@@ -9,6 +9,49 @@ pub(in crate::kernel) use condition_facts::{ConditionFacts, WrittenConditionKey}
 
 #[derive(Clone)]
 pub struct StoredMachineTerm(RetainedProgramValue);
+
+/// A checked UInt64 descriptor for ordinary literals and selected reads.
+/// The stored producer owns the spelling while its written key supplies identity.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+struct RetainedUInt64(StoredMachineTerm);
+
+impl RetainedUInt64 {
+    fn accepts_read(point: &ProgramPoint, kind: LoadKind) -> bool {
+        Some(kind) == LoadKind::of_type(ProgramType::UInt64) && point.read_version_id().is_some()
+    }
+
+    fn is_stored_read(value: &RetainedProgramValue) -> bool {
+        value.written_machine_read().is_some_and(|(carrier, read)| {
+            let (point, _, kind) = read.written_read_parts();
+            carrier == MachineIntegerType::UInt64 && Self::accepts_read(point, kind)
+        })
+    }
+}
+
+impl TryFrom<ProgramValue> for RetainedUInt64 {
+    type Error = ProgramValue;
+
+    fn try_from(value: ProgramValue) -> Result<Self, Self::Error> {
+        let ProgramValue::UInt64(word) = value else {
+            return Err(value);
+        };
+        let supported = match &word {
+            OldMachineTerm::RetainedLiteral(_) => word
+                .written_literal_bits()
+                .is_some_and(|(format, _)| format.format().bits() <= 64),
+            OldMachineTerm::MemoryLoad(point, _, kind) => Self::accepts_read(point.point(), *kind),
+            _ => false,
+        };
+        if !supported {
+            return Err(ProgramValue::UInt64(word));
+        }
+        Ok(Self(StoredMachineTerm::new(
+            MachineIntegerType::UInt64,
+            word,
+        )))
+    }
+}
+
 impl From<OldMachineTerm> for StoredMachineTerm {
     fn from(value: OldMachineTerm) -> Self {
         Self::new(MachineIntegerType::Int32, value)
@@ -66,13 +109,16 @@ impl StoredMachineTerm {
     }
 
     pub(crate) fn new(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        Self::from_value(crate::kernel::wrap_exact_machine_value(ty, value).into())
-            .expect("machine descriptor")
+        Self(RetainedProgramValue::from_machine_word(ty, value))
     }
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
             ExecutionValue::Shared(root) => Self::from_root(root),
             ExecutionValue::Native(value) => {
+                let value = match RetainedUInt64::try_from(value) {
+                    Ok(RetainedUInt64(word)) => return Some(word),
+                    Err(value) => value,
+                };
                 let (crate::kernel::integer_c_value!(word)) = &value else {
                     return None;
                 };
@@ -222,6 +268,78 @@ impl std::hash::Hash for StoredMachineTerm {
 mod tests {
     use super::*;
     use std::hash::{Hash, Hasher};
+
+    #[test]
+    fn retained_uint64_admits_written_literals_and_keeps_each_selected_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
+        let cell = Address::symbolic(Variable(997_574));
+        fn hash(value: &impl Hash) -> u64 {
+            let mut hasher = std::hash::DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        }
+        for exact_first in [false, true] {
+            let points = [exact_first, !exact_first].map(|exact| {
+                if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                }
+            });
+            let words = [
+                OldMachineTerm::uint32_constant(7),
+                OldMachineTerm::uint64_constant(7),
+                OldMachineTerm::read_named(points[0].clone(), cell.clone(), LoadKind::Bits64),
+                OldMachineTerm::read_named(points[1].clone(), cell.clone(), LoadKind::Bits64),
+            ];
+            let retained = words
+                .each_ref()
+                .map(|word| RetainedUInt64::try_from(ProgramValue::UInt64(word.clone())).unwrap());
+            for (i, value) in retained.iter().enumerate() {
+                assert_eq!(value.0.format(), MachineIntegerType::UInt64);
+                assert_eq!(hash(value), hash(&words[i]));
+                for (j, other) in retained.iter().enumerate() {
+                    assert_eq!(value == other, words[i] == words[j]);
+                    assert_eq!(value.cmp(other), words[i].cmp(&words[j]));
+                }
+                assert!(!value.0.has_written_output());
+            }
+            let roots = [&retained[2], &retained[3]].map(|value| value.0.producer_root().unwrap());
+            assert_ne!(roots[0], roots[1]);
+            assert_eq!(retained[2], retained[3]);
+            for value in [&retained[2], &retained[3]] {
+                let stored = StoredProgramValue::from(value.0.clone());
+                assert!(stored.machine_literal().is_none());
+                assert!(!value.0.has_written_output());
+
+                let (_, word) = stored.value().written_machine().unwrap();
+                assert!(word.written_input_view().written_literal().is_none());
+                assert!(value.0.has_written_output());
+            }
+            for (root, expected) in roots.iter().zip(&points) {
+                let (selected, address, kind) = root.written_read_descriptor().unwrap();
+                assert!(selected.written_read_key() == expected.written_read_key());
+                assert_eq!((address, kind), (cell.clone(), LoadKind::Bits64));
+                assert!(!root.has_cached_machine_leaf());
+            }
+        }
+
+        let word = OldMachineTerm::uint64_constant(7);
+        for value in [
+            ProgramValue::Int64(word.clone()),
+            ProgramValue::UInt64(word).complete_word(cell.clone()),
+            ProgramValue::UInt64(OldMachineTerm::read_named(
+                point.for_exact_read(),
+                cell,
+                LoadKind::Int32,
+            )),
+        ] {
+            assert_eq!(RetainedUInt64::try_from(value.clone()), Err(value));
+        }
+    }
+
     #[test]
     fn retained_machine_results_keep_match_and_fold_producers() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -283,12 +401,19 @@ mod tests {
                 };
                 let native = OldMachineTerm::read_named(at, addr.clone(), LoadKind::Bits64);
                 let stored = StoredMachineTerm::new(MachineIntegerType::UInt64, native.clone());
+                let wrapped =
+                    StoredMachineTerm::from_value(ProgramValue::UInt64(native.clone()).into())
+                        .unwrap();
                 fn hash(value: &impl Hash) -> u64 {
                     let mut state = std::collections::hash_map::DefaultHasher::new();
                     value.hash(&mut state);
                     state.finish()
                 }
                 assert_eq!(hash(&native), hash(&stored));
+                assert_eq!(stored, wrapped);
+                assert_eq!(hash(&stored), hash(&wrapped));
+                assert_eq!(stored.producer_root(), wrapped.producer_root());
+                assert!(!wrapped.has_written_output());
                 stored
             });
             assert_eq!(first.cmp(&second), std::cmp::Ordering::Equal);
@@ -379,6 +504,11 @@ mod tests {
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             for value in &values {
                 let stored = StoredMachineTerm::new(ty, value.clone());
+                let wrapped = StoredMachineTerm::from_value(
+                    crate::kernel::wrap_exact_machine_value(ty, value.clone()).into(),
+                )
+                .unwrap();
+                assert_eq!(stored, wrapped);
                 let root = stored.root().expect("typed descriptor leaf");
                 assert_eq!(root.ty(), &KernelType::Program(ty.program_type()));
                 assert_eq!(
@@ -471,6 +601,9 @@ impl StoredProgramValue {
             };
             let carrier = MachineIntegerType::from_program_type(self.program_type())?;
             return KernelMachineLiteral::from_term_bits(format, bits).constant_at(carrier);
+        }
+        if RetainedUInt64::is_stored_read(&self.0) {
+            return None;
         }
         let (format, word) = self.value().written_machine()?;
         word.written_input_view()

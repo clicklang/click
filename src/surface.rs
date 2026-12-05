@@ -4002,16 +4002,13 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
-    /// The name of the point each mint is spelled at, keyed by the point
-    /// id the mint records and the kind of place it is: a loop head, a
-    /// loop's exit, or a call's exit by the point the call was made from.
-    /// Written where that point is recorded, so a later name that shares the
-    /// id (the body's first entry, the next statement's entry) never
-    /// replaces it.
-    mint_points: imbl::HashMap<
-        (crate::kernel::program_point::ProgramPointId, MintPlace),
-        ProgramPointSelector,
-    >,
+    /// The name each mint is spelled at: the narrowest recorded transition
+    /// that made it. A region's exit or a loop's head or exit is recorded
+    /// with the state its entry was, and the mints the path logged between
+    /// the two are the ones that transition made
+    /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
+    /// points that share an id cannot take each other's mints.
+    mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4020,6 +4017,12 @@ struct RecordedStates {
     /// order: a load registered in a memory between recorded points is read
     /// at the first recorded memory after it.
     memory_points: imbl::OrdMap<(u32, u32), ProgramPointSelector>,
+    /// The region whose recorded footprint ends at each memory, by that
+    /// exit memory: the first region recorded to change memory and end
+    /// there, so the narrowest of nested regions that end at one write.
+    /// A read is followed back across writes one lookup per write, instead
+    /// of trying recently recorded points in turn.
+    writing_regions: imbl::HashMap<crate::kernel::SharedMemory, CodeRegionRef>,
     /// The recorded point at which each scalar local first held each integer
     /// value, keyed like the locals' held-term index by the value's
     /// fingerprint and the local's name. A value no nearer state names is
@@ -4092,18 +4095,84 @@ struct RecordedStates {
     scope_at: imbl::OrdMap<ProgramPointSelector, ProofScopeNames>,
 }
 
-/// The kind of recorded point a mint is spelled at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(in crate::surface) enum MintPlace {
-    LoopHead,
-    LoopExit,
-    CallExit,
+/// The recorded transition a mint is named at, with what ranks it against
+/// another transition that also made the mint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MintName {
+    rank: MintNameRank,
+    selector: ProgramPointSelector,
+}
+
+/// Lower ranks name a mint first, whatever the recording order: the
+/// transition that made fewer mints (one inside another makes no more than
+/// it); then a loop's own head or exit over the region of its statement;
+/// then the later region in executable preorder, which for two regions that
+/// made exactly the same mints is the one inside the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct MintNameRank {
+    made: usize,
+    loop_point: std::cmp::Reverse<bool>,
+    region: std::cmp::Reverse<usize>,
 }
 
 /// Resource instance names in a proof scope: each name's instance and the
-/// resource it is. Persistent, so recording a point's scope is one clone.
-pub(crate) type ProofScopeNames =
-    crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>;
+/// resource it is, and the name each instance is bound under. Persistent, so
+/// recording a point's scope is one clone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProofScopeNames {
+    names: crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>,
+    /// The name each instance in scope is bound under: the latest binding
+    /// that named it, while that name still names it.
+    binders: crate::persistent::PersistentMap<crate::kernel::InstanceId, String>,
+}
+
+impl ProofScopeNames {
+    /// The instance and resource `name` names here.
+    pub(crate) fn get(&self, name: &str) -> Option<&(crate::kernel::InstanceId, String)> {
+        self.names.get(name)
+    }
+
+    /// The name `identity` is bound under here.
+    pub(crate) fn name_of(&self, identity: crate::kernel::InstanceId) -> Option<&str> {
+        self.binders.get(&identity).map(String::as_str)
+    }
+
+    /// Binds `name` to `identity` of `resource`. A name rebound to another
+    /// instance no longer names its earlier one.
+    pub(crate) fn insert(
+        &mut self,
+        name: String,
+        (identity, resource): (crate::kernel::InstanceId, String),
+    ) {
+        if let Some((earlier, _)) = self.names.get(&name)
+            && *earlier != identity
+            && self
+                .binders
+                .get(earlier)
+                .is_some_and(|bound| *bound == name)
+        {
+            let earlier = *earlier;
+            self.binders.remove(&earlier);
+        }
+        self.binders.insert(identity, name.clone());
+        self.names.insert(name, (identity, resource));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+        self.names.shares_root_with(&other.names) && self.binders.shares_root_with(&other.binders)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lookup_comparisons(&self, name: &str) -> usize {
+        self.names.lookup_comparisons(&name.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn binder_lookup_comparisons(&self, identity: crate::kernel::InstanceId) -> usize {
+        self.binders.lookup_comparisons(&identity)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
@@ -4141,8 +4210,9 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            mint_points: imbl::HashMap::new(),
+            mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
+            writing_regions: imbl::HashMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
             allocation_results: crate::persistent::PersistentMap::default(),
@@ -4264,6 +4334,17 @@ impl RecordedStates {
     ) -> Option<&(crate::kernel::InstanceId, String)> {
         let selector = self.recorded_spelling(selector.clone());
         self.scope_at.get(&selector)?.get(name)
+    }
+
+    /// The name `identity` was bound under in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_binder_at(
+        &self,
+        selector: &ProgramPointSelector,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<&str> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.name_of(identity)
     }
 
     fn record_effect(&mut self, effect: Option<&std::sync::Arc<crate::kernel::RegionFootprint>>) {
@@ -5455,54 +5536,118 @@ impl RecordedStates {
         instance: &crate::kernel::ResourceInstance,
     ) -> Option<ProgramPointSelector> {
         let introduced = instance.introduction()?;
-        let (selector, state) = self.minted_point(introduced.point, &introduced.minted_by)?;
+        let (selector, state) = self.minted_point(introduced.mint_id?)?;
         state
             .resource_instance_at_path(instance.identity(), &[])
             .is_some_and(|held| held.is_same_value(instance))
             .then_some(selector)
     }
 
-    /// The recorded point a mint at `point` is spelled at, with its state:
-    /// the call's exit for a `CallReturn` / `Produced` mint, the loop's head
-    /// or exit for a `LoopHead` / `Join` mint, as `mint_points` names them.
-    /// One lookup; the caller confirms in O(1) that the state holds what was
-    /// minted.
+    /// The recorded transition that made `mint`, with its state at the
+    /// transition's end: one lookup. The caller confirms in O(1) that the
+    /// state holds what was minted.
     pub(in crate::surface) fn minted_point(
         &self,
-        point: crate::kernel::program_point::ProgramPointId,
-        minted_by: &crate::kernel::model_fields::ModelMint,
+        mint: crate::kernel::model_fields::MintId,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
-        use crate::kernel::model_fields::ModelMint;
-        let place = match minted_by {
-            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => MintPlace::CallExit,
-            ModelMint::LoopHead => MintPlace::LoopHead,
-            ModelMint::Join => MintPlace::LoopExit,
-            // A contract-entry mint is spelled at the function's entry, by
-            // its kind of mint; a refinement has no point.
-            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
-        };
-        let selector = self.mint_points.get(&(point, place))?.clone();
+        let selector = self.mint_transitions.get(&mint)?.selector.clone();
         let state = self.get(&selector)?;
         Some((selector, state))
     }
 
-    /// Names the point a mint at `id` of kind `place` is spelled at, where
-    /// that point is recorded. The first name recorded for a mint stays.
-    /// Another point can share the id: a call's exit is the exit of each
-    /// region enclosing the call that ends with it (a statement and its call
-    /// expression), and two loop exits share one when nothing between them
-    /// moves memory. Any name that is kept stands for a state that the
-    /// reader's O(1) guard confirms holds the minted value.
-    fn record_mint_point(
+    /// Names the mints the transition ending at `selector` made: those its
+    /// path logged after the state recorded at the transition's entry. Each
+    /// keeps the name of lowest rank, so nested transitions (a call inside
+    /// its statement, a body inside its loop) name a mint innermost in any
+    /// recording order. Costs the mints the transition made.
+    fn name_mints(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, kind }) = selector else {
+            return;
+        };
+        let (loop_point, region_index) = match (region, kind) {
+            (CodeRegionRef::Region(index), ProgramPointKind::Exit) => (false, *index),
+            (CodeRegionRef::Loop(_), ProgramPointKind::Head | ProgramPointKind::Exit) => (true, 0),
+            _ => return,
+        };
+        let entry = ProgramPointSelector::from(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        });
+        let Some(entry) = self.get(&entry) else {
+            return;
+        };
+        let entry_log = entry.mint_log().clone();
+        self.name_mints_since(
+            selector,
+            &entry_log,
+            state.mint_log(),
+            loop_point,
+            region_index,
+        );
+    }
+
+    /// A loop's head is recorded before its entry, so that names the entry
+    /// shares with it stay the entry's. Recording the entry names the mints
+    /// the head and exit already recorded on this path made since it.
+    fn name_loop_mints_from_entry(
         &mut self,
-        id: crate::kernel::program_point::ProgramPointId,
-        place: MintPlace,
         selector: &ProgramPointSelector,
+        entry: &ExecutionState,
     ) {
-        crate::instrumentation::record_deterministic_work(1);
-        self.mint_points
-            .entry((id, place))
-            .or_insert_with(|| selector.clone());
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Loop(_),
+            kind: ProgramPointKind::Entry,
+        }) = selector
+        else {
+            return;
+        };
+        for kind in [ProgramPointKind::Head, ProgramPointKind::Exit] {
+            let point = ProgramPointSelector::from(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            });
+            let Some(log) = self.get(&point).map(|state| state.mint_log().clone()) else {
+                continue;
+            };
+            self.name_mints_since(&point, entry.mint_log(), &log, true, 0);
+        }
+    }
+
+    fn name_mints_since(
+        &mut self,
+        selector: &ProgramPointSelector,
+        entry_log: &crate::kernel::MintLog,
+        log: &crate::kernel::MintLog,
+        loop_point: bool,
+        region_index: usize,
+    ) {
+        let start = entry_log.len();
+        // An entry another path recorded spans nothing of this one.
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let rank = MintNameRank {
+            made: log.len() - start,
+            loop_point: std::cmp::Reverse(loop_point),
+            region: std::cmp::Reverse(region_index),
+        };
+        let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        for mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            if self
+                .mint_transitions
+                .get(&mint)
+                .is_none_or(|named| rank < named.rank)
+            {
+                self.mint_transitions.insert(
+                    mint,
+                    MintName {
+                        rank,
+                        selector: selector.clone(),
+                    },
+                );
+            }
+        }
     }
 
     /// The name of the recorded point a path reached, by that point's
@@ -5543,6 +5688,43 @@ impl RecordedStates {
             Some(selector) => Some((selector, self.get_exact(selector)?)),
             None => self.point_holding_shared_memory(memory),
         }
+    }
+
+    /// Index a region exit under its memory when the region changed memory
+    /// and no region already ends there. One lookup of the region's entry.
+    fn record_writing_region(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let entry = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        }));
+        let Some(before) = self.get(&entry) else {
+            return;
+        };
+        let exit = crate::kernel::intern_memory_ref(state.memory());
+        if crate::kernel::intern_memory_ref(before.memory()) == exit
+            || self.writing_regions.contains_key(&exit)
+        {
+            return;
+        }
+        self.writing_regions.insert(exit, region.clone());
+    }
+
+    /// The region whose recorded footprint ends at `memory` after changing
+    /// it, when one is recorded. One hash lookup.
+    fn region_writing_memory(
+        &self,
+        memory: &crate::kernel::SharedMemory,
+    ) -> Option<&CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.writing_regions.get(memory)
     }
 
     /// Select a recorded read by its own point and verify the retained view.
@@ -5591,7 +5773,31 @@ impl RecordedStates {
         &crate::kernel::BindingName,
         &ExecutionState,
     )> {
-        let fingerprint = crate::kernel::held_term_fingerprint(term);
+        self.point_naming_recorded(term.into())
+    }
+
+    /// The recorded point, and the scalar local, that introduced `variable`:
+    /// the same single index range as [`Self::point_naming_integer`], keyed by
+    /// the variable's own leaf.
+    pub(in crate::surface) fn point_naming_variable(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<(&ProgramPointSelector, &crate::kernel::BindingName)> {
+        let leaf = crate::kernel::WrittenMachineLeaf::Variable(variable);
+        let (selector, name, _) =
+            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf))?;
+        Some((selector, name))
+    }
+
+    fn point_naming_recorded(
+        &self,
+        term: crate::kernel::RecordedInteger<'_>,
+    ) -> Option<(
+        &ProgramPointSelector,
+        &crate::kernel::BindingName,
+        &ExecutionState,
+    )> {
+        let fingerprint = term.fingerprint();
         let mut key = (fingerprint, crate::kernel::BindingName::from(""));
         let mut found = self.value_points.get_key_value(&key);
         loop {
@@ -5602,7 +5808,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term.into())
+                && state.locals().holds_integer(name, term)
             {
                 return Some((selector, name, state));
             }
@@ -5831,33 +6037,14 @@ impl RecordedStates {
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
-            let place = match &selector {
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Loop(_),
-                    kind: ProgramPointKind::Head,
-                }) => Some(MintPlace::LoopHead),
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Loop(_),
-                    kind: ProgramPointKind::Exit,
-                }) => Some(MintPlace::LoopExit),
-                _ => None,
-            };
-            if let Some(place) = place {
-                self.record_mint_point(id, place, &selector);
-            }
         }
-        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: CodeRegionRef::Region(_),
-            kind: ProgramPointKind::Exit,
-        }) = &selector
-            && let Some(caller) = state.call_made_from()
-        {
-            self.record_mint_point(caller, MintPlace::CallExit, &selector);
-        }
+        self.name_mints(&selector, &state);
+        self.name_loop_mints_from_entry(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());
         }
+        self.record_writing_region(&selector, &state);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,
@@ -5962,6 +6149,17 @@ impl RecordedStates {
             && self.memory_points.get(&memory.read_identity()) == Some(&selector)
         {
             self.memory_points.remove(&memory.read_identity());
+        }
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+            && let Some(prior) = prior.as_ref()
+        {
+            let exit = crate::kernel::intern_memory_ref(prior.memory());
+            if self.writing_regions.get(&exit) == Some(region) {
+                self.writing_regions.remove(&exit);
+            }
         }
         if prior.is_some() {
             self.version = std::sync::Arc::new(RecordedStateVersion {
@@ -8493,6 +8691,10 @@ pub(crate) struct ParameterBinding<'a> {
     /// binding is the function's own: its requirements are elaborated from
     /// its declarations, as its contract is.
     pub(crate) globals: Option<&'a crate::languages::interface::GlobalDeclarations>,
+    /// The mints of the path whose terms a diagnostic describes, when the
+    /// caller holds its state: a model-field variable that path minted is
+    /// spelled by its origin there (`c.rank`).
+    pub(crate) mints: Option<&'a crate::kernel::MintLog>,
 }
 
 impl<'a> ParameterBinding<'a> {
@@ -8506,6 +8708,15 @@ impl<'a> ParameterBinding<'a> {
             index: None,
             naming: None,
             globals: None,
+            mints: None,
+        }
+    }
+
+    /// This binding describing the terms of `state`'s path.
+    pub(crate) fn with_mints_of(self, state: &'a ExecutionState) -> Self {
+        Self {
+            mints: Some(state.mint_log()),
+            ..self
         }
     }
 
@@ -12015,6 +12226,34 @@ impl ClickError {
             self.diagnostic = Some(std::sync::Arc::new(diagnostic));
             self.rendered = std::sync::OnceLock::new();
         }
+        self
+    }
+
+    /// Reports a verification stop at the step whose search it left:
+    /// `diagnostic` names that step and its held goal. The diagnostic the
+    /// stop carried, a search candidate's, is kept as a search failure, and
+    /// the candidate's tactic is no longer reported as the failed one.
+    pub(crate) fn with_stop_reported_at_step(
+        mut self,
+        diagnostic: proof_diagnostics::ProofFailureDiagnostic,
+    ) -> Self {
+        if let Some(candidate) = self.diagnostic.replace(std::sync::Arc::new(diagnostic)) {
+            let strategy = match self.failed_tactic {
+                Some(tactic) => format!("checked candidate ({tactic})"),
+                None => "checked candidate".to_owned(),
+            };
+            let mut failures = self.search_failures.as_deref().cloned().unwrap_or_default();
+            failures.push(proof_diagnostics::ProofSearchFailure {
+                strategy,
+                reason: candidate.reason.clone(),
+                kind: "Stopped".to_owned(),
+                diagnostic: Some(candidate),
+                premise_excerpt: None,
+            });
+            self.search_failures = Some(std::sync::Arc::new(failures));
+        }
+        self.failed_tactic = None;
+        self.rendered = std::sync::OnceLock::new();
         self
     }
 

@@ -62,7 +62,7 @@ pub(in crate::kernel) mod step_effect;
 
 use crate::kernel::memory_history::with_extended_dag_bridging;
 pub(crate) use crate::kernel::primitives::ProgramPoint;
-use crate::kernel::primitives::program_point::{PathLink, ProgramPointId};
+use crate::kernel::primitives::program_point::{ExactPointKey, PathLink, ProgramPointId};
 use crate::kernel::primitives::*;
 use crate::kernel::{MachineCastSpelling, cast_term};
 
@@ -527,7 +527,7 @@ impl Explanation {
 
 thread_local! {
     static PATH_CELL_VERSION_MEMO: std::cell::RefCell<
-        std::collections::HashMap<(ProgramPointId, Address, AccessExtent), PathLink>,
+        std::collections::HashMap<(ExactPointKey, Address, AccessExtent), PathLink>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -565,7 +565,7 @@ pub(crate) fn cell_version_on_path(
             let Some(id) = current.id() else {
                 break current;
             };
-            let key = (id, pointer.clone(), bytes);
+            let key = (id.exact_key(), pointer.clone(), bytes);
             if let Some(hit) = PATH_CELL_VERSION_MEMO.with(|memo| memo.borrow().get(&key).cloned())
             {
                 break hit;
@@ -814,7 +814,7 @@ pub(crate) fn same_at_states(
     Sameness::Unknown {
         at: None,
         why: Stop {
-            change: replacing_change(left_version, right_version),
+            change: replacing_change((left_version, left), (right_version, right)),
             reason: StopReason::DifferentVersion,
         },
     }
@@ -826,14 +826,21 @@ pub(crate) fn same_at_states(
 /// other side's mint is the step that replaced it. Where neither side was
 /// minted as an arbitrary model — a folded constant, a value an `ensures`
 /// relates — nothing is claimed.
-fn replacing_change(left: &Version, right: &Version) -> Change {
+/// Each value's origin is read from the state that holds it, whose path
+/// minted it: one lookup per side.
+fn replacing_change(
+    (left, left_state): (&Version, StatePoint<'_>),
+    (right, right_state): (&Version, StatePoint<'_>),
+) -> Change {
     let (Version::Field(left), Version::Field(right)) = (left, right);
-    let mint = |value: &AlgebraicValue| {
-        crate::kernel::model_fields::algebraic_value_variable(value)
-            .and_then(crate::kernel::model_fields::registered_model_field_origin)
-            .map(|origin| origin.minted_by)
+    let mint = |value: &AlgebraicValue, point: StatePoint<'_>| {
+        let variable = crate::kernel::model_fields::algebraic_value_variable(value)?;
+        point
+            .state()
+            .model_field_origin(variable)
+            .map(|origin| origin.minted_by.clone())
     };
-    let replaced = [mint(left), mint(right)]
+    let replaced = [mint(left, left_state), mint(right, right_state)]
         .into_iter()
         .flatten()
         .find(|mint| {

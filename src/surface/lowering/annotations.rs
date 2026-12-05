@@ -576,6 +576,21 @@ pub(in crate::surface) fn check_resource_field_schemas(
 /// starts for the same reason. One insert per field of each declared binder,
 /// over the clause list the verification is about to walk anyway.
 pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) {
+    entry_model_field_origins(function);
+}
+
+/// The origins of one verified function's entry model fields, for the
+/// claim's caller state to record (`ExecutionState::record_model_field_origins`),
+/// so every state on its paths spells them `old(c.rank)`. Registers each
+/// binder's instance spelling as it goes. One entry per field of each
+/// declared binder.
+pub(in crate::surface) fn entry_model_field_origins(
+    function: &FunctionBlock,
+) -> Vec<(
+    crate::kernel::Variable,
+    crate::kernel::model_fields::ModelFieldOrigin,
+)> {
+    let mut origins = Vec::new();
     let bindings = function
         .requires
         .iter()
@@ -625,7 +640,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
             let Some(variable) = crate::kernel::algebraic_value_variable(value) else {
                 continue;
             };
-            crate::kernel::model_fields::register_model_field_variable(
+            origins.push((
                 variable,
                 crate::kernel::model_fields::ModelFieldOrigin {
                     identity: instance,
@@ -636,12 +651,13 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
-            );
+            ));
         }
-        crate::kernel::model_fields::register_instance_spelling(instance, &spelling);
     }
+    origins
 }
 
 fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
@@ -6501,9 +6517,6 @@ impl AnnotationLowerer<'_> {
         } else {
             access.identity
         };
-        if let Some(identity) = identity.instance() {
-            crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
-        }
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
                 state
@@ -9672,8 +9685,10 @@ impl AnnotationLowerer<'_> {
             {
                 Ok(SpecExpression::value(pointer))
             }
-            // An entry read names the aggregate place recorded at entry,
-            // including a by-value parameter's private copy. Later automatic
+            // An entry read names the aggregate place recorded at entry. A
+            // proof binds a by-value parameter's argument, the input object,
+            // in the entry values above, so its private copy is read here
+            // only where no argument is bound. Later automatic
             // locals have no entry binding. Static storage also keeps its
             // place in other fixed-memory contexts.
             None if matches!(environment.current_point, SpecPoint::At(_))

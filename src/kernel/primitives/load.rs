@@ -209,7 +209,7 @@ impl PartialOrd for Load {
 /// iteration order, and an id is a probe slot that depends on what the
 /// session interned before. Two loads compare first by their content hash,
 /// an O(1) key. The cell's terms hash by their stored content fingerprints,
-/// and the point by its sequence within the session
+/// and the point by its sequence within its function
 /// ([`super::program_point::ProgramPointId`]), never by an allocation id or
 /// arena token, so the hash does not depend on what ran before.
 ///

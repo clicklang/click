@@ -915,6 +915,7 @@ impl<'a> Proof<'a> {
                 context.resource_environment,
                 context.spec_definitions.functions,
                 instance,
+                self.scope_name_of(instance.identity()).as_deref(),
                 plan.partition
                     .body_clauses_for_case(plan.case_indices[index])
                     .unwrap_or_default(),

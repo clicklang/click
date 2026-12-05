@@ -753,7 +753,7 @@ mod tests {
                 node: AlgebraicTermNode::Variable(Variable(id)),
             };
             let pointer =
-                pure_pointer("identity", vec![PureFunctionArgument::Algebraic(model)], 16);
+                pure_pointer("identity", vec![PureFunctionArgument::algebraic(model)], 16);
             labels.immutable_pointer_name(&pointer, "cached_child");
             labels.pointer_value_name(&pointer);
         }

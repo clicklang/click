@@ -1,3 +1,4 @@
+use super::exact_key::ExactCastKey;
 use super::*;
 use crate::kernel::RetainedProgramValue;
 use crate::kernel::execution_value::WrittenOperandLeaf;
@@ -9,6 +10,7 @@ pub(crate) struct WrittenCompound {
     parts: Box<[WrittenCompoundPart]>,
     has_written_source: bool,
     native: OnceLock<OldMachineTerm>,
+    exact_cast_key: OnceLock<Option<ExactCastKey>>,
 }
 
 #[derive(Debug)]
@@ -147,6 +149,7 @@ impl WrittenCompound {
             parts: parts.into_boxed_slice(),
             has_written_source,
             native: OnceLock::new(),
+            exact_cast_key: OnceLock::new(),
         }
     }
 
@@ -156,6 +159,15 @@ impl WrittenCompound {
 
     pub(in crate::kernel) fn parts(&self) -> &[WrittenCompoundPart] {
         &self.parts
+    }
+
+    pub(super) fn exact_cast_key(&self) -> Option<&ExactCastKey> {
+        if !matches!(self.parts.first(), Some(WrittenCompoundPart::Cast(..))) {
+            return None;
+        }
+        self.exact_cast_key
+            .get_or_init(|| ExactCastKey::from_parts(&self.parts))
+            .as_ref()
     }
 
     pub(super) fn word(&self) -> &OldMachineTerm {

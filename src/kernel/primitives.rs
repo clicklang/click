@@ -247,9 +247,49 @@ pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
 };
 mod integer;
-pub(crate) use integer::clear_machine_observation_memo;
 pub(in crate::kernel) use integer::{ApplicationSlot, ApplicationSlotRewrite};
+pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
 mod kernel_term;
+
+/// The trailing `± literal` chain the low-word constructors
+/// (`OldMachineTerm::uint32_from_64` and `KernelTerm::checking_low_word`)
+/// peel from a 64-bit operand: its first piece, its length and its net
+/// 32-bit offset.
+#[derive(Clone, Copy, Default)]
+struct TrailingLiterals {
+    first: Option<TrailingLiteral>,
+    count: usize,
+    offset: u32,
+}
+
+/// One peeled piece: `x op k` (`Right`) or `k + x` (`Left`).
+#[derive(Clone, Copy)]
+enum TrailingLiteral {
+    Right(crate::kernel::MachineBinaryOp, u32),
+    Left(u32),
+}
+
+impl TrailingLiterals {
+    fn push(&mut self, piece: TrailingLiteral) {
+        self.first.get_or_insert(piece);
+        self.count += 1;
+        self.offset = match piece {
+            TrailingLiteral::Right(crate::kernel::MachineBinaryOp::Subtract, low) => {
+                self.offset.wrapping_sub(low)
+            }
+            TrailingLiteral::Right(_, low) | TrailingLiteral::Left(low) => {
+                self.offset.wrapping_add(low)
+            }
+        };
+    }
+
+    /// The one piece when the chain has exactly one, kept in its written
+    /// form; a longer chain is summarized by its offset.
+    fn single(&self) -> Option<TrailingLiteral> {
+        (self.count == 1).then_some(self.first).flatten()
+    }
+}
+
 pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
     KernelMatch, KernelTermExport, KernelTermImport,
@@ -318,6 +358,7 @@ mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
+pub(crate) use memory_state::RecordedInteger;
 pub(crate) use memory_state::held_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
 mod statement_sequence;
@@ -4976,19 +5017,27 @@ pub enum AlgebraicTermNode {
 }
 
 impl AlgebraicTermNode {
-    /// The load term at the same memory and address as a
-    /// [`AlgebraicTermNode::MemoryLoad`], decoded at its algebraic type
-    /// ([`LoadKind::Algebraic`]): a walker reaches its memory and address as
-    /// it reaches a scalar load's, and a load-atom comparison compares it as
-    /// it compares one. It is no integer read of the cell: it equals no C
-    /// scalar read, and no fact about one names it.
+    /// Select the written cell at the algebraic decoding, preserving an
+    /// already selected read point and sharing load identity with other reads
+    /// of the cell.
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn written_memory_read(
+        point: &ProgramPoint,
+        pointer: &Address,
+        algebraic_type: &AlgebraicType,
+    ) -> WrittenMachineRead {
+        KernelMemoryRead::at(point.clone(), pointer)
+            .written_read(LoadKind::of_algebraic(algebraic_type))
+    }
+
+    /// The written algebraic read as a native term for load comparisons and
+    /// walkers that still consume one.
     pub(crate) fn memory_load_carrier(
         point: &ProgramPoint,
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> OldMachineTerm {
-        KernelMemoryRead::at(point.clone(), pointer)
-            .written_scalar(LoadKind::of_algebraic(algebraic_type))
+        Self::written_memory_read(point, pointer, algebraic_type).into_word()
     }
 
     /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
@@ -5092,12 +5141,98 @@ pub enum PureFunctionArgument {
     /// mathematical observation. Readers borrow its operand view.
     SharedMachine(SharedMachineIntegerTerm),
     Integer(SharedIntegerTerm),
-    Algebraic(AlgebraicTerm),
+    Algebraic(AlgebraicArgument),
     ArrayRef {
         point: Option<ProgramPoint>,
         pointer: ProgramValue,
         element_type: ProgramType,
     },
+}
+
+/// An algebraic call argument. It is immutable and shared by its clones, so
+/// the kernel root its storage key is built from is imported once per
+/// argument value rather than once per key.
+///
+/// The written old form is transitional: readers still borrow it through
+/// `Deref`, and it is removed once every reader uses the root.
+#[derive(Clone)]
+pub struct AlgebraicArgument(std::sync::Arc<AlgebraicArgumentData>);
+
+struct AlgebraicArgumentData {
+    old_form: AlgebraicTerm,
+    key_root: std::sync::OnceLock<crate::kernel::KernelTerm>,
+}
+
+impl AlgebraicArgument {
+    pub fn old_form(&self) -> &AlgebraicTerm {
+        &self.0.old_form
+    }
+
+    pub fn into_old_form(self) -> AlgebraicTerm {
+        match std::sync::Arc::try_unwrap(self.0) {
+            Ok(data) => data.old_form,
+            Err(shared) => shared.old_form.clone(),
+        }
+    }
+
+    /// The exact-field import of this argument, from which its storage key
+    /// is built: imported on first use and shared by every clone.
+    pub(in crate::kernel) fn key_root(&self) -> &crate::kernel::KernelTerm {
+        self.0.key_root.get_or_init(|| {
+            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(&self.0.old_form)
+        })
+    }
+}
+
+impl From<AlgebraicTerm> for AlgebraicArgument {
+    fn from(old_form: AlgebraicTerm) -> Self {
+        Self(std::sync::Arc::new(AlgebraicArgumentData {
+            old_form,
+            key_root: std::sync::OnceLock::new(),
+        }))
+    }
+}
+
+impl std::ops::Deref for AlgebraicArgument {
+    type Target = AlgebraicTerm;
+    fn deref(&self) -> &AlgebraicTerm {
+        &self.0.old_form
+    }
+}
+
+impl std::fmt::Debug for AlgebraicArgument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.old_form.fmt(f)
+    }
+}
+
+impl PartialEq for AlgebraicArgument {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.old_form == other.0.old_form
+    }
+}
+
+impl Eq for AlgebraicArgument {}
+
+impl std::hash::Hash for AlgebraicArgument {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.old_form.hash(state)
+    }
+}
+
+impl PartialOrd for AlgebraicArgument {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AlgebraicArgument {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+            return std::cmp::Ordering::Equal;
+        }
+        self.0.old_form.cmp(&other.0.old_form)
+    }
 }
 
 /// A condition rewritten by a rewrite of scalar terms: as the condition of
@@ -5560,6 +5695,11 @@ impl AlgebraicValue {
 }
 
 impl PureFunctionArgument {
+    /// An algebraic argument from its written form.
+    pub fn algebraic(value: AlgebraicTerm) -> Self {
+        Self::Algebraic(value.into())
+    }
+
     /// Numeric identity for typed argument matching. The stored argument keeps
     /// its exact producer payload; only checking asks for this observation.
     pub(crate) fn machine_identity(&self) -> Option<SharedMachineIntegerTerm> {
@@ -9630,15 +9770,18 @@ impl std::fmt::Debug for AllocationSize {
 
 impl AllocationSize {
     pub(crate) fn from_value(value: crate::kernel::ExecutionValue) -> Option<Self> {
-        let kind = match value.program_type() {
-            ProgramType::Int32 => AllocationSizeKind::Int32,
-            ProgramType::UInt64 => AllocationSizeKind::UInt64,
+        use crate::kernel::execution_value::OwnedIntegerOperand;
+        let (carrier, operand) = value.into_written_integer().ok()?;
+        let kind = match carrier {
+            MachineIntegerType::Int32 => AllocationSizeKind::Int32,
+            MachineIntegerType::UInt64 => AllocationSizeKind::UInt64,
             _ => return None,
         };
-        Some(Self {
-            bytes: StoredMachineTerm::from_value(value)?,
-            kind,
-        })
+        let bytes = match operand {
+            OwnedIntegerOperand::Written(word) => StoredMachineTerm::new(carrier, word),
+            OwnedIntegerOperand::Retained(producer) => producer,
+        };
+        Some(Self { bytes, kind })
     }
 
     pub fn new(bytes: OldMachineTerm, kind: AllocationSizeKind) -> Self {
@@ -10760,10 +10903,13 @@ struct MemoryArena {
     static_block_versions: Vec<Option<StaticBlockVersions>>,
     /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
-    /// The last program point sequence this arena handed out
-    /// ([`program_point::ProgramPointId`]). Shared by every capture of the
+    /// The token of the current program point numbering and the last
+    /// sequence it handed out ([`program_point::ProgramPointId`]). Each
+    /// verified function starts a numbering of its own
+    /// ([`start_program_point_numbering`]), so a point's sequence counts only
+    /// that function's points. The counter is shared by every capture of the
     /// arena, so restoring a capture never hands out a sequence again.
-    point_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    point_numbering: (u32, std::sync::Arc<std::sync::atomic::AtomicU32>),
 }
 
 impl MemoryArena {
@@ -11038,7 +11184,13 @@ impl MemoryShallowIdentity {
 thread_local! {
     static C_MEMORY_ARENA: std::cell::RefCell<(u32, MemoryArena)> = std::cell::RefCell::new((
         NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        MemoryArena::default(),
+        MemoryArena {
+            point_numbering: (
+                NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                Default::default(),
+            ),
+            ..MemoryArena::default()
+        },
     ));
     static C_MEMORY_DERIVATION_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -11098,7 +11250,8 @@ pub(crate) fn program_point_sequence_count() -> u32 {
         arena
             .borrow()
             .1
-            .point_sequence
+            .point_numbering
+            .1
             .load(std::sync::atomic::Ordering::Relaxed)
     })
 }
@@ -11106,12 +11259,10 @@ pub(crate) fn program_point_sequence_count() -> u32 {
 fn next_program_point_sequence() -> (u32, u32) {
     C_MEMORY_ARENA.with(|arena| {
         let arena = arena.borrow();
-        let previous = arena
-            .1
-            .point_sequence
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (token, sequence) = &arena.1.point_numbering;
+        let previous = sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         (
-            arena.0,
+            *token,
             previous
                 .checked_add(1)
                 .expect("program point sequence exhausted"),
@@ -11124,6 +11275,21 @@ pub(super) fn start_fresh_memory_arena() {
         *arena.borrow_mut() = (
             NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             MemoryArena::default(),
+        );
+    });
+    start_program_point_numbering();
+}
+
+/// Starts numbering program points from one under a fresh token, for the
+/// function about to be verified. A point's hash and order use its sequence
+/// ([`program_point::ProgramPointId`]), so they count only this function's
+/// own points, whatever an earlier function in the same session numbered.
+/// The fresh token keeps every id unique within the process.
+pub(super) fn start_program_point_numbering() {
+    C_MEMORY_ARENA.with(|arena| {
+        arena.borrow_mut().1.point_numbering = (
+            NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            Default::default(),
         );
     });
 }
@@ -11654,6 +11820,102 @@ pub struct ExecutionState {
     pub(crate) aggregate_step_objects: crate::persistent::PersistentMap<u32, Address>,
     /// Literal values of this frame. Objects themselves have static storage duration.
     pub(crate) literal_values: Arc<PersistentMap<StringLiteralId, StoredExecutionValue>>,
+    /// The mints this path has made, in the order it made them
+    /// (`crate::kernel::model_fields::MintId`). Provenance only.
+    pub(crate) mint_log: MintLog,
+}
+
+/// The mints one path has made, oldest first. A fork shares the log, and each
+/// path then appends only its own mints, so a mint is in the log of exactly
+/// the states descended from the one that made it; nothing ever merges two
+/// logs. The surface names each mint at the narrowest recorded transition
+/// whose span of this log holds it.
+///
+/// The log also carries what each model-field variable this path minted
+/// stands for (`crate::kernel::model_fields::ModelFieldOrigin`), written by
+/// the step that minted it and by a later step that moved it, so a reader of
+/// a state finds the origin of a value it holds in one lookup and a sibling
+/// path's mints are not in it. Provenance only: two states compare, hash and
+/// order alike whatever their logs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MintLog {
+    mints: imbl::Vector<crate::kernel::model_fields::MintId>,
+    origins: PersistentMap<Variable, Arc<crate::kernel::model_fields::ModelFieldOrigin>>,
+}
+
+impl MintLog {
+    pub(crate) fn len(&self) -> usize {
+        self.mints.len()
+    }
+
+    /// What a model-field variable this path minted stands for: one lookup.
+    pub(crate) fn origin(
+        &self,
+        variable: Variable,
+    ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
+        self.origins.get(&variable).map(Arc::as_ref)
+    }
+
+    /// The comparisons one origin lookup makes, for scaling regressions.
+    #[cfg(test)]
+    pub(crate) fn origin_lookup_comparisons(&self, variable: Variable) -> usize {
+        self.origins.lookup_comparisons(&variable)
+    }
+
+    /// Records the origins of the variables a mint drew. A variable keeps the
+    /// origin of the mint that first drew it on this path.
+    fn record_origins(
+        &mut self,
+        origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+    ) {
+        for (variable, origin) in origins {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.origins.get(&variable).is_none() {
+                self.origins.insert(variable, Arc::new(origin));
+            }
+        }
+    }
+
+    /// The mints made at positions `range` of this log.
+    pub(crate) fn made_in(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = &crate::kernel::model_fields::MintId> {
+        self.mints.focus().narrow(range).into_iter()
+    }
+
+    /// Whether this log continues `earlier`: it has at least its entries and
+    /// agrees on its last one. A constant-cost check of the shared prefix.
+    pub(crate) fn continues(&self, earlier: &Self) -> bool {
+        let Some(last) = earlier.len().checked_sub(1) else {
+            return true;
+        };
+        self.mints.get(last).is_some() && self.mints.get(last) == earlier.mints.get(last)
+    }
+}
+
+impl PartialEq for MintLog {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for MintLog {}
+
+impl std::hash::Hash for MintLog {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl PartialOrd for MintLog {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MintLog {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 /// A reference at a written call.
@@ -11971,6 +12233,87 @@ impl ProgramExpression {
 }
 
 impl ExecutionState {
+    /// Logs a mint this path just made, with the origins of the field
+    /// variables it drew: the only way a log's mints grow.
+    pub(crate) fn record_mint(
+        &mut self,
+        mint: Option<crate::kernel::model_fields::MintId>,
+        origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+    ) {
+        if let Some(mint) = mint {
+            self.mint_log.mints.push_back(mint);
+        }
+        self.mint_log.record_origins(origins);
+    }
+
+    /// Stand for a path that went on to `path`: a function-exit frontier
+    /// keeps its entry frame as its state, but the returned path made the
+    /// mints the returning statement's facts are stated over.
+    pub(crate) fn carry_mints_of(&mut self, path: &ExecutionState) {
+        self.mint_log = path.mint_log.clone();
+    }
+
+    /// [`Self::carry_mints_of`] for several returned paths of one statement:
+    /// only when every path made the same mints, so their facts are stated
+    /// over one log. Work is one comparison per path's mints.
+    pub(crate) fn carry_mints_shared_by(&mut self, paths: &[&ExecutionState]) {
+        let Some((first, rest)) = paths.split_first() else {
+            return;
+        };
+        if rest
+            .iter()
+            .all(|path| path.mint_log.mints == first.mint_log.mints)
+        {
+            self.carry_mints_of(first);
+        }
+    }
+
+    /// Records the origins of field variables a mint outside execution drew
+    /// for this path: a contract's entry model, or a join interface's.
+    pub(crate) fn record_model_field_origins(
+        &mut self,
+        origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+    ) {
+        self.mint_log.record_origins(origins);
+    }
+
+    /// What a model-field variable this path minted stands for.
+    pub(crate) fn model_field_origin(
+        &self,
+        variable: Variable,
+    ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
+        self.mint_log.origin(variable)
+    }
+
+    /// Records that a fold placed a minted field variable in another
+    /// instance's field. The value keeps its mint's reason; its spelling now
+    /// names the instance that holds it. One lookup and one insert.
+    pub(crate) fn record_folded_model_field(
+        &mut self,
+        variable: Variable,
+        holder: crate::kernel::model_fields::ModelFieldHolder,
+    ) {
+        let Some(origin) = self.mint_log.origin(variable) else {
+            return;
+        };
+        // A contract's entry model is always `old(owner.field)`, wherever it
+        // is held; nothing new names it.
+        if matches!(
+            origin.minted_by,
+            crate::kernel::model_fields::ModelMint::ContractEntry { .. }
+        ) || origin.current_holder() == holder
+        {
+            return;
+        }
+        let mut moved = origin.clone();
+        moved.holder = Some(holder);
+        self.mint_log.origins.insert(variable, Arc::new(moved));
+    }
+
+    pub(crate) fn mint_log(&self) -> &MintLog {
+        &self.mint_log
+    }
+
     /// Records the term call `call` of the running statement returned.
     pub(super) fn set_step_result(&mut self, call: u32, value: ProgramValue) {
         self.set_retained_step_result(call, value.into());
@@ -12582,6 +12925,56 @@ pub(super) enum ConditionMatchKey {
     UnsignedOrder(bool, [NumericWordKey; 2]),
     /// Signed addition overflow, with commutative operands ordered.
     OverflowAdd([NumericWordKey; 2]),
+}
+
+/// `PureFactContext::condition_facts_by_sides`: condition facts filed by
+/// their [`ConditionMatchKey`], read only by exact key.
+///
+/// The map orders its keys by a hash taken when a key is filed or looked up,
+/// then by the key's own order, so two different keys order in one
+/// comparison instead of a walk of both keys to their first difference. The
+/// hash reads interned identities, so that order can differ between runs
+/// and threads. Hash comparisons charge no work; only a hash tie, in
+/// practice the key found, runs the key's charged comparison, so a lookup
+/// charges the same whatever the map's shape. This type offers only exact
+/// lookup and insertion: never iterate it in key order.
+#[derive(Clone, Default)]
+pub(super) struct ConditionSideIndex(
+    crate::persistent::PersistentMap<
+        (u64, ConditionMatchKey),
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
+    >,
+);
+
+impl ConditionSideIndex {
+    fn hash(key: &ConditionMatchKey) -> u64 {
+        let mut state = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(key, &mut state);
+        std::hash::Hasher::finish(&state)
+    }
+
+    pub(super) fn get(
+        &self,
+        key: &ConditionMatchKey,
+    ) -> Option<&crate::persistent::PersistentMap<WrittenConditionKey, bool>> {
+        let hash = Self::hash(key);
+        self.0
+            .get_by(|(stored_hash, stored)| hash.cmp(stored_hash).then_with(|| key.cmp(stored)))
+    }
+
+    pub(super) fn with_inserted(
+        &self,
+        key: ConditionMatchKey,
+        facts: crate::persistent::PersistentMap<WrittenConditionKey, bool>,
+    ) -> Self {
+        Self(self.0.with_inserted((Self::hash(&key), key), facts))
+    }
+}
+
+impl std::fmt::Debug for ConditionSideIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "ConditionSideIndex({} keys)", self.0.len())
+    }
 }
 
 /// The block and first symbolic atom (canonical) of a memory base; see
@@ -13342,10 +13735,15 @@ pub struct ResourceInstance {
 /// Where a resource instance's model was minted, and by which kind of mint,
 /// recorded where the mint allocates it. A fact can name an instance that its
 /// binder no longer holds; the surface names it as it was at this point.
+/// It also keeps the source binder that first named the instance, so a
+/// refusal can name the instances it is about as the proof did.
 /// Provenance only: two instances compare, hash and order alike whatever
 /// their introductions.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct InstanceIntroduction(Option<Arc<IntroducedAt>>);
+pub(crate) struct InstanceIntroduction {
+    at: Option<Arc<IntroducedAt>>,
+    source_name: Option<Arc<str>>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct IntroducedAt {
@@ -13354,23 +13752,30 @@ pub(crate) struct IntroducedAt {
     /// spelling depends on `minted_by`.
     pub(crate) point: crate::kernel::program_point::ProgramPointId,
     pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+    /// The mint itself, which the path that made it logs.
+    pub(crate) mint_id: Option<crate::kernel::model_fields::MintId>,
 }
 
 impl InstanceIntroduction {
     pub(crate) fn at(
         point: Option<crate::kernel::program_point::ProgramPointId>,
         minted_by: &crate::kernel::model_fields::ModelMint,
+        mint_id: Option<crate::kernel::model_fields::MintId>,
     ) -> Self {
-        Self(point.map(|point| {
-            Arc::new(IntroducedAt {
-                point,
-                minted_by: minted_by.clone(),
-            })
-        }))
+        Self {
+            at: point.map(|point| {
+                Arc::new(IntroducedAt {
+                    point,
+                    minted_by: minted_by.clone(),
+                    mint_id,
+                })
+            }),
+            source_name: None,
+        }
     }
 
     pub(crate) fn get(&self) -> Option<&IntroducedAt> {
-        self.0.as_deref()
+        self.at.as_deref()
     }
 }
 
@@ -13454,10 +13859,39 @@ impl ResourceInstance {
         })
     }
 
-    /// This instance, recorded as minted at `introduction`.
+    /// This instance, recorded as minted at `introduction`. A source name
+    /// already recorded stays.
     pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+        let source_name = self.introduction.source_name.take();
         self.introduction = introduction;
+        if self.introduction.source_name.is_none() {
+            self.introduction.source_name = source_name;
+        }
         self
+    }
+
+    /// The source binder that first named this instance, if one has.
+    pub(crate) fn source_name(&self) -> Option<&str> {
+        self.introduction.source_name.as_deref()
+    }
+
+    /// This instance named `name` by its source binder, unless a binder
+    /// already named it: the first name an instance is given is the one it
+    /// keeps.
+    pub(crate) fn with_source_name(mut self, name: &str) -> Self {
+        if self.introduction.source_name.is_none() {
+            self.introduction.source_name = Some(Arc::from(name));
+        }
+        self
+    }
+
+    /// This instance named as `source` is, for an instance rebuilt from it:
+    /// only the source name carries over, not where the model was minted.
+    pub(crate) fn with_source_name_of(self, source: &Self) -> Self {
+        match source.source_name() {
+            Some(name) => self.with_source_name(name),
+            None => self,
+        }
     }
 
     pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
@@ -16445,6 +16879,33 @@ impl ReasoningPolicy {
     }
 }
 
+/// Each admitted fact's admission ordinal: one lookup per fact, so a
+/// selection sorts by it in `O(k log n)` for `k` selected of `n` admitted.
+#[derive(Clone, Debug, Default)]
+pub(super) struct FactAdmissionOrder {
+    /// A B-tree like `prop_facts`: admission copies about one wide node per
+    /// level, where an AVL path would copy one node per bit of the context's
+    /// size on the step that admits a fact.
+    ordinals: imbl::OrdMap<Proposition, u64>,
+    next: u64,
+}
+
+impl FactAdmissionOrder {
+    /// Records `fact`'s ordinal when it is admitted for the first time.
+    pub(super) fn admit(&mut self, fact: &Proposition) {
+        if let imbl::ordmap::Entry::Vacant(entry) = self.ordinals.entry(fact.clone()) {
+            entry.insert(self.next);
+            self.next += 1;
+        }
+    }
+
+    /// The ordinal `fact` was admitted with.
+    pub(super) fn ordinal(&self, fact: &Proposition) -> Option<u64> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.ordinals.get(fact).copied()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PureFactContext {
     /// Debug builds only: the width each variable of this context's facts is
@@ -16453,6 +16914,11 @@ pub struct PureFactContext {
     pub(super) variable_widths: imbl::OrdMap<Variable, CarrierWidth>,
     /// Shared ordered projection used when checked paths publish this context.
     pub(super) execution_fact_projection: super::execution_facts::ContextFacts,
+    /// The order each fact was first admitted in, to this context or the one
+    /// it was restricted from. Planning returns the premises it selects in
+    /// this order, never in interned-id order, which depends on what other
+    /// sessions in the process interned first.
+    pub(super) fact_admission: FactAdmissionOrder,
     /// Persistent syntax adjacency for atomic certificate planning. Unlike
     /// free-variable indexes, this never scans state contents.
     pub(super) atomic_connection_facts:
@@ -16509,10 +16975,7 @@ pub struct PureFactContext {
     /// reads the keys its own sides and their recorded-equality classes
     /// spell, so `has_condition_fact` never visits an unrelated fact.
     /// Derived incrementally from `condition_facts`.
-    pub(super) condition_facts_by_sides: crate::persistent::PersistentMap<
-        ConditionMatchKey,
-        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
-    >,
+    pub(super) condition_facts_by_sides: ConditionSideIndex,
     /// Stage 5, rule L-Eq: each `Bool` equality fact `a == b` filed under
     /// both operands, with the fact's truth, so a decision of one operand
     /// reads its partners without visiting any other fact.

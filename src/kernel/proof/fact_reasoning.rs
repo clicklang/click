@@ -1523,6 +1523,20 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
     )
 }
 
+/// Whether two propositions state one condition and differ only in how its
+/// truth is written: a `not` around it, or an order whose relation is
+/// mirrored or complemented over the same operands. Two
+/// [`condition_polarity_equivalent`] propositions that differ in anything
+/// else, such as an operand or the comparison kind, do not.
+pub(crate) fn differs_only_in_polarity(left: &Proposition, right: &Proposition) -> bool {
+    shared_orders_match(left, right, false)
+        || matches!(
+            (condition_claim(left), condition_claim(right)),
+            (Some((left, left_value)), Some((right, right_value)))
+                if left == right && left_value == right_value
+        )
+}
+
 /// [`condition_polarity_equivalent`] over every order family the kernel
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
@@ -3192,7 +3206,7 @@ mod tests {
                     StoredConditionTerm::int32_equal(
                         OldMachineTerm::ClickFunctionApplication {
                             name: "observe".into(),
-                            arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
+                            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                                 algebraic_type: ty.clone(),
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             })],

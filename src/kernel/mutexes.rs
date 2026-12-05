@@ -2080,6 +2080,12 @@ impl MutexLedger {
             budget,
         )?;
         let mut next = state.clone();
+        next.record_mint(
+            fresh
+                .introduction()
+                .and_then(|introduced| introduced.mint_id),
+            crate::kernel::model_fields::minted_instance_origins(&fresh),
+        );
         site.install(&mut next, memory);
         next.mutex_ledger = Some(ledger.with_inserted(
             mutex.clone(),

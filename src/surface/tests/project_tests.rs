@@ -2137,6 +2137,8 @@ pub(super) fn combine_names_and_work_in_order(
         .stack_size(64 << 20)
         .spawn(move || {
             let sources = [("pipe.c", c_source.as_str())];
+            let combine_claim =
+                crate::surface::claim_labels::claim(&click_source, &sources, "} ‸by {");
             let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
                 if selected {
                     verify_c_sources_functions(&click_source, &sources, ["combine".to_string()])
@@ -2149,7 +2151,7 @@ pub(super) fn combine_names_and_work_in_order(
             });
             let work = samples
                 .into_iter()
-                .filter(|sample| sample.tactic.claim.starts_with("combine."))
+                .filter(|sample| sample.tactic.claim == combine_claim)
                 .map(|sample| {
                     (
                         format!(

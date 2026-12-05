@@ -41,7 +41,7 @@ fn algebraic_call_certification_visits_retained_numeric_pairs_once() {
         let build = || {
             let application = SharedPureApplication::intern(
                 "length".into(),
-                vec![A::Algebraic(variable.clone())],
+                vec![A::algebraic(variable.clone())],
             );
             let mut root = crate::kernel::KernelTermImport::default()
                 .machine_call(MachineIntegerType::UInt64, &application);

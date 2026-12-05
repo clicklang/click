@@ -772,6 +772,83 @@ fn algebraic_storage_rekey_looks_up_unchanged_fields() {
     }
 }
 
+/// An algebraic call argument imports its kernel root once: keying the same
+/// argument, or any clone of it, again costs the same small amount at every
+/// argument size, while the first key grows with the argument.
+#[test]
+fn algebraic_argument_keys_import_once_per_argument() {
+    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    let mut repeated = None;
+    let mut previous_first = 0;
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = KernelMatch::test_scrutinee(vec![]);
+        let mut written = leaf.clone();
+        for _ in 0..size {
+            written = AlgebraicTerm {
+                algebraic_type: leaf.algebraic_type.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![AlgebraicValue::Algebraic(written)],
+                },
+            };
+        }
+        let argument = PureFunctionArgument::algebraic(written);
+        let (key, first) =
+            crate::instrumentation::measure_deterministic_work(|| ArgumentKey::native(&argument));
+        let (keys, again) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..32)
+                .map(|_| ArgumentKey::native(&argument.clone()))
+                .collect::<Vec<_>>()
+        });
+        assert!(keys.iter().all(|other| *other == key));
+        assert!(first > previous_first, "size {size}: first key {first}");
+        previous_first = first;
+        assert_eq!(
+            *repeated.get_or_insert(again),
+            again,
+            "size {size}: 32 repeated keys cost {again} (first key {first})"
+        );
+    }
+}
+
+/// Checking a stored call key against the written call compares an algebraic
+/// argument by its imported root, imported once per argument: repeating the
+/// check costs the same at every argument size.
+#[test]
+fn call_key_checks_compare_algebraic_arguments_without_reimport() {
+    use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+    let mut repeated = None;
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = KernelMatch::test_scrutinee(vec![]);
+        let mut written = leaf.clone();
+        for _ in 0..size {
+            written = AlgebraicTerm {
+                algebraic_type: leaf.algebraic_type.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![AlgebraicValue::Algebraic(written)],
+                },
+            };
+        }
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: "probe".into(),
+            arguments: vec![PureFunctionArgument::algebraic(written)],
+        };
+        let key = ScalarStorageKey::native(&word);
+        let (matched, again) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..32).all(|_| key.matches_native(&word.clone()))
+        });
+        assert!(matched, "size {size}: the written call matches its own key");
+        assert_eq!(
+            *repeated.get_or_insert(again),
+            again,
+            "size {size}: 32 repeated key checks cost {again}"
+        );
+    }
+}
+
 #[test]
 fn pointer_storage_keys_keep_growing_offsets_shared_and_session_scoped() {
     use crate::kernel::{KernelAddressOffset, SharedAddress};

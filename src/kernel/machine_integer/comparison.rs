@@ -1395,8 +1395,6 @@ pub(in crate::kernel) fn stored_machine_spelling(
     operator: IntegerComparisonOperator,
     operands: [&KernelTerm; 2],
 ) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
-    use crate::kernel::KernelTermImport;
-
     match operands.map(KernelTerm::node) {
         [
             KernelTermNode::MachineObservation { .. },
@@ -1443,24 +1441,37 @@ pub(in crate::kernel) fn stored_machine_spelling(
             .is_none()
             .then_some((condition, relation != Relation::NotEqual));
     }
-    let (native, truth) = view.boxed_condition()?;
+    // The canonical constructor still takes written words. A typed variable
+    // can supply its exact leaf without populating its observation's output.
+    let [left_word, right_word] = view.operands.each_ref().map(|operand| {
+        if let ComparisonOperand::Observation(machine) = operand
+            && let Some(root) = machine.shared_operand()
+            && root.is_machine_variable()
+            && machine.retained_written_operand().is_none()
+        {
+            return root.retained_machine_leaf().expect("machine variable");
+        }
+        operand.boxed_value().clone()
+    });
+    let (native, truth) =
+        representation::comparison(view.format, view.relation, left_word, right_word)?;
     if native.producer_view().constant().is_some() {
         return None;
     }
     if let Some((format, relation, [written_left, written_right])) =
-        native.written_comparison_operands()
+        native.producer_view().comparison()
     {
         // Canonical comparison construction preserves a variable observation
         // and converts a literal to the selected machine format. More complex
         // operands can be rewritten and must come from the canonical output.
-        let operand = |root: &KernelTerm, written: &OldMachineTerm| match root.node() {
+        let operand = |root: &KernelTerm, written: MachineOperandView<'_>| match root.node() {
             KernelTermNode::MachineObservation { operand, .. }
                 if matches!(operand.node(), KernelTermNode::Variable(_)) =>
             {
                 Some(operand.with_machine_observation_type(format))
             }
             KernelTermNode::IntegerLiteral(_) => {
-                Some(KernelTermImport::for_exact_field_inputs().machine(format, written))
+                KernelTerm::from_written_leaf(format, written.written_leaf()?)
             }
             _ => None,
         };
@@ -1768,6 +1779,14 @@ pub(crate) fn narrow_comparison_as_int32(
             V::Shared(root) if root.is_shared_machine_operand() => {
                 root.checking_machine_cast(format, destination)
             }
+            V::Shared(root)
+                if matches!(root.node(), KernelTermNode::IntegerToMachine { destination, .. }
+                    if *destination == format)
+                    && root.ty() == &crate::kernel::KernelType::Program(format.program_type()) =>
+            {
+                // The conversion already owns its exact Integer producer.
+                root.clone().promote_narrow_to_int32(format)
+            }
             V::Shared(root) => {
                 let value = KernelTermExport::condition_machine_operand(root).ok()?;
                 KernelTerm::retained_machine_operand(destination, V::Old(&widen(&value)))
@@ -1854,6 +1873,57 @@ fn narrow_promotion_preserves_literal_signedness() {
             let promoted = narrow_comparison_as_int32(input).unwrap();
             assert_eq!(promoted.producer_view().constant(), Some(expected));
         }
+    }
+}
+
+#[test]
+fn narrow_promotion_keeps_the_opaque_integer_conversion_producer() {
+    use crate::kernel::{
+        Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory, Variable,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let cell = Address::symbolic(Variable(994_752));
+    let format = MachineIntegerType::Int32;
+    let read = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::Int32).unwrap();
+    let integer = SharedIntegerTerm::from(IntegerTerm::Machine(
+        SharedMachineIntegerTerm::from_shared(format, read.clone()).unwrap(),
+    ));
+    for (source, bits, promoted_bits) in [
+        (MachineIntegerType::Int8, 0xff, u32::MAX),
+        (MachineIntegerType::UInt16, 0xffff, 0xffff),
+    ] {
+        let conversion = KernelTerm::integer_to_machine(source, integer.root().clone()).unwrap();
+        assert!(!conversion.is_shared_machine_operand());
+        let literal = KernelTerm::machine_word(source, bits);
+        let relation = CompareRelation::LessEqual;
+        let comparison = KernelTerm::boolean_comparison_raw(
+            source,
+            relation,
+            [conversion.clone(), literal.clone()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let widened = narrow_comparison_as_int32(BooleanOperandView::Shared(&comparison)).unwrap();
+        let (carrier, written_relation, [left, bound]) =
+            widened.producer_view().comparison().unwrap();
+        assert_eq!((carrier, written_relation), (format, relation));
+        let (written_source, operand) = left.narrow_widening32_operand().unwrap();
+        assert_eq!(written_source, source);
+        assert!(matches!(operand, MachineOperandView::Shared(root) if root == &conversion));
+        assert_eq!(bound.written_word32(), Some(promoted_bits));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+        assert!(narrow_comparison_as_int32(widened.producer_view()).is_none());
+
+        let [written_conversion, written_literal] =
+            [&conversion, &literal].map(|root| KernelTermExport::machine(root).unwrap());
+        let expected = widen_written_narrow_comparison(
+            source,
+            relation,
+            [&written_conversion, &written_literal],
+        );
+        assert!(widened.matches_written_field(&expected));
     }
 }
 
@@ -2259,20 +2329,71 @@ mod stored_spelling_tests {
         .expect("narrow machine comparison");
         assert!(!truth);
         let (written_format, relation, words) = condition
-            .written_comparison_operands()
+            .producer_view()
+            .comparison()
             .expect("comparison words");
         assert_eq!((written_format, relation), (format, CompareRelation::Equal));
         let (selected, selected_cell, kind) = words
             .into_iter()
-            .find_map(|word| MachineOperandView::Old(word).written_read_point())
+            .find_map(MachineOperandView::written_read_point)
             .expect("comparison read");
         assert!(selected.written_read_key() == point.written_read_key());
         assert!(selected.is_exact_read());
         assert_eq!(selected_cell, cell);
         assert_eq!(kind, LoadKind::UInt16);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(
+            condition
+                .root()
+                .unwrap()
+                .cached_predicate_operands()
+                .is_none()
+        );
         assert!(!observation.has_boxed_operand());
         assert!(!read.has_cached_native_argument());
+    }
+
+    #[test]
+    fn stored_machine_spelling_keeps_the_variable_and_typed_literal() {
+        use crate::kernel::KernelTermExport;
+
+        let _session = VerificationSession::enter();
+        for (format, bound, out_of_range) in [
+            (MachineIntegerType::Int8, -1, 128),
+            (MachineIntegerType::UInt16, 65_535, -1),
+        ] {
+            let variable = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(1_021_806),
+            );
+            let observation =
+                SharedMachineIntegerTerm::from_shared(format, variable.clone()).unwrap();
+            let integer = SharedIntegerTerm::from(IntegerTerm::Machine(observation));
+            let literal = KernelTerm::integer_literal(bound.into());
+            let exports = KernelTermExport::machine_export_count();
+            let (condition, truth) = stored_machine_spelling(
+                IntegerComparisonOperator::NotEqual,
+                [integer.root(), &literal],
+            )
+            .expect("a variable and an in-range literal");
+            assert!(!truth);
+            let (carrier, relation, operands) = condition.producer_view().comparison().unwrap();
+            assert_eq!((carrier, relation), (format, CompareRelation::Equal));
+            assert!(matches!(operands[0], MachineOperandView::Shared(root) if root == &variable));
+            assert_eq!(
+                operands[1].written_literal_bits(),
+                Some((format, (bound as u128) & format.format().mask()))
+            );
+            let unrepresentable = KernelTerm::integer_literal(out_of_range.into());
+            assert!(
+                stored_machine_spelling(
+                    IntegerComparisonOperator::NotEqual,
+                    [integer.root(), &unrepresentable],
+                )
+                .is_none()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
     }
 
     #[test]

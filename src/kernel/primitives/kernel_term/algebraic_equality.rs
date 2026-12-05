@@ -322,8 +322,8 @@ mod tests {
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: "pair".into(),
                 arguments: vec![
-                    PureFunctionArgument::Algebraic(variable.clone()),
-                    PureFunctionArgument::Algebraic(other.clone()),
+                    PureFunctionArgument::algebraic(variable.clone()),
+                    PureFunctionArgument::algebraic(other.clone()),
                 ],
             },
         };
@@ -395,7 +395,7 @@ mod tests {
         let operands = [
             AlgebraicTermNode::PureFunctionApplication {
                 name: "algebraic_equality_operand".into(),
-                arguments: vec![PureFunctionArgument::Algebraic(variable.clone())],
+                arguments: vec![PureFunctionArgument::algebraic(variable.clone())],
             },
             AlgebraicTermNode::Match {
                 scrutinee: Box::new(variable.clone()),

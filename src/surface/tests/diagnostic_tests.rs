@@ -2241,6 +2241,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
         &proposition,
         &ExecutionState::new(),
         false,
+        &crate::surface::ProofScopeNames::default(),
     )
     .unwrap();
     assert!(
@@ -2978,7 +2979,9 @@ void f(struct node* p) {
         assert_eq!(report.matches("\ngoal: ").count(), 1, "{report}");
         assert!(report.contains("child `right`, argument 1"), "{report}");
         assert!(report.contains("supplied: at("), "{report}");
-        assert!(report.contains("required: 0"), "{report}");
+        // The parent body's read of `id->right` keeps its written address;
+        // the stored 0 the alias `p == id` selects enters as a side equation.
+        assert!(report.contains("required: pointer_read("), "{report}");
         assert!(report.contains("at(region(1).entry, p)->right"), "{report}");
         let have = report.split("have p->right == link").nth(1).unwrap();
         let added = have.lines().find(|line| line.contains("adds")).unwrap();
@@ -4677,6 +4680,7 @@ test_batches! {
         child_argument_goal_reports_scalar_indices,
         a_failing_tactic_on_an_opened_claim_reports_its_own_source,
         a_static_struct_field_goal_reads_back_with_a_dot,
+        a_search_stop_reports_the_held_goal,
     ],
 }
 
@@ -5096,4 +5100,41 @@ fn a_struct_value_spells_its_own_programs_fields() {
         !report.contains(".lo") && !report.contains(".hi"),
         "{report}"
     );
+}
+
+/// A work-budget stop that lands while `close()` checks one of its search
+/// candidates reports `close()` and the goal it holds, not the candidate's
+/// state: here a candidate proves one side of the disjunction, and its
+/// goal, `a == 1`, was once reported as the goal that failed.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_24")]
+fn a_search_stop_reports_the_held_goal() {
+    let source = r#"theorem t(a: int32, b: int32, c: int32, v: int32) {
+        requires a == 0; requires b == 1; requires c == v - 1;
+        requires v <= 100; requires v >= 1;
+        ensures a == 1 or b + c == v by { close(); }
+    }"#;
+    // Limits that stop the search inside a candidate's check.
+    for smart in [190, 197, 204, 764, 771, 778] {
+        let error = crate::instrumentation::with_tactic_work_limits(
+            crate::instrumentation::TacticWorkLimits {
+                simple: 1_000_000,
+                smart,
+                control: 1_000_000,
+            },
+            || verify_c_sources(source, &[]),
+        )
+        .expect_err("the search stops before it proves the goal");
+        let message = error.message();
+        let goals = message
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("goal: "))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            goals,
+            ["goal: a == 1 or to_integer(b) + to_integer(c) == to_integer(v)"],
+            "limit {smart}: {message}"
+        );
+    }
 }

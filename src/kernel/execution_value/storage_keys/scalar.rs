@@ -3,6 +3,7 @@
 use super::*;
 use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
@@ -206,7 +207,7 @@ impl ArgumentKey {
             PureFunctionArgument::SharedMachine(value) => Self::SharedMachine(value.clone()),
             PureFunctionArgument::Integer(value) => Self::Integer(value.clone()),
             PureFunctionArgument::Algebraic(value) => {
-                Self::Algebraic(AlgebraicStorageKey::native(value))
+                Self::Algebraic(AlgebraicStorageKey::argument_native(value))
             }
             PureFunctionArgument::ArrayRef {
                 point,
@@ -227,7 +228,7 @@ impl ArgumentKey {
     ) -> bool {
         match (self, value) {
             (Self::Algebraic(key), PureFunctionArgument::Algebraic(value)) => {
-                key.matches_native_term(value)
+                *key == AlgebraicStorageKey::argument_native(value)
             }
             (
                 Self::Program(ProgramStorageKey::Scalar(ty, key)),
@@ -326,12 +327,9 @@ impl ScalarStorageKey {
                 });
                 Self::new(ScalarShape::Call(name.into(), keys.collect()))
             }
-            WrittenWordSlot::SharedLeaf(leaf, _) => Self::written_leaf(leaf.written()),
+            WrittenWordSlot::Leaf(leaf, _) => Self::written_leaf(leaf.leaf()),
             WrittenWordSlot::Count(application, _) => {
                 Self::from_atom(ScalarAtom::ApplicationCount(application.identity()))
-            }
-            WrittenWordSlot::Variable(id, _) => {
-                Self::written_leaf(WrittenMachineLeaf::Variable(*id.variable()))
             }
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
@@ -1270,16 +1268,49 @@ fn has_scalar_key(root: &KernelTerm) -> bool {
 }
 
 thread_local! {
-    static SCALAR_KEYS: std::cell::RefCell<crate::id_hash::U64Map<ScalarStorageKey>> = Default::default();
+    static SCALAR_KEYS: std::cell::RefCell<
+        crate::id_hash::U64Map<(ScalarStorageKey, Rc<crate::instrumentation::MemoCharge>)>,
+    > = Default::default();
 }
 pub(super) fn clear_session_key_memos() {
     SCALAR_KEYS.with(|keys| keys.borrow_mut().clear());
 }
+/// The children whose keys a root's key is built from.
+fn scalar_key_children(root: &KernelTerm) -> Vec<&KernelTerm> {
+    match root.node() {
+        KernelTermNode::FloatNegate { operand }
+        | KernelTermNode::MachineUnary { operand, .. }
+        | KernelTermNode::MachineCast { operand, .. }
+        | KernelTermNode::FloatConvert { operand, .. } => vec![operand],
+        KernelTermNode::FloatBinary { arguments, .. }
+        | KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
+        KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+        KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
+        KernelTermNode::Match(matched) => matched.arguments[1..].iter().collect(),
+        KernelTermNode::FloatCall(call) => call
+            .arguments
+            .iter()
+            .zip(&call.shared_machine_arguments)
+            .filter_map(|(child, carrier)| {
+                (carrier.is_none() && has_scalar_key(child)).then_some(child)
+            })
+            .collect(),
+        KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
+        KernelTermNode::Call { arguments, .. } => arguments
+            .iter()
+            .filter(|child| has_scalar_key(child))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
+    use crate::instrumentation::MemoCharge;
     SCALAR_KEYS.with(|keys| {
+        let charge_of = |root: &KernelTerm| keys.borrow().get(&root.id()).map(|(_, c)| c.clone());
         let mut pending = vec![(source, false)];
         while let Some((root, finish)) = pending.pop() {
-            if keys.borrow().contains_key(&root.id()) {
+            if let Some(charge) = charge_of(root) {
+                MemoCharge::hit(&charge);
                 continue;
             }
             if let KernelTermNode::MachineObservationInput { .. } = root.node() {
@@ -1291,53 +1322,33 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
                         | KernelTermNode::MemoryLoad { .. }
                         | KernelTermNode::IntegerAddress { .. }
                 ) {
-                    let key = keys.borrow().get(&producer.id()).cloned();
-                    if let Some(key) = key {
-                        keys.borrow_mut().insert(root.id(), key);
+                    let entry = keys.borrow().get(&producer.id()).cloned();
+                    if let Some(entry) = entry {
+                        MemoCharge::hit(&entry.1);
+                        keys.borrow_mut().insert(root.id(), entry);
                     } else {
                         pending.extend([(root, true), (producer, false)]);
                     }
                     continue;
                 }
             }
-            if !finish {
-                let children: Vec<_> = match root.node() {
-                    KernelTermNode::FloatNegate { operand }
-                    | KernelTermNode::MachineUnary { operand, .. }
-                    | KernelTermNode::MachineCast { operand, .. }
-                    | KernelTermNode::FloatConvert { operand, .. } => vec![operand],
-                    KernelTermNode::FloatBinary { arguments, .. }
-                    | KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
-                    KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
-                    KernelTermNode::Fold(fold) => fold.arguments.iter().collect(),
-                    KernelTermNode::Match(matched) => matched.arguments[1..].iter().collect(),
-                    KernelTermNode::FloatCall(call) => call
-                        .arguments
-                        .iter()
-                        .zip(&call.shared_machine_arguments)
-                        .filter_map(|(child, carrier)| {
-                            (carrier.is_none() && has_scalar_key(child)).then_some(child)
-                        })
-                        .collect(),
-                    KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
-                    KernelTermNode::Call { arguments, .. } => arguments
-                        .iter()
-                        .filter(|child| has_scalar_key(child))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                if !children.is_empty() {
-                    pending.push((root, true));
-                    pending.extend(children.into_iter().rev().map(|child| (child, false)));
-                    continue;
-                }
+            let children = scalar_key_children(root);
+            if !finish && !children.is_empty() {
+                pending.push((root, true));
+                pending.extend(children.into_iter().rev().map(|child| (child, false)));
+                continue;
             }
-            let key = ScalarStorageKey::shared(root);
-            keys.borrow_mut().insert(root.id(), key);
+            let consulted = children
+                .into_iter()
+                .filter_map(charge_of)
+                .collect::<Vec<_>>();
+            let entry = MemoCharge::compute(consulted, || ScalarStorageKey::shared(root));
+            keys.borrow_mut().insert(root.id(), entry);
         }
         keys.borrow()
             .get(&source.id())
             .expect("scalar storage key")
+            .0
             .clone()
     })
 }

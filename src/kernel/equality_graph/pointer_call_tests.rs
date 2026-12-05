@@ -42,7 +42,7 @@ fn pointer_calls_follow_late_model_aliases_and_displaced_addresses() {
     );
     let a = super::algebraic_tests::variable(&ty, 10);
     let b = super::algebraic_tests::variable(&ty, 11);
-    let f = |x| call("handle", vec![PureFunctionArgument::Algebraic(x)]);
+    let f = |x| call("handle", vec![PureFunctionArgument::algebraic(x)]);
     let (left, right) = (f(a.clone()), f(b.clone()));
     let mut graph = EqualityGraph::default();
     let shifted = |p: &Address| p.with_offset(AddressOffset::constant(8));
@@ -53,7 +53,7 @@ fn pointer_calls_follow_late_model_aliases_and_displaced_addresses() {
     assert!(!graph.are_equal(&left, &shifted(&right)));
     assert!(!graph.are_equal(
         &left,
-        &call("other", vec![PureFunctionArgument::Algebraic(b)])
+        &call("other", vec![PureFunctionArgument::algebraic(b)])
     ));
 }
 

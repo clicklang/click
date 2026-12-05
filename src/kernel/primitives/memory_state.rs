@@ -11379,6 +11379,9 @@ impl ExecutionState {
         let base = from.program_point();
         self.replace_memory(memory, false);
         self.record_memory_continuation(&base);
+        // The path goes on from `from`'s, so it carries the mints that path
+        // made.
+        self.mint_log = from.mint_log.clone();
     }
 
     /// Resume the caller with the callee's memory and the checked return
@@ -11407,6 +11410,9 @@ impl ExecutionState {
         let base = from.program_point();
         self.install_memory(memory);
         self.record_memory_continuation(&base);
+        // The path goes on from the producer's, so it carries the mints that
+        // path made (the call's own among them).
+        self.mint_log = from.mint_log.clone();
         self.with_resource_context(resources)
     }
 
@@ -11566,22 +11572,6 @@ impl ExecutionState {
     /// from: this state's resources, at that point's memory, with `entry`'s
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
-    /// The point a contract call was made from, for a state standing at the
-    /// call's exit: the predecessor of the call's effect point. Two node
-    /// lookups; `None` when this state is not a call's exit.
-    pub(crate) fn call_made_from(&self) -> Option<super::program_point::ProgramPointId> {
-        let [effect] = &*self.state_at().point.predecessors() else {
-            return None;
-        };
-        if !effect.is_call_effect() {
-            return None;
-        }
-        let [caller] = &*effect.predecessors() else {
-            return None;
-        };
-        caller.id()
-    }
-
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
         let [effect] = &*self.state_at().point.predecessors() else {
             return None;
@@ -11709,6 +11699,14 @@ impl ExecutionState {
     /// Later calls need only the bindings and resources changed from it.
     pub(crate) fn prepare_execution_variable_reservations(&self) {
         crate::kernel::reasoning::execution_state_variable_bound(self);
+    }
+
+    /// This state with the instance `identity` recorded as first named
+    /// `name` by its source binder. Provenance only; see
+    /// [`ResourceContext::with_instance_source_name`].
+    pub(crate) fn with_instance_source_name(mut self, identity: InstanceId, name: &str) -> Self {
+        self.resources = self.resources.with_instance_source_name(identity, name);
+        self
     }
 
     pub fn with_resource_context(mut self, resources: ResourceContext) -> Self {

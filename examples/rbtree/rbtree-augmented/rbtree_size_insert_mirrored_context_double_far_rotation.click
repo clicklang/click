@@ -256,7 +256,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     let loop_parent = fold(mirrored_context_double_far_node_frame(p, g), { color: Color::Red, word: p->__rb_parent_color, right: p->rb_right, left: p->rb_left });
                     let loop_grandparent = fold(mirrored_context_double_far_node_frame(g, above), { color: Color::Black, word: g->__rb_parent_color, right: g->rb_right, left: g->rb_left });
-                    step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step();
                     unfold(loop_grandparent);
                     have gparent == g by close();
                     have parent == p by close();

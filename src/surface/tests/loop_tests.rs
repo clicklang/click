@@ -3224,6 +3224,42 @@ fn a_viewable_field_of_a_reassigned_parameter_never_raises_at_the_current_state(
     }
 }
 
+/// A pure call's `void *` argument after `container_of` is held exactly by
+/// `__mptr`; `node` holds a pointer at the same address with another type
+/// and bounds. The call's facts name the argument by the local that holds
+/// it exactly, so they lower back to the same call.
+#[test]
+#[ignore = "nightly: 0.6s in a debug build; verifies a loop mdtest under the audit"]
+fn a_pure_call_argument_raises_by_the_local_holding_it_exactly() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_pure_call_argument_names_the_local_holding_it_exactly.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let calls = lines
+        .iter()
+        .filter(|line| {
+            line.split('\t')
+                .nth(6)
+                .is_some_and(|fact| fact.contains("remaining(__mptr"))
+        })
+        .collect::<Vec<_>>();
+    assert!(!calls.is_empty(), "{lines:#?}");
+    for line in calls {
+        assert!(line.starts_with("same\t"), "{line}");
+        assert!(
+            !line.split('\t').nth(7).unwrap().contains("remaining(node"),
+            "{line}"
+        );
+    }
+}
+
 /// A field of a struct-pointer parameter the loop reassigns is read at its
 /// declared offset. C pointer arithmetic on the parameter steps by its
 /// struct, so the read raises as the field, never as `node + k` counted in

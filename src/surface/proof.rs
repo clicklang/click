@@ -15,6 +15,8 @@ mod attempt;
 #[path = "proof/driver/claims.rs"]
 mod claim_proofs;
 #[cfg(test)]
+pub(in crate::surface) use claim_proofs::bind_contract_scope_names;
+#[cfg(test)]
 pub(in crate::surface) use claim_proofs::count_flat_proof_units;
 pub(in crate::surface) use fixed_state_proofs::{
     FixedStateLoweringOptions, capture_fixed_state_retained_expression_with_guards,
@@ -113,10 +115,10 @@ pub(super) use execution_state::{
     capture_program_proof_site_expansion, capture_program_tactic_expansion,
     capture_project_proof_site_expansion, capture_project_tactic_expansion,
 };
-pub(super) use fact_reasoning::condition_polarity_equivalent;
 #[cfg(test)]
 pub(super) use fact_reasoning::describe_condition_search_miss;
 use fact_reasoning::*;
+pub(super) use fact_reasoning::{condition_polarity_equivalent, differs_only_in_polarity};
 use fixed_state_proofs::*;
 use language_context::*;
 use proof_object::*;

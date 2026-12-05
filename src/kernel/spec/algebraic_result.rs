@@ -143,7 +143,9 @@ impl AlgebraicFieldResult {
         {
             PureFunctionArgument::Value(value) => AlgebraicValue::Program(value),
             PureFunctionArgument::Integer(value) => AlgebraicValue::Integer(value.as_ref().clone()),
-            PureFunctionArgument::Algebraic(value) => AlgebraicValue::Algebraic(value),
+            PureFunctionArgument::Algebraic(value) => {
+                AlgebraicValue::Algebraic(value.into_old_form())
+            }
             _ => unreachable!("constructor field"),
         }
     }

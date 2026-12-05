@@ -1736,82 +1736,133 @@ fn drift_rules_separate_slow_drift_from_warm_up() {
     assert!(!drifts(&window));
 }
 
-/// The work to verify a function that owns one object per parameter and does
-/// nothing, at each of `sizes`. A first verification parses shared prelude
-/// definitions later ones reuse, so a discarded one runs first.
-fn owned_parameter_entry_work(sizes: [usize; 3]) -> [(usize, usize); 3] {
-    let work = |n: usize| {
-        let params = (0..n)
-            .map(|i| format!("struct box* b{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let owns = lines(n, |i| format!("    owns *b{i};"));
-        let c = format!(
-            "struct box {{
+/// Verifies a function that owns one object per parameter and does nothing,
+/// with `n` parameters, and returns its work and events. A first
+/// verification parses shared prelude definitions later ones reuse, so
+/// callers discard one run first.
+fn owned_parameter_entry(n: usize) -> (usize, Vec<crate::instrumentation::VerificationEvent>) {
+    let params = (0..n)
+        .map(|i| format!("struct box* b{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let owns = lines(n, |i| format!("    owns *b{i};"));
+    let c = format!(
+        "struct box {{
     int32 v;
 }};
 
 void caller({params}) {{
     return;
 }}"
-        );
-        let click = format!(
-            "verifying \"hunt.c\";
+    );
+    let click = format!(
+        "verifying \"hunt.c\";
 
 void caller({params}) {{
 {owns}
 }} by {{
     step();
 }}"
-        );
-        let ((result, work), events) = crate::instrumentation::collect(|| {
-            crate::instrumentation::measure_deterministic_work(|| {
-                verify_c_sources(&click, &[("hunt.c", c.as_str())])
-            })
-        });
-        result.unwrap_or_else(|error| panic!("size {n}: {}", error.message()));
+    );
+    let ((result, work), events) = crate::instrumentation::collect(|| {
+        crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&click, &[("hunt.c", c.as_str())])
+        })
+    });
+    result.unwrap_or_else(|error| panic!("size {n}: {}", error.message()));
+    (work, events)
+}
+
+/// The work of each `OperationFinished` event named `name`.
+fn operation_work<'a>(
+    events: &'a [crate::instrumentation::VerificationEvent],
+    name: &'a str,
+) -> impl Iterator<Item = usize> + 'a {
+    events.iter().filter_map(move |event| match event {
+        crate::instrumentation::VerificationEvent::OperationFinished {
+            name: operation,
+            work,
+            ..
+        } if operation == name => Some(*work),
+        _ => None,
+    })
+}
+
+/// The work to verify a function that owns one object per parameter and does
+/// nothing, at each of `sizes`.
+fn owned_parameter_entry_work<const N: usize>(sizes: [usize; N]) -> [(usize, usize); N] {
+    let work = |n: usize| {
+        let (work, events) = owned_parameter_entry(n);
         // Index publication is O(log N) per delta, separately covered by
-        // private ownership publication/withdrawal scaling. Keep this check
-        // sensitive to a single extra visit per parameter pair in lowering.
-        let footprint_work: usize = events
-            .iter()
-            .filter_map(|event| match event {
-                crate::instrumentation::VerificationEvent::OperationFinished {
-                    name, work, ..
-                } if name == "prepare ownership footprint" => Some(*work),
-                _ => None,
-            })
-            .sum();
-        work - footprint_work
+        // private ownership publication/withdrawal scaling.
+        work - operation_work(&events, "prepare ownership footprint").sum::<usize>()
     };
     work(1);
     sizes.map(|n| (n, work(n)))
 }
 
+/// Whether `samples`, at sizes that double, grow no faster than
+/// `a + b*n + c*n*log(n)`. For such work the per-parameter increment between
+/// consecutive sizes grows by the same `c` at each doubling; a term in `n^2`
+/// makes that growth itself grow.
+fn within_indexed_linear_growth(samples: &[(usize, usize); 4]) -> bool {
+    let increment =
+        |i: usize| (samples[i + 1].1 as f64 - samples[i].1 as f64) / samples[i].0 as f64;
+    let first = increment(1) - increment(0);
+    let second = increment(2) - increment(1);
+    second <= first + first.abs() / 8.0
+}
+
 /// A function's entry lowers each requirement reading only the parameters
 /// it names (roadmap/scaling.md, cause 8), so the work to verify a function
 /// that owns one object per parameter grows with the parameters, not with
-/// their square. Sizes double, so past the fixed cost of a verification the
-/// second increment is about twice the first when the entry is linear and
-/// four times it when the entry is quadratic.
+/// their square. Recording each parameter's entry facts probes ordered
+/// indexes, an `O(log n)` indexing factor the efficiency contract allows
+/// (docs/internals/verification-efficiency.md), so the bound accepts
+/// `n*log(n)` growth and refuses a quadratic term of two units per parameter
+/// pair.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 5.3s in the parallel gate"]
+#[ignore = "nightly: 13s in the parallel gate"]
 fn entry_setup_is_linear_in_owned_parameters() {
-    let samples = owned_parameter_entry_work([16, 32, 64]);
-    let linear = |samples: &[(usize, usize); 3]| {
-        let first = samples[1].1 - samples[0].1;
-        let second = samples[2].1 - samples[1].1;
-        second * 2 <= first * 5 && second <= first * 2 + 128
-    };
+    let samples = owned_parameter_entry_work([16, 32, 64, 128]);
     eprintln!("owned parameter entry work: {samples:?}");
-    assert!(linear(&samples), "{samples:?}");
-    // Smaller programs must still expose one extra visit per parameter pair,
-    // even when the rest of entry setup has a large linear cost.
-    let paired = samples.map(|(size, work)| (size, work + size * size));
+    assert!(within_indexed_linear_growth(&samples), "{samples:?}");
+    // The bound must accept an indexing factor and detect a quadratic term,
+    // even beside the rest of entry setup's large linear cost.
+    let indexed = samples.map(|(size, work)| (size, work + 64 * size * size.ilog2() as usize));
     assert!(
-        !linear(&paired),
+        within_indexed_linear_growth(&indexed),
+        "the bound must accept n*log(n) growth: {samples:?}"
+    );
+    let paired = samples.map(|(size, work)| (size, work + 2 * size * size));
+    assert!(
+        !within_indexed_linear_growth(&paired),
         "the entry fixture must detect quadratic work: {samples:?}"
+    );
+}
+
+/// Consuming a parameter's owned object at entry takes the object's own
+/// entry when it is an exact hit, without building the bucket of every
+/// range in the same block shape, so each consumption costs the same
+/// however many parameters there are.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4s in the parallel gate"]
+fn entry_consumption_per_owned_parameter_is_constant() {
+    owned_parameter_entry(1);
+    let per_call = [16, 64].map(|n| {
+        let (_, events) = owned_parameter_entry(n);
+        let work =
+            operation_work(&events, "resource containment: direct consumption").collect::<Vec<_>>();
+        assert_eq!(work.len(), n, "one direct consumption per parameter");
+        work.iter().sum::<usize>() / n
+    });
+    assert!(
+        per_call[1] * 4 <= per_call[0] * 5,
+        "direct consumption per parameter grew from {} to {} between 16 and 64 parameters",
+        per_call[0],
+        per_call[1]
     );
 }
 

@@ -58,7 +58,7 @@ fn converted_integer(term: &AlgebraicTerm) -> Option<&IntegerTerm> {
 fn observe(term: AlgebraicTerm) -> IntegerTerm {
     IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
         "to_integer".into(),
-        vec![PureFunctionArgument::Algebraic(term)],
+        vec![PureFunctionArgument::algebraic(term)],
     ))
 }
 
@@ -293,7 +293,7 @@ mod tests {
         }
         let ordinary = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "nat_to_integer".into(),
-            vec![PureFunctionArgument::Algebraic(nat(0))],
+            vec![PureFunctionArgument::algebraic(nat(0))],
         ));
         assert!(
             check_nat_integer_law(
