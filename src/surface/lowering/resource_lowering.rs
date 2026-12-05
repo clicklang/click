@@ -527,14 +527,19 @@ pub(in crate::surface) fn initial_call_state(
     // Install ordinary function storage before adding symbolic loadable
     // cells. Otherwise a loadable clause can create a block first and leave
     // entry initialization unable to install its stable typed cells. The
-    // setup starts a path, so reads made while it builds the entry state
-    // (input objects copied from by-value arguments) are named at points
-    // rather than by a bare memory.
-    let initial = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
-        &crate::kernel::SymbolicMemory::new(),
-    ))
-    .with_population_creation_tracking();
-    let mut state = crate::kernel::initialize_program_function_globals(&initial, function);
+    // path starts at the function's entry point, and all of the setup below
+    // is that point's view of the memory it builds: reads made while it
+    // builds the entry state (input objects copied from by-value arguments)
+    // are named at the entry point, where `requires` and `old(...)` read.
+    let initial = ExecutionState::new()
+        .begin_function_entry_setup()
+        .with_population_creation_tracking();
+    // The entry point records the globals' and string literals' contents.
+    // Everything setup adds after them (the input objects and loadable
+    // cells) holds the entry point's own reads of its cells, which its
+    // recorded memory must not hold: such a read would resolve to itself.
+    let mut state = crate::kernel::initialize_program_function_globals(&initial, function)
+        .record_function_entry_memory();
     if function.contract_interface().aggregate_return_mode()
         == crate::kernel::AggregateReturnMode::Construction
     {
@@ -626,7 +631,6 @@ pub(in crate::surface) fn initial_call_state(
         }
     }
 
-    let state = state.begin_function_entry_memory();
     let memory = memory_with_symbolic_loadable_cells(
         state.memory().clone(),
         &state.program_point(),
@@ -4621,6 +4625,7 @@ mod input_identity_tests {
     #[cfg(test)]
     mod scaling_tests {
         include!("../../scaling_tests/surface/lowering/resource_lowering/input_identity_tests.rs");
+        include!("../../scaling_tests/surface/lowering/resource_lowering/entry_setup_tests.rs");
     }
 }
 

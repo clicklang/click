@@ -1377,25 +1377,24 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// A memory range whose base raises (`dst->data`, read at the version
-    /// the plain read names) but whose end bound, an integer read of the
-    /// marked parameter, has no spelling names the bound as the reason.
+    /// Once the body copies a by-value parameter, its name denotes the
+    /// copy: a read of the input object is spelled through `old` or a
+    /// recorded point, never as `dst->data`, which would lower to the copy.
     #[test]
-    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
+    fn an_input_object_read_is_not_spelled_by_the_copied_parameter() {
         let lines = round_trip_reasons(
             "by_value_parameter_entry_range_separation.md",
             include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
         );
-        let unraised = lines
+        let separations = lines
             .iter()
-            .filter(|(outcome, _, _)| outcome == "unraised")
+            .filter(|(_, original, _)| original.starts_with("separate(memory(dst->data["))
+            .map(|(outcome, _, _)| outcome.as_str())
             .collect::<Vec<_>>();
-        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(!separations.is_empty(), "{lines:#?}");
         assert!(
-            unraised.iter().all(|(_, _, reasons)| reasons
-                .split("; ")
-                .any(|reason| reason == "memory range: end bound unspelled")),
-            "{unraised:#?}"
+            separations.iter().all(|outcome| *outcome == "same"),
+            "{lines:#?}"
         );
     }
 
