@@ -7924,6 +7924,21 @@ fn site_in_function<'s>(
         .unwrap_or_else(|| panic!("`{function}` has an automated claim"))
 }
 
+/// `claim`, a claim of `before`, as the rewritten source `expanded` names
+/// it: a claim is named by its source position, which an expansion moves.
+fn claim_after_expansion(
+    before: &click::surface::ClickProject,
+    expanded: &str,
+    inputs: &ProgramInputs<'_>,
+    claim: &str,
+) -> String {
+    let source = before.entry_source().expect("the project's entry module");
+    click::surface::claim_in_rewritten_source(Some(before), source, expanded, inputs, claim)
+        .unwrap_or_else(|error| panic!("{claim}: {}", error.message()))
+        .as_str()
+        .to_string()
+}
+
 fn check_claim_certificate(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
@@ -8045,11 +8060,18 @@ fn check_sidecar_tactic_with_tools(
     let (session, _) =
         ProgramVerificationSession::new_program_prepared_project(&parsed, import).unwrap();
     // The expansion may leave the claim no smart tactic; its first written
-    // tactic selects it.
+    // tactic selects it. The claim is named by its source position, which
+    // the expansion moves.
+    let rewritten_claim = claim_after_expansion(
+        &parsed,
+        &expanded,
+        &ProgramInputs::program(import),
+        &first.claim_label,
+    );
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(import),
-        &first.claim_label,
+        &rewritten_claim,
         0,
     )
     .unwrap();
@@ -21291,6 +21313,7 @@ fn class_bool_member_whole_certificate_preserves_every_return_case() {
         assert!(expanded.contains("if old(this->size) == 0 {"), "{expanded}");
         assert!(!expanded.contains("this[2]"), "{expanded}");
         let rewritten = parsed.with_entry_source(expanded.clone());
+        let claim = claim_after_expansion(&parsed, &expanded, &inputs, &claim);
         let position = project_tactic_source_position(&rewritten, &inputs, &claim, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
@@ -22335,11 +22358,17 @@ void relay(int32* counter, int32 code, bool fail, struct Other* marker) throws e
         let (session, _) =
             ProgramVerificationSession::new_program_prepared_project(&rewritten, &prepared)
                 .unwrap();
+        let label = claim_after_expansion(
+            &rewritten,
+            &expanded,
+            &ProgramInputs::program(&prepared),
+            label,
+        );
         rewritten = parsed.with_entry_source(expanded.clone());
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&prepared),
-            label,
+            &label,
             0,
         )
         .unwrap();
@@ -22526,25 +22555,26 @@ const {proof}* choose({proof}* p) {{ ensures result == p; }}
     check_return_call_sidecar(&project, &import, &source);
     let path = project.directory.join("arithmetic.click");
     let parsed = read_click_project(&path, &source).unwrap();
-    let labels = project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(&import))
+    let inputs = ProgramInputs::program(&import);
+    let mut labels = project_smart_tactic_source_sites(&parsed, &inputs)
         .unwrap()
         .into_iter()
         .map(|site| site.claim_label)
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
     let mut rewritten = parsed.clone();
-    for label in labels {
-        let expanded = expand_project_claim_source_by_label(
-            &rewritten,
-            &ProgramInputs::program(&import),
-            &label,
-        )
-        .unwrap();
+    // Each expansion moves the claims still to expand.
+    while let Some(label) = labels.pop_front() {
+        let expanded = expand_project_claim_source_by_label(&rewritten, &inputs, &label).unwrap();
         let (session, _) =
             ProgramVerificationSession::new_program_prepared_project(&rewritten, &import).unwrap();
+        let moved = |claim: &str| claim_after_expansion(&rewritten, &expanded, &inputs, claim);
+        let expanded_label = moved(&label);
+        labels = labels.iter().map(|claim| moved(claim)).collect();
         rewritten = parsed.with_entry_source(expanded.clone());
         let position =
-            project_tactic_source_position(&rewritten, &ProgramInputs::program(&import), &label, 0)
-                .unwrap();
+            project_tactic_source_position(&rewritten, &inputs, &expanded_label, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
             .unwrap();
@@ -22780,25 +22810,26 @@ fn check_noexcept_replay_all(
 ) {
     check_return_call_sidecar(project, import, source);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), source).unwrap();
-    let labels = project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(import))
+    let inputs = ProgramInputs::program(import);
+    let mut labels = project_smart_tactic_source_sites(&parsed, &inputs)
         .unwrap()
         .into_iter()
         .map(|site| site.claim_label)
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
     let mut rewritten = parsed.clone();
-    for label in labels {
-        let expanded = expand_project_claim_source_by_label(
-            &rewritten,
-            &ProgramInputs::program(import),
-            &label,
-        )
-        .unwrap();
+    // Each expansion moves the claims still to expand.
+    while let Some(label) = labels.pop_front() {
+        let expanded = expand_project_claim_source_by_label(&rewritten, &inputs, &label).unwrap();
         let (session, _) =
             ProgramVerificationSession::new_program_prepared_project(&rewritten, import).unwrap();
+        let moved = |claim: &str| claim_after_expansion(&rewritten, &expanded, &inputs, claim);
+        let expanded_label = moved(&label);
+        labels = labels.iter().map(|claim| moved(claim)).collect();
         rewritten = parsed.with_entry_source(expanded.clone());
         let position =
-            project_tactic_source_position(&rewritten, &ProgramInputs::program(import), &label, 0)
-                .unwrap();
+            project_tactic_source_position(&rewritten, &inputs, &expanded_label, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
             .unwrap();

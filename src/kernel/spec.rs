@@ -10236,6 +10236,31 @@ fn spec_if_comparison_retention(
     )
 }
 
+/// The arm lowering selects for a spec `if` whose guard is `condition`, or
+/// `None` when it keeps the conditional: a retained comparison guard keeps
+/// both arms, and any other guard whose truth the guard alone decides
+/// selects its arm.
+fn spec_if_guard_truth(condition: &Proposition, retained_comparison: bool) -> Option<bool> {
+    if retained_comparison {
+        None
+    } else {
+        constant_spec_condition_value(condition)
+    }
+}
+
+/// The arm logical lowering selects for a spec `if` over machine-integer
+/// arms guarded by `condition`, or `None` when it keeps the conditional.
+/// `if flag(x) == flag(x) { a } else { b }` lowers to `a`. A producer that
+/// rebuilds a conditional with a changed guard selects its arm by this, so
+/// the result is the term lowering builds from its spelling.
+pub(in crate::kernel) fn logical_spec_if_arm(condition: &StoredConditionTerm) -> Option<bool> {
+    let (retained_comparison, _) = spec_if_comparison_retention(condition, false);
+    spec_if_guard_truth(
+        &Proposition::ConditionIs(condition.clone(), true),
+        retained_comparison,
+    )
+}
+
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
     assumptions: &PureFactContext,
@@ -10264,11 +10289,7 @@ fn join_spec_if_paths_in(
             }
             _ => (false, false),
         };
-        let condition_truth = if retained_comparison {
-            None
-        } else {
-            constant_spec_condition_value(&condition_path.proposition)
-        };
+        let condition_truth = spec_if_guard_truth(&condition_path.proposition, retained_comparison);
 
         let branch_paths = match condition_truth {
             Some(truth) => evaluate_branch(truth, &branch_assumptions, budget)?,

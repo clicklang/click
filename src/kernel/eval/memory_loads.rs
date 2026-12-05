@@ -5689,7 +5689,12 @@ fn select_scalar_reads_impl(
             right_block: AddressBase,
         },
         RebuildOffsetAdd,
+        Record(&'a OldMachineTerm),
     }
+    use crate::kernel::memory_history::{CanonicalFormScope, CanonicalFormStage};
+    // The scope holds `select_scalar_reads` forms; graph preparation keeps
+    // selected reads and is not cached.
+    let scoped = !retain_selected;
 
     let mut tasks = vec![Task::VisitTerm(term)];
     let mut term_results = Vec::new();
@@ -5772,6 +5777,16 @@ fn select_scalar_reads_impl(
                     }
                     term => match (term.as_binary(), term.as_unary()) {
                         (Some((op, left, right)), _) => {
+                            if scoped
+                                && let Some(selected) =
+                                    CanonicalFormScope::lookup(CanonicalFormStage::Selected, term)
+                            {
+                                term_results.push(selected);
+                                continue;
+                            }
+                            if scoped && CanonicalFormScope::records(term) {
+                                tasks.push(Task::Record(term));
+                            }
                             tasks.push(Task::RebuildBinary(op));
                             tasks.push(Task::VisitTerm(right));
                             tasks.push(Task::VisitTerm(left));
@@ -5868,6 +5883,10 @@ fn select_scalar_reads_impl(
             // Integer operators and conversions are rebuilt as bare nodes;
             // float operators and the machine cast through their smart
             // constructors.
+            Task::Record(term) => {
+                let selected = term_results.last().expect("rebuilt subterm");
+                CanonicalFormScope::record(CanonicalFormStage::Selected, term, selected);
+            }
             Task::RebuildBinary(op) => {
                 let right = term_results.pop().expect("visited right term");
                 let left = term_results.pop().expect("visited left term");

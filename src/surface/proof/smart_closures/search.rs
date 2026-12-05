@@ -3713,26 +3713,38 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let _match_arithmetic = scalar_match
             .then(|| SolveFallbackScope::enter(SolveFallback::MatchArithmetic))
             .flatten();
+        // The four strategies read the same connected equalities of one
+        // goal and context: select them once.
+        let Some(goal) = search_input.goal() else {
+            return Ok(None);
+        };
+        let Some(equalities) = crate::kernel::search::proposition_search::connected_equalities(
+            search_input.facts().assumptions(),
+            goal,
+        ) else {
+            return Ok(None);
+        };
         // First: it costs little when it does not apply.
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_definition_condition_closure(search_input)?
-        {
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_definition_condition_closure(
+            search_input,
+            &equalities,
+        )? {
             return Ok(Some(closed));
         }
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_single_rewrite_closure(search_input)?
-        {
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_single_rewrite_closure(
+            search_input,
+            &equalities,
+        )? {
             return Ok(Some(closed));
         }
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_connected_equality_chain_closure(
-                search_input,
-                RewriteClosers::Ambient,
-            )?
-        {
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_equality_chain_closure_over(
+            search_input,
+            equalities.clone(),
+            RewriteClosers::Ambient,
+        )? {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_constructor_join_closure(search_input)
+        crate::kernel::search::ProofSearch::try_constructor_join_closure(search_input, &equalities)
     }
 
     /// Closes `value <= c` over a constant by proving the same bound

@@ -3722,6 +3722,134 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
     true
 }
 
+/// A cache of canonical forms that lives for one operation, such as one
+/// equality rewrite, and is dropped when it ends. Canonicalizing a term
+/// records the canonical form of each of its integer operation subterms at
+/// both stages of `canonical_term` (the deep load walk and read selection),
+/// so canonicalizing such a subterm again inside the same operation looks it
+/// up instead of walking it again. Each stage walks a subterm the same way
+/// wherever it meets it: read selection returns a read-free term unchanged
+/// before its walk starts, so its walk, and every lookup, only meets a term
+/// the walk rebuilds node by node. A hit therefore returns exactly what the
+/// walk would. The cache is scoped to one
+/// operation, so a hit costs a lookup without making the work depend on what
+/// ran before it, unlike a cache that outlives a function's verification.
+pub(in crate::kernel) struct CanonicalFormScope {
+    owner: bool,
+}
+
+type CanonicalFormKey = (
+    crate::kernel::MachineBinaryOp,
+    crate::kernel::MachineIntegerType,
+    u64,
+    u64,
+);
+
+#[derive(Default)]
+struct CanonicalFormCaches {
+    loads: std::collections::HashMap<CanonicalFormKey, OldMachineTerm>,
+    selected: std::collections::HashMap<CanonicalFormKey, OldMachineTerm>,
+}
+
+thread_local! {
+    static CANONICAL_FORM_SCOPE: std::cell::RefCell<Option<CanonicalFormCaches>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Which of the scope's two stages a cache entry belongs to.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum CanonicalFormStage {
+    Loads,
+    Selected,
+}
+
+impl CanonicalFormScope {
+    /// Opens a scope unless one is already open; the scope that opened the
+    /// cache drops it.
+    pub(in crate::kernel) fn enter() -> Self {
+        let owner = CANONICAL_FORM_SCOPE.with(|scope| {
+            let mut scope = scope.borrow_mut();
+            let owner = scope.is_none();
+            if owner {
+                *scope = Some(CanonicalFormCaches::default());
+            }
+            owner
+        });
+        Self { owner }
+    }
+
+    /// The key of an integer operation, by its operands' identities; other
+    /// terms are not cached.
+    fn key(term: &OldMachineTerm) -> Option<CanonicalFormKey> {
+        let OldMachineTerm::RetainedBinary {
+            op,
+            format,
+            left,
+            right,
+        } = term
+        else {
+            return None;
+        };
+        Some((*op, *format, left.root().id(), right.root().id()))
+    }
+
+    /// Whether `term` would be cached by an open scope.
+    pub(in crate::kernel) fn records(term: &OldMachineTerm) -> bool {
+        CANONICAL_FORM_SCOPE.with(|scope| scope.borrow().is_some()) && Self::key(term).is_some()
+    }
+
+    /// The canonical form `stage` recorded for `term` in the open scope.
+    pub(in crate::kernel) fn lookup(
+        stage: CanonicalFormStage,
+        term: &OldMachineTerm,
+    ) -> Option<OldMachineTerm> {
+        let key = Self::key(term)?;
+        let hit = CANONICAL_FORM_SCOPE.with(|scope| {
+            let scope = scope.borrow();
+            let caches = scope.as_ref()?;
+            match stage {
+                CanonicalFormStage::Loads => caches.loads.get(&key),
+                CanonicalFormStage::Selected => caches.selected.get(&key),
+            }
+            .cloned()
+        })?;
+        crate::instrumentation::record_deterministic_work(1);
+        Some(hit)
+    }
+
+    /// Records the canonical form `stage` computed for `term`.
+    pub(in crate::kernel) fn record(
+        stage: CanonicalFormStage,
+        term: &OldMachineTerm,
+        canonical: &OldMachineTerm,
+    ) {
+        let Some(key) = Self::key(term) else {
+            return;
+        };
+        CANONICAL_FORM_SCOPE.with(|scope| {
+            if let Some(caches) = scope.borrow_mut().as_mut() {
+                match stage {
+                    CanonicalFormStage::Loads => caches.loads.insert(key, canonical.clone()),
+                    CanonicalFormStage::Selected => caches.selected.insert(key, canonical.clone()),
+                };
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_open() -> bool {
+        CANONICAL_FORM_SCOPE.with(|scope| scope.borrow().is_some())
+    }
+}
+
+impl Drop for CanonicalFormScope {
+    fn drop(&mut self) {
+        if self.owner {
+            CANONICAL_FORM_SCOPE.with(|scope| scope.borrow_mut().take());
+        }
+    }
+}
+
 enum AtomicCanonicalizationTask<'a> {
     Visit(&'a OldMachineTerm),
     VisitCondition(&'a crate::kernel::StoredConditionTerm),
@@ -3745,6 +3873,9 @@ enum AtomicCanonicalizationTask<'a> {
         name: String,
         argument_count: usize,
     },
+    /// Records the result of the subterm just rebuilt in the open
+    /// [`CanonicalFormScope`].
+    Record(&'a OldMachineTerm),
 }
 
 /// The integer a state's own cell at `pointer` gives a `kind` read there,
@@ -4255,6 +4386,15 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     | OldMachineTerm::IntegerToMachine { .. } => results.push(term.clone()),
                     term => match (term.as_binary(), term.as_unary()) {
                         (Some((op, left, right)), _) => {
+                            if let Some(canonical) =
+                                CanonicalFormScope::lookup(CanonicalFormStage::Loads, term)
+                            {
+                                results.push(canonical);
+                                continue;
+                            }
+                            if CanonicalFormScope::records(term) {
+                                tasks.push(AtomicCanonicalizationTask::Record(term));
+                            }
                             tasks.push(AtomicCanonicalizationTask::RebuildBinary(op));
                             tasks.push(AtomicCanonicalizationTask::Visit(right));
                             tasks.push(AtomicCanonicalizationTask::Visit(left));
@@ -4359,6 +4499,10 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             // Integer operators and conversions are rebuilt as bare nodes;
             // float operators and the machine cast through their smart
             // constructors.
+            AtomicCanonicalizationTask::Record(term) => {
+                let canonical = results.last().expect("rebuilt subterm");
+                CanonicalFormScope::record(CanonicalFormStage::Loads, term, canonical);
+            }
             AtomicCanonicalizationTask::RebuildBinary(op) => {
                 let right = results.pop().expect("visited right term");
                 let left = results.pop().expect("visited left term");

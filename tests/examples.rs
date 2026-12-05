@@ -1242,7 +1242,7 @@ fn rbtree_erase_black_successor_requires_the_fixup_parent() {
     general_erase_refuses_mutation(
         "\t\t\trebalance = rb_is_black(successor) ? parent : NULL;\n",
         "\t\t\trebalance = NULL;\n",
-        "goal: 0 == parent",
+        "`have` failed for `rebalance == parent`",
     );
 }
 
