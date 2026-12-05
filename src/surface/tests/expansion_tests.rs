@@ -603,35 +603,40 @@ fn outcome_if_keeps_its_obtain_scopes_in_expansion() {
         "int reuse_name(int n) { if (n < 0) { return n; } else { return n; } }".to_string(),
     )];
     let opposite_arms = branched_source
-        .replace("if result == n {", "if n < 0 {")
+        .replace("if result == n ensuring {} then {", "if n < 0 ensuring {} then {")
         .replace(
             "    } else {\n    }",
             "    } else {\n        let k = obtain(exists (k: int32) { k < n });\n        have k < n by close();\n    }",
         );
-    let claim = "step_until(function.exit);";
-    for (source, program, condition, arm_count) in [
-        (source, program, "result == n", 1),
-        (branched_source, branched_program.clone(), "result == n", 1),
-        (opposite_arms, branched_program, "n < 0", 2),
+    // `step_until` occurs once per arm in the branched sources.
+    let claim = "ensures exists (k: int32) { k < result };";
+    for (source, program, condition) in [
+        (source, program, "result == n"),
+        (branched_source, branched_program.clone(), "result == n"),
+        (opposite_arms, branched_program, "n < 0"),
     ] {
         let program = crate::cli::source_refs(&program);
         let selected_claim = crate::surface::claim_labels::claim(&source, &program, claim);
         let expanded = expand_c_claim_source_by_label(&source, &program, &selected_claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
+        // Each arm's obtain stays in its arm. After the explicit `branch`, the
+        // expansion copies the proof suffix into each arm; it must still pass
+        // the audit and reverify.
         assert!(
-            expanded.contains(&format!("\n    if {condition} {{")),
+            expanded.contains(&format!("if {condition} ensuring {{")),
             "{expanded}"
         );
-        assert_eq!(
-            expanded.matches("\n        let k = obtain(").count(),
-            arm_count,
-            "{expanded}"
-        );
-        assert_eq!(
-            expanded.matches("\n    let k = obtain(").count(),
-            1,
-            "{expanded}"
-        );
+        crate::surface::check_audit_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &program,
+                &selected_claim,
+            ),
+            true,
+            || verify_c_sources(&expanded, &program).map_err(|error| error.report()),
+        )
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
