@@ -2610,6 +2610,70 @@ fn scaling_assertion_rejects_a_quadratic_curve() {
 /// thread, and dropped twice more with a shared suffix, since a node another
 /// version still holds must stop the walk rather than be unlinked from under
 /// it.
+/// The index of the region whose footprint ends at each memory is kept in
+/// one lookup of the region's entry per region exit, and removed in one
+/// lookup: neither grows with the regions recorded before.
+#[test]
+fn writing_region_index_upkeep_is_constant_per_region() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{Address, OldMachineTerm, ProgramValue, SymbolicMemory, Variable};
+    let point = |index, kind| {
+        ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind,
+        })
+    };
+    let record = |states: &mut RecordedStates, memory: &mut SymbolicMemory, index: usize| {
+        states.insert(
+            point(index, ProgramPointKind::Entry),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+        *memory = memory.clone().store(
+            Address::symbolic(Variable(900_000 + index as u64)),
+            ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
+        );
+        states.insert(
+            point(index, ProgramPointKind::Exit),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+    };
+    let samples = [16_usize, 64, 256].map(|size| {
+        let mut memory = SymbolicMemory::new();
+        let mut states = RecordedStates::new();
+        for index in 0..size {
+            record(&mut states, &mut memory, index);
+        }
+        states.insert(
+            point(size, ProgramPointKind::Entry),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+        let memory = memory.store(
+            Address::symbolic(Variable(900_000 + size as u64)),
+            ProgramValue::Int32(OldMachineTerm::constant(size as u32)),
+        );
+        let state = ExecutionState::new().with_memory(memory.clone());
+        let exit = crate::kernel::intern_memory_ref(&memory);
+        let (_, insert) = measure_deterministic_work(|| {
+            states.insert(point(size, ProgramPointKind::Exit), state)
+        });
+        assert_eq!(
+            states.region_writing_memory(&exit),
+            Some(&CodeRegionRef::Region(size))
+        );
+        let (_, remove) =
+            measure_deterministic_work(|| states.remove(&point(size, ProgramPointKind::Exit)));
+        assert_eq!(states.region_writing_memory(&exit), None);
+        (size, insert, remove)
+    });
+    eprintln!("writing region upkeep (regions, insert, remove): {samples:?}");
+    assert!(
+        samples
+            .iter()
+            .all(|&(_, insert, remove)| insert <= samples[0].1 + 2 && remove <= samples[0].2 + 2),
+        "writing region upkeep grew with unrelated regions: {samples:?}"
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s in the parallel gate"]
@@ -12217,6 +12281,86 @@ fn struct_value_equality_costs_what_its_four_field_equalities_cost() {
 #[ignore = "nightly: 16s in the parallel gate"]
 fn struct_value_equality_costs_what_its_six_field_equalities_cost() {
     check_struct_value_equality_cost(6);
+}
+
+/// Whole-struct equality follows a field's read back across the writes
+/// between its copy and the claim, one indexed lookup per write: `f0` is
+/// copied, then `stores` separate stores run before `f1` is copied.
+fn struct_field_bridge_work(stores: usize, claim: &str) -> usize {
+    let writes = (0..stores)
+        .map(|index| format!("other[{index}] = {index};"))
+        .collect::<String>();
+    let program = format!(
+        "struct pair {{ int32 f0; int32 f1; }}; void copy(struct pair* dst, const struct pair* src, int32* other) {{ dst->f0 = src->f0; {writes} dst->f1 = src->f1; }}"
+    );
+    let source = format!(
+        "verifying \"probe.c\"; void copy(struct pair* dst, const struct pair* src, int32* other) {{ owns *dst; views *src; owns other[0..{stores}]; requires separate(memory(*dst), memory(*src)); requires separate(memory(other[0..{stores}]), memory(*src)); ensures {claim}; }}"
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        verify_c_sources(&source, &[("probe.c", program.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{stores} stores, `{claim}`: {}", error.message()));
+    work
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multi-size struct copies across separate stores"]
+fn struct_field_bridge_follows_writes_back_linearly() {
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let samples = [4, 8, 16, 32].map(|stores| {
+        let claim = struct_field_bridge_work(stores, "*dst == *src");
+        let control = struct_field_bridge_work(stores, "true");
+        (stores, claim.saturating_sub(control))
+    });
+    eprintln!("struct field bridge work beyond stepping: {samples:?}");
+    // Each write crossed adds one lookup, one separation and one preserve.
+    for pair in samples.windows(2) {
+        let (smaller, larger) = (pair[0].1, pair[1].1);
+        assert!(
+            larger <= smaller * 5 / 2 + 256,
+            "crossing writes is not linear: {samples:?}"
+        );
+    }
+}
+
+/// Recorded points that change no memory, such as proof marks after the
+/// copy, add no hop: the claim costs the same however many follow. The
+/// bridge used to take its regions from the eight newest recorded points,
+/// so a few marks hid the copies from it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multi-size struct copies beside unrelated recorded points"]
+fn struct_field_bridge_ignores_unrelated_recorded_points() {
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let program = "struct quad { int32 f0; int32 f1; int32 f2; int32 f3; }; void copy(struct quad* dst, const struct quad* src) { dst->f0 = src->f0; dst->f1 = src->f1; dst->f2 = src->f2; dst->f3 = src->f3; }";
+    let work = |marks: usize, claim: &str| {
+        let marks = (0..marks)
+            .map(|index| format!(" mark m{index};"))
+            .collect::<String>();
+        let source = format!(
+            "verifying \"probe.c\"; void copy(struct quad* dst, const struct quad* src) {{ owns *dst; views *src; requires separate(memory(*dst), memory(*src)); ensures {claim}; }} by {{ step(); step(); step(); step(); step();{marks} }}"
+        );
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&source, &[("probe.c", program)])
+        });
+        result.unwrap_or_else(|error| panic!("`{claim}`: {}", error.message()));
+        work
+    };
+    let samples = [0, 8, 32, 128].map(|marks| {
+        (
+            marks,
+            work(marks, "*dst == *src").saturating_sub(work(marks, "true")),
+        )
+    });
+    eprintln!("struct field bridge work beside unrelated points: {samples:?}");
+    let base = samples[0].1;
+    assert!(
+        samples
+            .iter()
+            .all(|(_, work)| work.abs_diff(base) <= base / 8 + 64),
+        "unrelated recorded points changed the claim's work: {samples:?}"
+    );
 }
 
 #[test]
