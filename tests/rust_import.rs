@@ -3536,6 +3536,14 @@ fn charon_boxes_allocate_read_write_and_free_their_struct() {
             "    owns allocation(b, sizeof(boxed::Cell));\n    owns *b;",
             "owns allocation(b, sizeof(boxed::Cell));",
         ),
+        // A box's drop runs `Latch`'s own `Drop::drop` on the latch in it,
+        // so `latched` must meet what that drop requires.
+        (
+            "boxed::latched",
+            "        owns *self;\n        ensures self.count == 0;",
+            "        requires self.count == 7;\n        owns *self;\n        ensures self.count == 0;",
+            "message: unproved obligation: `b.count == 7`",
+        ),
         // `make` returns the allocation it made.
         (
             "boxed::make",

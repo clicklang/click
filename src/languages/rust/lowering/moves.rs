@@ -5,7 +5,9 @@
 use super::*;
 mod flow;
 use crate::languages::rust::names::RustDestructor;
-use crate::languages::rust::schema::{Destructor, MirBody, MirStatement as S, MirTerminator as T};
+use crate::languages::rust::schema::{
+    Destructor, MirBody, MirStatement as S, MirTerminator as T, ValueDrop,
+};
 
 /// A lowered statement and the source statement each of its regions comes
 /// from (`Function::sites`), in the order the source layout numbers its
@@ -516,65 +518,20 @@ pub(super) fn lower(
                 crate::kernel::program_expression::int32_literal(0),
                 format!("Rust panic `{message}`"),
             ),
-            // A non-null box's record is dropped through its glue before the
-            // library's `Box::drop`, `if (box) { glue(box); drop(box); }`.
+            // Rust's drop of a box: the drop of the value in it, then the
+            // library's `Box::drop`; a `None` box, null, drops nothing.
             T::BoxFree {
                 local,
                 record,
-                drop_contents,
-                drop_value,
+                contents,
                 optional,
                 ..
             } => {
-                // The library's `Box::drop<R>` frees the allocation, after
-                // the record's glue; a `None` box, null, drops nothing.
-                let boxed = cx.expr(&E::Local {
+                let local = E::Local {
                     name: local.clone(),
-                })?;
-                let free = program_call(
-                    super::super::standard_library::box_function(
-                        super::super::standard_library::BOX_DROP,
-                        record,
-                    ),
-                    vec![boxed.clone()],
-                );
-                let drop = if *drop_contents {
-                    let destructor = RustDestructor {
-                        record: record.clone(),
-                    }
-                    .contract_name();
-                    if !cx.functions.contains_key(destructor.as_str()) {
-                        return Err(
-                            "box contents' destructor missing from prepared Rust input".into()
-                        );
-                    }
-                    program_seq(
-                        program_call(destructor, vec![observe_operand(boxed.clone())]),
-                        free,
-                    )
-                } else if let Some(value_type) = drop_value {
-                    // A box or a type parameter's value is dropped by the
-                    // abstract drop, `mem::drop<T>(*b)`, which consumes what
-                    // it owns, `T(*b)`, before the free.
-                    let value = cx.expr(&E::Deref {
-                        reference: Box::new(E::Local {
-                            name: local.clone(),
-                        }),
-                        value_type: value_type.clone(),
-                    })?;
-                    program_seq(
-                        program_call(
-                            super::super::standard_library::box_function(
-                                super::super::standard_library::MEM_DROP,
-                                record,
-                            ),
-                            vec![value],
-                        ),
-                        free,
-                    )
-                } else {
-                    free
                 };
+                let boxed = cx.expr(&local)?;
+                let drop = box_drop(cx, &local, boxed.clone(), record, contents)?;
                 if *optional {
                     // The free ends the capture on the non-null path.
                     // A null box must end it without invoking drop.
@@ -1910,6 +1867,84 @@ fn check_copyable(cx: &Context<'_>, name: &str) -> Result<(), String> {
         return Err("record copies require plain scalar/array fields and no Drop".into());
     }
     Ok(())
+}
+
+/// Rust's drop of the box `place`, whose value is `boxed`: the drop of the
+/// value in it, `contents`, the same drop a local of its type has, then the
+/// library's free, `Box::drop<R>(b)`.
+fn box_drop(
+    cx: &mut Context<'_>,
+    place: &E,
+    boxed: ProgramExpression,
+    record: &str,
+    contents: &ValueDrop,
+) -> Result<ProgramStatement, String> {
+    let free = program_call(
+        super::super::standard_library::box_function(
+            super::super::standard_library::BOX_DROP,
+            record,
+        ),
+        vec![boxed.clone()],
+    );
+    let drop = match contents {
+        ValueDrop::Nothing => return Ok(free),
+        ValueDrop::Destructor { record } => {
+            let r = cx.records.get(record.as_str()).ok_or("unknown drop type")?;
+            let name = match &r.destructor {
+                Some(Destructor::Explicit(name)) => name.clone(),
+                Some(Destructor::Implicit) => RustDestructor {
+                    record: record.clone(),
+                }
+                .contract_name(),
+                None => {
+                    return Err("box contents' destructor missing from prepared Rust input".into());
+                }
+            };
+            if !cx.functions.contains_key(name.as_str()) {
+                return Err("box contents' destructor missing from prepared Rust input".into());
+            }
+            program_call(name, vec![observe_operand(boxed)])
+        }
+        // A type parameter's value or a generic struct is dropped by the
+        // abstract drop, `mem::drop<T>(*b)`, which consumes what it owns,
+        // `T(*b)`.
+        ValueDrop::Abstract { value_type } => {
+            // A struct is passed by its address, as a struct local is: the
+            // box's own.
+            let value = if matches!(
+                value_type,
+                crate::languages::rust::schema::Type::Record { .. }
+            ) {
+                observe_operand(boxed.clone())
+            } else {
+                cx.expr(&E::Deref {
+                    reference: Box::new(place.clone()),
+                    value_type: value_type.clone(),
+                })?
+            };
+            program_call(
+                super::super::standard_library::box_function(
+                    super::super::standard_library::MEM_DROP,
+                    record,
+                ),
+                vec![value],
+            )
+        }
+        // A box in the box is dropped by Rust's box drop again.
+        ValueDrop::Box {
+            value_type,
+            record: inner,
+            contents,
+        } => {
+            let inner_place = E::Deref {
+                reference: Box::new(place.clone()),
+                value_type: value_type.clone(),
+            };
+            let value = cx.expr(&inner_place)?;
+            box_drop(cx, &inner_place, value, inner, contents)?
+        }
+    };
+    Ok(program_seq(drop, free))
 }
 
 #[cfg(test)]
