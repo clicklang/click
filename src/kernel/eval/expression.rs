@@ -2674,6 +2674,16 @@ pub(super) fn evaluate_program_enum_field_paths(
             } else if let Some(field) = constructor.field(variant, index) {
                 if field.ty() == &KernelType::Integer {
                     ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+                } else if let Some(read) = field
+                    .written_machine_slot()
+                    .and_then(|slot| slot.written_operand_root())
+                    .filter(|read| {
+                        read.ty() == field.ty()
+                            && matches!(read.node(), KernelTermNode::MemoryLoad { .. })
+                    })
+                {
+                    // The slot already owns the selected read and its carrier.
+                    ExpressionOutcome::Value(read.clone().into())
                 } else if field.requires_native_argument_input() {
                     let value = field
                         .program_value_native_compat()

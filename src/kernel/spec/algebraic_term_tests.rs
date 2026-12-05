@@ -1417,12 +1417,29 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let cell = Address::symbolic(Variable(999_763));
     let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
     let witnessed = maybe_constructor(Some(ProgramValue::Int32(word.clone())));
-    let direct = crate::kernel::KernelConstructor {
-        algebraic_type: witnessed.algebraic_type.clone(),
-        variant: "Some".into(),
-        fields: vec![KernelTerm::owned_imported_scalar(ProgramType::Int32, word)],
-    }
-    .into_term();
+    let construct = |field| {
+        crate::kernel::KernelConstructor {
+            algebraic_type: witnessed.algebraic_type.clone(),
+            variant: "Some".into(),
+            fields: vec![field],
+        }
+        .into_term()
+    };
+    let direct = construct(KernelTerm::owned_imported_scalar(
+        ProgramType::Int32,
+        word.clone(),
+    ));
+    let application = SharedPureApplication::intern(
+        "enum_field_read".into(),
+        vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(23))),
+        ],
+    );
+    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+    let field = &call.children()[0];
+    let slot = field.written_machine_slot().unwrap();
+    let exact_slot = construct(field.clone());
     let symbolic = maybe_variable(Variable(999_764));
     let context_with = |constructor| {
         PureFactContext::new().assume_proposition(Proposition::Equal(
@@ -1452,6 +1469,7 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     };
     for (root, assumptions) in [
         (direct, &empty),
+        (exact_slot, &empty),
         (symbolic.clone(), &with_witness),
         (
             KernelTerm::program_parameter(symbolic.clone()),
@@ -1470,6 +1488,11 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         assert!(read.written_read_key() == point.written_read_key());
         assert_eq!((address, kind), (cell.clone(), LoadKind::Int32));
     }
+    assert!(!field.has_cached_native_argument());
+    assert!(!slot.has_written_machine_output());
+    assert!(!application.has_written_scalar_argument_output(0));
+    assert!(!application.has_written_scalar_argument_output(1));
+    assert!(!application.has_native_call_output());
     for assumptions in [&empty, &wrong_variant] {
         assert!(matches!(
             project(symbolic.clone(), assumptions).outcome,
