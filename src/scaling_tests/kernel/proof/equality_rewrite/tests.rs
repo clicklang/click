@@ -392,9 +392,12 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
     let result = crate::instrumentation::with_run_work_limit(0, || {
         facts.check_equality_rewrite(&condition(make_term(x, 32)), &cited)
     });
+    let Err(refusal) = result else {
+        panic!("an exhausted rewrite must not emit a partial refinement");
+    };
     assert!(
-        result.is_err(),
-        "an exhausted rewrite must not emit a partial refinement"
+        format!("{refusal}").contains("exhausted its work budget"),
+        "an exhausted rewrite reports its budget, not an absent equality: {refusal}"
     );
 }
 

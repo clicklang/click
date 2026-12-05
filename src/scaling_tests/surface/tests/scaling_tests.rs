@@ -6890,6 +6890,16 @@ void fill(int32* p, int32 n) {{
 /// one store and one `break`, and the exits are the proof's case splits, as
 /// in the rbtree insert fixup.
 fn loop_with_break_exits(exits: usize, c_branches: bool) -> (String, String) {
+    loop_with_break_exits_claiming(exits, c_branches, false)
+}
+
+/// `loop_with_break_exits`, where `exit_claim` writes `have k < 1` on the
+/// first exit's path: a loop exit fact that only that exit states.
+fn loop_with_break_exits_claiming(
+    exits: usize,
+    c_branches: bool,
+    exit_claim: bool,
+) -> (String, String) {
     fn c_tree(low: usize, high: usize, indent: usize) -> String {
         let pad = " ".repeat(indent);
         if high - low == 1 {
@@ -6902,23 +6912,28 @@ fn loop_with_break_exits(exits: usize, c_branches: bool) -> (String, String) {
             c_tree(middle, high, indent + 4)
         )
     }
-    fn proof_tree(low: usize, high: usize, c_branches: bool) -> String {
+    fn proof_tree(low: usize, high: usize, c_branches: bool, exit_claim: bool) -> String {
         if high - low == 1 {
+            let claim = if exit_claim && low == 0 {
+                "have k < 1 by close();\n"
+            } else {
+                ""
+            };
             let color = if !c_branches || low.is_multiple_of(2) {
                 "Red"
             } else {
                 "Black"
             };
             return format!(
-                "step();\nlet c = fold(painted(p), {{ color: Color::{color} }});\nstep();\n"
+                "{claim}step();\nlet c = fold(painted(p), {{ color: Color::{color} }});\nstep();\n"
             );
         }
         let middle = (low + high) / 2;
         let enter = if c_branches { "step();\n" } else { "" };
         format!(
             "if k < {middle} {{\n{enter}{}}} else {{\n{enter}{}}}\n",
-            proof_tree(low, middle, c_branches),
-            proof_tree(middle, high, c_branches)
+            proof_tree(low, middle, c_branches, exit_claim),
+            proof_tree(middle, high, c_branches, exit_claim)
         )
     }
     let body = if c_branches {
@@ -6959,7 +6974,7 @@ void paint(struct node* p, int32 k) {{
     close();
 }}
 ",
-        proof_tree(0, exits, c_branches)
+        proof_tree(0, exits, c_branches, exit_claim)
     );
     (c_source, click_source)
 }
@@ -6976,6 +6991,38 @@ fn loop_with_break_exits_work(exits: usize, c_branches: bool) -> usize {
         )
     });
     work
+}
+
+/// A loop exit fact that one exit states and the next does not stops at that
+/// next exit, so checking it builds the scopes of those exits only: the work
+/// the claim adds is the same however many exits the loop has.
+#[test]
+fn a_loop_exit_claim_builds_only_the_exit_scopes_it_reaches() {
+    let claim_work = |exits| {
+        let work = |exit_claim| {
+            let (c_source, click_source) = loop_with_break_exits_claiming(exits, true, exit_claim);
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verify_c_sources(&click_source, &[("paint.c", &c_source)])
+            });
+            result.unwrap_or_else(|error| {
+                panic!(
+                    "the loop with {exits} exits should verify: {}",
+                    error.message()
+                )
+            });
+            work
+        };
+        let without = work(false);
+        work(true).saturating_sub(without)
+    };
+    // The first verification in a process also pays one-time setup; keep it
+    // out of the samples.
+    claim_work(2);
+    let samples = [4usize, 16].map(|exits| (exits, claim_work(exits)));
+    assert!(
+        samples[1].1 * 100 <= samples[0].1 * 150,
+        "a loop exit claim's work must not grow with the exits: (exits, work) {samples:?}"
+    );
 }
 
 /// Joining a loop's `break` exits costs work proportional to the exits and
