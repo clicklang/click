@@ -250,6 +250,46 @@ mod integer;
 pub(in crate::kernel) use integer::ApplicationSlot;
 pub(crate) use integer::clear_machine_observation_memo;
 mod kernel_term;
+
+/// The trailing `± literal` chain the low-word constructors
+/// (`OldMachineTerm::uint32_from_64` and `KernelTerm::checking_low_word`)
+/// peel from a 64-bit operand: its first piece, its length and its net
+/// 32-bit offset.
+#[derive(Clone, Copy, Default)]
+struct TrailingLiterals {
+    first: Option<TrailingLiteral>,
+    count: usize,
+    offset: u32,
+}
+
+/// One peeled piece: `x op k` (`Right`) or `k + x` (`Left`).
+#[derive(Clone, Copy)]
+enum TrailingLiteral {
+    Right(crate::kernel::MachineBinaryOp, u32),
+    Left(u32),
+}
+
+impl TrailingLiterals {
+    fn push(&mut self, piece: TrailingLiteral) {
+        self.first.get_or_insert(piece);
+        self.count += 1;
+        self.offset = match piece {
+            TrailingLiteral::Right(crate::kernel::MachineBinaryOp::Subtract, low) => {
+                self.offset.wrapping_sub(low)
+            }
+            TrailingLiteral::Right(_, low) | TrailingLiteral::Left(low) => {
+                self.offset.wrapping_add(low)
+            }
+        };
+    }
+
+    /// The one piece when the chain has exactly one, kept in its written
+    /// form; a longer chain is summarized by its offset.
+    fn single(&self) -> Option<TrailingLiteral> {
+        (self.count == 1).then_some(self.first).flatten()
+    }
+}
+
 pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
     KernelMatch, KernelTermExport, KernelTermImport,

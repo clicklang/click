@@ -3501,6 +3501,40 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
 /// allocation. Their base used to be spelled through `(void *)`, which keeps
 /// the parameter's own carrier, so the raised subject lowered to a range
 /// over a different carrier.
+/// The low-word conversion of `snprintf`'s length sum moves every trailing
+/// zero piece out of the cast, so the call's result fact raises and lowers
+/// back to itself. Peeling only the last literal left
+/// `(d + 0u64 + 0u64) as uint32`, which lowered to `(d + 0u64) as uint32`.
+#[test]
+fn a_formatted_length_with_empty_pieces_round_trips() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_formatted_length_with_empty_pieces_round_trips.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let results = lines
+        .iter()
+        .filter(|line| line.contains("decimal_length") && line.contains(".result =="))
+        .collect::<Vec<_>>();
+    assert!(
+        !results.is_empty(),
+        "the call's result fact is audited: {lines:#?}"
+    );
+    let differing = results
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the call result round-trips: {differing:#?}"
+    );
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the

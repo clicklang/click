@@ -1963,8 +1963,9 @@ impl OldMachineTerm {
     }
 
     pub(crate) fn uint32_from_64(value: Self) -> Self {
-        // Children are already constructed bottom-up. Only inspect the root:
-        // rescanning the operand here makes repeated conversions quadratic.
+        // Children are already constructed bottom-up. Only inspect the root
+        // and its trailing literal chain: rescanning the operand here makes
+        // repeated conversions quadratic.
         fn root(value: OldMachineTerm) -> OldMachineTerm {
             match value {
                 literal_word
@@ -1988,36 +1989,48 @@ impl OldMachineTerm {
                 }
             }
         }
-        if let Self::RetainedBinary {
+        let low_literal = |operand: &kernel_term::StoredBinaryOperand| {
+            let (MachineIntegerType::UInt64, bits) =
+                MachineOperandView::Shared(operand.root()).written_literal_bits()?
+            else {
+                return None;
+            };
+            Some(constant_u64(bits) as u32)
+        };
+        // Peel every `± literal` of the trailing chain, not only the root's:
+        // the result must be a fixed point, since lowering its raised form
+        // runs this constructor again on the cast's operand.
+        let mut operand = value;
+        let mut peeled = TrailingLiterals::default();
+        while let Self::RetainedBinary {
             format: MachineIntegerType::UInt64,
             op: op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
             left,
             right,
-        } = &value
+        } = &operand
         {
-            let low_literal = |operand: &kernel_term::StoredBinaryOperand| {
-                let (MachineIntegerType::UInt64, bits) =
-                    MachineOperandView::Shared(operand.root()).written_literal_bits()?
-                else {
-                    return None;
-                };
-                Some(Self::constant(constant_u64(bits) as u32))
-            };
-            if let Some(low) = low_literal(right) {
-                let left = root(left.written().clone());
-                return if *op == MachineBinaryOp::Add {
-                    Self::add(left, low)
-                } else {
-                    Self::subtract(left, low)
-                };
-            }
-            if *op == MachineBinaryOp::Add
+            let (piece, rest) = if let Some(low) = low_literal(right) {
+                (TrailingLiteral::Right(*op, low), left.written().clone())
+            } else if *op == MachineBinaryOp::Add
                 && let Some(low) = low_literal(left)
             {
-                return Self::add(low, root(right.written().clone()));
-            }
+                (TrailingLiteral::Left(low), right.written().clone())
+            } else {
+                break;
+            };
+            peeled.push(piece);
+            operand = rest;
         }
-        root(value)
+        let base = root(operand);
+        match peeled.single() {
+            Some(TrailingLiteral::Right(MachineBinaryOp::Subtract, low)) => {
+                Self::subtract(base, Self::constant(low))
+            }
+            Some(TrailingLiteral::Right(_, low)) => Self::add(base, Self::constant(low)),
+            Some(TrailingLiteral::Left(low)) => Self::add(Self::constant(low), base),
+            None if peeled.count == 0 => base,
+            None => Self::add(base, Self::constant(peeled.offset)),
+        }
     }
 
     pub(crate) fn uint64_from_32(value: Self) -> Self {
