@@ -1655,16 +1655,21 @@ fn load_audit_source_from_text(
 /// Read only the container expectation; never prepare its program inputs or
 /// parse the Click source of a deliberately invalid fixture.
 fn is_expected_failure_mdtest(path: &Path) -> Result<bool, String> {
+    Ok(matches!(
+        mdtest_expectation(path)?,
+        Some(MdTestExpectation::FailContains(_))
+    ))
+}
+
+/// A container's stated expectation, read from its Markdown alone, so a
+/// container whose Click or C does not parse still has one.
+fn mdtest_expectation(path: &Path) -> Result<Option<MdTestExpectation>, String> {
     if !looks_like_mdtest(path) {
-        return Ok(false);
+        return Ok(None);
     }
     let markdown = fs::read_to_string(path)
         .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
-    let mdtest = cli::parse_mdtest(path, &markdown)?;
-    Ok(matches!(
-        mdtest.expectation,
-        Some(MdTestExpectation::FailContains(_))
-    ))
+    Ok(cli::parse_mdtest(path, &markdown)?.expectation)
 }
 
 #[cfg(test)]

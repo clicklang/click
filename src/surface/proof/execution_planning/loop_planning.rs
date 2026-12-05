@@ -830,7 +830,7 @@ pub(super) fn scoped_loop_exit_facts(
     environment: &ExecutionProofEnvironment<'_>,
     check_interface: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
-    use crate::surface::proof::raise_lower_audit::{self, RoundTrip};
+    use crate::surface::proof::raise_lower_audit;
 
     let recorded_states =
         loop_exit_recorded_states(loop_index, state, iterations, context, environment);
@@ -935,12 +935,7 @@ pub(super) fn scoped_loop_exit_facts(
             let lowered = without_open_obligation_probe(|| {
                 outer.lower_surface_proposition_direct(&spelling, "loop exit fact")
             });
-            lowered.is_ok_and(|lowered| {
-                matches!(
-                    raise_lower_audit::classify(proposition, &lowered),
-                    RoundTrip::Same | RoundTrip::Polarity
-                )
-            })
+            lowered.is_ok_and(|lowered| raise_lower_audit::denotes_same_fact(proposition, &lowered))
         })
         .collect();
     (admitted, written_exports.into_iter().collect())

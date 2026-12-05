@@ -40,3 +40,22 @@ pub fn discard_nested(x: u32) -> u32 {
     discard_box(boxed(Box::new(x)));
     x
 }
+
+pub struct Wrap<T> {
+    value: T,
+    count: u32,
+}
+
+pub fn wrap_value<T>(value: T) -> Wrap<T> {
+    Wrap { value, count: 1 }
+}
+
+pub fn discard_wrap<T>(w: Wrap<T>) {
+    let _ = w;
+}
+
+pub fn wrap_nested(x: u32) -> u32 {
+    let w = wrap_value(Box::new(x));
+    discard_wrap(w);
+    x
+}

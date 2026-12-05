@@ -206,7 +206,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(color_bit(Color::Black), 1); close();
                     }
                     let kept_grandparent_word = fold(mirrored_parent_word(g, 0), { bits: 1u64 });
-                    step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step();
                     have gparent == g by { close(); }
                     have parent == p by { close(); }
                     step(); step(); step(); step();
@@ -255,7 +257,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     mark after_inner_right_write;
                     step(); step(); step();
                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == node by {
-                        deduce(at(before_inner_stores, gparent->rb_right) == parent, aligned(node, 8));
+                        close();
                     }
                     let written_parent = fold(mirrored_parent_word(parent, node), { bits: parent->__rb_parent_color });
                     unfold(saved_parent);
@@ -272,7 +274,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have at(before_inner_rotation, old(root->rb_node)->rb_right) == parent by { close(); }
                     unfold(written_parent);
                     have parent->__rb_parent_color == address(node) by {
-                        deduce(at(before_inner_stores, gparent->rb_right) == parent);
+                        have parent == p by close();
+                        have p->__rb_parent_color == address(node) by close();
+                        rewrite(parent, p);
+                        close();
                     }
                     have p->__rb_parent_color == address(node) by {
                         deduce(parent == p, parent->__rb_parent_color == address(node));
@@ -384,7 +389,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     mark before_outer_parent_helper;
                     step();
-                    have gparent->rb_right == 0 by { close(); }
+                    have gparent == g by close();
                     have g->rb_right == 0 by { close(); }
                     let g_right = fold(sized_at(0), { model: SizedTree::Empty });
                     unfold(kept_grandparent_left);

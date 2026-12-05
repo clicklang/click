@@ -188,7 +188,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite((y->__rb_parent_color & 1), color_bit(Color::Red));
                                 rewrite(color_bit(Color::Red), 0); close();
                             }
-                            step(); step(); step(); step(); step(); step(); step(); step();
+                            step(); step(); step(); step(); step(); step();
+                            have gparent == x by close();
+                            step(); step();
                             step();
                             have tmp == z by { close(); }
                             have gparent == x by { close(); }

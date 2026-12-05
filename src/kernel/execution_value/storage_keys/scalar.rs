@@ -227,7 +227,7 @@ impl ArgumentKey {
     ) -> bool {
         match (self, value) {
             (Self::Algebraic(key), PureFunctionArgument::Algebraic(value)) => {
-                key.matches_native_term(value)
+                *key == AlgebraicStorageKey::argument_native(value)
             }
             (
                 Self::Program(ProgramStorageKey::Scalar(ty, key)),

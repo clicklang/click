@@ -1380,6 +1380,21 @@ impl Adapter<'_> {
                         && b.generics.types.first().is_some_and(|p| self.boxable(p)))
         }))
     }
+    /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
+    /// crate struct with no `Drop` of its own and no glue the import checks,
+    /// one of whose fields is a value of a type parameter.
+    fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
+        let Ok(id) = self.struct_id(ty) else {
+            return Ok(false);
+        };
+        if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
+            return Ok(false);
+        }
+        Ok(self
+            .fields(id)?
+            .iter()
+            .any(|field| matches!(field.ty.kind(), a::TyKind::TypeVar(_))))
+    }
     /// Register the destructor of this concrete or abstract record instance
     /// if its fields need compiler-provided destruction.
     fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<RustDestructor>, String> {
@@ -2586,18 +2601,19 @@ impl BodyAdapter<'_, '_> {
             } if matches!(self.adapter.ty(&place.ty), Ok(Type::FnPointer { .. })) => T::Goto {
                 target: target.index(),
             },
-            // A field of a type parameter's type, a generic struct's glue
-            // dropping `self.value`: the struct's derived type resource,
-            // which would hold the field's `T(v)`, is not yet given
-            // (`design/abstract-types.md`, plan step 5), so the drop does
-            // nothing.
+            // A field of a type parameter's type, a recursive generic
+            // struct's glue dropping `self.value`, and a value of a `Copy`
+            // type parameter: the drop does nothing. A recursive struct's
+            // derived type resource, which would hold the field's `T(v)`, is
+            // not yet given (`design/abstract-types.md`, plan step 5).
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
-            } if place.as_local().is_none()
-                && matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { .. })) =>
+            } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { name })
+                if place.as_local().is_none()
+                    || self.adapter.copy_parameters.borrow().contains(&name)) =>
             {
                 T::Goto {
                     target: target.index(),
@@ -2698,6 +2714,43 @@ impl BodyAdapter<'_, '_> {
                     drop_value,
                     optional,
                     target: target.index(),
+                }
+            }
+            // A struct with no `Drop` of its own and no glue the import
+            // checks, whose field owns what a type parameter's value owns,
+            // `Wrap<T>`: its drop is the abstract drop, `mem::drop<X>`, which
+            // consumes the value's type resource, `X(w)`.
+            u::TerminatorKind::Drop {
+                kind: a::DropKind::Precise,
+                place,
+                target,
+                ..
+            } if self.adapter.drops_abstractly(&place.ty)? => {
+                let value_type = self.adapter.ty(&place.ty)?;
+                let Type::Record { name: record } = &value_type else {
+                    return Err(unsupported("abstract drop of a non-record"));
+                };
+                let a::PlaceKind::Local(local) = place.kind else {
+                    return Err(unsupported("partial drop"));
+                };
+                let local = self.local(local)?;
+                let function = self
+                    .adapter
+                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
+                T::Call {
+                    function: function.into(),
+                    arguments: vec![E::Local {
+                        name: local.clone(),
+                    }],
+                    owned_arguments: vec![out::OwnedArgument {
+                        index: 0,
+                        local: Some(local),
+                        record: record.clone(),
+                        moved: true,
+                    }],
+                    destination: None,
+                    target: target.index(),
+                    result: None,
                 }
             }
             u::TerminatorKind::Drop {

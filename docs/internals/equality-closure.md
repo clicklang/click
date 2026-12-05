@@ -1021,11 +1021,15 @@ narrow `*_read_requires_store_equation` tests, and their scaling tests.
 A word that a recorded true 64-bit equality equates with an expression
 naming a pointer address is also filed by class
 (`TermClasses::wide_equation_endpoints`, merged smaller into larger); other
-equalities file nothing. The integer-to-pointer cast, recovering a pointer from
-`word == address(p)` (`pointer_tags::form_of`), finds such a fact about every
-word equal to its own in one class lookup. It cites the recorded fact; the graph equality it crossed is not a
+equalities file nothing. `pointer_tags::form_of`, recovering a pointer from
+`word == address(p)`, finds such a fact about every word equal to its own in
+one class lookup. It cites the recorded fact; the graph equality it crossed is not a
 named premise, so the record cannot certify. The graph's numeric-address
-forms still authorize no conversion. Regressions:
+forms still authorize no conversion. A C integer-to-pointer cast uses the
+recovered form only to discharge its tag obligation and to keep the object
+class; the cast's own address stays `$integer-address(word)` with the word's
+carrier provenance, so facts never choose it
+(`mdtests/a_stored_tagged_word_masks_back_to_its_pointer.md`). Regressions:
 `mdtests/packed_pointer_loop_object_class.md` and the scaling test
 `a_recorded_address_fact_is_found_through_its_word_class_without_scanning`.
 

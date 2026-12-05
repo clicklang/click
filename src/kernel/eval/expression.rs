@@ -2385,12 +2385,13 @@ pub(super) fn evaluate_cast_value_paths(
                         target_type,
                     )
                     .map_err(RuntimeError::PointerConversion)?;
+                    // The cast keeps its own address, the word's integer
+                    // address, and the carrier's provenance: facts discharge
+                    // the tag obligation but never choose the address.
                     Ok(ProgramValue::Pointer(match address {
                         Some(address) => {
                             let class = pointer.object_class().or_else(|| address.object_class());
-                            pointer
-                                .with_address(address.address().clone())
-                                .with_declared_object_class(class)
+                            pointer.with_declared_object_class(class)
                         }
                         None => pointer,
                     }))

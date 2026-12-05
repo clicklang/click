@@ -449,6 +449,68 @@ fn rewrite_with_admitted_equality(
     exact
 }
 
+/// The native comparison an Integer comparison of two computed observations
+/// of one 32- or 64-bit format reads, built from the observed roots without
+/// exporting them. `None` for any other comparison.
+fn native_comparison_of_computed_observations(
+    root: &KernelTerm,
+    value: bool,
+) -> Option<Proposition> {
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = root.node()
+    else {
+        return None;
+    };
+    let observed = arguments.each_ref().map(|argument| match argument.node() {
+        KernelTermNode::MachineObservation { format, operand }
+            if matches!(format.format().bits(), 32 | 64)
+                && !matches!(
+                    operand.node(),
+                    KernelTermNode::Variable(_)
+                        | KernelTermNode::MemoryLoad { .. }
+                        | KernelTermNode::MachineLiteral(_)
+                ) =>
+        {
+            Some((*format, operand))
+        }
+        _ => None,
+    });
+    let [Some((format, left)), Some((right_format, right))] = observed else {
+        return None;
+    };
+    if format != right_format {
+        return None;
+    }
+    use crate::kernel::machine_integer::Relation;
+    let (relation, left, right) =
+        crate::kernel::machine_integer::comparison::order_integer_operands(
+            *operator,
+            [left, right],
+            value,
+        );
+    let (relation, truth) = match relation {
+        Relation::Equal => (CompareRelation::Equal, true),
+        Relation::NotEqual => (CompareRelation::Equal, false),
+        Relation::Less => (CompareRelation::LessThan, true),
+        Relation::LessEqual => (CompareRelation::LessEqual, true),
+    };
+    let condition = crate::kernel::StoredConditionTerm::machine_compare_views(
+        format,
+        relation,
+        [
+            crate::kernel::MachineOperandView::Shared(left),
+            crate::kernel::MachineOperandView::Shared(right),
+        ],
+    );
+    condition
+        .producer_view()
+        .constant()
+        .is_none()
+        .then(|| Proposition::condition_is(condition, truth))
+}
+
 /// The native comparison a rewritten Integer reading of observations of one
 /// machine format reads, or the reading itself when it compares anything
 /// else, such as `to_integer(a) + to_integer(b)`.
@@ -624,6 +686,21 @@ fn rewrite_with_admitted_equality_reading(
                                 )
                                 .unwrap_or_else(|| Proposition::ConditionIs(condition, value));
                                 results.push((claim, true));
+                                continue;
+                            }
+                            // A rewritten Integer comparison of two computed
+                            // observations of one 32- or 64-bit format is the native
+                            // comparison, as lowering spells its written form:
+                            // rewriting `result` in `to_integer(result) ==
+                            // to_integer(x + 4)` gives `(x + 3) == (x + 4)`. It is
+                            // built from the two observed roots, so its cost does
+                            // not depend on their size. A leaf operand keeps the
+                            // Integer form, and a literal takes its form from
+                            // `canonical_observation_form`.
+                            if let Some(native) = condition.root().and_then(|root| {
+                                native_comparison_of_computed_observations(root, value)
+                            }) {
+                                results.push((native, true));
                                 continue;
                             }
                             if matches!(
@@ -2426,6 +2503,38 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // term, never a partial result. Re-interning through `from_machine` folds a
     // rewritten constant to the ordinary mathematical constant while
     // retaining the carrier when it remains symbolic.
+    /// The arithmetic `term` with each operand rewritten, or `None` when
+    /// `term` is no arithmetic node. The choice is the node's shape alone.
+    fn rewrite_integer_operands(
+        term: &SharedIntegerTerm,
+        [from, to]: [MachineOperandView<'_>; 2],
+    ) -> Option<SharedIntegerTerm> {
+        let operand =
+            |operand: &SharedIntegerTerm| rewrite_integer_observation(operand, [from, to]);
+        let rewritten = match term.as_ref() {
+            IntegerTerm::Negate(value) => IntegerTerm::Negate(operand(value)),
+            IntegerTerm::Add(left, right) => IntegerTerm::Add(operand(left), operand(right)),
+            IntegerTerm::Subtract(left, right) => {
+                IntegerTerm::Subtract(operand(left), operand(right))
+            }
+            IntegerTerm::Multiply(left, right) => {
+                IntegerTerm::Multiply(operand(left), operand(right))
+            }
+            IntegerTerm::TruncatingQuotient(left, right) => {
+                IntegerTerm::TruncatingQuotient(operand(left), operand(right))
+            }
+            IntegerTerm::TruncatingRemainder(left, right) => {
+                IntegerTerm::TruncatingRemainder(operand(left), operand(right))
+            }
+            _ => return None,
+        };
+        Some(if rewritten == *term.as_ref() {
+            term.clone()
+        } else {
+            rewritten.into()
+        })
+    }
+
     fn rewrite_integer_observation(
         term: &SharedIntegerTerm,
         [from, to]: [MachineOperandView<'_>; 2],
@@ -2545,6 +2654,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 .into()
             }
             _ => {
+                // An Integer claim over observations, such as
+                // `to_integer(a) + 65536 * to_integer(s)`, holds each observed
+                // word below its arithmetic. Arithmetic is visited operand by
+                // operand, so each observation is rewritten as a root by the
+                // arm above: a native word equality filed by its declared type
+                // names the same carrier there, read loads included. Other
+                // nodes are substituted below.
+                if let Some(rewritten) = rewrite_integer_operands(term, [from, to]) {
+                    return rewritten;
+                }
                 let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(from, to);
                 let rewritten = rewrite.integer(term.as_ref());
                 if rewrite.refusal().is_some() {
