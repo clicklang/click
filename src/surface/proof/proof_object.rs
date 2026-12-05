@@ -1896,20 +1896,9 @@ fn register_state_names(
             // local's value, or a pointer local's whole address, is exactly
             // the local.
             // A temporary the translation introduced has no source spelling.
-            if name
-                .local_id()
-                .is_some_and(crate::kernel::LocalBindingId::is_temporary)
-                || !crate::surface::diagnostics::has_surface_iterator_binding(name)
-                || name.named().is_some_and(|name| {
-                    name.starts_with("__click")
-                        || name.starts_with("__rust_")
-                        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                })
-            {
+            let Some(name) = crate::surface::diagnostics::citable_local_spelling(name) else {
                 continue;
-            }
-            let name = crate::surface::diagnostics::rust_binding_spelling(name)
-                .unwrap_or_else(|| name.to_string());
+            };
             // A `usize` or `uintptr_t` local is a pointer integer; its
             // numeric value is the scalar the local held.
             match DiagnosticSourceValue::of(stored) {

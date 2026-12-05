@@ -5708,7 +5708,31 @@ impl RecordedStates {
         &crate::kernel::BindingName,
         &ExecutionState,
     )> {
-        let fingerprint = crate::kernel::held_term_fingerprint(term);
+        self.point_naming_recorded(term.into())
+    }
+
+    /// The recorded point, and the scalar local, that introduced `variable`:
+    /// the same single index range as [`Self::point_naming_integer`], keyed by
+    /// the variable's own leaf.
+    pub(in crate::surface) fn point_naming_variable(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<(&ProgramPointSelector, &crate::kernel::BindingName)> {
+        let leaf = crate::kernel::WrittenMachineLeaf::Variable(variable);
+        let (selector, name, _) =
+            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf))?;
+        Some((selector, name))
+    }
+
+    fn point_naming_recorded(
+        &self,
+        term: crate::kernel::RecordedInteger<'_>,
+    ) -> Option<(
+        &ProgramPointSelector,
+        &crate::kernel::BindingName,
+        &ExecutionState,
+    )> {
+        let fingerprint = term.fingerprint();
         let mut key = (fingerprint, crate::kernel::BindingName::from(""));
         let mut found = self.value_points.get_key_value(&key);
         loop {
@@ -5719,7 +5743,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term.into())
+                && state.locals().holds_integer(name, term)
             {
                 return Some((selector, name, state));
             }
