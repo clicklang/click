@@ -1181,6 +1181,9 @@ fn rewrite_term(
     from: &OldMachineTerm,
     to: &OldMachineTerm,
 ) -> OldMachineTerm {
+    // Matching compares each subterm's canonical form with the source's;
+    // the scope lets a subterm reuse the form its parent's comparison built.
+    let _scope = crate::kernel::memory_history::CanonicalFormScope::enter();
     fn rewrite_offset(
         offset: &AddressOffset,
         from: &OldMachineTerm,
@@ -4801,6 +4804,83 @@ mod tests {
         }
     }
 
+    /// A chain of `size` exclusive-ors over a read of the 8-byte block
+    /// "canonical-scope" in `memory`.
+    fn xor_chain_over_a_read(memory: &SymbolicMemory, size: u64) -> OldMachineTerm {
+        let pointer = Address::new("canonical-scope".into(), AddressOffset::constant(0));
+        let mut term = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
+            Box::new(pointer),
+            LoadKind::Bits64,
+        );
+        for index in 0..size {
+            term = OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseXor,
+                term,
+                OldMachineTerm::var(Variable(934_000 + index)),
+            );
+        }
+        term
+    }
+
+    /// Inside a scope, canonicalizing a subterm after its parent returns the
+    /// form canonicalizing it alone does, and the rewrite that opens the
+    /// scope drops it when it returns.
+    #[test]
+    fn scoped_canonical_forms_are_the_unscoped_forms_and_end_with_the_rewrite() {
+        use crate::kernel::memory_history::CanonicalFormScope;
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::new("canonical-scope".into(), AddressOffset::constant(0));
+        let before = SymbolicMemory::new().with_block("canonical-scope", 8);
+        let after = before.clone().store(
+            pointer,
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(935_000))),
+        );
+        for memory in [&before, &after] {
+            let chain = xor_chain_over_a_read(memory, 6);
+            let mut subterms = vec![chain.clone()];
+            while let Some((_, left, _)) = subterms.last().unwrap().as_binary() {
+                let left = left.clone();
+                subterms.push(left);
+            }
+            let unscoped = subterms
+                .iter()
+                .map(|term| {
+                    crate::kernel::eval::clear_load_canonicalization_caches();
+                    crate::kernel::eval::canonical_term(term)
+                })
+                .collect::<Vec<_>>();
+            crate::kernel::eval::clear_load_canonicalization_caches();
+            let scope = CanonicalFormScope::enter();
+            let scoped = subterms
+                .iter()
+                .map(crate::kernel::eval::canonical_term)
+                .collect::<Vec<_>>();
+            drop(scope);
+            assert_eq!(scoped, unscoped);
+            assert!(!CanonicalFormScope::is_open());
+        }
+        let eq = |a: OldMachineTerm| {
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [&a, &OldMachineTerm::uint64_constant(1)],
+                ),
+                true,
+            )
+        };
+        let cited = eq(xor_chain_over_a_read(&before, 6));
+        let facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
+        assert!(
+            facts
+                .check_equality_rewrite(&eq(xor_chain_over_a_read(&after, 6)), &cited)
+                .is_err()
+        );
+        assert!(!CanonicalFormScope::is_open());
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.5s in the parallel gate"]
@@ -4875,6 +4955,7 @@ mod tests {
             );
             costs.push(context_costs[0]);
         }
+        eprintln!("compound read rewrite work at 8, 32 and 128 operations: {costs:?}");
         assert!(
             costs.windows(2).all(|pair| pair[1] <= 4 * pair[0]),
             "{costs:?}"
