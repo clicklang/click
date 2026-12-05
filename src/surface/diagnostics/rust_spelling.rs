@@ -288,6 +288,25 @@ pub(crate) fn rust_binding_spelling(name: &crate::kernel::BindingName) -> Option
     })
 }
 
+/// The source spelling of a recorded local a report may cite as
+/// `at(point, name)`, or `None` for a translation temporary or a binding
+/// with no source spelling.
+pub(crate) fn citable_local_spelling(name: &crate::kernel::BindingName) -> Option<String> {
+    if name
+        .local_id()
+        .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+        || !has_surface_iterator_binding(name)
+        || name.named().is_some_and(|name| {
+            name.starts_with("__click")
+                || name.starts_with("__rust_")
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    {
+        return None;
+    }
+    Some(rust_binding_spelling(name).unwrap_or_else(|| name.to_string()))
+}
+
 /// Only the loop's iterator fields have selectors. Raise the values held
 /// by iterator copies, such as a slice iterator an `enumerate` wraps, and
 /// the private Option fields structurally.
