@@ -1049,6 +1049,14 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
             .concrete()
             .get(&destination)
             .expect("stored cell");
+        let canonical = crate::kernel::memory_history::canonical_memory_deep(&memory);
+        let preserved = canonical
+            .cells
+            .concrete()
+            .get(&destination)
+            .expect("canonical stored cell");
+        assert!(std::sync::Arc::ptr_eq(&stored.0, &preserved.0));
+        let stored = preserved;
         assert!(stored == &expected_first);
         assert_eq!(stored.cmp(&expected_first), std::cmp::Ordering::Equal);
         assert_eq!(
@@ -1078,6 +1086,42 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
             let observation = written_read_observation(read);
             assert_eq!(observation.bytes, 8);
             assert!(observation.origin.is_some());
+        }
+    }
+}
+
+#[test]
+fn deep_canonicalization_keeps_distinct_written_reads_of_equal_memories() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
+        let source = Address::symbolic(Variable(998913));
+        let destination = Address::symbolic(Variable(998914));
+        let memories = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let word = OldMachineTerm::read_named(point, source.clone(), LoadKind::Bits64);
+            state
+                .memory()
+                .clone()
+                .store(destination.clone(), ProgramValue::UInt64(word))
+        });
+        assert!(memories[0] == memories[1]);
+        for (memory, exact) in memories.iter().zip([exact_first, !exact_first]) {
+            let canonical = crate::kernel::memory_history::canonical_memory_deep(memory);
+            let cell = canonical.cells.concrete().get(&destination).unwrap();
+            let original = memory.cells.concrete().get(&destination).unwrap();
+            assert!(std::sync::Arc::ptr_eq(&cell.0, &original.0));
+            let read = cell.written_machine_read().unwrap();
+            let (point, address, kind) = read.written_read_parts();
+            assert_eq!(
+                (point.is_exact_read(), address, kind),
+                (exact, &source, LoadKind::Bits64)
+            );
         }
     }
 }

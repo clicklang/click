@@ -671,6 +671,16 @@ impl StoredMemoryValue {
         }
         Self::labeled(self.into_value(), observed)
     }
+    /// The cell owns the defining load and the selected read spelling.
+    pub(in crate::kernel) fn written_machine_read(&self) -> Option<&WrittenMachineRead> {
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Read { read, .. },
+                ..
+            } => Some(read),
+            _ => None,
+        }
+    }
     pub fn native(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
     }
