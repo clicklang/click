@@ -2,6 +2,7 @@
 //! separate: a uint32 value can contain a sign-free int32 word operation.
 use super::*;
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::primitives::{TrailingLiteral, TrailingLiterals};
 
 fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
     match node {
@@ -2021,26 +2022,44 @@ impl KernelTerm {
             )
             .with_machine_observation_type(Ty::Int32),
         };
-        let operation = match self.node() {
-            KernelTermNode::MachineBinary {
-                format: Ty::UInt64,
-                operator: op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
-                arguments: [a, b],
-            } => match (a.node(), b.node()) {
+        // Peel every `± literal` of the trailing chain, not only the root's:
+        // the result must be a fixed point, since lowering its raised form
+        // runs this constructor again on the cast's operand.
+        let mut operand = self;
+        let mut peeled = TrailingLiterals::default();
+        while let KernelTermNode::MachineBinary {
+            format: Ty::UInt64,
+            operator: op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+            arguments: [a, b],
+        } = operand.node()
+        {
+            let (piece, rest) = match (a.node(), b.node()) {
                 (_, KernelTermNode::MachineLiteral(L::UInt64(bits))) => {
-                    Some((*op, root(a), Self::int32_literal(*bits as u32)))
+                    (TrailingLiteral::Right(*op, *bits as u32), a)
                 }
                 (KernelTermNode::MachineLiteral(L::UInt64(bits)), _)
                     if *op == MachineBinaryOp::Add =>
                 {
-                    Some((*op, Self::int32_literal(*bits as u32), root(b)))
+                    (TrailingLiteral::Left(*bits as u32), b)
                 }
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some((operator, a, b)) = operation else {
-            return root(self);
+                _ => break,
+            };
+            peeled.push(piece);
+            operand = rest;
+        }
+        let (operator, a, b) = match peeled.single() {
+            Some(TrailingLiteral::Right(op, low)) => (op, root(operand), Self::int32_literal(low)),
+            Some(TrailingLiteral::Left(low)) => (
+                MachineBinaryOp::Add,
+                Self::int32_literal(low),
+                root(operand),
+            ),
+            None if peeled.count == 0 => return root(self),
+            None => (
+                MachineBinaryOp::Add,
+                root(operand),
+                Self::int32_literal(peeled.offset),
+            ),
         };
         let bits = |value: &Self| match value.node() {
             KernelTermNode::MachineLiteral(L::Word32(bits) | L::UInt32(bits)) => Some(*bits),
