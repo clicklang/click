@@ -496,6 +496,15 @@ and one between branches shows as `paths:N` without help. Statement
 evaluation (allocation classes, `realloc` prefixes) also decides from
 facts, but no audit evaluates statements a second time without them.
 
+A read names its version point, never the value a store left there, and
+lowering keeps it so with or without facts. The fact-stability audit lowers
+each proposition without facts a second time inside
+`assumptions::with_reads_as_written`, where an intrinsic decision does not
+replace a read by its stored value (a string literal's byte, part of the
+immutable object's definition, is still its byte). A different result is a
+`read-resolved` line: the fact-free term in the third field, the
+reads-as-written term in the fourth. These are tracked, not failing.
+
 The raise-lower audit raises each fact a checked step adds, and the goal
 it leaves focused, as goal presentation does
 (`Proof::structural_proposition_candidate`: the step's fixed state, its
