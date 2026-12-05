@@ -223,12 +223,20 @@ Review frontend and lowering changes against these checks.
   Recorded points index each integer value, and each pointer's block, by the
   point and the local it was first given to (`RecordedStates::value_points`
   and `pointer_points`, filled from the locals each recorded state changed),
-  and each symbolic integer or algebraic model-field value by the point whose
-  resource instance first held it (`field_points`, filled from the instances each state changed), and
-  each integer a memory cell came to hold by the point that recorded it there
+  and each integer a memory cell came to hold by the point that recorded it there
   (`cell_points`, filled from the cells each memory changed). The structural
   raiser writes `at(point, ...)` from these indexes for a value no nearer
-  state names. A read names its version point, so it is raised at the
+  state names. A resource instance, or a model-field value, that the state
+  being read no longer holds is named by the mint that introduced it, never
+  by the first recorded state that held it: `old(...)` for a contract-entry
+  mint, and otherwise `at(P, ...)` at the narrowest recorded transition that
+  made the mint (`RecordedStates::mint_transitions`, keyed by the mint and
+  ranked innermost in any recording order; `minted_point` and
+  `introduced_instance_point` look it up in one step and confirm the state
+  there holds this very value). The instance is spelled by the binder that
+  names it in the proof scope recorded at that point. An instance no mint
+  introduced (one an `unfold`, `fold` or `let` bound) has no such point and is
+  refused once its binder no longer names it. A read names its version point, so it is raised at the
   recorded point with that point's name (`RecordedStates::point_naming_read`),
   in one lookup.
   The raiser never tries recorded states, nearby memories or candidate
