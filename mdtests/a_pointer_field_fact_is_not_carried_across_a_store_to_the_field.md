@@ -128,5 +128,5 @@ void probe(struct node* g, struct node* n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

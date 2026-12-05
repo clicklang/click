@@ -2,7 +2,7 @@
 
 The program of
 `mdtests/a_store_search_miss_names_the_store_and_the_fact_for_a_heap_read.md`,
-with the fact its refusal names stated before `statement(3)`. `solve` proves
+with the fact its refusal names stated before `statement(3)`. `close()` proves
 `((m - 1) as int32) != 0` from `1 <= m` and `m != 1`, and the store keeps
 `q[0]`.
 

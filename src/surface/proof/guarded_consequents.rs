@@ -7,7 +7,7 @@
 //! its own; explicit implication application does once the guard is an
 //! available fact. This closer selects the guarded comparisons whose consequent shares
 //! an operand with the goal, proves each guard with an ordinary nested
-//! `solve` (the bounded overflow-interval reasoning decides it from the
+//! `close()` (the bounded overflow-interval reasoning decides it from the
 //! operands' bounds), applies the implication, and continues the closure.
 //! Expansion therefore renders the discharge as `have defined(..) by { .. }`
 //! followed by `apply(fact)`. An implication under an ordinary condition is

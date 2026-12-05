@@ -4,7 +4,7 @@ Two facts can equate the same value to constructor applications: a `match`
 arm says `t.model == Tree::Node(color)`, and a requirement says
 `t.model == Tree::Node(Color::Black)`. Neither fact alone says
 `color == Color::Black`. The implicit closer states the equation between the two
-applications, proved by rewriting each to the shared value, and `solve` then
+applications, proved by rewriting each to the shared value, and `close()` then
 reads the fields' equality from it. Different constructors make the same
 equation a contradiction.
 

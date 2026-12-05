@@ -1,7 +1,7 @@
 # a pure conditional with bounded arms has an interval
 
 An indicator `if c { 1 } else { 0 }` denotes one of its two arms, so the hull
-of the arms' intervals bounds it. Both int32 bounds close by `solve`. The
+of the arms' intervals bounds it. Both int32 bounds close by `close()`. The
 `to_integer` forms carry those bounds across the conversion with the existing
 `integer::int32_less_equal_to_integer` law; the conversion itself is unchanged.
 

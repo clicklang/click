@@ -25,5 +25,5 @@ void poke(int32 *a, int32 n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

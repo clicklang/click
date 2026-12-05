@@ -1,7 +1,7 @@
 # Indexed reads across two separate stores
 
 Both global stores are disjoint from the indexed read `a[0]`. Each proof
-uses `solve` for a fact that was true before either store. Expansion
+uses `close()` for a fact that was true before either store. Expansion
 preserves the read across each store and composes the endpoint equalities
 to rewrite the original fact.
 

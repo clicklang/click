@@ -1,10 +1,10 @@
 # solve takes a known constructor's payload as the witness
 
 `exists (v: int32) { r == Result<int32, uint8>::Ok(v) }` holds because a fact
-fixes `r` to `Ok(5)`: `solve` reads the payload off that constructor and
+fixes `r` to `Ok(5)`: `close()` reads the payload off that constructor and
 writes `witness(5)`. A payload a parameter holds is written as the
 parameter, `witness(x)`. This is the requirement of a Rust
-`Result::unwrap`, so a caller that knows the value meets it by `solve`.
+`Result::unwrap`, so a caller that knows the value meets it by `close()`.
 
 ```click
 theorem witnesses_a_constant(r: Result<int32, uint8>) {

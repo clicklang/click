@@ -227,7 +227,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .apply_all_source(&step.to_proof_tactic(), false);
         }
         // A bare `fold` is checked as a bare step is: its fast path, then the
-        // implicit `solve` for each body fact it leaves open.
+        // implicit `close()` for each body fact it leaves open.
         if matches!(step, ProofStep::FoldResource(_)) {
             return driver_proof.driver().apply_bare_statement_step(step);
         }

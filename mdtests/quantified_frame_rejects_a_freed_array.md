@@ -29,5 +29,5 @@ void dispose(int32 *data, int32 n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

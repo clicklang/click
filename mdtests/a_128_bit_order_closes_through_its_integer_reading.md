@@ -2,7 +2,7 @@
 
 A 128-bit comparison is held in its Integer reading, `to_integer(a) <
 to_integer(b)`, since the kernel's order reasoning has no 128-bit nodes
-(`representation::spells_comparison_natively`). `solve` refutes such a goal
+(`representation::spells_comparison_natively`). `close()` refutes such a goal
 with the Integer certificate, and spells the native premises and goal it
 cites, written `a < b`, as those observations, as it does at 64 bits: an
 `add` of `a < b` and a constant bound is the sum of `to_integer(a)` and the

@@ -33,5 +33,5 @@ void fill(uint8* dst, uint64 i) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

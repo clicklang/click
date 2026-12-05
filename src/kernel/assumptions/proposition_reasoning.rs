@@ -3064,7 +3064,7 @@ impl SelectedFacts<'_> {
         condition: BooleanOperandView<'_>,
         order_facts: &mut Vec<condition_reasoning::OrderFact>,
     ) {
-        // Only `solve` reaches this.
+        // Only `close()` reaches this.
         for proposition in self
             .atomic_quantified_facts
             .scan_explicit_input()

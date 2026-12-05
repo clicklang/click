@@ -3367,7 +3367,7 @@ pub(in crate::surface::proof) fn source_have_error(
         {
             if root_failure && let Some(error) = cause {
                 return error.with_context(format!(
-                    "`{}` tactic {index}: `solve` could not prove `{}`",
+                    "`{}` tactic {index}: `close()` could not prove `{}`",
                     proof.claim_label(),
                     crate::surface::diagnostics::describe_click_proposition(&have.proposition)
                 ));
@@ -3377,7 +3377,7 @@ pub(in crate::surface::proof) fn source_have_error(
             // the environment in which this written goal failed.
             return proof.attach_step_diagnostic(
                 ClickError::new(format!(
-                    "`{}` tactic {index}: `solve` could not prove `{}`",
+                    "`{}` tactic {index}: `close()` could not prove `{}`",
                     proof.claim_label(),
                     crate::surface::diagnostics::describe_click_proposition(&have.proposition)
                 ))
@@ -6908,7 +6908,7 @@ fn advance_linear_open_scope<'a>(
             return decline();
         }
         // After execution reached function exit inside the scope, an ordered
-        // outcome operation (`solve`, `fold`, a `have` naming `result`, ...)
+        // outcome operation (`close()`, `fold`, a `have` naming `result`, ...)
         // is deferred on the scope body and follows the scope's join.
         //
         // A `have` written here is such an operation: only the outcome binds

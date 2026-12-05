@@ -1,4 +1,4 @@
-# `solve` refuses definedness one past a symbolic produced range
+# `close()` refuses definedness one past a symbolic produced range
 
 The initialized range ends before `n`. A pointer one past the range is
 valid to form, but the call does not make a byte read at that address defined.

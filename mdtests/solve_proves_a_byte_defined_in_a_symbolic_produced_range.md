@@ -1,4 +1,4 @@
-# `solve` proves a byte defined in a symbolic produced range
+# `close()` proves a byte defined in a symbolic produced range
 
 The call returns an initialized byte range whose length is symbolic.
 The caller uses its index bound to prove that the selected byte is defined

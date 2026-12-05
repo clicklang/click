@@ -1,4 +1,4 @@
-# `solve` proves element addresses distinct at each index type
+# `close()` proves element addresses distinct at each index type
 
 Variants of
 `mdtests/solve_proves_element_addresses_distinct_from_their_indices.md`. A

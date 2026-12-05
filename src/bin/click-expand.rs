@@ -1460,7 +1460,7 @@ theorem unchecked_cast_bound(x: uint64) {
         fs::create_dir(&directory).unwrap();
         let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/vector-push");
         let sidecar = fs::read_to_string(example.join("vector_push.click")).unwrap();
-        // The contract without its proof, left to the implicit `solve`.
+        // The contract without its proof, left to the implicit closer.
         let unproved = format!("{}}}\n", &sidecar[..sidecar.find("} by {").unwrap()]);
         fs::copy(
             example.join("vector_push.c"),
@@ -1574,7 +1574,7 @@ int32 bad(int32 x) {
     }
 
     /// A smart `have` nested in a proof `branch` arm is one site, selected by
-    /// its `have` keyword or by the `solve` written in its body; both select
+    /// its `have` keyword or by the `close()` written in its body; both select
     /// the same checked expansion.
     #[test]
     #[ignore = "nightly: 0.7s in the parallel gate"]
@@ -1671,7 +1671,7 @@ int32 bad(int32 x) {
         assert!(parse_arguments(["example.click:0".to_string()]).is_err());
     }
 
-    /// Inside a proof `branch` arm: the line of the `solve` in a smart
+    /// Inside a proof `branch` arm: the line of the `close()` in a smart
     /// `have` body selects that `have`, as its keyword and any column
     /// inside it do; a line that starts no smart tactic selects nothing.
     #[test]

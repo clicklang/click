@@ -35,5 +35,5 @@ void set_end(int32 *v, int32 i, int32 n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

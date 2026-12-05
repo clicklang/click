@@ -1,7 +1,7 @@
-# `solve` chains a scaled bound
+# `close()` chains a scaled bound
 
 The same bound as `have_by_solve_refutes_a_linear_bound.md`, proved with
-`solve`. On an arithmetic goal `solve` runs arithmetic from the facts connected
+`close()`. On an arithmetic goal `close()` runs arithmetic from the facts connected
 to the goal, so it refutes the integer negation of `total <= 255000` from all
 three requirements, as the omitted proof does.
 

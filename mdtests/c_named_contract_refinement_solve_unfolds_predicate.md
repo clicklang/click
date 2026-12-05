@@ -1,6 +1,6 @@
-# Ordinary `solve` records the predicate unfolding needed by refinement
+# Ordinary `close()` records the predicate unfolding needed by refinement
 
-Opening the contract does not itself unfold the predicate. Ordinary `solve`
+Opening the contract does not itself unfold the predicate. Ordinary `close()`
 can select its checked unfolding, just as in other proposition proofs.
 
 ```c filename=predicate_refinement_requires_unfold.c

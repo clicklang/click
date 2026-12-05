@@ -1,8 +1,8 @@
-# `solve` closes one goal
+# `close()` closes one goal
 
 `close()` closes the first open goal from the available facts and runs no C.
 `deduce(...)` reads only the listed premises. The removed spelling
-`solve` is refused.
+`close()` is refused.
 
 ```c filename=solve_closes_one_goal.c
 int32 solve_one(int32 x) {

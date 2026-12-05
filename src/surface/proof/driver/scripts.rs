@@ -1162,7 +1162,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             matches!(previous, ProofTactic::Witness(_) | ProofTactic::Choose(_))
                         }) {
                             return Err(proof.step_error(
-                                "checked `solve` after witness/choose could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
+                                "checked `close()` after witness/choose could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
                             ).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
                         }
                         return Err(proof
@@ -1232,14 +1232,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     let selected = match source_proof.as_ref() {
                         SourceProof::Tactic(SmartTactic::ImplicitTail) => {
                             let Some(selected) = scope.driver().try_solve_closure()? else {
-                                // The omitted body runs `solve`: its
+                                // The omitted body runs `close()`: its
                                 // miss is refused there, with the `have`'s
                                 // goal, not declined to the enclosing claim.
                                 let body = scope.body();
                                 let solve = body.at_site(&body.site().at_block_position(0));
                                 return Err(solve
                                     .step_error(format!(
-                                        "`solve` could not prove `{}`",
+                                        "`close()` could not prove `{}`",
                                         describe_click_proposition(&have.proposition)
                                     ))
                                     .with_proof_refusal(

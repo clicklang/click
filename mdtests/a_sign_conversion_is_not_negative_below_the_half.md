@@ -11,5 +11,5 @@ theorem negative_one_below_half(u: uint8) {
 ```
 
 ```expect
-fail: `solve` failed for `2:5 (in negative_one_below_half)`
+fail: `close()` failed for `2:5 (in negative_one_below_half)`
 ```

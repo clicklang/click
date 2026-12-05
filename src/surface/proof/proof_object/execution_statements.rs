@@ -1975,7 +1975,7 @@ impl<'a> Proof<'a> {
         Ok(proof.with_kernel_state(state))
     }
 
-    /// Records a region-level `solve` for the loop-invariant bundle. The
+    /// Records a region-level `close()` for the loop-invariant bundle. The
     /// tactic's semantic content is the bundle closer certified at the
     /// typed boundary, so only its identity is recorded here — cursor
     /// metadata for expansion capture and timing attribution, never a
@@ -1985,13 +1985,13 @@ impl<'a> Proof<'a> {
         tactic_index: usize,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        self.require_execution_frontier("`solve`")?;
+        self.require_execution_frontier("`close()`")?;
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         if execution.core.frontier.region != ExecutionRegionKind::LoopBody {
             return Err(
-                self.step_error("a region `solve` is only available in a loop-region proof")
+                self.step_error("a region `close()` is only available in a loop-region proof")
             );
         }
         let (proof, ()) = self.clone().edit_execution_presentation(|presentation| {
@@ -2504,7 +2504,7 @@ pub(in crate::surface::proof) fn implicit_solve_disabled() -> bool {
         || super::super::implicit_solve_scope::selected_claim_is_strict()
 }
 
-/// Runs `operation` with the implicit `solve` off: a step gets only its fast
+/// Runs `operation` with the implicit closer off: a step gets only its fast
 /// path and its written obligation proofs, with no search, so an obligation
 /// nothing written proves is refused with its structured requirement.
 /// The implicit tail is off with it: a script that leaves C to run, or a

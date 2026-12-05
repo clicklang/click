@@ -12096,7 +12096,7 @@ impl Parser {
     fn parse_have_after_name(&mut self) -> Result<ProofTactic, ClickError> {
         let proposition = self.parse_proposition()?;
         // A `have` states a fact at the current point, so an omitted
-        // proof is `solve` here; it never executes C to reach the fact.
+        // proof is `close()` here; it never executes C to reach the fact.
         if self.peek() == Some(&Token::Semicolon) {
             self.position += 1;
             return Ok(ProofTactic::Have(ProofHave {
@@ -12105,7 +12105,7 @@ impl Parser {
             }));
         }
         // `have P by close();` proves the fact where it is stated: with no C
-        // to run toward the fact, `solve` is `solve`.
+        // to run toward the fact, it is the same `close()`.
         let binder_scope = self.loop_proof_value_names.clone();
         self.remember_loop_goal_binders(&proposition);
         let proof = self.parse_by_clause();

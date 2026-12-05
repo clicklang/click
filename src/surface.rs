@@ -6913,7 +6913,7 @@ pub enum ProofTactic {
         arguments: Vec<SyntaxTerm>,
     },
     Solve,
-    /// The driver schedules ordinary `solve` for every remaining claim.
+    /// The driver schedules ordinary `close()` for every remaining claim.
     /// This has no written spelling; explicit `close()` selects one goal.
     ImplicitSolve,
     Deduce(ProofDeduce),
@@ -7004,7 +7004,7 @@ pub enum SimpleTactic {
 }
 
 /// The smart tactics, each one engine
-/// (`docs/concepts/smart-and-simple-tactics.md`): `solve` closes one goal
+/// (`docs/concepts/smart-and-simple-tactics.md`): `close()` closes one goal
 /// and wraps `arithmetic`; `execute` runs C; `step_until` is a variant
 /// of `execute`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -7024,7 +7024,7 @@ pub enum SmartSite {
     /// `close_invariants() by { ... }` with `close()` on each member.
     CloseInvariants,
     /// What an omitted proof and the end of a script mean: execute the C
-    /// that remains and `solve` each open goal.
+    /// that remains and `close()` each open goal.
     Implicit,
 }
 

@@ -1,6 +1,6 @@
 # recursive pure proofs do not start induction implicitly
 
-One symbolic equation is exposed, but `solve` does not invent an induction
+One symbolic equation is exposed, but `close()` does not invent an induction
 hypothesis or unfold recursively to an arbitrary depth.
 
 ```click
@@ -23,5 +23,5 @@ theorem missing_induction(n: int32) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

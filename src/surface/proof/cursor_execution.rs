@@ -2825,7 +2825,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 // Definedness is one of the statement's requirements, like a
                 // callee's precondition: a probing step records it as an open
                 // obligation, so a `step() by { ... }` body or the implicit
-                // `solve` proves it at the pre-state. Retain that already evaluated
+                // `close()` proves it at the pre-state. Retain that already evaluated
                 // transition instead of executing the statement a second time.
                 let error = error.with_statement_safety_goal(goal);
                 crate::surface::proof::execution_planning::refuse_or_record_open_obligation(

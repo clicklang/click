@@ -1,8 +1,8 @@
-# `solve` opens a call guarantee under its path condition
+# `close()` opens a call guarantee under its path condition
 
 A callee's conditional guarantee reaches the caller as an implication,
 `r == 0 implies cell[0] == 0 and cell[1] == at(before_probe, cell[0])`.
-Inside the branch whose path condition is exactly that antecedent, `solve`
+Inside the branch whose path condition is exactly that antecedent, `close()`
 selects the implication and concludes its consequent by modus ponens.
 Expansion writes `apply(fact)` with the available antecedent. The
 goal names the `before_probe` state as written, so it is looked up as
