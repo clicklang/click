@@ -3202,18 +3202,31 @@ let { after: after } = step(move, { before: before });
 The introduced name is an ordinary owned instance afterwards: it can be folded
 into a parent as a child, or returned by the caller's own `produces` clause.
 
-A call run by the implicit tail or a bare `step()` holds what it produces under no
-name. At the function's exit, a `produces` binder held under no name takes
-the one owned instance of its family that no name holds, by the same rule a
-call binds a binder its map leaves out: the function declares one produced
-binder of that family, and the exit holds exactly one such instance. An
-instance the proof names, `let { left: l } = unfold(t)`, is never taken, so
-a proof can still fold the binder itself after the return. Its
-clause then checks the instance's arguments, so an instance at other
-arguments is refused there
-(`mdtests/produced_binder_refuses_another_arguments_instance.md`). An `owns`
-binder whose own instance a call consumed takes such an instance the same
-way (`mdtests/owned_binder_takes_the_call_result.md`). A client of a
+A call run by the implicit tail or a bare `step()` names what it produces as
+the written map would. When the callee consumes exactly one instance binder of
+a family and arity and produces exactly one of the same, the produced
+instance takes:
+
+- the name the consumed instance was held under, when that is a caller `owns`
+  or `produces` binder or a proof's name, as
+  `let { after: cell } = step(write, { before: cell })` does;
+- the caller's `produces` binder of that family, when the consumed instance
+  was held under a caller `consumes` binder and the caller declares exactly
+  one such `produces` binder and does not hold it yet, as
+  `let { after: after } = step(write, { before: before })` does.
+
+Otherwise it is held under no name. At the function's exit, a `produces`
+binder held under no name takes the one owned instance of its family that no
+name holds, by the same rule a call binds a binder its map leaves out: the
+function declares one produced binder of that family, and the exit holds
+exactly one such instance. An instance the proof names,
+`let { left: l } = unfold(t)`, is never taken, so a proof can still fold the
+binder itself after the return. An `owns` binder whose own instance a call
+consumed takes such an instance the same way. Either way the binder's clause
+checks the instance's arguments, so an instance at other arguments is refused
+at the exit (`mdtests/produced_binder_refuses_another_arguments_instance.md`).
+The proof can read the binder right after a bare `step()`
+(`mdtests/owned_binder_takes_the_call_result.md`), and a client of a
 consuming and producing callee needs no step map:
 
 <!-- verified-example: mdtests/produced_binder_takes_the_call_result.md -->
@@ -3223,6 +3236,10 @@ int32 set_and_get(struct cell* c, int32 x) {
     produces after: cell_at(c);
     ensures result == x;
     ensures after.value == x;
+} by {
+    step();
+    have after.value == x by close();
+    step_until(function.exit);
 }
 ```
 

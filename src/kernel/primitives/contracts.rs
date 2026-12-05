@@ -4797,6 +4797,25 @@ impl ExecutionEnvironment {
         self
     }
 
+    /// Installs the instance binders of the function whose body is stepped,
+    /// read off its own declaration, so a call inside the body names a
+    /// produced instance as the written map would.
+    pub(in crate::kernel) fn with_function_instance_binders(
+        mut self,
+        function: &ProgramFunction,
+    ) -> Self {
+        let binders = crate::kernel::functions::function_instance_binders(function);
+        self.function_binders = Some(std::sync::Arc::new(binders));
+        self.variable_index = ExecutionEnvironmentVariableIndex::default();
+        self
+    }
+
+    pub(in crate::kernel) fn function_instance_binders(
+        &self,
+    ) -> Option<&super::FunctionInstanceBinders> {
+        self.function_binders.as_deref()
+    }
+
     /// Enables proof-only case splitting at verified conditional-resource
     /// call boundaries. The flag is part of the environment identity so a
     /// checked artifact produced with one call policy cannot be reused under

@@ -7712,6 +7712,13 @@ pub struct ExecutionEnvironment {
     /// anchor emitted no descent obligation, and certification must not take
     /// it for one that did.
     pub(super) recursion_anchor: Option<std::sync::Arc<RecursionAnchor>>,
+    /// The instance binders of the function whose body is stepped, by role,
+    /// installed beside its recursion anchor. A call that consumes one of
+    /// the function's instances and produces one of the same shape binds
+    /// the produced instance by these; see
+    /// [`FunctionInstanceBinders`]. It is part of this environment's
+    /// identity, since it decides the identity a produced instance takes.
+    pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7749,6 +7756,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
             .field("byte_order", &self.byte_order)
             .field("verified_loop_rules", &self.verified_loop_rules)
             .field("recursion_anchor", &self.recursion_anchor)
+            .field("function_binders", &self.function_binders)
             .field(
                 "allow_conditional_resource_cases",
                 &self.allow_conditional_resource_cases,
@@ -7775,11 +7783,24 @@ impl PartialEq for ExecutionEnvironment {
             && self.byte_order == other.byte_order
             && self.verified_loop_rules == other.verified_loop_rules
             && self.recursion_anchor == other.recursion_anchor
+            && self.function_binders == other.function_binders
             && self.allow_conditional_resource_cases == other.allow_conditional_resource_cases
     }
 }
 
 impl Eq for ExecutionEnvironment {}
+
+/// The instance binders a function declares, by role: what a call inside
+/// its body reads to give a produced instance the name the written
+/// `let { after: name } = step(f, { before: name })` would.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct FunctionInstanceBinders {
+    /// The `consumes` binders: required at entry and not returned.
+    pub(crate) consumed: BTreeSet<InstanceId>,
+    /// The `produces` binders, returned and not required, each with the
+    /// resource family and arity it is declared at.
+    pub(crate) produced: Vec<(String, usize, InstanceId)>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoopSemantics {

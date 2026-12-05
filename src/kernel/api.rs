@@ -1557,6 +1557,9 @@ pub(crate) fn program_execution_environment_with_recursion_anchor_reporting(
     caller_state: &ExecutionState,
     arguments: &[ProgramExpression],
 ) -> Result<ExecutionEnvironment, TerminationError> {
+    // The body's calls name what they produce by the function's own
+    // binders; see `ExecutionEnvironment::with_function_instance_binders`.
+    let environment = environment.with_function_instance_binders(function);
     if !function.contract_interface().has_call_ranked_recursion() {
         return Ok(environment);
     }
