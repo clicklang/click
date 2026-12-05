@@ -2452,26 +2452,29 @@ fn bounded_uint64_indices<'a>(
 
     conditions
         .filter_map(|(condition, &value)| {
-            let (format, relation, operands) = condition.written_comparison_operands()?;
-            Some((format, relation, operands, value))
-        })
-        .filter_map(|(format, relation, operands, value)| {
+            let (format, relation, operands) = condition.producer_view().comparison()?;
             if format != MachineIntegerType::UInt64 {
                 return None;
             }
             let (relation, [lower, upper]) = directed_machine_comparison(relation, operands, value);
+            // The written unsigned reader also recognizes selected constant
+            // expressions. Read only this operand until the bound is admitted.
             let limit = match relation {
-                Relation::LessEqual => upper.uint64_as_const()?,
-                Relation::Less => upper.uint64_as_const()?.checked_sub(1)?,
+                Relation::LessEqual => upper.written_predicate_operand().uint64_as_const()?,
+                Relation::Less => upper
+                    .written_predicate_operand()
+                    .uint64_as_const()?
+                    .checked_sub(1)?,
                 _ => return None,
             };
             (limit <= i32::MAX as u64).then(|| {
+                let lower = lower.written_predicate_operand();
                 if let Some(variable) = lower.written_variable() {
                     BoundedIndexKey::Variable(*variable)
                 } else {
                     BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
                         MachineIntegerType::Int64,
-                        lower.clone(),
+                        lower.into_owned(),
                     ))
                 }
             })
@@ -8950,6 +8953,115 @@ mod tests {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
+
+    #[test]
+    fn bounded_uint64_index_keeps_the_legacy_compound_key_and_unsigned_limits() {
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+        use CompareRelation as R;
+        use MachineIntegerType::{Int64, UInt64};
+
+        let _session = VerificationSession::enter();
+        let max = i32::MAX as u128;
+        let word = |bits| KernelTerm::machine_word(UInt64, bits);
+        let sum = |left, right| {
+            KernelTerm::machine_binary_shared(UInt64, MachineBinaryOp::Add, [left, right])
+        };
+        let index = sum(
+            sum(
+                KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(989_101)),
+                word(3),
+            ),
+            word(5),
+        );
+        for (format, relation, arguments, truth, admitted) in [
+            (UInt64, R::LessEqual, [index.clone(), word(max)], true, true),
+            (
+                UInt64,
+                R::LessThan,
+                [index.clone(), sum(word(max), word(1))],
+                true,
+                true,
+            ),
+            (
+                UInt64,
+                R::GreaterEqual,
+                [word(max), index.clone()],
+                true,
+                true,
+            ),
+            (
+                UInt64,
+                R::GreaterThan,
+                [index.clone(), word(max)],
+                false,
+                true,
+            ),
+            (UInt64, R::LessThan, [index.clone(), word(0)], true, false),
+            (
+                UInt64,
+                R::LessEqual,
+                [index.clone(), word(max + 1)],
+                true,
+                false,
+            ),
+            (
+                UInt64,
+                R::LessEqual,
+                [index.clone(), KernelTerm::machine_word(Int64, max)],
+                true,
+                false,
+            ),
+            (Int64, R::LessEqual, [index.clone(), word(max)], true, false),
+        ] {
+            let root = KernelTerm::boolean_comparison_raw(format, relation, arguments);
+            let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let keys = bounded_uint64_indices(std::iter::once((&bound, &truth)));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(root.cached_predicate_operands().is_none());
+
+            let (legacy_format, legacy_relation, written) =
+                bound.written_comparison_operands().unwrap();
+            let (direction, [lower, upper]) =
+                directed_machine_comparison(legacy_relation, written, truth);
+            let legacy_limit = match direction {
+                Relation::LessEqual => upper.uint64_as_const(),
+                Relation::Less => upper.uint64_as_const().and_then(|n| n.checked_sub(1)),
+                _ => None,
+            };
+            assert_eq!(
+                legacy_format == UInt64 && legacy_limit.is_some_and(|n| u128::from(n) <= max),
+                admitted
+            );
+            assert_eq!(keys.len(), usize::from(admitted));
+            if admitted {
+                let expected =
+                    BoundedIndexKey::Term(SharedMachineIntegerTerm::index(Int64, lower.clone()));
+                assert!(keys.contains(&expected));
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_uint64_index_refuses_an_oversized_bound_without_opening_the_index() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let index = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt64),
+            "opaque_bounded_index".into(),
+            vec![],
+        );
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [index, KernelTerm::machine_word(format, 1 << 32)],
+        );
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(bounded_uint64_indices(std::iter::once((&bound, &true))).is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
+    }
 
     #[test]
     fn scoped_call_carriers_keep_the_exact_nested_read_without_written_output() {
