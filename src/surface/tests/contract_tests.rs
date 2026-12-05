@@ -3598,6 +3598,19 @@ fn a_rewritten_native_goal_stays_native() {
         readings.is_empty(),
         "every rewritten goal stays the native comparison: {readings:#?}"
     );
+    // Rewriting `flag(x)` by `flag(x) == 1` changes the guard of
+    // `if flag(x) == 1 { .. } else { 0 }`. The rewrite takes the arm the
+    // changed guard selects, as lowering does for the written conditional, so
+    // no goal holds `if true { .. }` or `if flag(x) == flag(x) { .. }`, which
+    // lower to their selected arm.
+    let differing = rewritten
+        .iter()
+        .filter(|fields| fields.first() != Some(&"same"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every rewritten goal round-trips: {differing:#?}"
+    );
 }
 
 /// A goal that reads memory at an earlier program point still names a
