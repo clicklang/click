@@ -3205,13 +3205,13 @@ impl MemoryRange {
         memory: &SymbolicMemory,
         point: super::program_point::PathLink,
     ) -> Proposition {
-        Proposition::MemoryLoadable {
-            memory: memory.clone(),
+        Proposition::memory_loadable(
+            memory,
             point,
-            base: self.start_pointer(),
-            bytes: self.loadable_byte_count(),
-            wide: self.kind == RangeIndexKind::UInt64,
-        }
+            self.start_pointer(),
+            self.loadable_byte_count(),
+            self.kind == RangeIndexKind::UInt64,
+        )
     }
 
     /// Keep the existing native count spelling while retaining shared bounds.
@@ -5417,4 +5417,26 @@ pub(crate) enum InterfacePart {
 pub(crate) struct InterfaceDifference {
     pub(crate) part: InterfacePart,
     pub(crate) clause: Option<usize>,
+}
+
+impl Proposition {
+    /// `bytes` bytes at `base` are live in the state `point` is at. Every
+    /// producer and exact query builds the fact here, so one point quotes one
+    /// memory: a verified view of the point's state is replaced by that state
+    /// ([`super::program_point::PathLink::state_memory`]).
+    pub(crate) fn memory_loadable(
+        memory: &SymbolicMemory,
+        point: super::program_point::PathLink,
+        base: Address,
+        bytes: StoredMachineTerm,
+        wide: bool,
+    ) -> Self {
+        Proposition::MemoryLoadable {
+            memory: point.state_memory(memory),
+            point,
+            base,
+            bytes,
+            wide,
+        }
+    }
 }

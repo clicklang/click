@@ -3775,16 +3775,18 @@ fn synthesize_surface_atomic_proposition(
     }
     if let Proposition::MemoryLoadable {
         memory,
+        point,
         base,
         bytes,
         wide,
-        ..
     } = proposition
     {
-        // A range viewable at a recorded point that is neither this state,
-        // the entry, nor the reference state is spelled with that point's
-        // own names, `at(point, viewable(..))`. A memory no point names has
-        // no spelling here: the bare range would read the current memory.
+        // A loadability fact names the point whose state it reads; its
+        // memory is that point's own (`Proposition::memory_loadable`). A
+        // fact at this state's point is the bare range; one at another
+        // recorded point is spelled there, `at(point, viewable(..))`. A
+        // point with no recorded name has no spelling here.
+        let current_point = point.id().is_some() && point.id() == state.memory_point().id();
         let entry_memory = SYNTHESIS_ENTRY_STATE.with(|slot| {
             slot.borrow()
                 .as_ref()
@@ -3795,17 +3797,12 @@ fn synthesize_surface_atomic_proposition(
                 .as_ref()
                 .is_some_and(|(retained_state, _)| retained_state.memory() == memory)
         });
-        if state.memory() != memory && !entry_memory && !reference_memory {
+        if !current_point && state.memory() != memory && !entry_memory && !reference_memory {
             let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let slot = slot.borrow();
-                let (selector, recorded) = slot
-                    .as_ref()?
-                    .point_reading_memory(&crate::kernel::intern_memory_ref(memory))?;
+                let (selector, recorded) = slot.as_ref()?.recorded_point_holding(point.id()?)?;
                 Some((selector.clone(), recorded.clone()))
             })?;
-            if recorded.memory() != memory {
-                return None;
-            }
             let loadable = synthesize_viewable_segment(
                 base,
                 bytes.operand_view(),
@@ -3827,7 +3824,7 @@ fn synthesize_surface_atomic_proposition(
             state,
             bound_variables,
         )?;
-        if state.memory() == memory {
+        if current_point || state.memory() == memory {
             return Some(loadable);
         }
         if entry_memory {

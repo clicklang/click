@@ -6044,13 +6044,13 @@ fn lower_spec_memory_loadable_at_state_in(
         Some(SpecPropositionPath {
             conjuncts: None,
             introductions: Vec::new(),
-            proposition: Proposition::MemoryLoadable {
-                memory: memory.clone(),
-                point: memory_point.clone(),
+            proposition: Proposition::memory_loadable(
+                memory,
+                memory_point.clone(),
                 base,
-                bytes: range.loadable_byte_count(),
-                wide: false,
-            },
+                range.loadable_byte_count(),
+                false,
+            ),
             facts: path.facts,
             obligations,
         })
