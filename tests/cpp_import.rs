@@ -6107,7 +6107,7 @@ fn overlapping_scope_destroys_inner_before_outer_on_every_exit() {
     verify_program_prepared_project(&click_project, &import)
         .expect("verify inner-then-outer cleanup and memory restoration");
 
-    let execute = project_tactic_source_position(
+    let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&import),
         &claims::claim_in_project(
@@ -6115,14 +6115,6 @@ fn overlapping_scope_destroys_inner_before_outer_on_every_exit() {
             &ProgramInputs::program(&import),
             "‸ensures result == 7",
         ),
-        0,
-    )
-    .unwrap();
-    let expanded = expand_project_tactic_source_at(
-        &click_project,
-        &ProgramInputs::program(&import),
-        execute.line,
-        execute.column,
     )
     .expect("expand the proof across overlapping cleanup lifetimes");
     verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
