@@ -3535,6 +3535,38 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     );
 }
 
+/// A read names its version point, never the value a store left there. An
+/// `if` whose guard reads a cell the program just stored keeps that read when
+/// it is lowered: lowering does not pick the arm from the stored value, so the
+/// fact raises and lowers back to the same conditional.
+#[test]
+fn a_guard_over_a_stored_cell_keeps_its_read() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_guard_over_a_stored_cell_keeps_its_read.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let guarded = lines
+        .iter()
+        .filter(|line| line.contains("\thave\t") && line.contains("visited"))
+        .collect::<Vec<_>>();
+    assert!(
+        !guarded.is_empty(),
+        "the guarded claim is audited: {lines:#?}"
+    );
+    for line in &guarded {
+        assert!(
+            line.starts_with("same\t") && line.contains("if "),
+            "the guard keeps its read: {line}"
+        );
+    }
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the

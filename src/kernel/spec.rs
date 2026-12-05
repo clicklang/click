@@ -11425,8 +11425,10 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
         return Some(false);
     }
     match proposition {
+        // A read names its version point, so a guard over it is decided as
+        // written, never by the value a store left in its cell.
         Proposition::ConditionIs(condition, value) => {
-            PureFactContext::decide_intrinsic_operand(condition.producer_view())
+            PureFactContext::decide_intrinsic_operand_as_written(condition.producer_view())
                 .map(|decided| decided == *value)
         }
         _ => None,
