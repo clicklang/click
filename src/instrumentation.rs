@@ -1182,6 +1182,108 @@ pub fn take_decision_fuel_peak() -> usize {
     DECISION_FUEL_PEAK.with(|peak| peak.replace(0))
 }
 
+/// What one entry of a memo that outlives a function's verification cost to
+/// compute: its own work, and the entries its computation consulted. A
+/// function pays for an entry as a fresh process verifying it alone would:
+/// the first use of an entry in a function's verification charges the entry
+/// and every dependency not yet used in that verification, and later uses in
+/// the same verification are free. Earlier functions' work therefore never
+/// changes a later function's work, while their entries still save time.
+pub(crate) struct MemoCharge {
+    own: usize,
+    generation: Cell<u64>,
+    dependencies: Vec<Rc<MemoCharge>>,
+}
+
+/// An entry's computation that is still running, collecting what it
+/// consults.
+#[derive(Default)]
+struct OpenMemoComputation {
+    dependencies: Vec<Rc<MemoCharge>>,
+    /// Work charged inside this computation for the entries it consulted,
+    /// which their own charges account for.
+    consulted: usize,
+}
+
+thread_local! {
+    static MEMO_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static OPEN_MEMO_COMPUTATIONS: RefCell<Vec<OpenMemoComputation>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Starts charging memo entries afresh, at the start of each function's
+/// verification.
+pub(crate) fn advance_memo_generation() {
+    MEMO_GENERATION.with(|generation| generation.set(generation.get().wrapping_add(1)));
+}
+
+impl MemoCharge {
+    /// Computes a new entry with `compute`, recording its own work and the
+    /// entries it consults, beside the `consulted` entries the caller
+    /// already used to build it.
+    pub(crate) fn compute<T>(
+        consulted: impl IntoIterator<Item = Rc<MemoCharge>>,
+        compute: impl FnOnce() -> T,
+    ) -> (T, Rc<MemoCharge>) {
+        OPEN_MEMO_COMPUTATIONS.with(|open| open.borrow_mut().push(Default::default()));
+        let (value, work) = measure_deterministic_work(compute);
+        let open = OPEN_MEMO_COMPUTATIONS
+            .with(|open| open.borrow_mut().pop())
+            .expect("open memo computation");
+        let mut dependencies = open.dependencies;
+        dependencies.extend(consulted);
+        let charge = Rc::new(MemoCharge {
+            own: work.saturating_sub(open.consulted),
+            generation: Cell::new(MEMO_GENERATION.with(Cell::get)),
+            dependencies,
+        });
+        OPEN_MEMO_COMPUTATIONS.with(|open| {
+            if let Some(parent) = open.borrow_mut().last_mut() {
+                parent.dependencies.push(charge.clone());
+                parent.consulted += work;
+            }
+        });
+        (value, charge)
+    }
+
+    /// Uses an existing entry: the first use in a function's verification
+    /// charges it and its dependencies not yet used in that verification.
+    pub(crate) fn hit(charge: &Rc<MemoCharge>) {
+        let generation = MEMO_GENERATION.with(Cell::get);
+        let mut charged = 0usize;
+        let mut pending = vec![charge.clone()];
+        while let Some(entry) = pending.pop() {
+            if entry.generation.get() == generation {
+                continue;
+            }
+            entry.generation.set(generation);
+            charged = charged.saturating_add(entry.own);
+            pending.extend(entry.dependencies.iter().cloned());
+        }
+        if charged > 0 {
+            record_deterministic_work(charged);
+        }
+        OPEN_MEMO_COMPUTATIONS.with(|open| {
+            if let Some(parent) = open.borrow_mut().last_mut() {
+                parent.dependencies.push(charge.clone());
+                parent.consulted += charged;
+            }
+        });
+    }
+}
+
+impl Drop for MemoCharge {
+    // Dependency chains are as deep as the terms they key; release them
+    // without recursion.
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.dependencies);
+        while let Some(entry) = pending.pop() {
+            if let Ok(mut entry) = Rc::try_unwrap(entry) {
+                pending.append(&mut entry.dependencies);
+            }
+        }
+    }
+}
+
 pub fn measure_deterministic_work<R>(operation: impl FnOnce() -> R) -> (R, usize) {
     let counter = WorkCounterGuard::enter();
     let result = operation();
@@ -1798,6 +1900,42 @@ fn render_legacy(event: &VerificationEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A memo entry built by an earlier function costs the next function
+    /// what computing it there would: its first use charges it and its
+    /// dependencies once, and later uses in the same function are free.
+    #[test]
+    fn memo_entries_charge_each_function_as_if_computed_there() {
+        let (charges, work) = measure_deterministic_work(|| {
+            let (_, leaf) = MemoCharge::compute([], || record_deterministic_work(3));
+            let ((), parent) = MemoCharge::compute([leaf.clone()], || {
+                record_deterministic_work(5);
+            });
+            // An entry that computes another inside it does not count that
+            // work as its own.
+            let ((), outer) = MemoCharge::compute([], || {
+                record_deterministic_work(2);
+                MemoCharge::compute([], || record_deterministic_work(7));
+            });
+            let built = measure_deterministic_work(|| {
+                MemoCharge::hit(&parent);
+                MemoCharge::hit(&leaf);
+                MemoCharge::hit(&outer);
+            })
+            .1;
+            advance_memo_generation();
+            let next = measure_deterministic_work(|| {
+                MemoCharge::hit(&parent);
+                MemoCharge::hit(&leaf);
+                MemoCharge::hit(&parent);
+                MemoCharge::hit(&outer);
+            })
+            .1;
+            (built, next)
+        });
+        assert_eq!(charges, (0, 3 + 5 + 2 + 7));
+        assert_eq!(work, 3 + 5 + 2 + 7 + charges.1);
+    }
 
     #[test]
     fn nested_collectors_are_independent() {

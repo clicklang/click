@@ -200,7 +200,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     resource: declared,
                 } if binding.schema.is_some() => {
                     let schema = binding.schema.as_ref().expect("checked just above");
-                    let (fields, next) = crate::kernel::interface_join_instance_fields(
+                    let (fields, next, mint, origins) = crate::kernel::interface_join_instance_fields(
                         schema,
                         binding.instance()?,
                         join_kernel_variable_mark,
@@ -212,6 +212,8 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                         ))
                     })?;
                     join_kernel_variable_mark = next;
+                    // The rejoined path made this mint.
+                    abstract_state.record_mint(Some(mint), origins);
                     with_fresh_model = ResourceClause::Named {
                         binding: ResourceInstanceBinding {
                             fields: Some(fields),
@@ -616,13 +618,35 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // state each load reads. Spelling them in the bounded source
         // vocabulary keeps the useful part -- which condition each arm
         // assumes -- without the repeated `SymbolicMemory` dump.
+        // A path fact that reads a local is spelled through this state, the
+        // way the source names it, not through the parameters alone.
+        let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+            &execution.presentation.recorded_states,
+        );
+        let entry = execution
+            .core
+            .frontier
+            .execution_start_state(&current_state);
+        let spelling = |fact: &Proposition| {
+            super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
+                fact,
+                parameter_binding,
+                entry,
+                &current_state,
+            )
+            .map(|surface| crate::surface::printing::source_click_proposition(&surface))
+        };
         let paths = condition_transitions
             .iter()
             .enumerate()
             .map(|(index, transition)| {
                 format!(
                     "\n  condition path {index}: {}",
-                    describe_pure_facts_for_diagnostic(&transition.path_facts, parameter_binding)
+                    crate::surface::diagnostics::describe_pure_facts_for_diagnostic_spelled(
+                        &transition.path_facts,
+                        parameter_binding,
+                        &spelling,
+                    )
                 )
             })
             .collect::<String>();
@@ -985,6 +1009,22 @@ pub(super) fn record_loop_program_state(
     kind: ProgramPointKind,
     state: ExecutionState,
 ) {
+    // A loop's `owns name: resource(args);` binders name its instances from
+    // its head on, so the points the body records spell them by that name.
+    if kind == ProgramPointKind::Head
+        && let Some(clause) = function_block.structural_clauses().for_loop(loop_index)
+    {
+        for resource in clause.resources() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let ResourceClause::Named { binding, resource } = resource
+                && let ResourceClause::Declared { name, .. } = resource.as_ref()
+                && let Some(identity) = binding.identity.instance()
+                && !binding.unnamed
+            {
+                recorded_states.bind_scope_name(&binding.name, identity, name);
+            }
+        }
+    }
     record_code_region_program_state(
         recorded_states,
         function_block,
@@ -2542,6 +2582,19 @@ fn execute_step_from_frontier_position_selecting_path(
                     _ => None,
                 })
         });
+        // The function-exit frontier keeps its entry frame as its state; it
+        // stands for the returned paths when they made the same mints.
+        let mut execution_state = execution_start_state.clone();
+        execution_state.carry_mints_shared_by(
+            &transitions
+                .iter()
+                .filter_map(|transition| match &transition.outcome {
+                    StatementOutcome::Return { state, .. }
+                    | StatementOutcome::Throw { state, .. } => Some(&**state),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        );
         let mut completed_outcomes = Vec::new();
         let mut terminal_cases = Vec::new();
         let retain_terminal_cases = matches!(step_statement, ProgramStatement::Return(_));
@@ -2619,7 +2672,6 @@ fn execute_step_from_frontier_position_selecting_path(
                 kind: ProgramPointKind::Exit,
             });
         }
-        let execution_state = execution_start_state.clone();
         set_function_exit_execution(
             &mut execution.core.frontier,
             claim_label.printed(),
@@ -3573,7 +3625,12 @@ fn apply_certified_statement_successor(
                         kind: ProgramPointKind::Exit,
                     });
                 }
-                let execution_state = execution_start_state.clone();
+                let mut execution_state = execution_start_state.clone();
+                if let StatementOutcome::Return { state, .. }
+                | StatementOutcome::Throw { state, .. } = &outcome
+                {
+                    execution_state.carry_mints_of(state);
+                }
                 set_function_exit_execution(
                     &mut execution.core.frontier,
                     claim_label.printed(),

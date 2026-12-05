@@ -556,6 +556,16 @@ pub(in crate::kernel) fn apply_call_effect(
         )
         .ok_or("protected helper state has no checked memory footprint")?;
         site.install(&mut next, memory);
+        // The path that installs this payload made its mint, unless the
+        // opaque acquisition below mints its own instance instead.
+        if !(next.preserves_mutex_protocols && effect == HelperEffect::Acquire) {
+            next.record_mint(
+                fresh
+                    .introduction()
+                    .and_then(|introduced| introduced.mint_id),
+                crate::kernel::model_fields::minted_instance_origins(&fresh),
+            );
+        }
         Some(fresh)
     } else {
         None

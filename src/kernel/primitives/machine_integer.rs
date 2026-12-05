@@ -555,14 +555,11 @@ impl MachineIntegerType {
         self,
         value: &ProgramValue,
     ) -> Option<MachineIntegerConstant> {
-        if value.program_type() != self.program_type() {
-            return None;
-        }
-        let term = match value {
-            crate::kernel::integer_c_value!(term) => term,
-            _ => return None,
-        };
-        self.constant_from_term(term)
+        let (format, operand) = value.written_integer_operand()?;
+        (format == self)
+            .then_some(operand)?
+            .written_literal()?
+            .constant_at(self)
     }
 }
 
@@ -1070,6 +1067,47 @@ mod tests {
         let by_load = parts(library_read).0.cmp(&parts(&next).0);
         assert_ne!(by_load, Ordering::Equal);
         assert_eq!(library_read.cmp(&next), by_load);
+    }
+
+    #[test]
+    fn written_algebraic_read_keeps_exact_and_indexed_selection() {
+        use crate::kernel::{
+            Address, AddressOffset, AlgebraicTermNode, ExecutionState, KernelTerm, KernelType,
+            LoadKind, ProgramType, TypeParameterName, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = "load_tests::StoredAlgebraicModel";
+        TypeParameterName::declare_library_instance(name);
+        let parameter = TypeParameterName::intern(name);
+        let algebraic_type = parameter.algebraic_type();
+        let cell = Address::new(
+            "local:algebraic-descriptor".into(),
+            AddressOffset::constant(0),
+        );
+        let stored =
+            KernelTerm::variable(KernelType::Algebraic(algebraic_type.clone()), Variable(1));
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let memory = entry
+            .memory()
+            .clone()
+            .store_retained(cell.clone(), stored.into());
+        let origin = entry.with_memory(memory).program_point();
+        let indexed = origin
+            .indexed_typed_version(&cell, ProgramType::Parameter(parameter))
+            .expect("the model store's version");
+        let exact = origin.for_exact_read();
+        assert!(exact.is_exact_read() && !indexed.is_exact_read());
+
+        let identity = |selected: &crate::kernel::ProgramPoint| {
+            let read = AlgebraicTermNode::written_memory_read(selected, &cell, &algebraic_type);
+            let (point, address, kind) = read.written_read_parts();
+            assert!(point.written_read_key() == selected.written_read_key());
+            assert_eq!(point.is_exact_read(), selected.is_exact_read());
+            assert_eq!(address, &cell);
+            assert_eq!(kind, LoadKind::Algebraic(parameter));
+            read.identity()
+        };
+        assert_eq!(identity(&exact), identity(&indexed));
     }
 
     /// A 32-to-64-bit extension is built as the typed node C lowering

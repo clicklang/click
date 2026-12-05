@@ -317,7 +317,7 @@ theorem packed_parent_word(p: struct rb_node*, word: uint64) {
         deduce(aligned(p, 8));
     }
     ensures ((word & 1) | address(p)) == address(p) + (((word & 1) | address(p)) & 1) by {
-        have (((word & 1) | address(p)) & 1) == (word & 1);
+        have (((word & 1) | address(p)) & 1) == (word & 1) by { deduce(aligned(p, 8)); }
         rewrite((((word & 1) | address(p)) & 1), (word & 1));
         deduce(aligned(p, 8));
     }

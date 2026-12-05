@@ -784,6 +784,36 @@ impl Adapter<'_> {
         Ok(callable)
     }
 
+    /// The names of `generics`' type parameters bound by `Copy`, whose
+    /// values Rust never drops.
+    pub(super) fn copy_type_parameters(&self, generics: &a::GenericParams) -> BTreeSet<String> {
+        generics
+            .trait_clauses
+            .iter()
+            .filter_map(|clause| {
+                let trait_ref = &clause.trait_.skip_binder;
+                let a::TyKind::TypeVar(a::DeBruijnVar::Bound(_, id)) =
+                    trait_ref.generics.types.first()?.kind()
+                else {
+                    return None;
+                };
+                let copy = self
+                    .krate
+                    .trait_decls
+                    .get(trait_ref.id)
+                    .and_then(|decl| decl.item_meta.lang_item.clone())
+                    == Some(LangItem::Copy);
+                copy.then(|| {
+                    generics
+                        .types
+                        .get(*id)
+                        .map(|parameter| parameter.name.clone())
+                })
+                .flatten()
+            })
+            .collect()
+    }
+
     /// Whether `pointer` is `Fn::call` on a `dyn Fn` or an `impl Fn`
     /// parameter's type.
     pub(super) fn is_dyn_fn_call(&self, pointer: &a::FnPtr) -> bool {

@@ -121,6 +121,20 @@ fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<Cod
     None
 }
 
+/// The region whose write a read at `memory` follows back to: the region
+/// recorded to end at that memory, or, when steps that recorded no region
+/// changed it since (the lifetime ends of a function's locals at its
+/// exit), the newest statement's region, stepping back over write-free ones.
+fn region_writing_memory_or_latest(
+    records: &RecordedStates,
+    memory: &crate::kernel::SharedMemory,
+) -> Option<CodeRegionRef> {
+    records
+        .region_writing_memory(memory)
+        .cloned()
+        .or_else(|| region_writing_read(records, records.latest_statement()?))
+}
+
 /// The write-free regions [`region_naming_goal_read`] steps back over.
 const MAX_WRITE_FREE_TRANSPORT_REGIONS: usize = 32;
 
@@ -1539,7 +1553,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         })
         .map_err(|error| {
             crate::surface::proof::planned_steps::classify_escaped(
-                search_input.attach_step_diagnostic(error),
+                search_input.attach_search_stop_diagnostic(error),
             )
         })
     }
@@ -3699,26 +3713,38 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let _match_arithmetic = scalar_match
             .then(|| SolveFallbackScope::enter(SolveFallback::MatchArithmetic))
             .flatten();
+        // The four strategies read the same connected equalities of one
+        // goal and context: select them once.
+        let Some(goal) = search_input.goal() else {
+            return Ok(None);
+        };
+        let Some(equalities) = crate::kernel::search::proposition_search::connected_equalities(
+            search_input.facts().assumptions(),
+            goal,
+        ) else {
+            return Ok(None);
+        };
         // First: it costs little when it does not apply.
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_definition_condition_closure(search_input)?
-        {
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_definition_condition_closure(
+            search_input,
+            &equalities,
+        )? {
             return Ok(Some(closed));
         }
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_single_rewrite_closure(search_input)?
-        {
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_single_rewrite_closure(
+            search_input,
+            &equalities,
+        )? {
             return Ok(Some(closed));
         }
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_connected_equality_chain_closure(
-                search_input,
-                RewriteClosers::Ambient,
-            )?
-        {
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_equality_chain_closure_over(
+            search_input,
+            equalities.clone(),
+            RewriteClosers::Ambient,
+        )? {
             return Ok(Some(closed));
         }
-        crate::kernel::search::ProofSearch::try_constructor_join_closure(search_input)
+        crate::kernel::search::ProofSearch::try_constructor_join_closure(search_input, &equalities)
     }
 
     /// Closes `value <= c` over a constant by proving the same bound
@@ -7841,6 +7867,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(goal @ SyntaxProposition::And(..)) = search_input.surface_goal() {
             return Self::try_written_field_equalities(search_input, goal);
         }
+        // One written field equality is a conjunction's single field: the
+        // unchanged source, or the store bridge from the copy that wrote it.
+        // Not through `try_written_field_equalities`, whose field proof
+        // comes back here.
+        if let Some(
+            goal @ SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right: right @ SyntaxTerm::Field { .. },
+            },
+        ) = search_input.surface_goal()
+            && is_field_observation(left)
+        {
+            if let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)? {
+                return Ok(Some(proof));
+            }
+            return Self::try_struct_field_store_bridge(search_input, goal, true);
+        }
         let Some(SyntaxProposition::Comparison {
             left:
                 SyntaxTerm::AlgebraicConstructor {
@@ -7861,7 +7905,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         if left_variant != right_variant
             || left_fields.len() != right_fields.len()
-            || crate::surface::struct_values::field_names(left_variant).is_none()
+            || !is_struct_value_type(search_input, left_variant)
         {
             return Ok(None);
         }
@@ -8017,22 +8061,32 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             return Ok(None);
         };
-        let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [_, right], true)) =
-            search_input
-                .goal()
-                .and_then(Proposition::written_machine_comparison)
+        let Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            _,
+            [stored_side, right],
+            true,
+        )) = search_input
+            .goal()
+            .and_then(Proposition::written_machine_comparison)
         else {
             return Ok(None);
         };
-        let load = match right {
+        let load = |term: &OldMachineTerm| match term {
             OldMachineTerm::RetainedVariable(variable) => {
                 let variable = variable.variable();
                 crate::kernel::registered_load_term_for_variable(variable)
             }
             term => Some(term.clone()),
         };
-        let Some(OldMachineTerm::MemoryLoad(_, address, _)) = load else {
+        let Some(OldMachineTerm::MemoryLoad(_, address, _)) = load(right) else {
             return Ok(None);
+        };
+        // The cell the other side reads: only the region that wrote it can
+        // state the other side as the read at its entry.
+        let stored_address = match load(stored_side) {
+            Some(OldMachineTerm::MemoryLoad(_, address, _)) => Some(address),
+            _ => None,
         };
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
@@ -8055,21 +8109,26 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let known =
             ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).expect("ordinary equality");
         let mut proof = search_input.clone();
-        for (selector, _) in records.recent(MAX_TRANSPORT_SOURCE_POINTS) {
+        // Follow the writes back from the current memory, one lookup of the
+        // region whose recorded footprint ends at each memory: the chain is
+        // bounded by the tactic's work budget and deadline, not by how many
+        // points were recorded since.
+        let mut next = region_writing_memory_or_latest(
+            records,
+            &crate::kernel::intern_memory_ref(view.fixed_state.state.memory()),
+        );
+        while let Some(region) = next.take() {
             check_verification_deadline()?;
-            let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: region @ CodeRegionRef::Region(_),
-                kind: ProgramPointKind::Exit,
-            }) = selector
-            else {
-                continue;
-            };
+            let region = &region;
             let Ok(Resource::Footprint(footprint)) = records.footprint(region) else {
-                continue;
+                break;
             };
             if !footprint.complete || footprint.members.is_empty() {
-                continue;
+                break;
             }
+            next = records
+                .region_writing_memory(&crate::kernel::intern_memory_ref(&footprint.before))
+                .cloned();
             let at = |kind| SyntaxTerm::At {
                 selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: region.clone(),
@@ -8077,14 +8136,31 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }),
                 expression: Box::new(read.clone()),
             };
+            // The other side can equal the read at this region's entry, and
+            // the goal close, where this region wrote the other side's cell
+            // or the chain ends: elsewhere each attempt would check the whole
+            // chain again, making a long chain quadratic.
+            let closing = next.is_none()
+                || stored_address.as_ref().is_none_or(|stored| {
+                    footprint.members.iter().any(|member| {
+                        matches!(member, Resource::Memory(range)
+                        if crate::kernel::assumptions::pointers_equal_ignoring_memories(
+                            range.base(),
+                            stored,
+                        ))
+                    })
+                });
             let entry = at(ProgramPointKind::Entry);
             let stored = SyntaxProposition::Comparison {
                 left: other.clone(),
                 operator: ComparisonOperator::Equal,
                 right: entry.clone(),
             };
-            let stored =
-                attempt::candidate_outcome(proof.driver().apply_have_step(&stored, &known))?;
+            let stored = if closing {
+                attempt::candidate_outcome(proof.driver().apply_have_step(&stored, &known))?
+            } else {
+                None
+            };
             let separation = SyntaxProposition::Separate {
                 left: ResourceSubject::Footprint(region.clone()),
                 right: kept.clone(),
@@ -8110,8 +8186,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 continue;
             };
-            if let Some(closed) =
-                attempt::candidate_outcome(preserved.driver().apply_step(ProofStep::CloseByFact))?
+            if closing
+                && let Some(closed) = attempt::candidate_outcome(
+                    preserved.driver().apply_step(ProofStep::CloseByFact),
+                )?
             {
                 return Ok(Some(closed));
             }
@@ -8468,47 +8546,32 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             None
         };
-        let mut selectors = Vec::new();
-        if let Some(region) = &named_region
-            && let Ok(Resource::Footprint(footprint)) = records.footprint(region)
-        {
-            endpoint = crate::kernel::intern_memory_ref(&footprint.after);
-            selectors.push(ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: region.clone(),
-                kind: ProgramPointKind::Exit,
-            }));
-        }
-        let named_exit = selectors.first().cloned();
-        selectors.extend(
-            records
-                .recent(MAX_TRANSPORT_SOURCE_POINTS)
-                .into_iter()
-                .map(|(selector, _)| selector)
-                .filter(|selector| Some(*selector) != named_exit.as_ref())
-                .cloned(),
-        );
-        'regions: for selector in &selectors {
+        // Follow the writes back from the endpoint: each hop is one lookup of
+        // the region whose recorded footprint ends at the endpoint, so the
+        // chain is bounded by the tactic's work budget and deadline, not by
+        // how many points were recorded since.
+        let mut next = match &named_region {
+            Some(region) if let Ok(Resource::Footprint(footprint)) = records.footprint(region) => {
+                endpoint = crate::kernel::intern_memory_ref(&footprint.after);
+                Some(region.clone())
+            }
+            _ => region_writing_memory_or_latest(records, &endpoint),
+        };
+        'regions: while let Some(region) = next.take() {
             check_verification_deadline()?;
-            let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: region @ CodeRegionRef::Region(_),
-                kind: ProgramPointKind::Exit,
-            }) = selector
-            else {
-                continue;
-            };
-            let Ok(Resource::Footprint(footprint)) = records.footprint(region) else {
-                continue;
+            let Ok(Resource::Footprint(footprint)) = records.footprint(&region) else {
+                break;
             };
             if !footprint.complete
                 || footprint.members.is_empty()
                 || (!cell_read && footprint.members.len() != 1)
                 || crate::kernel::intern_memory_ref(&footprint.after) != endpoint
             {
-                continue;
+                break;
             }
             let before = crate::kernel::intern_memory_ref(&footprint.before);
             if before == endpoint {
-                continue;
+                break;
             }
             let mut preserved = prepared.clone();
             let mut closing = Vec::new();
@@ -8564,7 +8627,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ))?
                         .flatten()
                     else {
-                        continue 'regions;
+                        break 'regions;
                     };
                     proof
                 } else {
@@ -8574,7 +8637,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .filter(|member| matches!(member, Resource::Memory(_)))
                         .and_then(spell)
                     else {
-                        continue 'regions;
+                        break 'regions;
                     };
                     let separate = SyntaxProposition::Separate {
                         left: written,
@@ -8594,7 +8657,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proof.driver().apply_ordinary_transport_steps(target, steps),
                 )?
                 else {
-                    continue 'regions;
+                    break 'regions;
                 };
                 if next.is_complete() {
                     return Ok(Some(next));
@@ -8627,10 +8690,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 return Ok(Some(proof));
             }
-            if cell_read {
-                prepared = preserved;
-                endpoint = before;
+            if !cell_read {
+                break;
             }
+            prepared = preserved;
+            next = records.region_writing_memory(&before).cloned();
+            endpoint = before;
         }
         Ok(None)
     }
@@ -15098,4 +15163,17 @@ fn is_bare_application(proposition: &SyntaxProposition) -> bool {
         } => (application(left) && truth(right)) || (truth(left) && application(right)),
         _ => false,
     }
+}
+
+/// Whether `name` is a struct's value type in the proof's own program.
+fn is_struct_value_type(search_input: &Proof<'_>, name: &str) -> bool {
+    let functions = match search_input.context.as_ref() {
+        ProofContext::Pure(context) => context.spec_definitions.functions,
+        ProofContext::FixedState(context) => context.spec_definitions.functions,
+        ProofContext::Execution(context) => context.spec_definitions.functions,
+    };
+    functions
+        .algebraic_type_definitions
+        .get(name)
+        .is_some_and(|definition| definition.struct_value().is_some())
 }

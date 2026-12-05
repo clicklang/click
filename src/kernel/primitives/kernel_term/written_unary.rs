@@ -31,11 +31,7 @@ impl WrittenArithmetic {
                 Self::Cast.max(operand.0.key.0.written_arithmetic)
             }
             other => match other.written_word_slot() {
-                Some(
-                    WrittenWordSlot::Variable(..)
-                    | WrittenWordSlot::SharedLeaf(..)
-                    | WrittenWordSlot::Binary(..),
-                ) => Self::Leaves,
+                Some(WrittenWordSlot::Leaf(..) | WrittenWordSlot::Binary(..)) => Self::Leaves,
                 Some(WrittenWordSlot::Compound(word)) if !word.has_written_source() => Self::Cast,
                 _ => Self::Source,
             },

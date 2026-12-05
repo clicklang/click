@@ -362,7 +362,7 @@ mod tests {
                     name: "Payload".into(),
                     arguments: vec![],
                 },
-                PureFunctionArgument::Algebraic(algebraic),
+                PureFunctionArgument::algebraic(algebraic),
             ),
         ] {
             let mut import = KernelTermImport::default();
@@ -370,11 +370,11 @@ mod tests {
             let AlgebraicTermNode::Variable(scrutinee_id) = scrutinee.node else {
                 panic!()
             };
-            let scrutinee = import.argument(&PureFunctionArgument::Algebraic(scrutinee));
+            let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
             let declaration = import.argument(&value);
             let body = match &value {
                 PureFunctionArgument::Value(ProgramValue::Parameter(value)) => {
-                    import.argument(&PureFunctionArgument::Algebraic((**value).clone()))
+                    import.argument(&PureFunctionArgument::algebraic((**value).clone()))
                 }
                 _ => declaration.clone(),
             };
@@ -452,7 +452,7 @@ mod tests {
         let AlgebraicTermNode::Variable(scrutinee_id) = scrutinee.node else {
             panic!()
         };
-        let scrutinee = import.argument(&PureFunctionArgument::Algebraic(scrutinee));
+        let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
         let c = import.argument(&PureFunctionArgument::Value(ProgramValue::Int32(
             OldMachineTerm::var(id),
         )));

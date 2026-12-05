@@ -99,6 +99,7 @@ struct rb_node* rb_parent_of(struct rb_node* node) {
                 close();
             }
             step_until(function.exit);
+            let t = fold(rb_at(node), { model: Link::Node(entry_identity, entry_parent) });
             close();
         },
     }

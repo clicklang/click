@@ -1950,8 +1950,12 @@ that `sizeof(T) > 0`, and a free of a box the callee does not own.
 What a value owns is its type's resource applied to it, `T(v)`, and a box
 owns its value's: `type Box<T>` holds `owns T(*self);`, and `Box::new(x)`
 consumes `T(x)` and produces `T(*result)`. For a scalar, a `Copy` type
-parameter, or a crate struct, `T(v)` is nothing and is not written; a crate
-struct's own type resource is later work. For a box, `Box<u32>(v)`. For an
+parameter, or a crate struct, `T(v)` is nothing and is not written. An
+instance of a generic crate struct with no box field owns what its fields'
+values own: `Wrap<T>(w)` for `struct Wrap<T> { value: T, count: u32 }` is
+`T(w.value)`, written out as that, and at `Wrap<u32>` it is nothing. A
+generic struct that holds a box, a list's node, has no derived type resource
+yet and states its own. For a box, `Box<u32>(v)`. For an
 unbounded type parameter it is an opaque resource named by the parameter,
 `T(x)`, which only contracts move: a by-value parameter `x: T` consumes
 `T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
@@ -1966,10 +1970,33 @@ the box it frees. A box of a box, `Box<Box<u32>>`, is a `uint32**`, and
 `Box::new` of one moves the inner box's resource into the outer box. A generic
 call at a box type argument, `boxed(Box::new(x))` at `T = Box<u32>`, consumes
 the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
-`T(result)`; the fixture's `drop_nested` imports so, though its drop frees
-only the outer box, and freeing the inner one is later work. A sidecar type resource whose box
-holds a name that is not a crate struct, a Rust scalar, a box, or a type
-parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
+`T(result)`.
+
+Dropping a value drops what it owns. The drop of a value of a type
+parameter is the abstract drop, a call of the library's `mem::drop<T>`,
+which consumes `T(x)`; at an instance it is that type's drop glue. The drop
+of a generic struct with no `Drop` of its own, whose field holds a value of a
+type parameter, is the same call at the struct's type, `mem::drop<Wrap<T>>`,
+a step at the drop that consumes `Wrap<T>(w)`. A by-value `w: Wrap<T>` and a
+result `-> Wrap<T>` move it with no clause written, and a generic call at a
+box type argument moves the box's: the fixture's `wrap_nested` moves a box
+into a `Wrap<Box<u32>>` and frees it by dropping that. A box's drop is
+Rust's: the drop of the value in it, the same drop a local of its type has,
+then `Box::drop`, which frees the box. A value of a type parameter is dropped
+by `mem::drop<T>(*b)`, a struct with a `Drop` of its own or with drop glue by
+that destructor, and a box in the box by the same rule again, each a step at
+the drop. The fixture's `discard_nested` frees both boxes of a
+`Box<Box<u32>>` through `discard_box`'s `mem::drop<T>`, and `drop_nested`
+frees them as `Box::drop<u32>(*b)` and then `Box::drop<Box<u32>>(b)`, over
+the boxes' allocations and cells, unfolded from the `Box<Box<u32>>(b)` the
+generic `boxed` returns. A box of a generic struct holds the library's
+`Box<T>` clauses at the struct, so `Box<Wrap<T>>(b)` holds `T((*b).value)`:
+the fixture's `discard_boxed_wrap<T>` drops its box by `mem::drop<Wrap<T>>`
+of the struct and `Box::drop`, and `boxed_wrap_nested` frees both boxes of a
+`Box<Wrap<Box<u32>>>`. A generic `discard_box<T>(b: Box<T>)` consuming
+`Box<T>(b)` cannot also hand `T(*b)` back. A sidecar type resource whose box
+holds a name that is not a crate struct, a Rust scalar, a box, a generic
+struct instance, or a type parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
 is a type error.
 
 Click `==` is equality of values, never executed. A value of a type whose
@@ -1983,7 +2010,12 @@ and `-> Box<u32>`, `result == b` says `result`'s address is `b`'s and
 deeper. The type is the one the signature declares for a parameter or
 `result`, and `*e`'s is the cell's type its declaration gives,
 `owns T(*self)`; no rule names `Box`. A comparison of the direct parts alone
-casts one side, `(result as (uint32*)) == b`, and raised facts print that way.
+casts one side to a raw pointer, `(result as *mut u32) == b`, or
+`old(b as *mut T) == result` for a value read at entry, and raised facts
+print that way; the cast keeps the address, so it lowers to exactly that
+comparison, and a generic contract's `*mut T` reads `*mut Box<u32>` at
+`T = Box<u32>`. A raised conjunction of the direct parts' comparison and the
+cells' equality prints as the `a == b` it lowers like.
 A reference, a raw pointer, a field and a call result declare no such type,
 and `==` on them compares what they are. `Box::new`'s `*result == x` at
 `T = Box<u32>` therefore keeps the inner `u32`: the fixture's `wrap`, `boxed`
@@ -2007,9 +2039,11 @@ address; `Box::new(R { a, b })` builds the record in a local first.
 result is ([Fresh allocations](language/c.md#fresh-allocations)), so a
 field the proof knows keeps its value across the caller's later stores.
 Allocation failure aborts the process, so `Box::new` returns only a non-null
-box. The compiler places the drop: a box of a struct with drop glue calls the
-glue on the contents first, then `Box::drop`, which needs only the box's
-storage, initialized or not, and frees it. An `Option<Box<R>>` drops through
+box. The compiler places the drop: a box of a struct with drop glue or a
+`Drop` of its own calls that destructor on the contents first, then
+`Box::drop`, which needs only the box's storage, initialized or not, and
+frees it; the fixture's `latched` drops a boxed `Latch` through `Latch`'s
+`Drop::drop`. An `Option<Box<R>>` drops through
 `Box::drop` when it is `Some`. A struct with fields of an abstract type `T`
 has a symbolic layout, and `Box::new` and `Box::drop` are instantiated at it
 as at any struct.

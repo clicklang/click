@@ -1868,6 +1868,40 @@ impl ResourceContext {
             .collect()
     }
 
+    /// This context with the instance `identity` names recorded as first
+    /// named `name` by its source binder. Provenance only: the fact compares
+    /// equal before and after, so no index changes; an instance held other
+    /// than once, or already named, is left as it is.
+    pub(crate) fn with_instance_source_name(&self, identity: InstanceId, name: &str) -> Self {
+        let Some(entries) = self.storage.index.instances.get(&identity) else {
+            return self.clone();
+        };
+        if entries.len() != 1 {
+            return self.clone();
+        }
+        let Some(entry) = entries.iter().next().copied() else {
+            return self.clone();
+        };
+        let ResourceFact::Own(Resource::Instance(instance), quantity) = self.fact(entry) else {
+            return self.clone();
+        };
+        if instance.source_name().is_some() {
+            return self.clone();
+        }
+        let named = ResourceFact::Own(
+            Resource::Instance(instance.clone().with_source_name(name)),
+            quantity.clone(),
+        );
+        let mut storage = (*self.storage).clone();
+        storage.facts = storage.facts.with_inserted(entry, named);
+        // A materialized listing would hold the unnamed fact; the next legacy
+        // enumeration builds it again, as for any new state.
+        storage.materialized = std::sync::OnceLock::new();
+        let mut context = self.clone();
+        context.storage = std::sync::Arc::new(storage);
+        context
+    }
+
     pub fn owned_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
         let entries = self.storage.index.instances.get(&identity)?;
         if entries.len() != 1 {
@@ -8074,6 +8108,25 @@ impl ResourceContext {
         write: bool,
         assumptions: &PureFactContext,
     ) -> Option<&MemoryRange> {
+        self.symbolic_object_holding_access(
+            &MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1),
+            provenance,
+            write,
+            assumptions,
+        )
+    }
+
+    /// The whole object of a symbolic layout that holds `access`, an access
+    /// starting inside one of its fields: a byte count, or the whole field of
+    /// an abstract type (`[0, sizeof(T))`).
+    fn symbolic_object_holding_access(
+        &self,
+        access: &MemoryRange,
+        provenance: Option<(&Address, Option<&Address>)>,
+        write: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<&MemoryRange> {
+        let pointer = access.base();
         let (rest, layout, field) =
             crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
         let object = pointer.with_offset(rest.cloned().unwrap_or(AddressOffset::constant(0)));
@@ -8102,16 +8155,8 @@ impl ResourceContext {
                     crate::instrumentation::record_deterministic_work(1);
                     let (_, range) = self.unique_owned_memory_member_with_base(&alias)?;
                     let field_pointer = alias.offset_by_layout(layout.field_offset(field));
-                    symbolic_object_covers_field(
-                        range,
-                        &MemoryRange::new_with_element_width(
-                            field_pointer,
-                            0u32.into(),
-                            bytes.into(),
-                            1,
-                        ),
-                    )
-                    .then_some(range)
+                    symbolic_object_covers_field(range, &access.with_base(field_pointer))
+                        .then_some(range)
                 })
         };
         let Some(entries) = entries else {
@@ -8132,13 +8177,9 @@ impl ResourceContext {
                 || (assumptions.provenance_equal(provenance.0, &range.provenance)
                     && provenance.1.is_none_or(|owner| *owner == object))
         });
-        (provenance_matches
-            && symbolic_object_covers_field(
-                range,
-                &MemoryRange::new_with_element_width(pointer.clone(), 0u32.into(), bytes.into(), 1),
-            ))
-        .then_some(range)
-        .or_else(by_member)
+        (provenance_matches && symbolic_object_covers_field(range, access))
+            .then_some(range)
+            .or_else(by_member)
     }
 
     /// Storage authority uses the same retained occurrence and graph alignment
@@ -8218,6 +8259,14 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> bool {
         let pointer = required.base();
+        // A field of abstract type inside an object of symbolic layout is
+        // held by the whole object, found at the object's own base.
+        if self
+            .symbolic_object_holding_access(required, None, write, assumptions)
+            .is_some()
+        {
+            return true;
+        }
         let entries = if write {
             self.write_access(pointer, 1, assumptions)
         } else {
@@ -8962,6 +9011,14 @@ impl ResourceContext {
             .flat_map(ResourceEntryIds::iter)
             .copied()
             .collect::<Vec<_>>();
+        // Selection is first fit and an exact entry is tried first, so an
+        // exact hit is the answer: consume it without building the shape
+        // bucket, which holds every range in the same block.
+        if let Some(&exact) = candidates.first()
+            && self.consume_fact_from_candidates(fact, assumptions, [exact])
+        {
+            return true;
+        }
         let exact_candidates = candidates.iter().copied().collect::<BTreeSet<_>>();
         if let Some(shape) = self.direct_match_candidate_positions(fact) {
             let remaining = shape

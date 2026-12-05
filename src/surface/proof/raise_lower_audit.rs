@@ -154,9 +154,10 @@ pub(crate) fn term_head(sort: &str, term: &dyn std::fmt::Debug) -> String {
 pub(super) enum RoundTrip {
     /// The raised form lowered back to the same proposition, up to bound names.
     Same,
-    /// It lowered to the same comparison stated with the other polarity,
-    /// such as `a < b` held false for `a >= b`: a normalization, not the
-    /// same proposition.
+    /// It lowered to the same condition with its truth written another way,
+    /// such as `a < b` held false for `a >= b` over the same operands: a
+    /// normalization, not the same proposition. Any other difference, even
+    /// between equivalent comparisons, is [`RoundTrip::Differs`].
     Polarity,
     /// It lowered to a different proposition.
     Differs,
@@ -185,11 +186,23 @@ impl RoundTrip {
 pub(super) fn classify(original: &KernelProposition, lowered: &KernelProposition) -> RoundTrip {
     if crate::kernel::fact_stability::same_up_to_binders(original, lowered) {
         RoundTrip::Same
-    } else if super::condition_polarity_equivalent(lowered, original) {
+    } else if super::condition_polarity_equivalent(lowered, original)
+        && super::differs_only_in_polarity(lowered, original)
+    {
         RoundTrip::Polarity
     } else {
         RoundTrip::Differs
     }
+}
+
+/// Whether the lowered form is one condition fact with the original: the
+/// same proposition, or one every availability path accepts for it
+/// ([`condition_polarity_equivalent`](super::condition_polarity_equivalent)).
+/// Wider than [`RoundTrip::Same`] and [`RoundTrip::Polarity`], which report
+/// representation changes.
+pub(super) fn denotes_same_fact(original: &KernelProposition, lowered: &KernelProposition) -> bool {
+    crate::kernel::fact_stability::same_up_to_binders(original, lowered)
+        || super::condition_polarity_equivalent(lowered, original)
 }
 
 /// Appends one audit line: the outcome, the role (`fact` or `goal`), the
@@ -268,6 +281,24 @@ mod tests {
             ),
             value,
         )
+    }
+
+    /// A flip of how one condition's truth is written is `polarity`; a
+    /// different condition is `differs`, and both still denote one fact
+    /// only when they are.
+    #[test]
+    fn only_a_rewritten_truth_over_the_same_operands_is_polarity() {
+        let below = compare(CompareRelation::LessThan, true);
+        for flipped in [
+            compare(CompareRelation::GreaterEqual, false),
+            KernelProposition::Not(Box::new(compare(CompareRelation::GreaterEqual, true))),
+        ] {
+            assert_eq!(classify(&below, &flipped), RoundTrip::Polarity);
+            assert!(denotes_same_fact(&below, &flipped));
+        }
+        let other = compare(CompareRelation::LessEqual, true);
+        assert_eq!(classify(&below, &other), RoundTrip::Differs);
+        assert!(!denotes_same_fact(&below, &other));
     }
 
     /// Reasons are kept only while a fact is being raised, once each, and
@@ -1280,10 +1311,10 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// The reverse: at the exit, the returned read sits at the binder's
-    /// address with the read's provenance, and no C local holds it. The
-    /// binder's name would lower to the binder's own pointer, so the fact
-    /// stays unraised and says why.
+    /// The reverse: at the exit, the returned pointer is the masked cast
+    /// itself, with the cast's own address and provenance, not a pointer at
+    /// the binder's address. The binder never spells it, and the exit fact
+    /// about it round-trips through the cast's written form.
     #[test]
     fn a_read_at_a_match_binder_address_is_not_spelled_by_the_binder() {
         let lines = round_trip_reasons(
@@ -1294,15 +1325,22 @@ void caller(struct node* child, int32* slot) {
         );
         let returned = lines
             .iter()
-            .filter(|(_, original, _)| original == "link_parent_is(t.model, entry_parent) == 1")
-            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .filter(|(_, original, _)| {
+                original.starts_with(
+                    "link_parent_is(Link::Node(entry_identity, entry_parent), $integer-address(",
+                )
+            })
+            .map(|(outcome, _, _)| outcome.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            returned,
-            [(
-                "unraised",
-                "pointer at a proof binder's address with another provenance: no retained form spells it"
-            )],
+        assert!(!returned.is_empty(), "{lines:#?}");
+        assert!(
+            returned.iter().all(|outcome| *outcome == "same"),
+            "{lines:#?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|(_, _, reasons)| reasons.contains("pointer at a proof binder's address")),
             "{lines:#?}"
         );
     }
@@ -1377,25 +1415,24 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// A memory range whose base raises (`dst->data`, read at the version
-    /// the plain read names) but whose end bound, an integer read of the
-    /// marked parameter, has no spelling names the bound as the reason.
+    /// Once the body copies a by-value parameter, its name denotes the
+    /// copy: a read of the input object is spelled through `old` or a
+    /// recorded point, never as `dst->data`, which would lower to the copy.
     #[test]
-    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
+    fn an_input_object_read_is_not_spelled_by_the_copied_parameter() {
         let lines = round_trip_reasons(
             "by_value_parameter_entry_range_separation.md",
             include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
         );
-        let unraised = lines
+        let separations = lines
             .iter()
-            .filter(|(outcome, _, _)| outcome == "unraised")
+            .filter(|(_, original, _)| original.starts_with("separate(memory(dst->data["))
+            .map(|(outcome, _, _)| outcome.as_str())
             .collect::<Vec<_>>();
-        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(!separations.is_empty(), "{lines:#?}");
         assert!(
-            unraised.iter().all(|(_, _, reasons)| reasons
-                .split("; ")
-                .any(|reason| reason == "memory range: end bound unspelled")),
-            "{unraised:#?}"
+            separations.iter().all(|outcome| *outcome == "same"),
+            "{lines:#?}"
         );
     }
 
@@ -1831,14 +1868,12 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn a_uint32_comparison_over_a_computed_word_round_trips_as_observations() {
+    fn a_uint32_comparison_over_a_computed_word_round_trips() {
         // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
-        // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
-        // execution's machine comparison over that word does not raise
-        // through the name: it raises with observations,
-        // `to_integer(at(entry, x) - 1u32) < to_integer(K)`, as at every other
-        // format. A comparison over leaves, such as `0u32 < at(entry, x)`,
-        // keeps its spelling.
+        // compares two `uint32` values, so it lowers to the `uint32`
+        // comparison whatever `x` holds, and the execution's machine
+        // comparison over that word raises to `x < K` and lowers back to it,
+        // as a comparison over leaves, such as `0u32 < at(entry, x)`, does.
         let text = r#"
 ```c filename=drain.c
 int32 drain(uint32 x) {
@@ -2434,6 +2469,34 @@ pass
                 .iter()
                 .all(|(result, original)| original != fact || result == "same"),
             "{lines:#?}"
+        );
+    }
+
+    /// A by-value struct parameter's field at entry raises as `old(p.a)`,
+    /// the field of the input object the fact reads. Once the body has
+    /// bound its own copy, the bare `p.a` names the copy, so `p.a` (spelled
+    /// from the current state's locals) lowered to a different read.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audits a whole mdtest"]
+    fn a_by_value_parameter_field_at_entry_raises_as_old() {
+        let records = round_trip_records(
+            "a_by_value_struct_parameter_is_one_value_in_its_own_proof.md",
+            include_str!(
+                "../../../mdtests/a_by_value_struct_parameter_is_one_value_in_its_own_proof.md"
+            ),
+        );
+        let fact = "0 <= to_integer(old(p.a)) + 1";
+        let rows = records
+            .iter()
+            .filter(|fields| fields[6] == fact)
+            .map(|fields| (fields[0].as_str(), fields[7].as_str()))
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{records:#?}");
+        assert!(
+            rows.iter()
+                .all(|(outcome, raised)| *outcome == "same" && raised.contains("old(")),
+            "{rows:#?}"
         );
     }
 

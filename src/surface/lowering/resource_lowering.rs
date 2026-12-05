@@ -527,14 +527,19 @@ pub(in crate::surface) fn initial_call_state(
     // Install ordinary function storage before adding symbolic loadable
     // cells. Otherwise a loadable clause can create a block first and leave
     // entry initialization unable to install its stable typed cells. The
-    // setup starts a path, so reads made while it builds the entry state
-    // (input objects copied from by-value arguments) are named at points
-    // rather than by a bare memory.
-    let initial = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
-        &crate::kernel::SymbolicMemory::new(),
-    ))
-    .with_population_creation_tracking();
-    let mut state = crate::kernel::initialize_program_function_globals(&initial, function);
+    // path starts at the function's entry point, and all of the setup below
+    // is that point's view of the memory it builds: reads made while it
+    // builds the entry state (input objects copied from by-value arguments)
+    // are named at the entry point, where `requires` and `old(...)` read.
+    let initial = ExecutionState::new()
+        .begin_function_entry_setup()
+        .with_population_creation_tracking();
+    // The entry point records the globals' and string literals' contents.
+    // Everything setup adds after them (the input objects and loadable
+    // cells) holds the entry point's own reads of its cells, which its
+    // recorded memory must not hold: such a read would resolve to itself.
+    let mut state = crate::kernel::initialize_program_function_globals(&initial, function)
+        .record_function_entry_memory();
     if function.contract_interface().aggregate_return_mode()
         == crate::kernel::AggregateReturnMode::Construction
     {
@@ -626,7 +631,6 @@ pub(in crate::surface) fn initial_call_state(
         }
     }
 
-    let state = state.begin_function_entry_memory();
     let memory = memory_with_symbolic_loadable_cells(
         state.memory().clone(),
         &state.program_point(),
@@ -2154,6 +2158,7 @@ impl<'a> ClauseParameters<'a> {
                 index: self.index,
                 naming: None,
                 globals: None,
+                mints: None,
             };
             array_refs_for_values(binding, self.values, &self.state.program_point())
         })
@@ -2270,12 +2275,14 @@ fn lower_resource_clause_with_values_mode_at_entry(
             let held = state
                 .owned_resource_instance(binding.instance()?)
                 .map(|instance| instance.fields().to_vec().into());
-            let introduction = if held.is_none() && binding.fields.is_some() {
+            let introduces = held.is_none() && binding.fields.is_some();
+            let introduction = if introduces {
                 crate::kernel::InstanceIntroduction::at(
                     state.program_point().id(),
                     &crate::kernel::model_fields::ModelMint::ContractEntry {
                         owner: std::sync::Arc::from(binding.name.as_str()),
                     },
+                    None,
                 )
             } else {
                 crate::kernel::InstanceIntroduction::default()
@@ -2300,6 +2307,27 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 ClickError::new("resource instance fields do not match the declared schema")
             })?
             .introduced(introduction);
+            // The contract's binder names the instance it introduces; an
+            // unnamed clause is spelled as its resource call.
+            let instance = if !introduces {
+                instance
+            } else if binding.unnamed {
+                match resource.as_ref() {
+                    ResourceClause::Declared {
+                        name, arguments, ..
+                    } => instance.with_source_name(
+                        &crate::surface::diagnostics::describe_contract_expression(
+                            &SyntaxTerm::Call {
+                                name: name.clone(),
+                                arguments: arguments.clone(),
+                            },
+                        ),
+                    ),
+                    _ => instance,
+                }
+            } else {
+                instance.with_source_name(&binding.name)
+            };
             Ok(ResourceFact::own(Resource::Instance(instance)))
         }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(
@@ -4621,6 +4649,7 @@ mod input_identity_tests {
     #[cfg(test)]
     mod scaling_tests {
         include!("../../scaling_tests/surface/lowering/resource_lowering/input_identity_tests.rs");
+        include!("../../scaling_tests/surface/lowering/resource_lowering/entry_setup_tests.rs");
     }
 }
 

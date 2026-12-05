@@ -772,6 +772,12 @@ code privately. They prove the function's postconditions or, in `maintain`,
 finish the enclosing iteration. Only an arm that rejoins owes the branch's
 `ensuring` facts. See `mdtests/branch_arm_finish.md` and
 `mdtests/a_finishing_c_branch_arm_can_exit_maintenance.md`.
+An arm whose last tactic is a nested proof `if`, `cases`, or `match` whose arms
+all finish needs no `finish();` of its own: no path through it reaches the
+join (`mdtests/an_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md`,
+`mdtests/a_maintain_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md`).
+A block writes `finish();` at most once; a repeated one is refused
+(`mdtests/a_repeated_finish_in_one_block_is_refused.md`).
 
 A comparison with `at(mark, ...)` freezes only that marked expression; the
 current side is checked in both arms and the joined state.
@@ -1485,9 +1491,18 @@ from the exact-result bounds
 
 A goal that reads one cell at two version points, such as `owner->cell[0] ==
 owner->phase` right after a store wrote the first side from the second, can
-use a frame proof from a recently recorded point. When search finds ordinary
-separation and preservation steps, expansion writes them into the proof
+use a frame proof. Search follows the read back across the writes since the
+store, one write at a time: each step looks up the region whose recorded
+footprint ends at the current memory, separates its footprint from the read,
+and preserves the read across it. The chain's length is bounded by the
+tactic's work budget and deadline, not by how many points, such as marks,
+were recorded since, so a whole-struct `*dst == *src` after a field-by-field
+copy closes at any width. When search finds ordinary separation and
+preservation steps, expansion writes them into the proof
 ([`solve_frames_a_read_across_a_separate_store.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_frames_a_read_across_a_separate_store.md)).
+One field of a field-by-field copy, `dst->x == src->x`, closes the same way,
+alone as well as in a conjunction of fields or a whole-struct `*dst == *src`
+([`a_copied_field_equality_closes_across_later_stores.md`](https://github.com/clicklang/click/blob/master/mdtests/a_copied_field_equality_closes_across_later_stores.md)).
 
 A goal that held at function entry or at one of the eight most recently
 recorded points can use the frame evidence for that state. Lowering keeps
@@ -2319,7 +2334,8 @@ See [`pointer_offset_explicit_bridge.md`](https://github.com/clicklang/click/blo
 **Core.** Replace `from` with `to` throughout the current goal, using an
 available equality `from == to`. The goal becomes the rewritten proposition;
 no fact changes. Both arguments are expressions, not a proposition or a named
-fact. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
+fact. At function exit, the focused claim can be a normal or exceptional
+postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
 
 **Accepts** expressions `L` and `R` whose equality `P` is `L == R`, and a goal containing `L`:
 
@@ -2637,9 +2653,11 @@ Theorem calls keep their existing `apply(theorem(args))` spelling.
 
 **Core.** Apply a verified global theorem at the written arguments. Click
 generates obligations from the instantiated theorem requirements and argument
-evaluation, in pure proofs, at the execution frontier, and on returned
-outcomes. Available facts and direct checking close these obligations,
+evaluation, in pure proofs, at the execution frontier, and on both return and
+throw outcomes. Use `result` for a returned value and `exception` for a thrown
+payload. Available facts and direct checking close these obligations,
 including evaluation conditions that are already established in scope.
+See [the checked throwing-call example](https://github.com/clicklang/click/blob/master/mdtests/outcomes_routes_a_throw_that_leaves_the_function.md).
 Ordinary implicit `close()` proves any remaining obligations. You can
 establish a missing fact first with `have P by { ... }`. The conclusions
 are available to subsequent steps and to the implicit closer.
@@ -2779,7 +2797,11 @@ state must hold any resources listed in the interface.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).
 
 A `match ... ensuring` in a `maintain` body rejoins before the rest of
-the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`).
+the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`). The
+rest of the body keeps the facts every arm establishes, including those about
+the head of the pass, spelled `at(loop(i).head, ...)`
+(`mdtests/loop_body_proof_match_shared_continuation.md`), and not a fact only
+some arms establish (`mdtests/loop_body_proof_match_keeps_only_common_facts.md`).
 
 The constructor equation is an entry assumption of the whole function only
 when the `match` ran before any C step. Proposition proof arms use fresh,

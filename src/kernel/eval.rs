@@ -184,6 +184,7 @@ pub(crate) use memory_loads::{
 };
 pub(in crate::kernel) use memory_loads::{
     RewrittenScalarRead, scalar_read_origin_for_cell, select_exact_scalar_cell,
+    written_read_observation,
 };
 pub(crate) use memory_loads::{
     ScalarReadObservation, is_selected_scalar_read, latest_scalar_read_observation,
@@ -191,7 +192,7 @@ pub(crate) use memory_loads::{
 };
 pub(crate) use memory_loads::{
     arithmetic_comparison_form, comparison_form, comparison_identity_of_exact_read,
-    holds_by_read_over_write, read_over_write_value,
+    holds_by_read_over_write, literal_form, read_over_write_value,
 };
 pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, symbolic_storage_cell_value,

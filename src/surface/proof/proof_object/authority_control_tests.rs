@@ -70,13 +70,16 @@ fn opening_control_retains_loaded_pointer_facts() {
     let (state, arguments, facts, surfaces) =
         initial_claim_context(block, &parsed, &resources, specs, "loaded control").unwrap();
     let environment = ExecutionEnvironment::new();
+    // The proof driver binds the contract's names at entry; so does this test.
+    let mut recorded_states = RecordedStates::new();
+    crate::surface::proof::bind_contract_scope_names(&mut recorded_states, block);
     let root = Proof::for_execution_frontier(
         crate::surface::ClaimId::test("loaded control"),
         0,
         ExecutionProofState::at_entry(
             state,
             ExecutionFrontier::default(),
-            RecordedStates::new(),
+            recorded_states,
             surfaces,
             PersistentSequence::default(),
         ),

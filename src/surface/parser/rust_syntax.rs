@@ -759,7 +759,20 @@ impl Parser {
                 }
                 arguments.push(format!("&{pointee}"));
             } else {
-                arguments.push(self.expect_ident("type argument")?);
+                let name = self.expect_ident("type argument")?;
+                // An argument with arguments of its own, `Wrap<Box<u32>>`,
+                // as the importer names that instance.
+                if self.peek() == Some(&Token::LessThan) {
+                    self.position += 1;
+                    let (nested, closes_enclosing) = self.rust_nested_type_arguments()?;
+                    arguments.push(rust_type_instance_name(&[name], &nested));
+                    // Its `>>` closed this list too.
+                    if closes_enclosing {
+                        return Ok(arguments);
+                    }
+                } else {
+                    arguments.push(name);
+                }
             }
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,
@@ -1332,28 +1345,11 @@ impl Parser {
                 selector: selector.clone(),
                 expression: Box::new(self.rust_load_of(expression)?),
             }),
-            _ if self.rust_names_parameter(term) => {
+            _ if super::rust_reference_authority::names_parameter(term) => {
                 Ok(SyntaxTerm::Old(Box::new(self.rust_load_of(term)?)))
             }
             _ => self.rust_load_of(term),
         }
-    }
-
-    /// Whether `term` is, or reads through, a parameter by name rather than
-    /// `result`.
-    fn rust_names_parameter(&self, term: &SyntaxTerm) -> bool {
-        let mut expression = match term {
-            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
-                return name != "result";
-            }
-            SyntaxTerm::ProgramExpression(expression) => expression,
-            SyntaxTerm::CUnary { operand, .. } => return self.rust_names_parameter(operand),
-            _ => return false,
-        };
-        while let ProgramExpression::Load(inner) = expression {
-            expression = inner;
-        }
-        matches!(expression, ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) if name != "result")
     }
 
     /// `*term` as the parser reads `*` on it: a struct's value is its
@@ -2309,6 +2305,23 @@ impl Parser {
                     }
                     self.position -= 1;
                     return Ok(operand);
+                }
+                // A Rust raw pointer type, `b as *mut u32`: a box's address
+                // alone, its direct part.
+                Some(Token::Star) if self.verifies_rust() => {
+                    let start = self.position;
+                    self.position += 1;
+                    let Some(parsed) = self.parse_rust_click_type()? else {
+                        self.position = start;
+                        return Ok(operand);
+                    };
+                    operand = self.lower_qualified_click_cast(
+                        parsed.interface_type.to_kernel_type(),
+                        parsed.pointee_constant,
+                        false,
+                        operand,
+                    )?;
+                    continue;
                 }
                 Some(Token::Ident(name))
                     if self.verifies_rust() && rust_scalar_type(name).is_some() => {}

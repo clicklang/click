@@ -32,6 +32,31 @@ pub(super) fn typed_let_program_value(
     }
 }
 
+fn cast_pure_function_array_pointer(
+    pointer: SpecExpression,
+    destination: ProgramType,
+) -> SpecExpression {
+    use crate::kernel::{AddressBase, ExecutionValue, OffsetTree, OffsetView};
+    use ProgramType::{Int8Pointer, UInt8Pointer};
+    if let SpecExpression::Value(value) = &pointer
+        && let ExecutionValue::Native(ProgramValue::Pointer(literal)) = value.value()
+        && matches!(literal.address().base, AddressBase::StringLiteral { .. })
+        && matches!(literal.address().offset.view(), OffsetView::Constant(0))
+        && matches!(
+            (literal.program_type(), destination),
+            (Int8Pointer, UInt8Pointer) | (UInt8Pointer, Int8Pointer)
+        )
+    {
+        // A cast between character pointers keeps the existing byte view.
+        // Form this literal's typed value once so each lowering of the
+        // elaborated call receives the same exact producer.
+        return SpecExpression::value(ProgramValue::Pointer(
+            literal.clone().with_type(destination),
+        ));
+    }
+    SpecExpression::Cast(Box::new(pointer), destination)
+}
+
 // Each lowering context binds its quantifier, fold and `match` variables as
 // its own producer, counting from zero, so they are separate from every other
 // identity and from another context's, whatever their numbers.
@@ -576,6 +601,21 @@ pub(in crate::surface) fn check_resource_field_schemas(
 /// starts for the same reason. One insert per field of each declared binder,
 /// over the clause list the verification is about to walk anyway.
 pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) {
+    entry_model_field_origins(function);
+}
+
+/// The origins of one verified function's entry model fields, for the
+/// claim's caller state to record (`ExecutionState::record_model_field_origins`),
+/// so every state on its paths spells them `old(c.rank)`. Registers each
+/// binder's instance spelling as it goes. One entry per field of each
+/// declared binder.
+pub(in crate::surface) fn entry_model_field_origins(
+    function: &FunctionBlock,
+) -> Vec<(
+    crate::kernel::Variable,
+    crate::kernel::model_fields::ModelFieldOrigin,
+)> {
+    let mut origins = Vec::new();
     let bindings = function
         .requires
         .iter()
@@ -625,7 +665,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
             let Some(variable) = crate::kernel::algebraic_value_variable(value) else {
                 continue;
             };
-            crate::kernel::model_fields::register_model_field_variable(
+            origins.push((
                 variable,
                 crate::kernel::model_fields::ModelFieldOrigin {
                     identity: instance,
@@ -636,12 +676,13 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
-            );
+            ));
         }
-        crate::kernel::model_fields::register_instance_spelling(instance, &spelling);
     }
+    origins
 }
 
 fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
@@ -1729,6 +1770,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         parsed_function,
         spec_definitions,
         Some(source_layout),
+        Some(loop_index),
     )?;
     let lowered = lowerer.lower_statement(loop_statement, parsed_function.control_targets())?;
     let quantifiers_after = lowerer.next_quantifier_variable;
@@ -2282,6 +2324,7 @@ fn annotate_function(
         parsed_function,
         spec_definitions,
         source_layout,
+        None,
     )?;
     match pointer_element_types {
         Some(types) => Arc::make_mut(&mut lowerer.pointer_element_types)
@@ -3810,15 +3853,23 @@ fn collect_local_pointer_element_types(
 /// Each loop invariant of `clauses`, by loop and item, elaborated where it
 /// is written: at its loop's head, from the function's declarations and the
 /// C names in scope there, with the loop's `iterations` bound
-/// (`design/typed-surface.md`).
+/// (`design/typed-surface.md`). With `only_loop`, just that loop's: a
+/// lowering of one loop statement without nested loops reads no other, and
+/// elaborating every bound clause there made each later loop pay for all the
+/// loops before it.
 fn elaborate_loop_invariants<'a>(
     clauses: &'a StructuralClauses,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
     source_layout: Option<&SourceExecutionLayout>,
+    only_loop: Option<usize>,
 ) -> Result<BTreeMap<(usize, usize), ElaboratedProofClause<'a>>, ClickError> {
     let mut elaborated = BTreeMap::new();
-    if !clauses.any_loop() {
+    let has_clause = match only_loop {
+        Some(loop_index) => clauses.for_loop(loop_index).is_some(),
+        None => clauses.any_loop(),
+    };
+    if !has_clause {
         return Ok(elaborated);
     }
     let built_layout;
@@ -3830,13 +3881,16 @@ fn elaborate_loop_invariants<'a>(
             Some(&built_layout)
         }
     };
-    let loops = clauses
-        .into_iter()
-        .filter_map(|clause| match clause.region() {
-            CodeRegion::Loop(loop_index) => Some(*loop_index),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+    let loops = match only_loop {
+        Some(loop_index) => BTreeSet::from([loop_index]),
+        None => clauses
+            .into_iter()
+            .filter_map(|clause| match clause.region() {
+                CodeRegion::Loop(loop_index) => Some(*loop_index),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>(),
+    };
     for loop_index in loops {
         let bindings = layout.and_then(|layout| {
             let head = layout
@@ -6488,9 +6542,6 @@ impl AnnotationLowerer<'_> {
         } else {
             access.identity
         };
-        if let Some(identity) = identity.instance() {
-            crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
-        }
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
                 state
@@ -8571,7 +8622,7 @@ impl AnnotationLowerer<'_> {
                         && let Some(pointer_type) = view.pointer_to()
                     {
                         array_ref.pointer =
-                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                            cast_pure_function_array_pointer(array_ref.pointer, pointer_type);
                         array_ref.element_type = *view;
                     }
                     Ok(object_pointer_argument(
@@ -8702,7 +8753,7 @@ impl AnnotationLowerer<'_> {
                             && let Some(pointer_type) = expected_element_type.pointer_to()
                         {
                             array_ref.pointer =
-                                SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                                cast_pure_function_array_pointer(array_ref.pointer, pointer_type);
                             array_ref.element_type = expected_element_type;
                         }
                         Ok(crate::kernel::SpecPureFunctionArgument::ArrayRef {
@@ -9659,8 +9710,10 @@ impl AnnotationLowerer<'_> {
             {
                 Ok(SpecExpression::value(pointer))
             }
-            // An entry read names the aggregate place recorded at entry,
-            // including a by-value parameter's private copy. Later automatic
+            // An entry read names the aggregate place recorded at entry. A
+            // proof binds a by-value parameter's argument, the input object,
+            // in the entry values above, so its private copy is read here
+            // only where no argument is bound. Later automatic
             // locals have no entry binding. Static storage also keeps its
             // place in other fixed-memory contexts.
             None if matches!(environment.current_point, SpecPoint::At(_))

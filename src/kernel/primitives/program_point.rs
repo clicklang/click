@@ -26,13 +26,15 @@ use crate::kernel::{OffsetTree, OffsetView};
 
 /// The identity of one point an execution path reached.
 ///
-/// The high word is the memory arena's token and the low word the point's
-/// sequence in that arena, counting from one: a fresh arena starts a new
-/// count and a restored capture continues the count it shares, so an id is
-/// unique within the process and never zero (an optional id is one word).
+/// The high word is the token of the point's numbering and the low word its
+/// sequence in that numbering, counting from one. A fresh arena and each
+/// verified function start a numbering under a new token, and a restored
+/// capture continues the count it shares, so an id is unique within the
+/// process and never zero (an optional id is one word).
 ///
-/// The token is an allocation counter that depends on how many sessions
-/// ran before; the sequence depends only on this session's own work.
+/// The token is an allocation counter that depends on how many sessions and
+/// functions ran before; the sequence depends only on the current
+/// function's own work, not on the functions verified before it.
 /// Hashing writes the sequence alone and ordering compares it first, so
 /// every hash and order over points (a load's content key among them) is
 /// the same in every run that reaches the point. Equality compares the
@@ -59,7 +61,20 @@ impl ProgramPointId {
     fn token(self) -> u32 {
         (self.0.get() >> 32) as u32
     }
+
+    /// The whole id, hashed whole, for a table that outlives one function
+    /// and only looks points up. The id's own hash writes the sequence
+    /// alone, which each function restarts, so such a table would hold one
+    /// colliding id per function verified before.
+    pub(in crate::kernel) fn exact_key(self) -> ExactPointKey {
+        ExactPointKey(self.0.get())
+    }
 }
+
+/// A [`ProgramPointId`] keyed by its whole value ([`ProgramPointId::exact_key`]).
+/// Its hash depends on the token, so no order or content key may use it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(in crate::kernel) struct ExactPointKey(u64);
 
 impl std::hash::Hash for ProgramPointId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -795,7 +810,7 @@ impl ArrayBlockVersions {
 /// the table is their only owner: a link, and a node's predecessors and
 /// split, name a node by id and reach it through the table.
 pub(in crate::kernel) mod session_nodes {
-    use super::{PointNode, ProgramPointId};
+    use super::{ExactPointKey, PointNode, ProgramPointId};
     use std::cell::RefCell;
     use std::sync::Arc;
 
@@ -804,7 +819,7 @@ pub(in crate::kernel) mod session_nodes {
     #[derive(Clone, Default)]
     pub(in crate::kernel) struct PointNodes(
         Vec<Arc<PointNode>>,
-        std::collections::HashMap<ProgramPointId, usize, crate::id_hash::U64BuildHasher>,
+        std::collections::HashMap<ExactPointKey, usize, crate::id_hash::U64BuildHasher>,
     );
 
     thread_local! {
@@ -815,7 +830,7 @@ pub(in crate::kernel) mod session_nodes {
         NODES.with(|nodes| {
             let mut nodes = nodes.borrow_mut();
             let position = nodes.0.len();
-            nodes.1.insert(node.id, position);
+            nodes.1.insert(node.id.exact_key(), position);
             nodes.0.push(node);
         });
     }
@@ -827,7 +842,10 @@ pub(in crate::kernel) mod session_nodes {
         LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         NODES.with(|nodes| {
             let nodes = nodes.borrow();
-            nodes.1.get(&id).map(|&position| nodes.0[position].clone())
+            nodes
+                .1
+                .get(&id.exact_key())
+                .map(|&position| nodes.0[position].clone())
         })
     }
 
@@ -879,15 +897,27 @@ pub(in crate::kernel) mod session_nodes {
 /// It is not part of a state's equality, hashing or order: two states are
 /// equal when they hold the same things, wherever each was reached.
 #[derive(Clone, Default)]
-pub struct PathLink(Option<ProgramPointId>, IndexedView);
+pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
+
+/// Whether a link stands at a function entry whose setup is still being
+/// built: the by-value input objects, the loadable cells and the entry
+/// binder's locals. Setup names the entry's contents; it takes no step of
+/// the function, so a transition from such a link stays at the entry point
+/// and views the memory it produced (`design/point-named-reads.md`, F2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum EntrySetup {
+    #[default]
+    Closed,
+    Open,
+}
 
 impl std::fmt::Debug for PathLink {
     /// The linked point's id and the link's view: bounded, unlike the node
     /// it links to ([`PointNode`]'s `Debug`).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.0 {
-            Some(id) => write!(f, "PathLink({id:?}, {:?})", self.1),
-            None => write!(f, "PathLink(None, {:?})", self.1),
+            Some(id) => write!(f, "PathLink({id:?}, {:?}, {:?})", self.1, self.2),
+            None => write!(f, "PathLink(None, {:?}, {:?})", self.1, self.2),
         }
     }
 }
@@ -1069,6 +1099,60 @@ impl PathLink {
         Self::default()
     }
 
+    /// A function entry whose setup is still being built: until
+    /// [`Self::closing_entry_setup`], every transition from it is a view of
+    /// the entry point ([`EntrySetup`]).
+    pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
+        let mut link = Self::function_entry(memory);
+        link.2 = EntrySetup::Open;
+        link
+    }
+
+    /// This link with its function entry's setup finished: the next
+    /// transition is the function's first step.
+    /// This link with its function entry's setup finished: the next
+    /// transition is the function's first step.
+    pub(super) fn closing_entry_setup(mut self) -> Self {
+        assert!(self.is_entry_setup(), "only an open entry setup closes");
+        self.2 = EntrySetup::Closed;
+        self
+    }
+
+    /// The entry point recording `memory` as its state: the globals' and
+    /// string literals' contents, so a read named at the entry point reads
+    /// what setup stored there. The node keeps its identity, which reads
+    /// setup already named carry, and setup stays open. Input objects and
+    /// symbolic loadable cells come after: each holds its own read at the
+    /// entry point, which this memory must not hold.
+    pub(super) fn recording_entry_memory(self, memory: SharedMemory) -> Self {
+        assert!(
+            self.is_entry_setup(),
+            "only an open entry setup records its memory"
+        );
+        let id = self.0.expect("an entry setup stands at its entry point");
+        let mut link = Self::reached_from_as(
+            id,
+            memory,
+            None,
+            Box::new([]),
+            None,
+            PointTransition::FunctionEntry,
+            None,
+        );
+        link.2 = EntrySetup::Open;
+        link
+    }
+
+    pub(crate) fn is_entry_setup(&self) -> bool {
+        self.2 == EntrySetup::Open
+    }
+
+    /// The entry point viewing `memory`, when this link is at an entry whose
+    /// setup is open: setup names the entry's contents and reaches no point.
+    fn entry_setup_view(&self, memory: &SharedMemory) -> Option<Self> {
+        (self.2 == EntrySetup::Open).then(|| self.clone().with_entry_view(memory))
+    }
+
     pub(super) fn function_entry(memory: SharedMemory) -> Self {
         Self::reached_from(
             memory,
@@ -1091,6 +1175,9 @@ impl PathLink {
     /// Steps that only name cells of the state this link views reach no new
     /// point ([`Self::observed_view`]).
     pub(crate) fn after(&self, memory: SharedMemory, steps: Option<Arc<StepLog>>) -> Self {
+        if let Some(view) = self.entry_setup_view(&memory) {
+            return view;
+        }
         if let Some(view) = self.observed_view(&memory, steps.as_deref()) {
             return view;
         }
@@ -1152,6 +1239,9 @@ impl PathLink {
         steps: Option<Arc<StepLog>>,
         transition: PointTransition,
     ) -> Self {
+        if let Some(view) = self.entry_setup_view(&memory) {
+            return view;
+        }
         let from = match (&self.0, &steps) {
             (None, Some(log)) => Self::reached_from(
                 log.first_base.clone(),
@@ -1281,10 +1371,33 @@ impl PathLink {
             point_writes: None,
         });
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded)
+        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
     }
 
     fn reached_from(
+        memory: SharedMemory,
+        steps: Option<Arc<StepLog>>,
+        predecessors: Box<[PathLink]>,
+        split: Option<PathLink>,
+        transition: PointTransition,
+        point_writes: Option<PointWrites>,
+    ) -> Self {
+        Self::reached_from_as(
+            ProgramPointId::fresh(),
+            memory,
+            steps,
+            predecessors,
+            split,
+            transition,
+            point_writes,
+        )
+    }
+
+    /// [`Self::reached_from`] building the node `id` names. Only a closing
+    /// entry setup passes an id it already holds: its node is built once,
+    /// from the finished setup state, and replaces the provisional one.
+    fn reached_from_as(
+        id: ProgramPointId,
         memory: SharedMemory,
         steps: Option<Arc<StepLog>>,
         predecessors: Box<[PathLink]>,
@@ -1301,7 +1414,6 @@ impl PathLink {
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
         let node = Arc::new({
-            let id = ProgramPointId::fresh();
             let point_read_index =
                 point_read_index(&predecessors, steps.as_deref(), &memory, id, transition);
             let depth = path_depth(&predecessors);
@@ -1346,7 +1458,7 @@ impl PathLink {
         let id = node.id;
         super::record_memory_occurrence(&node.memory, id);
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded)
+        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
     }
 
     /// The steps the path took from its predecessor to this point.
@@ -1508,7 +1620,7 @@ fn external_read_start(
     steps: Option<&StepLog>,
     memory: &SharedMemory,
 ) -> Option<ReadVersionPoint> {
-    let [from @ PathLink(Some(_), view)] = predecessors else {
+    let [from @ PathLink(Some(_), view, _)] = predecessors else {
         return None;
     };
     let point = from.node()?;
@@ -1620,7 +1732,7 @@ fn touch_history_replayable(
     memory: &SharedMemory,
     transition: PointTransition,
 ) -> bool {
-    let [from @ PathLink(Some(_), _)] = predecessors else {
+    let [from @ PathLink(Some(_), _, _)] = predecessors else {
         return false;
     };
     let Some(step) = steps else {
@@ -2039,7 +2151,7 @@ impl ProgramPoint {
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
             memory: PointMemory::OfPoint(node.memory.arena_id()),
-            path: PathLink(Some(node.id), IndexedView::Recorded),
+            path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
             read,
         }
     }
@@ -2061,7 +2173,7 @@ impl ProgramPoint {
         let point = match memory.occurrence() {
             Some(node) => Self {
                 memory: PointMemory::Snapshot(memory.clone()),
-                path: PathLink(Some(node.id), IndexedView::Recorded),
+                path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
                 read: ReadSelection::Unselected,
             }
             .settled(),
@@ -4169,7 +4281,8 @@ mod size_tests {
 
 #[cfg(test)]
 mod identity_tests {
-    use super::ProgramPointId;
+    use super::{ExactPointKey, ProgramPointId};
+    use std::hash::{Hash, Hasher};
 
     fn hash_of(id: ProgramPointId) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -4196,6 +4309,43 @@ mod identity_tests {
         assert_ne!(first, second);
         assert_eq!(first.map(hash_of), second.map(hash_of));
         assert_eq!(first[0].cmp(&first[1]), second[0].cmp(&second[1]));
+    }
+
+    /// A function's points hash and order alike whether or not an earlier
+    /// function in the same session numbered points first.
+    #[test]
+    fn point_hashes_do_not_depend_on_earlier_functions() {
+        let function_points = |earlier: usize| {
+            super::super::start_fresh_memory_arena();
+            for _ in 0..earlier {
+                ProgramPointId::fresh();
+            }
+            crate::kernel::begin_load_origin_epoch();
+            [ProgramPointId::fresh(), ProgramPointId::fresh()]
+        };
+        let first = function_points(0);
+        let second = function_points(5);
+        assert_ne!(first, second);
+        assert_eq!(first.map(hash_of), second.map(hash_of));
+        assert_eq!(first[0].cmp(&first[1]), second[0].cmp(&second[1]));
+    }
+
+    /// Points with the same sequence in different functions share a content
+    /// hash but not an exact key, so a session-wide lookup table does not
+    /// collect one colliding id per function.
+    #[test]
+    fn exact_point_keys_distinguish_functions_with_equal_sequences() {
+        super::super::start_fresh_memory_arena();
+        let first = ProgramPointId::fresh();
+        crate::kernel::begin_load_origin_epoch();
+        let second = ProgramPointId::fresh();
+        assert_eq!(hash_of(first), hash_of(second));
+        let exact = |key: ExactPointKey| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_ne!(exact(first.exact_key()), exact(second.exact_key()));
     }
 
     /// Restoring a captured arena continues its count: an id handed out

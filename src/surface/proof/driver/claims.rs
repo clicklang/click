@@ -934,7 +934,9 @@ fn prove_claims_by_checked_tactics(
     let _automation_scope = super::implicit_solve_scope::ClaimScope::enter(proof_label);
     let _local_layouts =
         super::surface_synthesis::LocalStructLayoutScope::enter(parsed_function, function_block);
-    let program = build_internal_proof_with_source(tactics, proof_label.as_str(), tactic_source)?;
+    let mut program =
+        build_internal_proof_with_source(tactics, proof_label.as_str(), tactic_source)?;
+    super::checked_drivers::drop_terminal_split_finishes(&mut program);
     let generated_by_source_index = match tactic_source {
         ProofTacticSource::SourceSyntax => None,
         ProofTacticSource::GeneratedBy { source_index } => Some(source_index),
@@ -964,6 +966,12 @@ fn prove_claims_by_checked_tactics(
         .map_err(|error| {
             classify_contract_entry_error(error.at_declaration(function_block.signature().name()))
         })?;
+    // The contract's entry models are on every path from the caller state,
+    // spelled `old(c.rank)`.
+    let mut state = state;
+    state.record_model_field_origins(crate::surface::lowering::entry_model_field_origins(
+        function_block,
+    ));
     // A shared context was built for an earlier claim; name this function's
     // parameters for diagnostics as building it would have.
     crate::surface::proof_diagnostics::render::enter_ambient_naming(
@@ -1177,6 +1185,8 @@ fn prove_claims_by_checked_tactics(
     {
         recorded_states.entry_separation_sources = Some((point, entry_separation_sources));
     }
+    // The contract's own binders name their instances for the whole proof.
+    bind_contract_scope_names(&mut recorded_states, function_block);
     record_current_statement_entry(
         &frontier,
         &mut recorded_states,
@@ -2187,6 +2197,9 @@ fn close_claim_directly_from_outcome<'a>(
     if let FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } = outcome {
         labels.register_current_state(state);
     }
+    if let Some(view) = proof.outcome_fixed_state_view() {
+        labels.register_scope_names(view.fixed_state.recorded_states.scope_names());
+    }
     if let FunctionOutcome::Return { value, .. } = outcome {
         labels.source_retained_result(value);
     }
@@ -2284,6 +2297,9 @@ fn close_claim_directly_from_outcome<'a>(
                             let recorded = proof
                                 .outcome_fixed_state_view()
                                 .map(|view| view.fixed_state.recorded_states);
+                            let scope = recorded
+                                .map(|recorded| recorded.scope_names().clone())
+                                .unwrap_or_default();
                             let read_memory = |value: &StoredProgramValue| {
                                 crate::surface::diagnostics::describe_read_memory(
                                     value,
@@ -2334,6 +2350,7 @@ fn close_claim_directly_from_outcome<'a>(
                                 &left_role,
                                 &right_role,
                                 parameter_binding,
+                                &scope,
                             )
                             .map(|mismatch| format!("; {mismatch}"))
                             .unwrap_or_default();
@@ -2350,6 +2367,10 @@ fn close_claim_directly_from_outcome<'a>(
                             // rather than points on the memory history, so the
                             // tracker is asked about the two states this claim
                             // compares.
+                            let scope = proof
+                                .outcome_fixed_state_view()
+                                .map(|view| view.fixed_state.recorded_states.scope_names().clone())
+                                .unwrap_or_default();
                             let model_field = |value: &StoredProgramValue, role: &str| {
                                 describe_model_field_mismatch(
                                     value,
@@ -2361,6 +2382,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         role
                                     },
                                     parameter_binding,
+                                    &scope,
                                 )
                             };
                             // A separation the path already states is not
@@ -2391,6 +2413,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         &kernel_left,
                                         &stated_facts,
                                         parameter_binding,
+                                        &scope,
                                     )
                                 })
                                 .or_else(|| {
@@ -2398,6 +2421,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         &kernel_right,
                                         &stated_facts,
                                         parameter_binding,
+                                        &scope,
                                     )
                                 })
                                 .or_else(|| {
@@ -2881,7 +2905,7 @@ fn fold_produced_resources<'a>(
 /// the path's tactics continue after this closer; a closer that leaves a
 /// claim it acts on open is refused.
 #[allow(clippy::too_many_arguments)]
-fn close_post_execution_claims_with_solve<'a, 'e>(
+fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     post_tactic: &PostExecutionTactic,
     deferred: &DeferredPostExecutionTactic,
     tactic_index: &usize,
@@ -2890,7 +2914,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     require_explicit_closers: bool,
     function_block: &std::sync::Arc<FunctionBlock>,
     parsed_function: &crate::languages::interface::ImportedFunction,
-    function: &ProgramFunction,
+    function: &'f ProgramFunction,
     arguments: &[ProgramExpression],
     claims: &[FunctionClaimRef<'_>],
     spec_definitions: SpecDefinitions<'_>,
@@ -2906,6 +2930,9 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     rewrite_claim_equalities: &[Vec<SyntaxProposition>],
     rewritten_claim_proofs: &[Option<(Proof<'a>, ProofCheckpoint<'a>)>],
     outcome: &mut FunctionOutcome,
+    // The path's shared return views: valid while `outcome` and
+    // `path_requirements` are unchanged, so a transition here clears them.
+    return_claim_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'f>>>,
     outcome_proof: &mut Option<Proof<'a>>,
     opened_claim: &mut Option<OpenedClaimProof<'a>>,
     closures: &mut Vec<ClaimClosure<'e>>,
@@ -3081,6 +3108,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         match required_outcome(outcome_proof)?.apply_outcome_contract_resources() {
             Ok(transitioned) => {
                 *outcome = transitioned.focused_outcome_state()?;
+                *return_claim_context = None;
                 *resource_transition_applied = true;
                 *outcome_proof = Some(transitioned);
             }
@@ -3325,7 +3353,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         }
         if !direct_claims.is_empty() {
             let direct_certificate = crate::kernel::with_search_attempt_rollback(|| {
-                let attempt = || -> Result<
+                let mut attempt = || -> Result<
                             Option<(
                                 Proof<'_>,
                                 ProofCertificate,
@@ -3500,7 +3528,6 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                     Vec::new(),
                 )
             } else {
-                let mut claim_goal_context = None;
                 let claim_goals = direct_claims
                     .iter()
                     .map(|(claim_index, _, _)| {
@@ -3514,7 +3541,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                             &assumptions_from_propositions(
                                 path_requirements,
                             ),
-                            &mut claim_goal_context, Some(claims[*claim_index]),
+                            return_claim_context, Some(claims[*claim_index]),
                         ).map(|forms| forms.into_iter().flatten().collect())
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -4769,6 +4796,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     | ProofTactic::ArithmeticUsing(_)
                                     | ProofTactic::Preserve(_)
                             ) | PostExecutionTactic::Both(_)
+                                // Solve closers clear the views themselves when
+                                // they transition the outcome.
+                                | PostExecutionTactic::Solve
+                                | PostExecutionTactic::ImplicitSolve
+                                | PostExecutionTactic::Deduce(_)
                         ) {
                             return_claim_context = None;
                         }
@@ -4931,6 +4963,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     &rewrite_claim_equalities,
                                     &rewritten_claim_proofs,
                                     &mut outcome,
+                                    &mut return_claim_context,
                                     &mut outcome_proof,
                                     &mut opened_claim,
                                     &mut closures,
@@ -5235,12 +5268,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 }
                             }
                             PostExecutionTactic::Apply(application) => {
-                                let FunctionOutcome::Return { .. } = &outcome else {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: theorem application requires a return outcome"
-                                    )));
-                                };
-
                                 let certificate = if let Some(evolving) = outcome_proof.take() {
                                     // The migrated smart case: selection reads
                                     // the goal-aware view and the accepted
@@ -5861,11 +5888,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let rewrite_step = SourceContext::PostExecution
                                     .leaf_step(tactic)
                                     .expect("a post-execution leaf converts to its checked step");
-                                let FunctionOutcome::Return { .. } = &outcome else {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: `rewrite` requires a return outcome"
-                                    )));
-                                };
                                 let root = required_outcome(&outcome_proof)?;
                                 let (claim_index, surface_goal) =
                                     focused_proposition_claim(root, claims, "rewrite")?;
@@ -5948,22 +5970,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     continue;
                                 }
 
-                                // A predicate unfold and a theorem application
-                                // read the returned value.
-                                let return_operation = match tactic {
-                                    ProofTactic::UnfoldProposition(_) => {
-                                        Some("predicate unfolding")
-                                    }
-                                    ProofTactic::ApplyTheoremUsing { .. } => {
-                                        Some("theorem application")
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(operation) = return_operation
+                                if matches!(tactic, ProofTactic::UnfoldProposition(_))
                                     && !matches!(outcome, FunctionOutcome::Return { .. })
                                 {
                                     return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: {operation} requires a return outcome"
+                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: predicate unfolding requires a return outcome"
                                     )));
                                 }
                                 let step = SourceContext::PostExecution
@@ -7287,5 +7298,41 @@ mod contract_closing_tests {
                 .contains("no postcondition at contract index 0"),
             "{error}"
         );
+    }
+}
+
+/// Puts the contract's named resource binders in the proof's scope, so the
+/// points the proof records name their instances by the binder the reader
+/// wrote. One insert per declared binder.
+pub(in crate::surface) fn bind_contract_scope_names(
+    recorded_states: &mut RecordedStates,
+    function: &FunctionBlock,
+) {
+    let requires = function
+        .requires
+        .iter()
+        .filter_map(|requirement| match requirement {
+            Requirement::Resource(ResourceClause::Named { binding, resource }) => {
+                Some((binding, resource))
+            }
+            _ => None,
+        });
+    let ensures = function
+        .ensures
+        .iter()
+        .filter_map(|ensure| match &ensure.ensure {
+            Ensure::Resource(ResourceClause::Named { binding, resource }) => {
+                Some((binding, resource))
+            }
+            _ => None,
+        });
+    for (binding, resource) in requires.chain(ensures) {
+        crate::instrumentation::record_deterministic_work(1);
+        if let ResourceClause::Declared { name, .. } = resource.as_ref()
+            && let Some(identity) = binding.identity.instance()
+            && !binding.unnamed
+        {
+            recorded_states.bind_scope_name(&binding.name, identity, name);
+        }
     }
 }

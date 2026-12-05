@@ -3299,11 +3299,13 @@ impl CellStore {
     /// The first candidate cell, in the whole map's order, that `found`
     /// accepts. A run answers through `run_rule`, as for
     /// [`Self::retain_only_candidates_by`]; a run can hold the match only at
-    /// a slot in the set it answers.
+    /// a slot in the set it answers. With `runs_only` the concrete cells are
+    /// not visited.
     pub(crate) fn find_retained_candidate_by(
         &self,
         candidates: &AliasCandidates,
         point: Option<(&Address, &Address, &PureFactContext)>,
+        runs_only: bool,
         mut found: impl FnMut(&Address, &ProgramValue) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> (Option<ExecutionValue>, usize) {
@@ -3320,13 +3322,17 @@ impl CellStore {
             (Vec::new(), Vec::new(), Vec::new())
         };
         let mut visited = 0usize;
-        let mut best: Option<(Address, ExecutionValue)> = candidates
-            .entries_excluding(&self.concrete, &concrete_gaps, &[])
-            .find(|(pointer, value)| {
-                visited += 1;
-                found(pointer, value.native())
-            })
-            .map(|(pointer, value)| (pointer.clone(), value.value().clone()));
+        let mut best: Option<(Address, ExecutionValue)> = if runs_only {
+            None
+        } else {
+            candidates
+                .entries_excluding(&self.concrete, &concrete_gaps, &[])
+                .find(|(pointer, value)| {
+                    visited += 1;
+                    found(pointer, value.native())
+                })
+                .map(|(pointer, value)| (pointer.clone(), value.value().clone()))
+        };
         for (_, run) in candidates.entries_excluding(&self.runs, &run_gaps, &restored) {
             visited += 1;
             let (decision, answer) = run_rule(run);
@@ -3443,15 +3449,13 @@ impl CellStore {
     /// Small runs audit that argument against every represented slot.
     pub(crate) fn map_cells_preserving_runs(
         &self,
-        mut map: impl FnMut(&Address, &ProgramValue) -> (Address, ProgramValue),
+        map_run_slot: impl FnMut(&Address, &ProgramValue) -> (Address, ProgramValue),
+        map_concrete: impl FnMut(&Address, &StoredMemoryValue) -> (Address, StoredMemoryValue),
         singled_out: impl FnMut(&CellRun) -> Option<u32>,
         unchanged: impl FnMut(&CellRun) -> bool,
     ) -> Self {
-        let (result, rewritten) = self.map_runs(&mut map, singled_out, unchanged);
-        self.finish_mapped_cells(result, rewritten, |pointer, value| {
-            let (pointer, mapped) = map(pointer, value.native());
-            (pointer, value.with_native_value(mapped))
-        })
+        let (result, rewritten) = self.map_runs(map_run_slot, singled_out, unchanged);
+        self.finish_mapped_cells(result, rewritten, map_concrete)
     }
 
     fn map_runs(

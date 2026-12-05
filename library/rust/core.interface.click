@@ -148,6 +148,18 @@ fn Box::new<T>(x: T) -> Box<T> {
     ensures *result == x;
 }
 
+// `core::mem::drop(x)` drops `x`, consuming what it owns, `T(x)`: nothing
+// for a scalar or a `Copy` type, the box's resource for a box, what its
+// fields own for a generic struct with no box field. It is the abstract
+// drop: dropping a value of a type parameter or of such a struct is this
+// call, whether the value is a local or the value in a box, which a box's
+// drop drops before `Box::drop` frees the box.
+// Where `T(x)` is nothing, a scalar or a `Copy` type, it states nothing else.
+fn mem::drop<T>(x: T) {
+    consumes T(x);
+    ensures true;
+}
+
 // `<Box<T> as Drop>::drop(b)` frees the box's allocation, after its value
 // was dropped or moved out: it needs the storage, initialized or not, and
 // no alignment, which a free does not read.

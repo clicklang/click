@@ -3536,6 +3536,14 @@ fn charon_boxes_allocate_read_write_and_free_their_struct() {
             "    owns allocation(b, sizeof(boxed::Cell));\n    owns *b;",
             "owns allocation(b, sizeof(boxed::Cell));",
         ),
+        // A box's drop runs `Latch`'s own `Drop::drop` on the latch in it,
+        // so `latched` must meet what that drop requires.
+        (
+            "boxed::latched",
+            "        owns *self;\n        ensures self.count == 0;",
+            "        requires self.count == 7;\n        owns *self;\n        ensures self.count == 0;",
+            "message: unproved obligation: `b.count == 7`",
+        ),
         // `make` returns the allocation it made.
         (
             "boxed::make",
@@ -4232,6 +4240,32 @@ fn charon_held_value_locals_are_spelled_by_name() {
             "{rendered}"
         );
     }
+}
+
+// A held-value local named under `at` reads the local of the state that point
+// selects, even after it has left scope: at `constructed`'s exit a proof can
+// write `o` as it was when `shrink` was called, the spelling the verifier
+// gives that fact.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Charon import"]
+fn charon_held_value_local_lowers_at_a_point_after_its_scope() {
+    let p = Project::from_fixture("design/charon-trial/held-values");
+    let before = "    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }\n}";
+    let after = "    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }
+    step_until(function.exit);
+    have size(at(statement(1).call(held_values::shrink, 0).entry, o)) == x by {
+        rewrite(at(statement(1).call(held_values::shrink, 0).entry, o), Option<u32>::Some(x));
+        close();
+    }
+    close();
+}";
+    assert!(HELD_VALUE_SIDECAR.contains(before), "{before}");
+    let sidecar = HELD_VALUE_SIDECAR.replacen(before, after, 1);
+    fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
 }
 
 const BOOL_FLAG_SIDECAR: &str = include_str!("../design/charon-trial/bool-flags/flag.click");
@@ -5349,6 +5383,8 @@ const OWNED_GENERICS_SIDECAR: &str =
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
 // from its caller and the box it returns holds it, and `unboxed` moves it
 // back out of a box it owns. At `u32` it is nothing.
+// Dropping a value of `T`, or the value in a box, is the abstract drop
+// `mem::drop<T>`, which consumes `T(x)`: a box of a box frees both.
 // A contract that also keeps `T(x)` for the caller is refused, and so is a
 // sidecar that bounds `T` by `Copy` in one function and not another.
 #[test]
@@ -5411,24 +5447,35 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("owned_generics::wrap"),
         "a box of a box keeps the inner `u32`: {output}"
     );
-    // Smart search lowers candidates naming the `Box<u32>` local `b` of
-    // `drop_nested` where `b` is not yet assigned. Such a candidate is
-    // refused where its base is lowered, before its width is compared, and
-    // a call's result inside `at(..)` is typed at that call's point, so the
-    // result's equality proves and what remains unproved is an ordinary
-    // proof failure, not a panic: the program frees only the outer box.
-    let (verified, output) = verify(&format!(
-        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::drop_nested(x: u32) -> u32 {{\n    \
-         ensures result == x;\n}} by {{\n    step_until(statement(0).call(1).entry);\n    \
-         fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));\n    \
-         step_until(function.exit);\n}}\n"
+    // A drop consumes what the value owns: `discard_box` drops `*b` by the
+    // abstract drop, `mem::drop<T>`, so it cannot also hand `T(*b)` back.
+    let dropped = "    consumes Box<T>(b);\n}\n\nfn owned_generics::discard_nested";
+    assert!(OWNED_GENERICS_SIDECAR.contains(dropped));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
+        dropped,
+        "    consumes Box<T>(b);\n    produces T(old(*b));\n}\n\nfn owned_generics::discard_nested",
+        1,
+    ));
+    assert!(
+        !verified && output.contains("owned_generics::discard_box") && !output.contains("panicked"),
+        "the abstract drop consumes `T(*b)`: {output}"
+    );
+    // Dropping a `Wrap<T>` consumes what it owns, `T(w.value)`, so
+    // `discard_wrap` cannot also hand it back.
+    let wrapped = "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n}";
+    assert!(OWNED_GENERICS_SIDECAR.contains(wrapped));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
+        wrapped,
+        "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n    \
+         consumes owned_generics::Wrap<T>(w);\n    produces T(old(w.value));\n}",
+        1,
     ));
     assert!(
         !verified
-            && output.contains("owned_generics::drop_nested")
-            && output.contains("live allocation obligation was neither returned nor freed")
+            && output.contains("owned_generics::discard_wrap")
+            && output.contains("missing resource fact")
             && !output.contains("panicked"),
-        "{output}"
+        "dropping a `Wrap<T>` consumes `T(w.value)`: {output}"
     );
 }
 

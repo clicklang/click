@@ -19,7 +19,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         ProgramType::Int32Pointer,
     );
     let arguments = vec![
-        PureFunctionArgument::Algebraic(algebraic.clone()),
+        PureFunctionArgument::algebraic(algebraic.clone()),
         PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic))),
         PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
         PureFunctionArgument::ArrayRef {
@@ -504,6 +504,57 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
     assert!(!application.has_written_scalar_argument_output(0));
     assert!(!application.has_native_call_output());
     assert!(!root.node().written_call_has_native_output());
+}
+
+#[test]
+fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
+    use crate::kernel::PointerIntegerValue;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let word = PureFunctionArgument::Value(ProgramValue::PointerInteger(PointerIntegerValue {
+        numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::uint64_constant(17))),
+        pointer: Box::new(Pointer::new(
+            Address::symbolic(Variable(1_008_580)),
+            ProgramType::Int32Pointer,
+        )),
+        kind: PointerIntegerKind::unchanged_word(),
+    }));
+    let descriptor = PureFunctionArgument::Integer(IntegerTerm::constant_i64(19).into());
+    let application = SharedPureApplication::intern(
+        "exact_word_slot".into(),
+        vec![
+            word.clone(),
+            PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(23))),
+            descriptor.clone(),
+        ],
+    );
+
+    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+    let selected = call.written_boolean_application().unwrap();
+    assert_eq!(selected.name(), "exact_word_slot");
+    let Some(ApplicationArgumentView::Scalar(producer)) = selected.argument_slot(0) else {
+        panic!("retained selected word");
+    };
+    assert!(producer.is_pointer_integer());
+    assert_eq!(producer.program_type(), ProgramType::UInt64);
+    assert!(matches!(
+        call.children()[0].node(),
+        KernelTermNode::CallArgument(_)
+    ));
+    assert_eq!(
+        call.children()[0].ty(),
+        &KernelType::Program(ProgramType::UInt64)
+    );
+    assert!(
+        matches!(selected.argument_slot(2), Some(ApplicationArgumentView::Descriptor(argument)) if argument == &descriptor)
+    );
+    assert!(selected.argument_slot(3).is_none());
+    assert!(!selected.has_native_call_output());
+    assert!(!selected.has_written_scalar_argument_output(0));
+    assert!(!selected.has_written_scalar_argument_output(1));
+    assert_eq!(selected.argument(0), &word);
+    assert!(!selected.has_written_scalar_argument_output(1));
+    assert!(!selected.has_native_call_output());
 }
 
 #[test]

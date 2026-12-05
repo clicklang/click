@@ -4,38 +4,68 @@
 //! struct values are equal when every field is.
 //!
 //! The kernel's datatype keeps its fields' types, not their names, so the
-//! names are recorded here when the parser forms the type, for printing a
+//! parser records the names on the program's datatype, for printing a
 //! value back: as `*p` when its fields are `p`'s own, else as a literal
 //! the parser reads, `(struct pair){ .x = a, .y = b }` in C and
 //! `crate_name::Pair { x: a, y: b }` in Rust.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::Arc;
 
-struct StructValue {
+/// The field names of a struct's value type, in its constructor's order,
+/// and whether the struct is a Rust struct. The parser records it on the
+/// program's own datatype for the struct, so each program spells its own
+/// structs: two programs may declare different structs of one name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct StructValue {
     fields: Vec<String>,
     rust: bool,
 }
 
-/// Struct value types by name. Names are a function of the program's
-/// struct declarations alone, so one table serves the whole process.
-static STRUCT_VALUES: Mutex<BTreeMap<String, StructValue>> = Mutex::new(BTreeMap::new());
-
-pub(in crate::surface) fn register(name: &str, fields: Vec<String>, rust: bool) {
-    let mut values = STRUCT_VALUES.lock().expect("struct value types");
-    if !values.contains_key(name) {
-        values.insert(name.to_string(), StructValue { fields, rust });
+impl StructValue {
+    pub(in crate::surface) fn new(fields: Vec<String>, rust: bool) -> Self {
+        Self { fields, rust }
     }
 }
 
-/// The field names of struct value type `name`, in its constructor's order,
-/// when `name` is one.
-pub(in crate::surface) fn field_names(name: &str) -> Option<Vec<String>> {
-    STRUCT_VALUES
-        .lock()
-        .expect("struct value types")
-        .get(name)
-        .map(|value| value.fields.clone())
+thread_local! {
+    /// The struct value types of the program this thread verifies, by
+    /// type name, for printing a value back. Set when the program's file is
+    /// parsed, and captured with a returned error's report.
+    static PROGRAM_STRUCT_VALUES: std::cell::RefCell<Option<Arc<BTreeMap<String, StructValue>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes `definitions`' struct value types the ones values are spelled by.
+pub(in crate::surface) fn enter_program_struct_values<'a>(
+    definitions: impl IntoIterator<Item = &'a crate::surface::AlgebraicTypeDefinition>,
+) {
+    let values = definitions
+        .into_iter()
+        .filter_map(|definition| {
+            Some((
+                definition.name().to_string(),
+                definition.struct_value()?.clone(),
+            ))
+        })
+        .collect();
+    PROGRAM_STRUCT_VALUES.with(|slot| *slot.borrow_mut() = Some(Arc::new(values)));
+}
+
+/// The program struct value types in force, kept for a lazy report.
+#[derive(Clone)]
+pub(in crate::surface) struct CapturedStructValues(Option<Arc<BTreeMap<String, StructValue>>>);
+
+impl CapturedStructValues {
+    pub(in crate::surface) fn capture() -> Self {
+        Self(PROGRAM_STRUCT_VALUES.with(|slot| slot.borrow().clone()))
+    }
+
+    /// Makes these the struct value types in force and returns the ones they
+    /// replaced.
+    pub(in crate::surface) fn install(self) -> Self {
+        Self(PROGRAM_STRUCT_VALUES.replace(self.0))
+    }
 }
 
 /// How a value of struct value type `name` is spelled from its fields'
@@ -43,11 +73,11 @@ pub(in crate::surface) fn field_names(name: &str) -> Option<Vec<String>> {
 /// with any `old(...)` or `at(...)` around them all outside it, else a
 /// literal. `None` when `name` is no struct value type.
 pub(in crate::surface) fn spell(name: &str, spelled_fields: &[String]) -> Option<String> {
-    let (fields, rust) = {
-        let values = STRUCT_VALUES.lock().expect("struct value types");
-        let value = values.get(name)?;
-        (value.fields.clone(), value.rust)
-    };
+    let (fields, rust) = PROGRAM_STRUCT_VALUES.with(|slot| {
+        let values = slot.borrow();
+        let value = values.as_ref()?.get(name)?;
+        Some((value.fields.clone(), value.rust))
+    })?;
     if fields.len() != spelled_fields.len() {
         return None;
     }

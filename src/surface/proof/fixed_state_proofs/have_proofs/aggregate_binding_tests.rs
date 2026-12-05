@@ -45,14 +45,16 @@ fn aggregate_entry(count: u32) -> (ExecutionState, ProgramValueBindings) {
 
 fn assert_selected_copy(
     selected: &FixedStateLowering,
-    entry: &ExecutionState,
+    values: &ProgramValueBindings,
     current: &ExecutionState,
 ) {
     for name in ["input_0", "input_1"] {
+        // `old(p)` names the input object the caller passed, never the
+        // body's copy that the entry state holds.
         assert_eq!(
-            selected.entry_state.locals().aggregate_object_pointer(name),
-            entry.locals().aggregate_object_pointer(name),
-            "entry copy of {name} was replaced by the caller argument"
+            selected.entry_values.get(name),
+            values.get(name),
+            "entry of {name} read the body's copy, not the caller's argument"
         );
         assert_eq!(
             selected
@@ -66,11 +68,11 @@ fn assert_selected_copy(
 }
 
 #[test]
-fn proof_lowering_retains_each_selected_aggregate_copy() {
+fn proof_lowering_reads_the_argument_at_entry_and_its_copy_now() {
     let _session = crate::kernel::VerificationSession::enter();
     let (entry, values) = aggregate_entry(2);
-    // Rebinding creates a different callee frame. A selected old/current
-    // pair must preserve each frame independently, not use one for both.
+    // Rebinding creates a different callee frame. The current state keeps
+    // its own copy; the entry reads the argument, not either frame.
     let source = values.values().next().unwrap().clone();
     let function = program_function(
         ProgramType::Void,
@@ -111,10 +113,10 @@ fn proof_lowering_retains_each_selected_aggregate_copy() {
             None,
             preserve_places,
         );
-        assert_selected_copy(&selected, &entry, &current);
+        assert_selected_copy(&selected, &values, &current);
     }
     let selected = FixedStateLowering::new(environment, &entry, &current, None);
-    assert_selected_copy(&selected, &entry, &current);
+    assert_selected_copy(&selected, &values, &current);
 }
 
 #[test]
@@ -132,13 +134,7 @@ fn retired_aggregate_copy_uses_the_contract_argument_image() {
         None,
         false,
     );
-    assert_eq!(
-        selected
-            .entry_state
-            .locals()
-            .aggregate_object_pointer("input_0"),
-        entry.locals().aggregate_object_pointer("input_0")
-    );
+    assert_eq!(selected.entry_values.get("input_0"), values.get("input_0"));
     assert_eq!(
         selected
             .lowering_state

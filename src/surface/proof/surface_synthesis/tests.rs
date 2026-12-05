@@ -521,9 +521,11 @@ fn observed_and_bare_conditional_reads_keep_the_written_comparison_on_replay() {
     let conditional = "(if load<int32>(p) == 0 { 0 } else { 1 })";
     let observed = lower(&format!("to_integer({conditional}) <= to_integer(x)"));
     let bare = lower(&format!("{conditional} <= x"));
-    assert_ne!(observed, bare);
-    assert!(observed.written_machine_comparison().is_some());
-    assert!(bare.written_integer_comparison().is_some());
+    // A comparison of two `int32` values is the `int32` comparison whatever
+    // its operand holds, and the observations of a fixed-size conditional
+    // compare as that same native comparison.
+    assert_eq!(observed, bare);
+    assert!(bare.written_machine_comparison().is_some());
     for proposition in [observed, bare] {
         let raised =
             synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
@@ -569,7 +571,10 @@ fn masked_cell_conditional_replays_the_selected_machine_or_integer_guard() {
     let integer = lower(&conditional(
         "((load<int32>(p) & 1) as int32) == (0 as int32)",
     ));
-    assert_ne!(machine, integer);
+    // The masked guard `(load<int32>(p) & 1) as int32 == 0 as int32` compares
+    // two `int32` values, so it is the native guard its observation also
+    // lowers to.
+    assert_eq!(machine, integer);
     for original in [machine, integer] {
         let raised =
             synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
@@ -701,6 +706,82 @@ fn an_integer_converted_pointer_is_spelled_as_its_conversion() {
     assert_eq!(
         crate::surface::printing::source_click_proposition(&raised),
         "((word & 18446744073709551612u64) as (int32 *)) == other"
+    );
+}
+
+/// A pointer converted from an entry-state field word raises as the tree
+/// the parser builds for its written spelling: the member read narrowed to
+/// its field, and the conversion as a written Click cast. A different tree
+/// for the same text can lower differently.
+#[test]
+fn an_entry_field_word_conversion_raises_as_its_parsed_tree() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let function = syntax::parse_function(
+        "struct Node { uint64 bits; struct Node* next; }; \
+         void probe(struct Node* n, int32* other) {}",
+    )
+    .unwrap();
+    let parameters = function.parameters().to_vec();
+    let layout = parameters[0]
+        .pointee_struct_layout()
+        .or_else(|| parameters[0].struct_layout())
+        .expect("the parameter points to a struct")
+        .clone();
+    let base = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(981_401)), 4),
+    );
+    let other = Address::symbolic(Variable(981_402));
+    let arguments = [
+        ProgramExpression::value(ProgramValue::pointer(base.clone())),
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            other.clone(),
+            ProgramType::Int32Pointer,
+        )),
+    ];
+    let entry = ExecutionState::new()
+        .with_local("n", ProgramValue::pointer(base.clone()))
+        .with_local(
+            "other",
+            ProgramValue::typed_pointer(other, ProgramType::Int32Pointer),
+        )
+        .begin_function_entry_memory();
+    let post = entry.clone().with_memory(entry.memory().clone().store(
+        base,
+        ProgramValue::UInt64(OldMachineTerm::uint64_constant(8)),
+    ));
+    let file = crate::surface::parser::parse_with_layouts_and_aggregate_objects(
+        "void probe(struct Node* n, int32* other) { \
+         requires old(((n->bits & 18446744073709551612u64) as (int32 *))) == other; \
+         ensures true; }",
+        crate::surface::parser::ProgramLayouts {
+            struct_layouts: [("Node".to_string(), layout)].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let Requirement::Proposition(written) = &file.function_blocks()[0].requires()[0] else {
+        panic!("expected a proposition");
+    };
+    let points = RecordedStates::new();
+    let original = relower_written_proposition_with_states(written, &entry, &post, &points)
+        .expect("the entry conversion lowers");
+    let raised = synthesize_surface_proposition_at_entry_and_post(
+        &original,
+        ParameterBinding::new(&parameters, &arguments),
+        &entry,
+        &post,
+    )
+    .expect("the entry conversion has a spelling");
+    assert_eq!(
+        format!("{raised:?}"),
+        format!("{written:?}"),
+        "{}",
+        crate::surface::printing::source_click_proposition(&raised)
+    );
+    assert_eq!(
+        relower_written_proposition_with_states(&raised, &entry, &post, &points),
+        Ok(original),
     );
 }
 
@@ -3835,6 +3916,7 @@ fn a_local_indexes_only_addresses_formed_from_it() {
         synthesize_local_indexed_load(
             &unrelated_cell,
             crate::kernel::LoadKind::Int32,
+            None,
             ParameterBinding::default(),
             &state,
             &BTreeMap::new()
@@ -3850,6 +3932,7 @@ fn a_local_indexes_only_addresses_formed_from_it() {
     let Some(SyntaxTerm::Index(base, _)) = synthesize_local_indexed_load(
         &own_cell,
         crate::kernel::LoadKind::Int32,
+        None,
         ParameterBinding::default(),
         &state,
         &bound,
@@ -4359,6 +4442,38 @@ fn a_pointer_a_local_no_longer_holds_is_spelled_where_it_was_introduced() {
 }
 
 #[test]
+fn scalar_model_field_lookup_keeps_the_selected_integer_declaration() {
+    use crate::kernel::{
+        AlgebraicValue, ExecutionValue, KernelTermExport, KernelType, ResourceFieldValues,
+        StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let [selected, sibling] = [930_021, 930_022].map(Variable);
+    let format = MachineIntegerType::UInt64;
+    let root = KernelTerm::variable(KernelType::Program(format.program_type()), selected);
+    let boxed = |value| StoredResourceField::Input(AlgebraicValue::Program(value));
+    let fields = ResourceFieldValues::from_stored([
+        StoredResourceField::Program(ExecutionValue::Shared(root.clone()).into()),
+        boxed(format.symbolic_value(sibling)),
+        boxed(
+            format
+                .symbolic_value(selected)
+                .complete_word(Address::symbolic(selected)),
+        ),
+        boxed(ProgramValue::Bool(OldMachineTerm::var(selected))),
+    ]);
+
+    assert_eq!(fields.retained_program_slot(0).unwrap().root(), Some(&root));
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(scalar_model_field_variable(&fields, 0), Some(selected));
+    assert_eq!(scalar_model_field_variable(&fields, 1), Some(sibling));
+    assert_eq!(scalar_model_field_variable(&fields, 2), None);
+    assert_eq!(scalar_model_field_variable(&fields, 3), None);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn entry_model_raising_uses_the_binder_that_minted_the_field() {
     use crate::kernel::{
         AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, Resource, ResourceContext, ResourceFact,
@@ -4401,25 +4516,26 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
         ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
     );
     let _entry = SynthesisEntryScope(SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry))));
-    // A different binder registered this identity before the current contract.
-    model_fields::register_instance_spelling(identity, "after");
-    for (field_index, (variable, field)) in [(model_variable, "model"), (size, "size")]
-        .into_iter()
-        .enumerate()
-    {
-        model_fields::register_model_field_variable(
-            variable,
-            ModelFieldOrigin {
-                identity,
-                field: field.into(),
-                field_index,
-                minted_by: ModelMint::ContractEntry { owner: "t".into() },
-                minted_at: None,
-                holder: None,
-            },
-        );
-    }
-    let current = ExecutionState::new();
+    let mut current = ExecutionState::new();
+    current.record_model_field_origins(
+        [(model_variable, "model"), (size, "size")]
+            .into_iter()
+            .enumerate()
+            .map(|(field_index, (variable, field))| {
+                (
+                    variable,
+                    ModelFieldOrigin {
+                        identity,
+                        field: field.into(),
+                        field_index,
+                        minted_by: ModelMint::ContractEntry { owner: "t".into() },
+                        minted_at: None,
+                        mint_id: None,
+                        holder: None,
+                    },
+                )
+            }),
+    );
     let model = synthesize_surface_algebraic(
         &model,
         ParameterBinding::default(),
@@ -4438,6 +4554,97 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
             "{inner:?}"
         );
     }
+}
+
+#[test]
+fn a_mint_is_named_at_the_innermost_transition_that_made_it_in_any_recording_order() {
+    // A statement (region 2) whose call (region 3) mints `call`; a loop
+    // whose head mints `head`, whose body (region 4) mints `body`, and whose
+    // exit joins `join`. Each mint is named by the narrowest recorded
+    // transition whose span of the path's log holds it, so the recording
+    // order does not matter.
+    use crate::kernel::model_fields::MintId;
+    let mint = |index: u64| MintId::for_test(931_000 + index);
+    let (call, head, body, join) = (mint(1), mint(2), mint(3), mint(4));
+    let after = |state: &ExecutionState, minted: MintId| {
+        let mut state = state.clone();
+        state.record_mint(Some(minted), []);
+        state
+    };
+    let at = |region, kind| ProgramPointSelector::from(ProgramPointRef { region, kind });
+    let entry = ExecutionState::new();
+    let called = after(&entry, call);
+    let headed = after(&called, head);
+    let bodied = after(&headed, body);
+    let exited = after(&headed, join);
+    let points = [
+        (
+            at(CodeRegionRef::Region(2), ProgramPointKind::Entry),
+            &entry,
+        ),
+        (
+            at(CodeRegionRef::Region(3), ProgramPointKind::Entry),
+            &entry,
+        ),
+        (
+            at(CodeRegionRef::Region(3), ProgramPointKind::Exit),
+            &called,
+        ),
+        (
+            at(CodeRegionRef::Region(2), ProgramPointKind::Exit),
+            &called,
+        ),
+        (at(CodeRegionRef::Loop(0), ProgramPointKind::Entry), &called),
+        (at(CodeRegionRef::Loop(0), ProgramPointKind::Head), &headed),
+        (
+            at(CodeRegionRef::Region(4), ProgramPointKind::Entry),
+            &headed,
+        ),
+        (
+            at(CodeRegionRef::Region(4), ProgramPointKind::Exit),
+            &bodied,
+        ),
+        (at(CodeRegionRef::Loop(0), ProgramPointKind::Exit), &exited),
+    ];
+    let expected = [
+        (call, at(CodeRegionRef::Region(3), ProgramPointKind::Exit)),
+        (head, at(CodeRegionRef::Loop(0), ProgramPointKind::Head)),
+        (body, at(CodeRegionRef::Region(4), ProgramPointKind::Exit)),
+        (join, at(CodeRegionRef::Loop(0), ProgramPointKind::Exit)),
+    ];
+    // Entries first, then the exits forwards and backwards.
+    let (entries, exits): (Vec<_>, Vec<_>) = points.iter().partition(|(selector, _)| {
+        matches!(
+            selector,
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                kind: ProgramPointKind::Entry,
+                ..
+            })
+        )
+    });
+    for exits in [exits.clone(), exits.into_iter().rev().collect()] {
+        let mut recorded_states = RecordedStates::new();
+        for (selector, state) in entries.iter().chain(&exits) {
+            recorded_states.insert(selector.clone(), (*state).clone());
+        }
+        for (minted, selector) in &expected {
+            assert_eq!(
+                recorded_states
+                    .minted_point(*minted)
+                    .map(|(named, _)| named),
+                Some(selector.clone()),
+                "{minted:?}"
+            );
+        }
+    }
+    // A sibling path that made no mint names none of these.
+    let mut sibling = RecordedStates::new();
+    sibling.insert(
+        at(CodeRegionRef::Region(3), ProgramPointKind::Entry),
+        entry.clone(),
+    );
+    sibling.insert(at(CodeRegionRef::Region(3), ProgramPointKind::Exit), entry);
+    assert!(sibling.minted_point(call).is_none());
 }
 
 #[test]
@@ -4473,13 +4680,14 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
         )
     };
-    // The head's state, at its own program point.
-    let head = holding(earlier).with_memory(SymbolicMemory::new());
+    // The loop's entry, and the head's state, which logs the head's mint.
+    let mint = crate::kernel::model_fields::MintId::for_test(930_100);
+    let entry = ExecutionState::new().with_memory(SymbolicMemory::new());
+    let mut head = holding(earlier).with_memory(SymbolicMemory::new());
     let minted_at = head.observation_point_id();
     assert!(minted_at.is_some());
-    crate::kernel::model_fields::register_instance_spelling(identity, "o");
-    for (value, minted_at) in [(earlier, minted_at), (later, None)] {
-        crate::kernel::model_fields::register_model_field_variable(
+    let origin = |value, minted_at, mint_id| {
+        (
             value,
             crate::kernel::model_fields::ModelFieldOrigin {
                 identity,
@@ -4487,22 +4695,39 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
                 minted_at,
+                mint_id,
                 holder: None,
             },
-        );
-    }
+        )
+    };
+    head.record_mint(Some(mint), [origin(earlier, minted_at, Some(mint))]);
     let point = |index| {
         ProgramPointSelector::from(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,
         })
     };
-    let now = holding(later);
+    // The path goes on from the head, and mints `later` after it.
+    let mut now = holding(later);
+    now.record_model_field_origins([
+        origin(earlier, minted_at, Some(mint)),
+        origin(later, None, None),
+    ]);
     let mut recorded_states = RecordedStates::new();
+    // The proof names the instance `o` before the loop, so every point the
+    // path records has it in scope.
+    recorded_states.bind_scope_name("o", identity, "object");
     let head_point = ProgramPointSelector::from(ProgramPointRef {
         region: CodeRegionRef::Loop(0),
         kind: ProgramPointKind::Head,
     });
+    recorded_states.insert(
+        ProgramPointRef {
+            region: CodeRegionRef::Loop(0),
+            kind: ProgramPointKind::Entry,
+        },
+        entry,
+    );
     recorded_states.insert(head_point.clone(), head.clone());
     // The body's first entry shares the head's point id and is recorded
     // after it; the mint stays named at the head.
@@ -4541,6 +4766,99 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
     assert!(
         matches!(expression.as_ref(), SyntaxTerm::ResourceField(field) if field.field == "size"),
         "the value must be spelled as the instance's field: {spelled:?}"
+    );
+}
+
+#[test]
+fn a_variable_a_later_mint_draws_again_is_spelled_by_the_instance_that_holds_it_now() {
+    // An interface join in a loop body draws `value` for an instance the
+    // body later consumes; the loop's exit join then draws the same, now
+    // dead, variable for `c`. The path holds `value` in `c`, so it is
+    // spelled `c.size`, not by the consumed instance's earlier mint.
+    use crate::kernel::model_fields::{MintId, ModelFieldOrigin, ModelMint};
+    use crate::kernel::{
+        AlgebraicValue, Resource, ResourceContext, ResourceFact, ResourceFieldSchema,
+        ResourceFieldType, ResourceInstance,
+    };
+    let held = crate::kernel::InstanceId::from_variable(Variable(930_201));
+    let consumed = crate::kernel::InstanceId::from_variable(Variable(930_202));
+    let value = Variable(930_203);
+    let schema = ResourceFieldSchema::new(vec![(
+        "size".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let instance = ResourceInstance::new(
+        held,
+        "object".into(),
+        vec![].into(),
+        schema,
+        vec![AlgebraicValue::Program(ProgramValue::Int32(
+            OldMachineTerm::var(value),
+        ))]
+        .into(),
+    )
+    .unwrap();
+    let mut now = ExecutionState::new().with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
+    );
+    let origin = |identity, mint| {
+        (
+            value,
+            ModelFieldOrigin {
+                identity,
+                field: "size".into(),
+                field_index: 0,
+                minted_by: ModelMint::Join,
+                minted_at: None,
+                mint_id: Some(mint),
+                holder: None,
+            },
+        )
+    };
+    let (inner, exit) = (MintId::for_test(930_210), MintId::for_test(930_211));
+    now.record_mint(Some(inner), [origin(consumed, inner)]);
+    now.record_mint(Some(exit), [origin(held, exit)]);
+    assert_eq!(
+        now.model_field_origin(value).map(|origin| origin.identity),
+        Some(held)
+    );
+    // A binding outside execution keeps the origin the path recorded.
+    let mut bound = now.clone();
+    bound.record_model_field_origins([origin(consumed, inner)]);
+    assert_eq!(
+        bound
+            .model_field_origin(value)
+            .map(|origin| origin.identity),
+        Some(held)
+    );
+    let mut recorded_states = RecordedStates::new();
+    recorded_states.bind_scope_name("c", held, "object");
+    let fact = Proposition::condition_is(
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            &OldMachineTerm::var(value),
+            &OldMachineTerm::constant(5),
+        ),
+        true,
+    );
+    let spelled = {
+        let _points = SynthesisRecordedPointsScope::enter(&recorded_states);
+        synthesize_surface_proposition_at_entry_and_post(
+            &fact,
+            ParameterBinding::default(),
+            &now,
+            &now,
+        )
+    }
+    .expect("the value the path holds in `c` must be spelled");
+    let SyntaxProposition::Comparison { left, .. } = &spelled else {
+        panic!("the fact must be spelled as a comparison: {spelled:?}");
+    };
+    assert!(
+        matches!(left, SyntaxTerm::ResourceField(field) if field.owner == "c" && field.field == "size"),
+        "the value must be spelled as `c.size`: {spelled:?}"
     );
 }
 
@@ -4667,6 +4985,83 @@ fn allocation_result_names_survive_reassignment_and_follow_state_scope() {
     );
     retained_states.remove(&point);
     assert!(retained_states.allocation_result(&second).is_none());
+}
+
+#[test]
+fn a_character_view_of_an_allocation_raises_through_void_pointer() {
+    let function =
+        crate::languages::c::syntax::parse_function("void f() { int32* p; p = malloc(4); }")
+            .unwrap();
+    let layout = crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
+    let region = layout
+        .source_path_region(&[SourcePathStep::Statement(1)], ProgramPointKind::Exit)
+        .unwrap();
+    let point = ProgramPointRef {
+        region: CodeRegionRef::Region(region),
+        kind: ProgramPointKind::Exit,
+    };
+    let allocation = Address::new(AddressBase::Heap(989_040), AddressOffset::constant(0));
+    let state = ExecutionState::new().with_local(
+        crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
+            crate::kernel::LocalFunctionId::new(None, "f".into()),
+            false,
+            0,
+            Some("p".into()),
+        )),
+        ProgramValue::typed_pointer(allocation.clone(), ProgramType::Int32Pointer),
+    );
+    let mut retained_states = RecordedStates::new().with_source_layout(layout);
+    retained_states.insert(point.clone(), state);
+    let current = ExecutionState::new();
+    let raise = |view: ProgramType| {
+        let _points = SynthesisRecordedPointsScope::enter(&retained_states);
+        let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(allocation.clone(), view)
+        else {
+            unreachable!("a typed pointer")
+        };
+        raise_predicate_pointer_argument(
+            &pointer,
+            ParameterBinding::default(),
+            &current,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    // The allocation's own view keeps its region's name.
+    assert_eq!(
+        raise(ProgramType::Int32Pointer),
+        SyntaxTerm::RegionAllocation(point.region.clone())
+    );
+    // A byte view is the C conversion through `void *`, which lowers at the
+    // byte view; the region's name alone lowers at `int32 *`.
+    let bytes = raise(ProgramType::UInt8Pointer);
+    assert_ne!(bytes, SyntaxTerm::RegionAllocation(point.region.clone()));
+    let comparison = |left: SyntaxTerm| SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::QualifiedC {
+            name: "bytes_under_test".to_owned(),
+            lowered: ProgramExpression::value(ProgramValue::typed_pointer(
+                allocation.clone(),
+                ProgramType::UInt8Pointer,
+            )),
+        },
+    };
+    relower_written_proposition_with_states(
+        &comparison(bytes),
+        &current,
+        &current,
+        &retained_states,
+    )
+    .unwrap();
+    let error = relower_written_proposition_with_states(
+        &comparison(SyntaxTerm::RegionAllocation(point.region.clone())),
+        &current,
+        &current,
+        &retained_states,
+    )
+    .unwrap_err();
+    assert!(error.contains("incompatible pointer comparison"), "{error}");
 }
 
 #[test]
@@ -7721,7 +8116,10 @@ fn pure_machine_layout_calls_raise_to_the_written_query() {
         (alignment, "alignof<T>", "alignof(T)"),
         (
             offset,
-            "offsetof<FrontendQueryLayout, field>",
+            match layout.offset_term(0) {
+                OldMachineTerm::PureFunctionApplication { name, .. } => name.leak(),
+                _ => unreachable!(),
+            },
             "offsetof(FrontendQueryLayout, field)",
         ),
     ] {
@@ -11637,7 +12035,7 @@ fn integer_observations_of_pointer_words_round_trip_under_a_mask() {
     for (text, integer_comparison) in [
         (
             "(address(target) & 18446744073709551612u64) as uint64 == address(target)",
-            true,
+            false,
         ),
         (
             "to_integer(address(target) & 18446744073709551612u64) == to_integer(address(target))",
@@ -13503,4 +13901,81 @@ fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
         *expression,
         crate::kernel::program_expression::int32_literal(0)
     );
+}
+
+/// Another program's `Cell<T>` has other fields. This program's size and
+/// offset terms raise to the names it writes, `sizeof(Cell<T>)` and
+/// `offsetof(Cell<T>, reads)`, and those lower back to this program's own
+/// layout's terms, not the other's.
+#[test]
+fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
+    use crate::languages::interface::{InterfaceType, RecordLayout};
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T"));
+    let symbolic = |second: (&str, InterfaceType)| {
+        RecordLayout::symbolic(
+            "Cell<T>",
+            vec![
+                ("value".into(), parameter.clone(), None),
+                (second.0.into(), second.1, None),
+            ],
+            8,
+        )
+        .expect("a symbolic layout")
+    };
+    let other = symbolic(("flag", InterfaceType::Int32));
+    let own = symbolic(("reads", InterfaceType::UInt32));
+    let crate::kernel::LayoutSize::Of(layout) = own.size() else {
+        panic!("a symbolic layout's size is its term");
+    };
+    let crate::kernel::LayoutSize::Of(other_layout) = other.size() else {
+        panic!("a symbolic layout's size is its term");
+    };
+    assert_ne!(layout, other_layout);
+    let ProgramExpression::Value(size) = layout.size_expression() else {
+        unreachable!()
+    };
+    let ProgramExpression::Value(offset) = layout.offset_program_expression(1) else {
+        unreachable!()
+    };
+    let size_root = size.root().expect("typed layout query").clone();
+    let offset_root = offset.root().expect("typed layout query").clone();
+    let raise = |root| {
+        diagnostics::describe_contract_expression(
+            &raise_kernel_term(
+                root,
+                ParameterBinding::default(),
+                &ExecutionState::new(),
+                &BTreeMap::new(),
+            )
+            .expect("a layout term raises"),
+        )
+    };
+    let size_source = raise(&size_root);
+    let offset_source = raise(&offset_root);
+    assert_eq!(size_source, "sizeof(Cell<T>)");
+    assert_eq!(offset_source, "offsetof(Cell<T>, reads)");
+
+    let file = crate::surface::parser::parse_with_layouts_and_aggregate_objects(
+        &format!(
+            "verifying \"cell.cpp\"; uint64 f(uint64 x) {{ \
+             ensures result == {size_source}; ensures x == {offset_source}; }}"
+        ),
+        crate::surface::parser::ProgramLayouts {
+            struct_layouts: [("Cell<T>".to_string(), own)].into(),
+            ..Default::default()
+        },
+    )
+    .expect("the raised spellings parse in the program that declares `Cell<T>`");
+    let lowered = format!("{:?}", file.function_blocks()[0].ensures());
+    let name = |term: OldMachineTerm| match term {
+        OldMachineTerm::PureFunctionApplication { name, .. } => name,
+        _ => unreachable!(),
+    };
+    for term in [layout.size_term(), layout.offset_term(1)] {
+        assert!(lowered.contains(&name(term)), "{lowered}");
+    }
+    for term in [other_layout.size_term(), other_layout.offset_term(1)] {
+        assert!(!lowered.contains(&name(term)), "{lowered}");
+    }
 }

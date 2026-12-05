@@ -15,6 +15,8 @@ mod attempt;
 #[path = "proof/driver/claims.rs"]
 mod claim_proofs;
 #[cfg(test)]
+pub(in crate::surface) use claim_proofs::bind_contract_scope_names;
+#[cfg(test)]
 pub(in crate::surface) use claim_proofs::count_flat_proof_units;
 pub(in crate::surface) use fixed_state_proofs::{
     FixedStateLoweringOptions, capture_fixed_state_retained_expression_with_guards,
@@ -113,10 +115,10 @@ pub(super) use execution_state::{
     capture_program_proof_site_expansion, capture_program_tactic_expansion,
     capture_project_proof_site_expansion, capture_project_tactic_expansion,
 };
-pub(super) use fact_reasoning::condition_polarity_equivalent;
 #[cfg(test)]
 pub(super) use fact_reasoning::describe_condition_search_miss;
 use fact_reasoning::*;
+pub(super) use fact_reasoning::{condition_polarity_equivalent, differs_only_in_polarity};
 use fixed_state_proofs::*;
 use language_context::*;
 use proof_object::*;
@@ -1950,13 +1952,20 @@ pub(super) fn initial_claim_context_with_caller_owner(
             .to_kernel_function()
             .with_contract(requires, ensures, mutable, claims, supported)
             .with_exceptional_ensures(exceptional);
-        initial_call_state(
-            function_block.requires(),
-            parsed_function.parameters(),
-            &parsed_function.global_declarations(),
-            &declared,
-            &authority_definitions,
-            spec_definitions,
+        crate::instrumentation::measure_operation(
+            parsed_function.name(),
+            claim_label,
+            "function entry setup",
+            || {
+                initial_call_state(
+                    function_block.requires(),
+                    parsed_function.parameters(),
+                    &parsed_function.global_declarations(),
+                    &declared,
+                    &authority_definitions,
+                    spec_definitions,
+                )
+            },
         )?
     };
     // The entry lowers its requirements one at a time; the index lets each

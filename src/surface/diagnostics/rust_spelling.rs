@@ -288,6 +288,33 @@ pub(crate) fn rust_binding_spelling(name: &crate::kernel::BindingName) -> Option
     })
 }
 
+/// The source spelling of a recorded local a report may cite as
+/// `at(point, name)`, or `None` for a translation temporary or a binding
+/// with no source spelling. A recorded local is a program binding, so one
+/// named like a Click value is `program::result`: bare `result` would be the
+/// contract's result.
+pub(crate) fn citable_local_spelling(name: &crate::kernel::BindingName) -> Option<String> {
+    if name
+        .local_id()
+        .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+        || !has_surface_iterator_binding(name)
+        || name.named().is_some_and(|name| {
+            name.starts_with("__click")
+                || name.starts_with("__rust_")
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    {
+        return None;
+    }
+    Some(rust_binding_spelling(name).unwrap_or_else(|| {
+        if crate::surface::is_click_value_name(name.clone()) {
+            format!("program::{name}")
+        } else {
+            name.to_string()
+        }
+    }))
+}
+
 /// Only the loop's iterator fields have selectors. Raise the values held
 /// by iterator copies, such as a slice iterator an `enumerate` wraps, and
 /// the private Option fields structurally.
@@ -388,16 +415,30 @@ fn subslice_of(slice: &str, start: &str, end: &str) -> String {
     format!("{slice}[{start}..{end}]")
 }
 
+/// The type both sides of `left == right` declare, where it owns a cell
+/// through itself, in the function whose places are printed.
+fn declared_owning_type(
+    left: &SyntaxTerm,
+    right: &SyntaxTerm,
+) -> Option<crate::surface::parser::DeclaredRustType> {
+    with_rust_loop_spelling(|loops| {
+        crate::surface::parser::declared_owning_comparison(left, right, &loops.declared_values)
+    })
+}
+
 /// `left == right` compares only the direct parts of two values whose
 /// declared type owns a cell through itself, as a raised fact does: the
 /// spelling of that part, which `left` is cast to so the comparison reads
 /// back as itself and not as the values' equality
 /// (`design/abstract-types.md`, "Values that own memory, and `==`").
 pub(crate) fn direct_part_cast(left: &SyntaxTerm, right: &SyntaxTerm) -> Option<String> {
-    with_rust_loop_spelling(|loops| {
-        crate::surface::parser::declared_owning_comparison(left, right, &loops.declared_values)?
-            .direct_part_spelling()
-    })
+    declared_owning_type(left, right)?.direct_part_spelling()
+}
+
+/// Whether `left` and `right` are two values of one declared type that owns
+/// a cell through itself, so `left == right` compares their cells too.
+pub(crate) fn compares_owned_cells(left: &SyntaxTerm, right: &SyntaxTerm) -> bool {
+    declared_owning_type(left, right).is_some()
 }
 
 /// The Rust spelling of the function last checked, kept with a returned

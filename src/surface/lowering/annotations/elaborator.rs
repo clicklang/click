@@ -559,6 +559,22 @@ impl Elaborator<'_> {
                 .contract_pointer_element_type(left, typing)
                 .or_else(|| self.contract_pointer_element_type(right, typing)),
             SyntaxTerm::Subtract(left, _) => self.contract_pointer_element_type(left, typing),
+            // A call's pointer result steps by the pointee of its recorded
+            // type, as `contract_expression_click_type` reads its slice.
+            SyntaxTerm::RegionResult(region) => self
+                .retained_states?
+                .region_result_value_at(region, typing.call_result_point())
+                .ok()?
+                .value()
+                .pointer()?
+                .program_type()
+                .pointee_type(),
+            SyntaxTerm::RegionAllocation(region) => self
+                .retained_states?
+                .region_allocation(region)
+                .ok()?
+                .program_type()
+                .pointee_type(),
             // `base[i]` read as a pointer, as `at(P, out[0])` is: the
             // pointee of the pointer element `base` steps by.
             SyntaxTerm::Index(base, _) => self
@@ -735,6 +751,14 @@ impl Elaborator<'_> {
                     None => None,
                 }
             }
+            // An allocation steps by the pointee of the pointer its call
+            // recorded, as comparison elaboration types it.
+            SyntaxTerm::RegionAllocation(region) => self
+                .retained_states?
+                .region_allocation(region)
+                .ok()?
+                .program_type()
+                .pointee_type(),
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
             SyntaxTerm::CUnary { operand, lowered } => match lowered {

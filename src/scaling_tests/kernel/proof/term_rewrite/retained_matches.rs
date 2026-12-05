@@ -50,7 +50,7 @@ fn common_match_rewrite_shares_arm_bodies_without_machine_exports() {
                 [body.clone(), body],
             );
         }
-        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(
+        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]),
         ));
         let arms = (0..size)
@@ -105,7 +105,7 @@ fn common_match_reduction_retains_shared_machine_body() {
         }
         let matched = KernelMatch::new(
             KernelType::Program(ProgramType::Int32),
-            KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(scrutinee)),
+            KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee)),
             vec![(
                 KernelMatchArm {
                     variant: "Arm".into(),
@@ -166,7 +166,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
             [(native.algebraic_type.value_type(), variants)],
         )));
         let ty = KernelType::Algebraic(native.algebraic_type.clone());
-        let leaf = KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(native));
+        let leaf = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(native));
         let mut root = leaf.clone();
         for _ in 0..size {
             let arm = KernelMatchArm {
@@ -200,7 +200,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
 }
 
 #[test]
-fn machine_match_guard_carriers_keep_the_first_read_and_visit_shared_bodies_once() {
+fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
     for exact_first in [false, true] {
         for depth in [1, 4, 16] {
             let _session = VerificationSession::enter();
@@ -271,11 +271,13 @@ fn machine_match_guard_carriers_keep_the_first_read_and_visit_shared_bodies_once
             collector.extend_into(&mut variables);
             assert!(variables.contains(&binding));
             let mut reads = collector.take_read_inputs();
-            let (read, kind) = reads.next().unwrap();
+            for exact in [exact_first, !exact_first] {
+                let (read, kind) = reads.next().unwrap();
+                assert_eq!(kind, LoadKind::Int32);
+                assert_eq!(read.parts().0.is_exact_read(), exact);
+                assert_eq!(read.parts().1, cell.shared());
+            }
             assert!(reads.next().is_none());
-            assert_eq!(kind, LoadKind::Int32);
-            assert_eq!(read.parts().0.is_exact_read(), exact_first);
-            assert_eq!(read.parts().1, cell.shared());
         }
     }
 }

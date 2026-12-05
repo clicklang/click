@@ -186,10 +186,11 @@ impl TermRewrite<'_> {
                 } else {
                     KernelTermImport::default().stored_condition(&condition)
                 };
-                // Substitution can replace a variable by shared arithmetic.
-                // Rebuild that changed guard through the same root-only
-                // comparison constructor as evaluation, so a fold's next
-                // cell has the same spelling as the instantiated source.
+                // Substitution can replace a variable by shared arithmetic
+                // or a literal. Rebuild that changed guard as lowering
+                // builds a written guard comparison, so the guard lowers
+                // back from its spelling: a native comparison stays native
+                // whatever its operands now hold.
                 let guard = if guard != arguments[0] && !preserve {
                     if let KernelTermNode::BoolCompare {
                         format,
@@ -197,13 +198,13 @@ impl TermRewrite<'_> {
                         arguments,
                     } = guard.node()
                     {
-                        let condition =
-                            crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                                *format,
-                                *relation,
-                                arguments.each_ref().map(MachineOperandView::Shared),
-                            );
-                        condition.kernel_operand()
+                        crate::kernel::machine_integer::comparison::stored_logical_comparison(
+                            *format,
+                            *relation,
+                            arguments.each_ref().map(MachineOperandView::Shared),
+                            true,
+                        )
+                        .kernel_operand()
                     } else {
                         guard
                     }
@@ -316,13 +317,7 @@ impl TermRewrite<'_> {
                     if self.checked_work_exhausted() {
                         return None;
                     }
-                    if let Some((point, address, kind)) = view.written_read_point()
-                        && let Some((replacement, variables)) =
-                            self.comparison_reads.and_then(|reads| {
-                                reads.get(&(point.seen_memory().arena_id(), address.clone(), kind))
-                            })
-                        && !variables.is_bound_in(&self.scope)
-                    {
+                    if let Some(replacement) = self.comparison_read_replacement(view) {
                         self.changed = true;
                         let view = match replacement {
                             WrittenWordSlot::Produced(producer) => producer.operand_view(),
@@ -461,6 +456,11 @@ impl TermRewrite<'_> {
                     } else {
                         KernelTermImport::default().integer(&rewritten)
                     };
+                    // Converting an opaque observation is not a shared operand.
+                    // Refuse it so callers never receive a non-shared root.
+                    if child.has_opaque_observation_boundary() {
+                        return None;
+                    }
                     KernelTerm::integer_to_machine(*destination, child).ok()?
                 }
                 KernelTermNode::BoolCast { destination, .. } => {
@@ -2266,6 +2266,49 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn index_rewrite_refuses_an_opaque_integer_replacement() {
+        use crate::kernel::{
+            Address, LoadKind, ProgramPoint, ProgramValue, PureFunctionArgument,
+            SharedPureApplication, SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let from: SharedIntegerTerm = IntegerTerm::Variable(Variable(87654401)).into();
+        let to: SharedIntegerTerm =
+            IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                "opaque_argument".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::UInt64(
+                    OldMachineTerm::read_named(
+                        ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
+                        Box::new(Address::symbolic(Variable(87654402))),
+                        LoadKind::Bits64,
+                    ),
+                ))],
+            ))
+            .into();
+        assert!(
+            KernelTermImport::default()
+                .integer(&to)
+                .has_opaque_observation_boundary()
+        );
+        let conversion =
+            KernelTerm::integer_to_machine(format, KernelTermImport::default().integer(&from))
+                .unwrap();
+        let root = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::BitwiseOr,
+            [conversion, KernelTerm::machine_word(format, 1)],
+        );
+        let index = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        assert_eq!(rewrite.shared_machine_operand(&root), None);
+        // Before the fix, the rebuilt root lost its shared carrier and this panicked.
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        assert_eq!(rewrite.index_bits(&index), index);
+        assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
     }
 }
 

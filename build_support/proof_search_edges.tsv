@@ -238,8 +238,9 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_af
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	try_solve_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	try_typed_atomic_solve_closure	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	try_typed_atomic_solve_from_selected_premises	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_connected_equality_chain_closure	available_rewrite_equality	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_connected_equality_chain_closure	rewrite_search	1
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_connected_equality_chain_closure	try_equality_chain_closure_over	1
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_equality_chain_closure_over	available_rewrite_equality	1
+src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_equality_chain_closure_over	rewrite_search	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_constructor_join_closure	try_solve_closure	1
@@ -335,7 +336,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_carry_entry_c
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preserve_selected_fact	try_local_viewability_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_preserve_selected_fact	try_store_read_rewrite	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_preserve_selected_fact	try_preserve_selected_fact	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_connected_equality_chain_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_equality_chain_closure_over	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_constructor_join_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_definition_condition_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_single_rewrite_closure	1
@@ -966,7 +967,8 @@ src/surface/proof/smart_closures/float_intervals.rs	search	ProofSearch::try_roun
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_struct_field_equality	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_written_field_equalities	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_unchanged_struct_operand	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_struct_field_store_bridge	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_struct_field_equalities	try_unchanged_struct_operand	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_written_field_equalities	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_written_field_equalities	try_struct_field_equality	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_written_field_equalities	try_unchanged_struct_operand	1

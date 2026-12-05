@@ -56,13 +56,13 @@ pub(in crate::surface) use cpp_model::{CapturedModelAccessors, ModelAccessorScop
 pub(in crate::surface) use object_fields::CapturedObjectFields;
 pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object_fields};
 pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
-pub(crate) use rust_spelling::direct_part_cast;
 use rust_spelling::rust_scalar_spelling;
 pub(crate) use rust_spelling::{
-    LoopPhaseSpelling, enter_rust_spelling, has_surface_iterator_binding,
+    LoopPhaseSpelling, citable_local_spelling, enter_rust_spelling, has_surface_iterator_binding,
     record_slice_result_function, rust_binding_spelling, rust_spelling, rust_variable_spelling,
     slice_call_spelling, slice_result_element, subslice_spelling,
 };
+pub(crate) use rust_spelling::{compares_owned_cells, direct_part_cast};
 
 const MAX_DIAGNOSTIC_ITEMS: usize = 12;
 const TRUNCATION_SUFFIX: &str =
@@ -628,6 +628,28 @@ pub(super) fn describe_pure_facts_for_diagnostic(
         crate::surface::proof_diagnostics::render::MemoryStateLabels::naming(parameter_binding);
     let text = describe_bounded_list(pure_facts, |fact| {
         crate::surface::proof_diagnostics::render::render_proposition_labeled(fact, &mut labels)
+    });
+    format!("{text}{}", labels.trace_legend())
+}
+
+/// [`describe_pure_facts_for_diagnostic`] with the proof's own spelling for
+/// a fact the renderer cannot spell exactly, such as one that reads a local
+/// the parameter binding does not name.
+pub(super) fn describe_pure_facts_for_diagnostic_spelled(
+    pure_facts: &[Proposition],
+    parameter_binding: ParameterBinding<'_>,
+    spelling: FactSpelling<'_>,
+) -> String {
+    if pure_facts.is_empty() {
+        return "[]".to_string();
+    }
+    use crate::surface::proof_diagnostics::render;
+    let mut labels = render::MemoryStateLabels::naming(parameter_binding);
+    let text = describe_bounded_list(pure_facts, |fact| {
+        (!render::renders_exactly(fact, &mut labels))
+            .then(|| spelling(fact))
+            .flatten()
+            .unwrap_or_else(|| render::render_proposition_labeled(fact, &mut labels))
     });
     format!("{text}{}", labels.trace_legend())
 }
@@ -3622,6 +3644,7 @@ pub(super) fn same_cell_at_different_points(
 /// inside the instance fact, so the term carries no projection to read.
 pub(super) fn unresolved_model_field(
     value: &StoredProgramValue,
+    state: &ExecutionState,
 ) -> Option<crate::kernel::model_fields::ModelFieldOrigin> {
     let numeric = value.retained().numeric_value();
     let variable = if let Some((_, word)) = numeric.value().written_machine() {
@@ -3631,7 +3654,7 @@ pub(super) fn unresolved_model_field(
     } else {
         *written_program_bool(numeric.value())?.variable()?
     };
-    crate::kernel::model_fields::registered_model_field_origin(variable)
+    state.model_field_origin(variable).cloned()
 }
 
 /// The explanation for one comparison side that is a model field: it reads the
@@ -3646,8 +3669,10 @@ pub(super) fn describe_model_field_mismatch(
     there: &ExecutionState,
     since: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
-    let origin = unresolved_model_field(value)?;
+    // The value is the one `here` reads, so its path minted it.
+    let origin = unresolved_model_field(value, here)?;
     let explanation = resource_tracker::explain_at_states(
         resource_tracker::TrackedResource::ModelField {
             identity: origin.identity,
@@ -3657,7 +3682,14 @@ pub(super) fn describe_model_field_mismatch(
         resource_tracker::StatePoint::at(here),
         resource_tracker::StatePoint::at(there),
     );
-    describe_resource_version_mismatch(&explanation, since, &[], parameter_binding)
+    describe_resource_version_mismatch(
+        &explanation,
+        since,
+        &[],
+        &[here, there],
+        parameter_binding,
+        scope,
+    )
 }
 
 /// Names the write that stopped a comparison side from being carried across
@@ -3672,6 +3704,7 @@ pub(super) fn describe_unseparated_write(
     value: &StoredProgramValue,
     stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let (read, _) = unresolved_load(value)?;
     let origin = read.origin.as_ref().unwrap_or(&read.point);
@@ -3686,7 +3719,9 @@ pub(super) fn describe_unseparated_write(
         &explanation,
         "earlier in this function",
         stated,
+        &[],
         parameter_binding,
+        scope,
     )
     .map(|mismatch| format!("; {mismatch}"))
 }
@@ -3707,13 +3742,18 @@ pub(super) fn describe_unheld_model_field_initializer(
     state: &ExecutionState,
     entry_state: &ExecutionState,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let access = unheld_model_field_access(initializer, state, false)?;
     // The instance identity a fold writes is the reader's binder, so the
-    // registry's spelling is available here too; register it in case this
-    // access is the first one lowered.
+    // access spells it even where the scope does not yet name it.
     let identity = access.identity.instance()?;
-    crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
+    let mut scope = scope.clone();
+    scope.insert(
+        access.owner.clone(),
+        (identity, access.resource_name.clone()),
+    );
+    let scope = &scope;
     let explanation = resource_tracker::explain_at_states(
         resource_tracker::TrackedResource::ModelField {
             identity,
@@ -3723,7 +3763,14 @@ pub(super) fn describe_unheld_model_field_initializer(
         resource_tracker::StatePoint::at(state),
         resource_tracker::StatePoint::at(entry_state),
     );
-    describe_resource_version_mismatch(&explanation, "function entry", &[], parameter_binding)
+    describe_resource_version_mismatch(
+        &explanation,
+        "function entry",
+        &[],
+        &[state, entry_state],
+        parameter_binding,
+        scope,
+    )
 }
 
 /// The first model field in `expression` that `state` cannot resolve, skipping
@@ -3796,6 +3843,7 @@ pub(in crate::surface) fn describe_consumed_instance_field_read(
     proposition: &SyntaxProposition,
     state: &ExecutionState,
     through_old: bool,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let mut pending = vec![proposition];
     let mut expressions = Vec::new();
@@ -3868,7 +3916,7 @@ pub(in crate::surface) fn describe_consumed_instance_field_read(
             ),
         },
         Some(crate::kernel::InstanceConsumption::FoldChild { parent, slot }) => {
-            let parent = crate::kernel::model_fields::registered_instance_spelling(*parent);
+            let parent = scope.name_of(*parent);
             match parent {
                 Some(parent) if matches!(access.click_type, Some(ClickType::Algebraic(_))) => {
                     format!(
@@ -4056,6 +4104,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     left_point: &str,
     right_point: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let (left_read, _) = unresolved_load(left)?;
     let (right_read, _) = unresolved_load(right)?;
@@ -4091,7 +4140,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     } else {
         left_point
     };
-    describe_resource_version_mismatch(&explanation, since, &[], parameter_binding)
+    describe_resource_version_mismatch(&explanation, since, &[], &[], parameter_binding, scope)
 }
 
 /// The explanation for a goal and an available fact that spell alike and
@@ -4104,12 +4153,14 @@ pub(super) fn describe_proposition_version_mismatch(
     premises: &[&Proposition],
     premise_point: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     describe_proposition_version_mismatch_explained(
         goal,
         premises,
         premise_point,
         parameter_binding,
+        scope,
     )
     .map(|(message, _)| message)
 }
@@ -4122,6 +4173,7 @@ pub(super) fn describe_proposition_version_mismatch_explained(
     premises: &[&Proposition],
     premise_point: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<(String, resource_tracker::Explanation)> {
     let (explanation, internal) =
         proposition_version_explanation(goal, premises, parameter_binding)?;
@@ -4133,7 +4185,9 @@ pub(super) fn describe_proposition_version_mismatch_explained(
             premise_point
         },
         premises,
+        &[],
         parameter_binding,
+        scope,
     )?;
     Some((message, explanation))
 }
@@ -4245,7 +4299,9 @@ pub(super) fn describe_resource_version_mismatch(
     explanation: &resource_tracker::Explanation,
     since: &str,
     stated: &[&Proposition],
+    holding: &[&ExecutionState],
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let (at, stop) = explanation.outcome.blocking_step()?;
     if stop.reason == resource_tracker::StopReason::HistoryEnds {
@@ -4278,7 +4334,15 @@ pub(super) fn describe_resource_version_mismatch(
             identity,
             children,
             field_index,
-        } => describe_model_field_version_stop(*identity, children, *field_index, stop, since)?,
+        } => describe_model_field_version_stop(
+            *identity,
+            children,
+            *field_index,
+            holding,
+            stop,
+            since,
+            scope,
+        )?,
     };
     if explanation.crossed_after > 0 {
         message.push_str(" The subsequent recorded memory transitions preserve this resource.");
@@ -4294,24 +4358,32 @@ pub(super) fn describe_resource_version_mismatch(
 
 /// One model field, and the step that replaced the model it belongs to.
 ///
-/// The field is spelled from the registry the mint filled, so this says
-/// `c.rank`; where either half of that name is unknown there is nothing to say,
-/// because a half-spelled field would read like source the reader could search
+/// The field is spelled from the instance spelling and the schema of a state
+/// that holds it, so this says `c.rank`; where either half of that name is
+/// unknown there is nothing to say, because a half-spelled field would read like source the reader could search
 /// for.
 fn describe_model_field_version_stop(
     identity: InstanceId,
     children: &[String],
     field_index: usize,
+    holding: &[&ExecutionState],
     stop: &resource_tracker::Stop,
     since: &str,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
-    let field = crate::kernel::model_fields::instance_field_surface(identity, field_index)?;
     // A parent-qualified path is not what the registry names, so it has no
     // spelling of its own and this says nothing rather than the parent's.
     if !children.is_empty() {
         return None;
     }
-    let owner = crate::kernel::model_fields::registered_instance_spelling(identity)?;
+    let owner = scope.name_of(identity)?;
+    // The field's name is its schema's, read from a compared state that
+    // holds the instance: one lookup per state.
+    let field_name = holding.iter().find_map(|state| {
+        let instance = state.resource_instance_at_path(identity, &[])?;
+        Some(instance.schema().fields().get(field_index)?.0.clone())
+    })?;
+    let field = format!("{owner}.{field_name}");
     let promise = format!("`ensures {field} == old({field})`");
     Some(match &stop.change {
         // A value only this state has lost can still be named where it was
@@ -4821,6 +4893,13 @@ pub(in crate::surface) fn diagnostic_source_pointer_cell(
         && value_type.is_pointer()
     {
         return Some(base_point.map_or(cell.clone(), |point| format!("at({point}, {cell})")));
+    }
+    // A pointer field of a struct-typed global or local, `first.p`.
+    if let OffsetView::Constant(offset) = pointer.offset.view()
+        && let Ok(offset) = u32::try_from(offset)
+        && let Some(field) = object_fields::object_pointer_field_surface(&pointer.base, offset)
+    {
+        return Some(base_point.map_or(field.clone(), |point| format!("at({point}, {field})")));
     }
     for (parameter, argument) in parameter_binding
         .parameters
@@ -5681,7 +5760,7 @@ pub(in crate::surface) fn describe_pointer(
     if let Some(read) = pointer.as_loaded_value()
         && matches!(read.displacement.view(), OffsetView::Constant(0))
     {
-        let place = describe_load_at(&read.defining_address, parameter_binding);
+        let place = describe_pointer_load_at(&read.defining_address, parameter_binding);
         if is_place_spelling(&place) {
             return place;
         }
@@ -7370,6 +7449,18 @@ pub(super) fn describe_contract_entry_resource_error(
     message
 }
 
+/// The place a pointer was read from. A pointer field of a struct-typed
+/// global or local is that field, `first.p`, not the object it starts.
+fn describe_pointer_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) -> String {
+    if let OffsetView::Constant(offset) = pointer.offset.view()
+        && let Ok(offset) = u32::try_from(offset)
+        && let Some(field) = object_fields::object_pointer_field_surface(&pointer.base, offset)
+    {
+        return field;
+    }
+    describe_load_at(pointer, parameter_binding)
+}
+
 fn describe_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) -> String {
     if let Some(field) = describe_struct_field_load(pointer, parameter_binding, None) {
         return field;
@@ -7611,7 +7702,7 @@ fn describe_loaded_pointer_range(
         && range.constant_end() == Some(1)
         && pointee_struct_at(&read.defining_address, parameter_binding).is_none()
     {
-        let name = describe_load_at(&read.defining_address, parameter_binding);
+        let name = describe_pointer_load_at(&read.defining_address, parameter_binding);
         return is_place_spelling(&name).then(|| {
             format!(
                 "{name}[{}]",
@@ -7624,7 +7715,7 @@ fn describe_loaded_pointer_range(
         return None;
     }
     let shift = exact_quotient(&bytes, range.element_width())?;
-    let name = describe_load_at(&address, parameter_binding);
+    let name = describe_pointer_load_at(&address, parameter_binding);
     if !is_place_spelling(&name) {
         return None;
     }
@@ -9264,7 +9355,10 @@ fn describe_machine_variable(variable: Variable, binding: ParameterBinding<'_>) 
     {
         return describe_load_at(&pointer, binding);
     }
-    crate::kernel::model_fields::model_field_surface(variable)
+    binding
+        .mints
+        .and_then(|mints| mints.origin(variable))
+        .and_then(crate::kernel::model_fields::ModelFieldOrigin::surface)
         .unwrap_or_else(|| lowering_only_variable("v", variable.0))
 }
 
@@ -9761,7 +9855,9 @@ mod boolean_value_diagnostic_tests {
         assert_eq!(actual.pointer, cell);
         assert_eq!(kind, Some(LoadKind::UInt8));
         assert!(unresolved_load(&stored(raw_match.clone())).is_none());
-        assert!(unresolved_model_field(&stored(raw_match.clone())).is_none());
+        assert!(
+            unresolved_model_field(&stored(raw_match.clone()), &ExecutionState::new()).is_none()
+        );
         for (root, written) in [
             (&raw_read, raw_bool),
             (&raw_match, ProgramValue::Bool(written_match)),
@@ -10385,13 +10481,10 @@ mod wide_pointer_description_tests {
 
     #[test]
     fn typed_machine_variables_keep_their_diagnostic_names() {
-        use crate::kernel::model_fields::{
-            ModelFieldOrigin, ModelMint, register_model_field_variable,
-        };
+        use crate::kernel::model_fields::{ModelFieldOrigin, ModelMint};
         use crate::kernel::{InstanceId, KernelTerm, KernelType, LoadKind, ProgramPoint};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let binding = ParameterBinding::default();
         let address = Address::symbolic(Variable(710));
         let read = OldMachineTerm::read_named(
             ProgramPoint::starting_at(&SymbolicMemory::new()),
@@ -10400,7 +10493,9 @@ mod wide_pointer_description_tests {
         );
         let (load, _) = crate::kernel::load_variable_for_term(&read).unwrap();
         let field = Variable(711);
-        register_model_field_variable(
+        // The described state's path minted `field` as a contract entry model.
+        let mut state = ExecutionState::new();
+        state.record_model_field_origins([(
             field,
             ModelFieldOrigin {
                 identity: InstanceId::from_variable(Variable(712)),
@@ -10410,9 +10505,11 @@ mod wide_pointer_description_tests {
                     owner: "counter".into(),
                 },
                 minted_at: None,
+                mint_id: None,
                 holder: None,
             },
-        );
+        )]);
+        let binding = ParameterBinding::default().with_mints_of(&state);
         let stored = |root: &KernelTerm| {
             StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(root.clone()))
         };
@@ -10424,7 +10521,7 @@ mod wide_pointer_description_tests {
         ] {
             let root = KernelTerm::variable(KernelType::Program(ty), field);
             assert_eq!(
-                unresolved_model_field(&stored(&root))
+                unresolved_model_field(&stored(&root), &state)
                     .unwrap()
                     .field
                     .as_ref(),
@@ -10438,7 +10535,7 @@ mod wide_pointer_description_tests {
         ] {
             let value = KernelTerm::variable(KernelType::Program(format.program_type()), field);
             let negated = KernelTerm::float_negate(format, value).unwrap();
-            assert!(unresolved_model_field(&stored(&negated)).is_none());
+            assert!(unresolved_model_field(&stored(&negated), &state).is_none());
             assert!(!negated.has_cached_native_argument());
         }
         let raw = KernelTerm::variable(KernelType::Program(ProgramType::Bool), load);
@@ -10448,8 +10545,11 @@ mod wide_pointer_description_tests {
         let logical = KernelTerm::variable(KernelType::Bool, load);
         assert!(unresolved_load(&stored(&logical)).is_none());
         assert!(
-            unresolved_model_field(&stored(&KernelTerm::variable(KernelType::Bool, field)))
-                .is_none()
+            unresolved_model_field(
+                &stored(&KernelTerm::variable(KernelType::Bool, field)),
+                &state
+            )
+            .is_none()
         );
         assert!(!raw.has_cached_native_argument());
         assert!(!logical.has_cached_native_argument());

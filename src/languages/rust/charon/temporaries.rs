@@ -5606,7 +5606,7 @@ mod tests {
                         terminator: T::BoxFree {
                             local: "t1".into(),
                             record: "R".into(),
-                            drop_contents: false,
+                            contents: Default::default(),
                             optional: true,
                             target: 1,
                         },

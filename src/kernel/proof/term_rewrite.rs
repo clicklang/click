@@ -19,7 +19,7 @@ use crate::kernel::{OffsetTree, OffsetView};
 #[cfg(test)]
 use num_traits::ToPrimitive;
 use std::collections::HashMap;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[cfg(test)]
 mod algebraic_match_tests;
@@ -252,6 +252,14 @@ enum FoldScopeChange {
     Integer(Variable, Option<Variable>),
 }
 
+type WrittenReadCoordinate = (KernelMemoryRead, LoadKind);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CollectedReads {
+    seen: HashSet<WrittenReadCoordinate>,
+    ordered: Vec<WrittenReadCoordinate>,
+}
+
 #[derive(Clone, Default)]
 struct CarrierVariables {
     program_values: BTreeSet<Variable>,
@@ -267,7 +275,7 @@ struct CarrierVariables {
     shared_machine_operands: BTreeSet<u64>,
     mathematical_integers: BTreeSet<u64>,
     pointer_terms: Option<Vec<Address>>,
-    read_terms: Option<BTreeMap<((u32, u32), Address, LoadKind), KernelMemoryRead>>,
+    read_terms: Option<CollectedReads>,
 }
 
 impl CarrierVariables {
@@ -310,9 +318,10 @@ impl CarrierVariables {
 
     fn record_read(&mut self, point: &ProgramPoint, address: &Address, kind: LoadKind) {
         if let Some(terms) = &mut self.read_terms {
-            terms
-                .entry((point.seen_memory().arena_id(), address.clone(), kind))
-                .or_insert_with(|| KernelMemoryRead::at(point.clone(), address));
+            let source = (KernelMemoryRead::at(point.clone(), address), kind);
+            if terms.seen.insert(source.clone()) {
+                terms.ordered.push(source);
+            }
         }
     }
 }
@@ -815,7 +824,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
         MatchBodies(std::slice::Iter<'a, KernelMatchArm>),
     }
 
-    // The first occurrence of a read supplies its selected point. Process the
+    // Collect each distinct written read at its first occurrence. Process the
     // scrutinee, each arm's declarations and body, and call arguments in order.
     let mut pending = vec![(operands.iter(), Children::Numeric)];
     let mut seen = std::collections::HashSet::new();
@@ -1187,6 +1196,23 @@ fn collect_integer_shared_carriers(
     }
 }
 
+/// Read the boxed machine leaves whose native replay is the retained scalar
+/// rewrite. Compound values and declared load names keep their native path.
+fn integer_call_machine_operand(
+    application: &SharedPureApplication,
+    index: usize,
+) -> Option<KernelTerm> {
+    let root = application
+        .written_machine_argument(index)?
+        .producer_root()?;
+    let supported = match root.node() {
+        KernelTermNode::MachineLiteral(_) | KernelTermNode::MemoryLoad { .. } => true,
+        KernelTermNode::Variable(variable) => !crate::kernel::is_load_variable(variable),
+        _ => false,
+    };
+    (supported && root.is_shared_machine_operand()).then_some(root)
+}
+
 fn collect_integer_carriers(
     term: &IntegerTerm,
     variables: &mut CarrierVariables,
@@ -1270,8 +1296,17 @@ fn collect_integer_carriers(
             }
         }
         IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
-                collect_argument_carriers(argument, variables, seen);
+            for index in 0..application.arity() {
+                if let Some(root) = integer_call_machine_operand(application, index) {
+                    if variables.visit() && variables.visit() {
+                        collect_machine_operand_carriers(
+                            MachineOperandView::Shared(&root),
+                            variables,
+                        );
+                    }
+                } else {
+                    collect_argument_carriers(application.argument(index), variables, seen);
+                }
                 if variables.exhausted() {
                     return;
                 }
@@ -2042,18 +2077,16 @@ impl IntegerSubstitutionVariableCollector {
 
     /// Select structural reads alongside lexical variables, without opening states.
     pub(crate) fn collect_read_terms(&mut self) {
-        self.carriers.read_terms = Some(BTreeMap::new());
+        self.carriers.read_terms = Some(CollectedReads::default());
     }
 
-    pub(crate) fn take_read_inputs(
-        &mut self,
-    ) -> impl Iterator<Item = (KernelMemoryRead, LoadKind)> {
+    pub(crate) fn take_read_inputs(&mut self) -> impl Iterator<Item = WrittenReadCoordinate> {
         self.carriers
             .read_terms
             .take()
             .unwrap_or_default()
+            .ordered
             .into_iter()
-            .map(|((_, _, kind), read)| (read, kind))
     }
 
     #[cfg(test)]
@@ -2351,7 +2384,7 @@ fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
             PureFunctionArgument::Integer(exhausted_integer(value.as_ref()).into())
         }
         PureFunctionArgument::Algebraic(value) => {
-            PureFunctionArgument::Algebraic(exhausted_algebraic(value))
+            PureFunctionArgument::algebraic(exhausted_algebraic(value))
         }
         PureFunctionArgument::ArrayRef {
             point,
@@ -2452,26 +2485,29 @@ fn bounded_uint64_indices<'a>(
 
     conditions
         .filter_map(|(condition, &value)| {
-            let (format, relation, operands) = condition.written_comparison_operands()?;
-            Some((format, relation, operands, value))
-        })
-        .filter_map(|(format, relation, operands, value)| {
+            let (format, relation, operands) = condition.producer_view().comparison()?;
             if format != MachineIntegerType::UInt64 {
                 return None;
             }
             let (relation, [lower, upper]) = directed_machine_comparison(relation, operands, value);
+            // The written unsigned reader also recognizes selected constant
+            // expressions. Read only this operand until the bound is admitted.
             let limit = match relation {
-                Relation::LessEqual => upper.uint64_as_const()?,
-                Relation::Less => upper.uint64_as_const()?.checked_sub(1)?,
+                Relation::LessEqual => upper.written_predicate_operand().uint64_as_const()?,
+                Relation::Less => upper
+                    .written_predicate_operand()
+                    .uint64_as_const()?
+                    .checked_sub(1)?,
                 _ => return None,
             };
             (limit <= i32::MAX as u64).then(|| {
+                let lower = lower.written_predicate_operand();
                 if let Some(variable) = lower.written_variable() {
                     BoundedIndexKey::Variable(*variable)
                 } else {
                     BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
                         MachineIntegerType::Int64,
-                        lower.clone(),
+                        lower.into_owned(),
                     ))
                 }
             })
@@ -2501,6 +2537,15 @@ impl ReadAddressDependencies {
                 .iter()
                 .any(|variable| scope.algebraic.contains_key(variable))
     }
+}
+
+/// Replay authority is attached to the exact source, including its written
+/// point, declaration and decoding. A registered name supplies its own read.
+fn comparison_read_coordinate(operand: MachineOperandView<'_>) -> Option<WrittenReadCoordinate> {
+    operand.written_cell().or_else(|| {
+        let read = crate::kernel::eval::registered_load_term_for_variable(operand.variable()?)?;
+        MachineOperandView::Old(&read).written_cell()
+    })
 }
 
 struct OffsetReplacement<'a> {
@@ -2577,14 +2622,12 @@ pub(crate) struct TermRewrite<'a> {
     integer_renaming_max: Option<u64>,
     enforce_integer_work_limit: bool,
     typed_variables: Option<TypedVariableReplacements<'a>>,
-    comparison_reads: Option<
-        &'a HashMap<((u32, u32), Address, LoadKind), (WrittenWordSlot, ReadAddressDependencies)>,
-    >,
+    comparison_reads:
+        Option<&'a HashMap<WrittenReadCoordinate, (WrittenWordSlot, ReadAddressDependencies)>>,
     /// Reads of a library or enum value at a fixed address, each with the
     /// value its state stores there: the read-over-write authority for
     /// values a scalar cell cannot hold.
-    comparison_algebraic_reads:
-        Option<&'a HashMap<(crate::kernel::ProgramPoint, Address), AlgebraicTerm>>,
+    comparison_algebraic_reads: Option<&'a HashMap<WrittenReadCoordinate, AlgebraicTerm>>,
     // Recursive read-address walks must share this memo: each address can
     // reference the same earlier read more than once. Include lexical scope
     // and temporary rewrite modes so entries never cross interpretations.
@@ -2716,19 +2759,22 @@ impl<'a> TermRewrite<'a> {
         if crate::instrumentation::deadline_exceeded_with_work(0) {
             return None;
         }
-        if let Some(result) =
-            ARITHMETIC_COMPARISONS.with(|cache| cache.borrow().get(proposition).cloned())
-        {
+        if let Some(result) = ARITHMETIC_COMPARISONS.with(|cache| cache.borrow().get(proposition)) {
             return result;
         }
-        let mut rewrite = Self::for_arithmetic_comparison();
-        let result = rewrite.proposition(proposition);
-        if rewrite.refusal().is_some() || crate::instrumentation::deadline_exceeded_with_work(0) {
+        let ((result, refused), charge) = crate::instrumentation::MemoCharge::compute([], || {
+            let mut rewrite = Self::for_arithmetic_comparison();
+            let result = rewrite.proposition(proposition);
+            (result, rewrite.refusal().is_some())
+        });
+        if refused || crate::instrumentation::deadline_exceeded_with_work(0) {
             return None;
         }
         let result = (result != *proposition).then_some(result);
         ARITHMETIC_COMPARISONS.with(|cache| {
-            cache.borrow_mut().insert(proposition, result.clone());
+            cache
+                .borrow_mut()
+                .insert(proposition, result.clone(), charge);
         });
         result
     }
@@ -2850,7 +2896,7 @@ impl<'a> TermRewrite<'a> {
     pub(crate) fn comparison_read_batch_with_algebraic(
         proposition: &Proposition,
         replacements: impl IntoIterator<Item = (OldMachineTerm, WrittenWordSlot)>,
-        algebraic_reads: &HashMap<(crate::kernel::ProgramPoint, Address), AlgebraicTerm>,
+        algebraic_reads: &HashMap<WrittenReadCoordinate, AlgebraicTerm>,
     ) -> Option<Proposition> {
         let mut named = BTreeMap::new();
         let mut reads = HashMap::new();
@@ -2858,12 +2904,16 @@ impl<'a> TermRewrite<'a> {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
                 return None;
             }
-            if let Some(read) = crate::kernel::eval::viewed_as_memory_load(&source) {
+            if let Some(coordinate) = comparison_read_coordinate(MachineOperandView::Old(&source)) {
                 let mut carriers = CarrierVariables::for_rewrite(true);
                 // Collect the explicit address, never its state contents.
-                if let OldMachineTerm::MemoryLoad(_, pointer, _) = &read {
-                    collect_pointer_carriers(pointer, &mut carriers);
-                }
+                let pointer = coordinate
+                    .0
+                    .parts()
+                    .1
+                    .written()
+                    .expect("written read address");
+                collect_pointer_carriers(pointer, &mut carriers);
                 if carriers.exhausted() {
                     return None;
                 }
@@ -2872,17 +2922,7 @@ impl<'a> TermRewrite<'a> {
                     integer: carriers.integer,
                     algebraic: carriers.algebraic,
                 };
-                let OldMachineTerm::MemoryLoad(memory, pointer, kind) = read else {
-                    unreachable!()
-                };
-                reads.insert(
-                    (
-                        memory.seen_memory().arena_id(),
-                        Address::from(pointer),
-                        kind,
-                    ),
-                    (value, dependencies),
-                );
+                reads.insert(coordinate, (value, dependencies));
             } else if let Some(variable) = source.written_variable() {
                 // Registered names use the exact read table, including its
                 // lexical address dependencies, just like structural reads.
@@ -2906,6 +2946,15 @@ impl<'a> TermRewrite<'a> {
         } else {
             Some(result)
         }
+    }
+
+    fn comparison_read_replacement(
+        &self,
+        operand: MachineOperandView<'_>,
+    ) -> Option<&'a WrittenWordSlot> {
+        let reads = self.comparison_reads?;
+        let (replacement, dependencies) = reads.get(&comparison_read_coordinate(operand)?)?;
+        (!dependencies.is_bound_in(&self.scope)).then_some(replacement)
     }
 
     fn empty() -> Self {
@@ -4852,7 +4901,10 @@ impl<'a> TermRewrite<'a> {
             pointer,
         } = &term.node
             && let Some(reads) = self.comparison_algebraic_reads
-            && let Some(replacement) = reads.get(&(memory.clone(), pointer.as_ref().clone()))
+            && let Some(replacement) = reads.get(&(
+                KernelMemoryRead::at(memory.clone(), pointer),
+                LoadKind::of_algebraic(&term.algebraic_type),
+            ))
         {
             self.changed = true;
             return replacement.clone();
@@ -5130,6 +5182,92 @@ impl<'a> TermRewrite<'a> {
         Some(result)
     }
 
+    fn mixed_integer_call_operands(
+        &self,
+        application: &SharedPureApplication,
+    ) -> Option<Vec<Option<KernelTerm>>> {
+        // An exact compound source has additional native spelling rules.
+        if renaming()
+            || self.bitvector.is_some_and(|(source, _)| {
+                source
+                    .variable()
+                    .is_none_or(crate::kernel::is_load_variable)
+            })
+        {
+            return None;
+        }
+        let mut boxed = false;
+        let mut descriptors = false;
+        let operands = (0..application.arity())
+            .map(|index| {
+                if let Some(root) = integer_call_machine_operand(application, index) {
+                    boxed = true;
+                    Some(Some(root))
+                } else {
+                    match application.descriptor_argument(index)? {
+                        PureFunctionArgument::Integer(_) => {}
+                        PureFunctionArgument::SharedMachine(word)
+                            if word
+                                .shared_operand()
+                                .zip(word.written_root())
+                                .is_some_and(|(shared, written)| shared.id() == written.id()) => {}
+                        _ => return None,
+                    }
+                    descriptors = true;
+                    Some(None)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (boxed && descriptors).then_some(operands)
+    }
+
+    fn replay_mixed_integer_call(
+        &mut self,
+        application: &SharedPureApplication,
+        operands: Vec<Option<KernelTerm>>,
+    ) -> Option<SharedPureApplication> {
+        use crate::kernel::ApplicationSlotRewrite as Rewrite;
+
+        let mut actions = Vec::with_capacity(operands.len());
+        for (index, operand) in operands.into_iter().enumerate() {
+            let action = if let Some(root) = operand {
+                let rewritten = self.shared_machine_operand(&root)?;
+                if rewritten.id() == root.id() {
+                    Rewrite::Keep
+                } else {
+                    Rewrite::BoxedMachine(rewritten)
+                }
+            } else {
+                let original = application.descriptor_argument(index)?;
+                let rewritten = self.argument(original);
+                let same_producer = match (original, &rewritten) {
+                    (
+                        PureFunctionArgument::Integer(before),
+                        PureFunctionArgument::Integer(after),
+                    ) => before.root().id() == after.root().id(),
+                    (
+                        PureFunctionArgument::SharedMachine(before),
+                        PureFunctionArgument::SharedMachine(after),
+                    ) => before
+                        .written_root()
+                        .zip(after.written_root())
+                        .is_some_and(|(before, after)| before.id() == after.id()),
+                    _ => unreachable!("admitted mixed Integer argument"),
+                };
+                if same_producer {
+                    Rewrite::Keep
+                } else {
+                    Rewrite::Descriptor(rewritten)
+                }
+            };
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            actions.push(action);
+        }
+        application.rebuild_slots(actions)
+    }
+
     fn argument(&mut self, a: &PureFunctionArgument) -> PureFunctionArgument {
         if self.checked_work_exhausted() {
             return exhausted_argument(a);
@@ -5143,7 +5281,7 @@ impl<'a> TermRewrite<'a> {
                 PureFunctionArgument::Integer(self.integer_shared(v).into())
             }
             PureFunctionArgument::Algebraic(v) => {
-                PureFunctionArgument::Algebraic(self.algebraic(v))
+                PureFunctionArgument::algebraic(self.algebraic(v))
             }
             PureFunctionArgument::ArrayRef {
                 point,
@@ -5470,6 +5608,17 @@ impl<'a> TermRewrite<'a> {
                 input().clone()
             }
             IntegerTerm::Variable(variable) => self.rewrite_integer_variable(*variable),
+            IntegerTerm::PureFunctionApplication(application)
+                if let Some(operands) = self.mixed_integer_call_operands(application) =>
+            {
+                let Some(rewritten) = self.replay_mixed_integer_call(application, operands) else {
+                    if self.refusal_status().is_none() {
+                        self.unsupported_integer_scope = true;
+                    }
+                    return exhausted_integer(input());
+                };
+                IntegerTerm::PureFunctionApplication(rewritten)
+            }
             IntegerTerm::PureFunctionApplication(application) => {
                 let mut arguments = Vec::with_capacity(application.arguments().len());
                 for argument in application.arguments() {
@@ -7154,11 +7303,7 @@ impl<'a> TermRewrite<'a> {
             if !self.begin_condition_view_visit(view) {
                 return StoredConditionTerm::constant(false);
             }
-            if let Some(roots) = self.retained_comparison_rewrite_roots(format, operands) {
-                return self.rewrite_retained_machine_comparison(format, relation, roots);
-            }
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-            return self.rewrite_machine_comparison(format, relation, [&left, &right]);
+            return self.replay_machine_comparison_operands(format, relation, operands);
         }
         self.rewrite_stored_machine_comparison(field)
             .or_else(|| self.rewrite_float_predicate(field.operand_view()))
@@ -7173,7 +7318,6 @@ impl<'a> TermRewrite<'a> {
     ) -> Option<StoredConditionTerm> {
         let view = field.producer_view();
         let (format, relation, operands) = view.comparison()?;
-        let roots = self.retained_comparison_rewrite_roots(format, operands);
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
@@ -7190,11 +7334,20 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        if let Some(roots) = roots {
-            return Some(self.rewrite_retained_machine_comparison(format, relation, roots));
+        Some(self.replay_machine_comparison_operands(format, relation, operands))
+    }
+
+    fn replay_machine_comparison_operands(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> StoredConditionTerm {
+        if let Some(roots) = self.retained_comparison_rewrite_roots(format, operands) {
+            return self.rewrite_retained_machine_comparison(format, relation, roots);
         }
         let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-        Some(self.rewrite_machine_comparison(format, relation, [&left, &right]))
+        self.rewrite_machine_comparison(format, relation, [&left, &right])
     }
 
     fn retained_comparison_rewrite_roots<'term>(
@@ -7217,26 +7370,9 @@ impl<'a> TermRewrite<'a> {
             .iter()
             .any(|root| matches!(root.node(), KernelTermNode::Match(_)))
         {
-            // The read batch can rewrite a simple choice without requesting
-            // either arm as a native word. Keep its exact guard and read keys.
-            let leaf = |term: &KernelTerm| {
-                matches!(
-                    term.node(),
-                    KernelTermNode::MachineLiteral(_)
-                        | KernelTermNode::Variable(_)
-                        | KernelTermNode::MemoryLoad { .. }
-                )
-            };
-            let choice = |term: &KernelTerm| {
-                matches!(term.node(), KernelTermNode::MachineIf { arguments }
-                    if matches!(arguments[0].node(), KernelTermNode::Variable(_))
-                        && arguments[1..].iter().all(leaf))
-            };
-            return (self.comparison_reads.is_some()
-                && !self.preserves_algebraic_matches()
-                && roots.into_iter().any(choice)
-                && roots.into_iter().all(|root| leaf(root) || choice(root)))
-            .then_some([(left, false), (right, false)]);
+            return self
+                .can_replay_retained_read_operands(roots)
+                .then_some([(left, false), (right, false)]);
         }
         let preserve = if format.format().bits() == 32 && self.preserves_algebraic_matches() {
             if format != MachineIntegerType::Int32 {
@@ -7250,6 +7386,30 @@ impl<'a> TermRewrite<'a> {
             [false; 2]
         };
         Some([(left, preserve[0]), (right, preserve[1])])
+    }
+
+    /// The read batch can rewrite direct reads and simple choices through
+    /// their written read coordinates.
+    fn can_replay_retained_read_operands(&self, roots: [&KernelTerm; 2]) -> bool {
+        let leaf = |term: &KernelTerm| {
+            matches!(
+                term.node(),
+                KernelTermNode::MachineLiteral(_)
+                    | KernelTermNode::Variable(_)
+                    | KernelTermNode::MemoryLoad { .. }
+            )
+        };
+        let choice = |term: &KernelTerm| {
+            matches!(term.node(), KernelTermNode::MachineIf { arguments }
+                if matches!(arguments[0].node(), KernelTermNode::Variable(_))
+                    && arguments[1..].iter().all(leaf))
+        };
+        self.comparison_reads.is_some()
+            && !self.preserves_algebraic_matches()
+            && roots.into_iter().any(|root| {
+                matches!(root.node(), KernelTermNode::MemoryLoad { .. }) || choice(root)
+            })
+            && roots.into_iter().all(|root| leaf(root) || choice(root))
     }
 
     fn preserve_simple_machine_match(root: &KernelTerm) -> Option<bool> {
@@ -7417,8 +7577,9 @@ impl<'a> TermRewrite<'a> {
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-        let written = [left.as_ref(), right.as_ref()];
+        let written = std::cell::OnceCell::new();
+        let written =
+            || written.get_or_init(|| operands.map(MachineOperandView::written_predicate_operand));
         let cited = self
             .logical_conditions
             .filter(|conditions| !conditions.is_empty())
@@ -7431,7 +7592,9 @@ impl<'a> TermRewrite<'a> {
                 }
                 [true, false].into_iter().find(|truth| {
                     graph.knows_int32_add_overflow_views(
-                        written.map(MachineOperandView::Old),
+                        written()
+                            .each_ref()
+                            .map(|word| MachineOperandView::Old(word.as_ref())),
                         *truth,
                     )
                 })
@@ -7445,7 +7608,28 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        let operands = written.map(|operand| self.bits(operand));
+        if !renaming()
+            && let [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ] = operands
+            && self.can_replay_retained_read_operands([left, right])
+        {
+            let [Some(left), Some(right)] =
+                [left, right].map(|root| self.shared_machine_operand(root))
+            else {
+                if self.refusal_status().is_none() {
+                    self.unsupported_integer_scope = true;
+                }
+                return Some(StoredConditionTerm::constant(false));
+            };
+            return Some(self.finish_condition(StoredConditionTerm::written_overflow(
+                format,
+                operation,
+                [&left, &right].map(MachineOperandView::Shared),
+            )));
+        }
+        let operands = written().each_ref().map(|operand| self.bits(operand));
         Some(self.finish_condition(StoredConditionTerm::written_overflow(
             format,
             operation,
@@ -7607,6 +7791,44 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    /// Check the written variable-plus-literal shape whose graph coordinates
+    /// preserve the registered 64-bit read.
+    fn retained_pointer_graph_additions(arguments: &[KernelTerm; 2]) -> bool {
+        let mut has_read = false;
+        for word in arguments {
+            let KernelTermNode::MachineBinary {
+                format: MachineIntegerType::UInt64,
+                operator: MachineBinaryOp::Add,
+                arguments: [base, offset],
+            } = word.node()
+            else {
+                return false;
+            };
+            let KernelTermNode::Variable(name) = base.node() else {
+                return false;
+            };
+            if !matches!(
+                word.ty(),
+                KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+            ) || base.ty() != &KernelType::Program(ProgramType::UInt64)
+                || !matches!(
+                    offset.node(),
+                    KernelTermNode::MachineLiteral(KernelMachineLiteral::UInt64(_))
+                )
+            {
+                return false;
+            }
+            if is_load_variable(name) {
+                if registered_load_kind_for_variable(name) != LoadKind::of_type(ProgramType::UInt64)
+                {
+                    return false;
+                }
+                has_read = true;
+            }
+        }
+        has_read
+    }
+
     fn pointer_comparison_claim(&mut self, root: KernelTerm, truth: bool) -> Proposition {
         // The word constructor can itself reduce a comparison with zero to
         // address equality. Apply the evidence rules to the resulting shape.
@@ -7635,14 +7857,41 @@ impl<'a> TermRewrite<'a> {
                     .is_some_and(|facts| !facts.is_empty())
                 || self.conditions.is_some_and(|facts| !facts.is_empty()) =>
             {
-                let [a, b] = arguments.each_ref().map(|word| {
-                    KernelTermExport::condition_machine_operand(word)
-                        .expect("rewritten address word")
-                });
-                self.uint64_equality_from_order([&a, &b].map(MachineOperandView::Old))
-                    || self
-                        .equality_graph
-                        .is_some_and(|graph| graph.are_uint64_equal(&a, &b))
+                let retained;
+                let written;
+                let operands = if self.equality_graph.is_some()
+                    && Self::retained_pointer_graph_additions(arguments)
+                {
+                    arguments.each_ref().map(MachineOperandView::Shared)
+                } else if arguments.iter().all(|word| {
+                    matches!(
+                        word.ty(),
+                        KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+                    ) && match word.node() {
+                        KernelTermNode::IntegerAddress { .. } => true,
+                        KernelTermNode::Variable(variable) => !is_load_variable(variable),
+                        _ => false,
+                    }
+                }) {
+                    // Keep the exact address producer and the unsigned carrier
+                    // used by the written order constructor.
+                    retained = arguments
+                        .each_ref()
+                        .map(|word| word.with_machine_observation_type(MachineIntegerType::UInt64));
+                    retained.each_ref().map(MachineOperandView::Shared)
+                } else {
+                    written = arguments.each_ref().map(|word| {
+                        KernelTermExport::condition_machine_operand(word)
+                            .expect("rewritten address word")
+                    });
+                    written.each_ref().map(MachineOperandView::Old)
+                };
+                self.uint64_equality_from_order(
+                    operands,
+                    StoredConditionTerm::written_unsigned_word64_order_views,
+                ) || self
+                    .equality_graph
+                    .is_some_and(|graph| graph.are_uint64_equal(operands[0], operands[1]))
             }
             _ => false,
         };
@@ -7789,7 +8038,15 @@ impl<'a> TermRewrite<'a> {
             })
     }
 
-    fn uint64_equality_from_order(&mut self, [a, b]: [MachineOperandView<'_>; 2]) -> bool {
+    fn uint64_equality_from_order<'word>(
+        &mut self,
+        [a, b]: [MachineOperandView<'word>; 2],
+        order_guard: impl Fn(
+            CompareRelation,
+            MachineOperandView<'word>,
+            MachineOperandView<'word>,
+        ) -> StoredConditionTerm,
+    ) -> bool {
         if self.collected_conditions.is_none()
             && self.conditions.is_none_or(HashMap::is_empty)
             && self.logical_conditions.is_none_or(HashMap::is_empty)
@@ -7797,8 +8054,8 @@ impl<'a> TermRewrite<'a> {
         {
             return false;
         }
-        let le = StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessEqual, a, b);
-        let lt = StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessThan, a, b);
+        let le = order_guard(CompareRelation::LessEqual, a, b);
+        let lt = order_guard(CompareRelation::LessThan, a, b);
         let proved =
             self.exact_guard_value(&le) == Some(true) && self.exact_guard_value(&lt) == Some(false);
         if let Some(conditions) = &mut self.collected_conditions {
@@ -7912,22 +8169,23 @@ impl<'a> TermRewrite<'a> {
         // Resolving a read can expose a closed comparison. Leave symbolic
         // comparisons as written for later checking.
         if self.comparison_reads.is_some()
-            && operands
-                .iter()
-                .all(|operand| operand.written_literal_bits().is_some())
+            && let [Some(left), Some(right)] =
+                operands.map(MachineOperandView::written_literal_bits)
         {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            if let [Some(left), Some(right)] = operands.map(MachineOperandView::written_literal)
+                && let Some(value) = left.compare_at(format, relation, &right)
+            {
+                return Some(StoredConditionTerm::constant(value));
+            }
+            let [left, right] =
+                [left, right].map(|(ty, bits)| OldMachineTerm::literal_word(ty, bits));
             return Some(StoredConditionTerm::machine_compare(
-                format,
-                relation,
-                left.into_owned(),
-                right.into_owned(),
+                format, relation, left, right,
             ));
         }
         if needs_index_guards
             && (self.collected_conditions.is_some() || self.conditions.is_some())
-            && let [left, right] = operands.map(MachineOperandView::written_predicate_operand)
-            && let Some(guards) = relation.uint64_index_order_guards(&left, &right)
+            && let Some(guards) = relation.uint64_index_order_guards(operands)
         {
             if let Some(conditions) = &mut self.collected_conditions {
                 conditions.extend(guards.iter().cloned());
@@ -7943,7 +8201,10 @@ impl<'a> TermRewrite<'a> {
         }
         if format == MachineIntegerType::Int64
             && relation == CompareRelation::Equal
-            && self.uint64_equality_from_order(operands)
+            && self.uint64_equality_from_order(
+                operands,
+                StoredConditionTerm::unsigned_word64_order_views,
+            )
         {
             return Some(StoredConditionTerm::constant(true));
         }
@@ -8617,16 +8878,7 @@ impl<'a> TermRewrite<'a> {
                 return count.clone();
             }
         }
-        if let Some(reads) = self.comparison_reads
-            && let Some(OldMachineTerm::MemoryLoad(memory, pointer, kind)) =
-                crate::kernel::eval::viewed_as_memory_load(v)
-            && let Some((replacement, variables)) = reads.get(&(
-                memory.seen_memory().arena_id(),
-                Address::from(pointer),
-                kind,
-            ))
-            && !variables.is_bound_in(&self.scope)
-        {
+        if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {
             self.changed = true;
             return replacement.written().clone();
         }
@@ -8726,8 +8978,24 @@ impl<'a> TermRewrite<'a> {
                 else_term,
             } => {
                 let preserve = self.preserves_machine_conditional(condition);
-                let condition = self.rewrite_conditional_guard(condition, preserve);
-                if !preserve && let Some(value) = condition.producer_view().constant() {
+                let original = condition;
+                let condition = self.rewrite_conditional_guard(original, preserve);
+                // A changed guard selects its arm as lowering does for the
+                // written conditional: rewriting `x` by `0` in
+                // `if (if x == 0u64 { 1 } else { y }) == 1 { 7 } else { 9 }`
+                // gives `7`, though the inner guard stays retained.
+                let truth = if preserve {
+                    None
+                } else {
+                    condition.producer_view().constant().or_else(|| {
+                        (!condition
+                            .producer_view()
+                            .syntax_equal(original.operand_view()))
+                        .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
+                        .flatten()
+                    })
+                };
+                if let Some(value) = truth {
                     return self.bits(if value { then_term } else { else_term });
                 }
                 let then_term = self.bits(then_term);
@@ -8952,6 +9220,115 @@ mod tests {
     };
 
     #[test]
+    fn bounded_uint64_index_keeps_the_legacy_compound_key_and_unsigned_limits() {
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+        use CompareRelation as R;
+        use MachineIntegerType::{Int64, UInt64};
+
+        let _session = VerificationSession::enter();
+        let max = i32::MAX as u128;
+        let word = |bits| KernelTerm::machine_word(UInt64, bits);
+        let sum = |left, right| {
+            KernelTerm::machine_binary_shared(UInt64, MachineBinaryOp::Add, [left, right])
+        };
+        let index = sum(
+            sum(
+                KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(989_101)),
+                word(3),
+            ),
+            word(5),
+        );
+        for (format, relation, arguments, truth, admitted) in [
+            (UInt64, R::LessEqual, [index.clone(), word(max)], true, true),
+            (
+                UInt64,
+                R::LessThan,
+                [index.clone(), sum(word(max), word(1))],
+                true,
+                true,
+            ),
+            (
+                UInt64,
+                R::GreaterEqual,
+                [word(max), index.clone()],
+                true,
+                true,
+            ),
+            (
+                UInt64,
+                R::GreaterThan,
+                [index.clone(), word(max)],
+                false,
+                true,
+            ),
+            (UInt64, R::LessThan, [index.clone(), word(0)], true, false),
+            (
+                UInt64,
+                R::LessEqual,
+                [index.clone(), word(max + 1)],
+                true,
+                false,
+            ),
+            (
+                UInt64,
+                R::LessEqual,
+                [index.clone(), KernelTerm::machine_word(Int64, max)],
+                true,
+                false,
+            ),
+            (Int64, R::LessEqual, [index.clone(), word(max)], true, false),
+        ] {
+            let root = KernelTerm::boolean_comparison_raw(format, relation, arguments);
+            let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let keys = bounded_uint64_indices(std::iter::once((&bound, &truth)));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(root.cached_predicate_operands().is_none());
+
+            let (legacy_format, legacy_relation, written) =
+                bound.written_comparison_operands().unwrap();
+            let (direction, [lower, upper]) =
+                directed_machine_comparison(legacy_relation, written, truth);
+            let legacy_limit = match direction {
+                Relation::LessEqual => upper.uint64_as_const(),
+                Relation::Less => upper.uint64_as_const().and_then(|n| n.checked_sub(1)),
+                _ => None,
+            };
+            assert_eq!(
+                legacy_format == UInt64 && legacy_limit.is_some_and(|n| u128::from(n) <= max),
+                admitted
+            );
+            assert_eq!(keys.len(), usize::from(admitted));
+            if admitted {
+                let expected =
+                    BoundedIndexKey::Term(SharedMachineIntegerTerm::index(Int64, lower.clone()));
+                assert!(keys.contains(&expected));
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_uint64_index_refuses_an_oversized_bound_without_opening_the_index() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let index = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt64),
+            "opaque_bounded_index".into(),
+            vec![],
+        );
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [index, KernelTerm::machine_word(format, 1 << 32)],
+        );
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(bounded_uint64_indices(std::iter::once((&bound, &true))).is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
+    }
+
+    #[test]
     fn scoped_call_carriers_keep_the_exact_nested_read_without_written_output() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -8970,7 +9347,7 @@ mod tests {
             }],
         };
         let collector = || CarrierVariables {
-            read_terms: Some(BTreeMap::new()),
+            read_terms: Some(CollectedReads::default()),
             ..Default::default()
         };
         let mut native = collector();
@@ -8978,13 +9355,8 @@ mod tests {
         let expected = KernelMemoryRead::at(point, &cell);
         assert!(native.program_values.contains(&variable));
         assert_eq!(
-            native
-                .read_terms
-                .as_ref()
-                .unwrap()
-                .values()
-                .collect::<Vec<_>>(),
-            vec![&expected],
+            native.read_terms.as_ref().unwrap().ordered,
+            vec![(expected, kind)],
         );
         for root in [
             KernelTerm::owned_written_machine_operand(format, written.clone()),
@@ -9467,7 +9839,7 @@ mod tests {
                 PureFunctionArgument::Value(ProgramValue::Int32(
                     OldMachineTerm::ClickFunctionApplication {
                         name: "observe".into(),
-                        arguments: vec![PureFunctionArgument::Algebraic(value.clone())],
+                        arguments: vec![PureFunctionArgument::algebraic(value.clone())],
                     },
                 ))
             };
@@ -10431,20 +10803,21 @@ mod tests {
         );
         let outer = KernelTerm::checked_call(ty, "outer_mixed".into(), vec![call.clone()]);
         let mut carriers = CarrierVariables {
-            read_terms: Some(BTreeMap::new()),
+            read_terms: Some(CollectedReads::default()),
             ..CarrierVariables::default()
         };
         let exports = KernelTermExport::machine_export_count();
         collect_numeric_carriers(std::slice::from_ref(&outer), &mut carriers);
         assert!(carriers.program_values.contains(&variable));
         assert_eq!(carriers.integer, BTreeSet::from([integer]));
-        let mut selected = carriers.read_terms.unwrap().into_iter();
-        let ((_, address, kind), read) = selected.next().expect("retained read");
+        let mut selected = carriers.read_terms.unwrap().ordered.into_iter();
+        for exact in [true, false] {
+            let (read, kind) = selected.next().expect("retained read");
+            assert_eq!(kind, LoadKind::UInt16);
+            assert_eq!(read.parts().0.is_exact_read(), exact);
+            assert_eq!(read.parts().1, cell.shared());
+        }
         assert!(selected.next().is_none());
-        assert_eq!(address, cell);
-        assert_eq!(kind, LoadKind::UInt16);
-        assert!(read.parts().0.is_exact_read());
-        assert_eq!(read.parts().1, cell.shared());
 
         let mut carriers = CarrierVariables {
             pointer_terms: Some(Vec::new()),
@@ -10502,7 +10875,7 @@ mod tests {
     }
 
     #[test]
-    fn read_inputs_keep_the_first_selected_point_without_rendering_the_leaf() {
+    fn read_inputs_keep_distinct_written_selections_without_rendering_the_leaf() {
         for exact_first in [false, true] {
             let _session = VerificationSession::enter();
             let point = ExecutionState::new()
@@ -10535,11 +10908,13 @@ mod tests {
             collector.collect_read_terms();
             collector.collect(&fact);
             let mut reads = collector.take_read_inputs();
-            let (read, kind) = reads.next().expect("selected read");
+            for exact in [exact_first, !exact_first] {
+                let (read, kind) = reads.next().expect("selected read");
+                assert_eq!(kind, LoadKind::Int32);
+                assert_eq!(read.parts().0.is_exact_read(), exact);
+                assert_eq!(read.parts().1, address.shared());
+            }
             assert!(reads.next().is_none());
-            assert_eq!(kind, LoadKind::Int32);
-            assert_eq!(read.parts().0.is_exact_read(), exact_first);
-            assert_eq!(read.parts().1, address.shared());
             assert!(roots.iter().all(|root| !root.has_cached_machine_leaf()));
         }
     }
@@ -10796,6 +11171,270 @@ mod tests {
     }
 
     #[test]
+    fn pointer_word_claim_checks_retained_address_and_variable_without_export() {
+        let _session = VerificationSession::enter();
+        let binding = LocalBindingId::new(
+            LocalFunctionId::new(None, "address_word_claim".into()),
+            false,
+            0,
+            Some("cell".into()),
+        );
+        binding.initialize_program_type(ProgramType::Int32);
+        let address = Address::new(
+            AddressBase::AutomaticLocal {
+                binding,
+                instance: LocalStorageInstance::Implicit,
+            },
+            AddressOffset::constant(4),
+        );
+        let variable = Variable(998_049);
+        let left = OldMachineTerm::object_pointer_address(address.clone(), None);
+        let right = OldMachineTerm::var(variable);
+        let format = MachineIntegerType::Int64;
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [
+                KernelTerm::shared_pointer_address_observation(
+                    format,
+                    address.shared().clone(),
+                    AddressObjectClass::NONE,
+                ),
+                KernelTerm::variable(KernelType::Program(ProgramType::Int64), variable),
+            ],
+        );
+        let le = StoredConditionTerm::uint64_less_equal(left.clone(), right.clone());
+        let lt = StoredConditionTerm::uint64_less_than(left.clone(), right.clone());
+        let incomplete = HashMap::from([(le.clone(), true)]);
+        let complete = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+        let mut graph = crate::kernel::equality_graph::EqualityGraph::default();
+        assert!(graph.add_uint64_equality(&left, &right));
+
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_conditions(&incomplete);
+        rewrite.collected_conditions = Some(Vec::new());
+        let Proposition::ConditionIs(unproved, false) =
+            rewrite.pointer_comparison_claim(root.clone(), false)
+        else {
+            panic!("expected the original negative comparison");
+        };
+        assert_eq!(unproved.root(), Some(&root));
+        let guards = rewrite.collected_conditions.take().unwrap();
+        assert_eq!(guards.len(), 2);
+        for guard in &guards {
+            let (carrier, _, operands) = guard.producer_view().comparison().unwrap();
+            assert_eq!(carrier, MachineIntegerType::UInt64);
+            assert!(
+                operands[0]
+                    .integer_address()
+                    .is_some_and(|actual| actual.same_written_producer(address.shared()))
+            );
+            assert_eq!(operands[1].variable(), Some(&variable));
+            assert!(operands.iter().all(|operand| matches!(
+                operand,
+                MachineOperandView::Shared(root) if root.ty() == &KernelType::Program(ProgramType::UInt64)
+            )));
+        }
+        assert_eq!(
+            TermRewrite::for_conditions(&complete)
+                .pointer_comparison_claim(root.clone(), false)
+                .literal_condition(),
+            Some((true, false))
+        );
+        let empty = HashMap::new();
+        assert_eq!(
+            TermRewrite::for_conditions_with_graph(&empty, &graph)
+                .pointer_comparison_claim(root, true)
+                .literal_condition(),
+            Some((true, true))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(guards[0].matches_written_field(&le));
+        assert!(guards[1].matches_written_field(&lt));
+    }
+
+    #[test]
+    fn pointer_word_claim_queries_registered_additions_without_export() {
+        use crate::kernel::equality_graph::EqualityGraph;
+        use MachineOperandView as V;
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let memory = SymbolicMemory::new();
+        let cell = Address::symbolic(Variable(998_051));
+        let names: [Variable; 2] = std::array::from_fn(|_| {
+            crate::kernel::eval::load_variable_for_exact_cell(
+                &ProgramPoint::starting_at(&memory),
+                &cell,
+                LoadKind::Bits64,
+                8,
+            )
+        });
+        assert_ne!(names[0], names[1]);
+        let reads = names
+            .map(|name| crate::kernel::eval::registered_scalar_read_term(&name, format).unwrap());
+        let read_points = reads
+            .each_ref()
+            .map(|read| V::Shared(read).written_read_point().unwrap().0);
+        assert_ne!(read_points[0].read_key(), read_points[1].read_key());
+
+        let variable = |name| KernelTerm::variable(KernelType::Program(ProgramType::UInt64), name);
+        let bridge = variable(Variable(998_052));
+        let target = variable(Variable(998_053));
+        let add = |base, bits| {
+            KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [base, KernelTerm::machine_word(format, bits)],
+            )
+        };
+        let queries = [0, 7, u128::from(u64::MAX)]
+            .map(|bits| names.map(|name| [add(variable(name), bits), add(target.clone(), bits)]));
+        let native_queries = queries.each_ref().map(|pairs| {
+            pairs.each_ref().map(|pair| {
+                pair.each_ref()
+                    .map(|word| KernelTermExport::condition_machine_operand(word).unwrap())
+            })
+        });
+        let claims = native_queries.each_ref().map(|pairs| {
+            pairs.each_ref().map(|pair| {
+                let addresses = pair.clone().map(Address::from_integer_address);
+                KernelTermImport::for_exact_field_inputs().integer_address_equality(
+                    MachineIntegerType::Int64,
+                    addresses.each_ref().map(Address::shared),
+                )
+            })
+        });
+        let order_graph = EqualityGraph::default();
+        for (claims, pairs) in claims.iter().zip(&native_queries) {
+            for (claim, [left, right]) in claims.iter().zip(pairs) {
+                let le = StoredConditionTerm::uint64_less_equal(left.clone(), right.clone());
+                let lt = StoredConditionTerm::uint64_less_than(left.clone(), right.clone());
+                let both = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+                let sibling = HashMap::from([(le.clone(), true)]);
+                let exports = KernelTermExport::machine_export_count();
+                let mut rewrite = TermRewrite::for_conditions_with_graph(&both, &order_graph);
+                rewrite.collected_conditions = Some(Vec::new());
+                assert_eq!(
+                    rewrite
+                        .pointer_comparison_claim(claim.clone(), true)
+                        .literal_condition(),
+                    Some((true, true)),
+                );
+                assert_eq!(
+                    TermRewrite::for_conditions_with_graph(&sibling, &order_graph)
+                        .pointer_comparison_claim(claim.clone(), true)
+                        .literal_condition(),
+                    None,
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                let guards = rewrite.collected_conditions.as_ref().unwrap();
+                assert_eq!(guards.len(), 2);
+                assert!(guards[0].matches_written_field(&le));
+                assert!(guards[1].matches_written_field(&lt));
+            }
+        }
+        for (selected, name) in names.into_iter().enumerate() {
+            let native_read = OldMachineTerm::var(name);
+            for read in [V::Old(&native_read), V::Shared(&reads[selected])] {
+                let facts = [
+                    [read, V::Shared(&bridge)],
+                    [V::Shared(&bridge), V::Shared(&target)],
+                ];
+                for order in [[0, 1], [1, 0]] {
+                    let parent = EqualityGraph::default();
+                    let checkpoint = parent.read_equality_checkpoint();
+                    let mut branch = parent.clone();
+                    let mut replay = parent.input_root();
+                    for [left, right] in order.map(|i| facts[i]) {
+                        assert!(branch.add_uint64_equality(left, right));
+                    }
+                    assert!(replay.append_inputs_from(&branch));
+                    for graph in [&branch, &replay] {
+                        let delta = graph.read_equalities_since(&checkpoint);
+                        let [Proposition::ConditionIs(premise, true)] = delta.equalities.as_slice()
+                        else {
+                            panic!("one admitted read");
+                        };
+                        let (_, _, [operand, _]) = premise.producer_view().comparison().unwrap();
+                        let (point, address, kind) = operand.written_read_point().unwrap();
+                        assert!(
+                            point.written_read_key() == read_points[selected].written_read_key()
+                        );
+                        assert!(address.shared().same_written_producer(cell.shared()));
+                        assert_eq!(kind, LoadKind::Bits64);
+                    }
+                    for (graph, admitted) in [(&parent, false), (&branch, true), (&replay, true)] {
+                        let legacy = graph.clone();
+                        for (claims, native_pairs) in claims.iter().zip(&native_queries) {
+                            for (index, (root, [left, right])) in
+                                claims.iter().zip(native_pairs).enumerate()
+                            {
+                                let expected = admitted && index == selected;
+                                let exports = KernelTermExport::machine_export_count();
+                                let result =
+                                    TermRewrite::for_conditions_with_graph(&HashMap::new(), graph)
+                                        .pointer_comparison_claim(root.clone(), true);
+                                assert_eq!(
+                                    result.literal_condition(),
+                                    expected.then_some((true, true))
+                                );
+                                if !expected {
+                                    assert!(
+                                        matches!(result, Proposition::ConditionIs(ref field, true)
+                                        if field.root() == Some(root))
+                                    );
+                                }
+                                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                                assert_eq!(legacy.are_uint64_equal(left, right), expected);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn written_uint64_order_replays_selected_arm_with_both_branch_facts() {
+        let _session = VerificationSession::enter();
+        let unsigned = MachineIntegerType::UInt64;
+        let selected = KernelTerm::machine_if_shared(
+            unsigned,
+            [
+                KernelTerm::boolean_literal(true),
+                KernelTerm::written_machine_literal(unsigned, (1u128 << 64) + 1),
+                KernelTerm::machine_word(unsigned, 7),
+            ],
+        );
+        let one = KernelTerm::machine_word(unsigned, 1);
+        let words = [&selected, &one]
+            .map(|root| KernelTermExport::condition_machine_operand(root).unwrap());
+        let le = StoredConditionTerm::uint64_less_equal(words[0].clone(), words[1].clone());
+        let lt = StoredConditionTerm::uint64_less_than(words[0].clone(), words[1].clone());
+        assert_eq!(le.producer_view().constant(), Some(true));
+        assert_eq!(lt.producer_view().constant(), Some(false));
+        let branch = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+        let operands = [&selected, &one].map(MachineOperandView::Shared);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(
+            TermRewrite::for_conditions(&branch).uint64_equality_from_order(
+                operands,
+                StoredConditionTerm::written_unsigned_word64_order_views,
+            )
+        );
+        for sibling in [HashMap::from([(le, true)]), HashMap::from([(lt, false)])] {
+            assert!(
+                !TermRewrite::for_conditions(&sibling).uint64_equality_from_order(
+                    operands,
+                    StoredConditionTerm::written_unsigned_word64_order_views,
+                )
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn general_rewrite_reads_stored_pointer_equality_operands() {
         let _session = VerificationSession::enter();
         let wide = |id, count| {
@@ -10921,9 +11560,16 @@ mod tests {
                     "mixed_scalar_reads".into(),
                     arguments,
                 );
-                KernelTermImport::default().machine_call(format, &application)
+                // Default import of a SharedMachine descriptor takes the
+                // common numeric observation. The two slots already share
+                // that observation before the collector visits them.
+                let count = if descriptor_only { 1 } else { 2 };
+                (
+                    KernelTermImport::default().machine_call(format, &application),
+                    count,
+                )
             });
-            for call in std::iter::once(pure).chain(mixed) {
+            for (call, count) in std::iter::once((pure, 2)).chain(mixed) {
                 let guard = KernelTerm::boolean_comparison_raw(
                     format,
                     CompareRelation::Equal,
@@ -10936,11 +11582,13 @@ mod tests {
                 collector.collect_read_terms();
                 collector.collect(&fact);
                 let mut reads = collector.take_read_inputs();
-                let (read, kind) = reads.next().unwrap();
+                for exact in [exact_first, !exact_first].into_iter().take(count) {
+                    let (read, kind) = reads.next().unwrap();
+                    assert_eq!(kind, LoadKind::Int32);
+                    assert_eq!(read.parts().0.is_exact_read(), exact);
+                    assert_eq!(read.parts().1, address.shared());
+                }
                 assert!(reads.next().is_none());
-                assert_eq!(kind, LoadKind::Int32);
-                assert_eq!(read.parts().0.is_exact_read(), exact_first);
-                assert_eq!(read.parts().1, address.shared());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert!(!call.node().written_call_has_native_output());
                 if let Some(application) = call.captured_machine_application() {
@@ -11192,7 +11840,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::var(integer_source).into()),
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(c_source))),
-                PureFunctionArgument::Algebraic(algebraic_from),
+                PureFunctionArgument::algebraic(algebraic_from),
             ],
         ));
         let mut rewrite = TermRewrite::for_typed_variables(
@@ -11214,7 +11862,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
                 PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(replacement))),
-                PureFunctionArgument::Algebraic(algebraic_to.clone()),
+                PureFunctionArgument::algebraic(algebraic_to.clone()),
             ]
         );
 
@@ -12517,6 +13165,161 @@ pub(crate) fn without_match_reduction<R>(operation: impl FnOnce() -> R) -> R {
 mod comparison_read_batch_tests {
     use super::*;
 
+    #[test]
+    fn batch_read_comparison_refuses_unadmitted_sibling_at_equal_memory() {
+        use crate::kernel::equality_graph::EqualityGraph;
+
+        let _session = VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let cell = Address::symbolic(Variable(401_030));
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let points = [(); 2].map(|_| ProgramPoint::starting_at(&memory).for_exact_read());
+        assert_eq!(
+            points[0].seen_memory().arena_id(),
+            points[1].seen_memory().arena_id()
+        );
+        assert_ne!(points[0].read_key(), points[1].read_key());
+        assert!(points[0].written_read_key() != points[1].written_read_key());
+        let named = points.each_ref().map(|point| {
+            OldMachineTerm::var(crate::kernel::eval::load_variable_for_exact_cell(
+                point,
+                &cell,
+                kind,
+                kind.byte_width(),
+            ))
+        });
+        let reads = named.each_ref().map(|name| {
+            crate::kernel::registered_load_term_for_variable(name.written_variable().unwrap())
+                .unwrap()
+        });
+        let retained = reads.each_ref().map(|read| {
+            let (point, address, kind) =
+                MachineOperandView::Old(read).written_read_parts().unwrap();
+            KernelTerm::scalar_read_descriptor(format, point, address, kind).unwrap()
+        });
+        let coordinates = reads
+            .each_ref()
+            .map(|read| comparison_read_coordinate(MachineOperandView::Old(read)).unwrap());
+        for (name, coordinate) in named.iter().zip(&coordinates) {
+            assert_eq!(
+                comparison_read_coordinate(MachineOperandView::Old(name)).as_ref(),
+                Some(coordinate),
+            );
+        }
+        let value = OldMachineTerm::uint64_constant(7);
+        let retained_value = KernelTerm::machine_word(format, 7);
+        let parent = EqualityGraph::default();
+        let proved = Proposition::condition_is(StoredConditionTerm::constant(true), true);
+        let goals = [0, 1].map(|index| {
+            let native = StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [&reads[index], &value],
+            );
+            let shared = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                [&retained[index], &retained_value].map(MachineOperandView::Shared),
+            );
+            [native, shared].map(|condition| Proposition::condition_is(condition, true))
+        });
+
+        for selected in [0, 1] {
+            let mut branch = parent.clone();
+            assert!(branch.add_uint64_equality(&reads[selected], &value));
+            let mut replay = parent.input_root();
+            assert!(replay.append_inputs_from(&branch));
+            for graph in [&branch, &replay] {
+                assert!(graph.are_uint64_equal(&reads[selected], &value));
+                assert!(!graph.are_uint64_equal(&reads[1 - selected], &value));
+            }
+
+            let sibling = 1 - selected;
+            for (goal, sibling_goal) in goals[selected].iter().zip(&goals[sibling]) {
+                let other_reads =
+                    Proposition::And(Box::new(sibling_goal.clone()), Box::new(goal.clone()));
+                let combined = Proposition::And(Box::new(goal.clone()), Box::new(other_reads));
+                let mut collector = IntegerSubstitutionVariableCollector::uncharged();
+                collector.collect_read_terms();
+                collector.collect(&combined);
+                let collected: Vec<_> = collector.take_read_inputs().collect();
+                assert_eq!(
+                    collected,
+                    [coordinates[selected].clone(), coordinates[sibling].clone()]
+                );
+
+                for source in [&reads[selected], &named[selected]] {
+                    let replacement = [(source.clone(), value.clone())];
+                    assert_eq!(
+                        TermRewrite::comparison_read_batch(goal, replacement.clone()),
+                        Some(proved.clone()),
+                    );
+                    assert_eq!(
+                        TermRewrite::comparison_read_batch(sibling_goal, replacement),
+                        Some(sibling_goal.clone()),
+                        "source {selected} must preserve the sibling producer",
+                    );
+                }
+                let replacements = [
+                    (reads[selected].clone(), OldMachineTerm::uint64_constant(9)),
+                    (reads[sibling].clone(), value.clone()),
+                ];
+                assert_eq!(
+                    TermRewrite::comparison_read_batch(goal, replacements),
+                    Some(Proposition::condition_is(
+                        StoredConditionTerm::constant(false),
+                        true
+                    )),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn batch_read_comparison_keeps_two_written_selections_of_one_version() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let points = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ];
+        assert_eq!(points[0].read_key(), points[1].read_key());
+        assert!(points[0].written_read_key() != points[1].written_read_key());
+        let cell = Address::symbolic(Variable(401_031));
+        let format = MachineIntegerType::Int32;
+        let goal = |point: &ProgramPoint| {
+            let read =
+                KernelTerm::scalar_read_descriptor(format, point, &cell, LoadKind::Int32).unwrap();
+            let seven = KernelTerm::int32_literal(7);
+            Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format,
+                    CompareRelation::Equal,
+                    [&read, &seven].map(MachineOperandView::Shared),
+                ),
+                true,
+            )
+        };
+        let goals = points.each_ref().map(goal);
+        for selected in [0, 1] {
+            let replacement = [(
+                OldMachineTerm::read_named(points[selected].clone(), cell.clone(), LoadKind::Int32),
+                OldMachineTerm::constant(7),
+            )];
+            assert_eq!(
+                TermRewrite::comparison_read_batch(&goals[selected], replacement.clone())
+                    .unwrap()
+                    .literal_condition(),
+                Some((true, true)),
+            );
+            assert_eq!(
+                TermRewrite::comparison_read_batch(&goals[1 - selected], replacement),
+                Some(goals[1 - selected].clone()),
+            );
+        }
+    }
+
     fn atom(value: OldMachineTerm) -> Proposition {
         Proposition::Predicate {
             name: "selected_read".into(),
@@ -12574,6 +13377,102 @@ mod comparison_read_batch_tests {
                 assert!(
                     matches!(&result, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [_, _], _))))
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn batch_read_order_keeps_the_unselected_operand_in_its_written_slot() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let points = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ];
+        let addresses = [401_032, 401_033].map(|id| Address::symbolic(Variable(id)));
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::Bits64;
+        let reads: [KernelTerm; 2] = std::array::from_fn(|index| {
+            KernelTerm::scalar_read_descriptor(format, &points[index], &addresses[index], kind)
+                .unwrap()
+        });
+        let relation = CompareRelation::LessThan;
+        let input = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                relation,
+                reads.each_ref().map(MachineOperandView::Shared),
+            ),
+            true,
+        );
+
+        for selected in [0, 1] {
+            let word = 1 << 63;
+            let source = OldMachineTerm::read_named(
+                points[selected].clone(),
+                addresses[selected].clone(),
+                kind,
+            );
+            let sibling = 1 - selected;
+            let result = TermRewrite::comparison_read_batch(
+                &input,
+                [(source, OldMachineTerm::uint64_constant(word))],
+            )
+            .unwrap();
+            let Proposition::ConditionIs(result, true) = result else {
+                panic!("expected symbolic order after one read replacement");
+            };
+            let (actual_format, actual_relation, operands) =
+                result.producer_view().comparison().unwrap();
+            assert_eq!((actual_format, actual_relation), (format, relation));
+            assert_eq!(operands[selected].uint64_constant(), Some(word));
+            let expected = MachineOperandView::Shared(&reads[sibling]);
+            let (point, _, load_kind) = operands[sibling].written_read_point().unwrap();
+            assert_eq!(load_kind, kind);
+            assert!(point.written_read_key() == points[sibling].written_read_key());
+            assert!(operands[sibling].same_written_cell(expected));
+        }
+    }
+
+    #[test]
+    fn batch_closed_literal_comparisons_match_the_native_constructor() {
+        use MachineIntegerType as Ty;
+
+        let _session = VerificationSession::enter();
+        let replacements = HashMap::new();
+        let cases = [
+            (Ty::Int8, [(Ty::Int8, 128), (Ty::Int8, 0)]),
+            (Ty::UInt16, [(Ty::UInt16, 0), (Ty::UInt16, 65_535)]),
+            (Ty::Int32, [(Ty::UInt32, 1 << 31), (Ty::Int32, 0)]),
+            (Ty::UInt32, [(Ty::Int32, 1 << 31), (Ty::UInt32, 0)]),
+            (Ty::Int64, [(Ty::Int64, 1 << 63), (Ty::Int64, 0)]),
+            (Ty::UInt64, [(Ty::UInt64, 1 << 63), (Ty::UInt64, 0)]),
+            (Ty::UInt64, [(Ty::UInt64, 1 << 63), (Ty::Int64, 1 << 63)]),
+            (Ty::Int128, [(Ty::Int128, 1 << 127), (Ty::Int128, 0)]),
+            (Ty::UInt128, [(Ty::UInt128, u128::MAX), (Ty::UInt128, 0)]),
+            (Ty::Int8, [(Ty::UInt8, 128), (Ty::Int8, 0)]),
+            (Ty::Int8, [(Ty::Int8, 256), (Ty::Int8, 0)]),
+        ];
+        for (format, pair) in cases {
+            for pair in [pair, [pair[1], pair[0]]] {
+                for relation in [CompareRelation::Equal, CompareRelation::LessThan] {
+                    let roots =
+                        pair.map(|(ty, bits)| KernelTerm::written_machine_literal(ty, bits));
+                    let root = KernelTerm::boolean_comparison_raw(format, relation, roots);
+                    let view = BooleanOperandView::Shared(&root);
+                    let (_, _, operands) = view.comparison().unwrap();
+                    let [left, right] =
+                        pair.map(|(ty, bits)| OldMachineTerm::literal_word(ty, bits));
+                    let expected =
+                        StoredConditionTerm::machine_compare(format, relation, left, right);
+                    let mut rewrite = TermRewrite::empty();
+                    rewrite.comparison_reads = Some(&replacements);
+                    assert_eq!(
+                        rewrite.reduce_machine_comparison(view, format, relation, operands),
+                        Some(expected),
+                        "{format:?} {relation:?} {pair:?}"
+                    );
+                }
             }
         }
     }
@@ -12816,12 +13715,16 @@ mod comparison_read_batch_tests {
                 LoadKind::Int32,
                 4,
             ));
-        for body_read in [read(binder.0), named_address_read.clone()] {
+        let written_address_read = crate::kernel::registered_load_term_for_variable(
+            named_address_read.written_variable().unwrap(),
+        )
+        .unwrap();
+        for body_read in [&written_address_read, &named_address_read] {
             let input = crate::kernel::quantifiers::test_forall(
                 BinderName::written("integer_k"),
                 binder,
                 Sort::Integer,
-                atom(body_read),
+                atom(body_read.clone()),
             );
             let expected = crate::kernel::quantifiers::test_forall(
                 BinderName::written("integer_k"),
@@ -12829,11 +13732,11 @@ mod comparison_read_batch_tests {
                 Sort::Integer,
                 atom(OldMachineTerm::constant(9)),
             );
-            for source in [read(binder.0), named_address_read.clone()] {
+            for source in [&written_address_read, &named_address_read] {
                 assert_eq!(
                     TermRewrite::comparison_read_batch(
                         &input,
-                        [(source, OldMachineTerm::constant(9)),]
+                        [(source.clone(), OldMachineTerm::constant(9)),]
                     ),
                     Some(expected.clone())
                 );

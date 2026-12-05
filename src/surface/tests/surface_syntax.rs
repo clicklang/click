@@ -4823,7 +4823,7 @@ fn a_rust_sidecar_writes_click_types_in_rust() {
         // A C sidecar keeps a comparison a proposition.
         (
             "verifying \"bytes.c\"; theorem t(x: uint32) { ensures 1 == (x > 3u32); }",
-            "expected `)`",
+            "a parenthesized comparison is not a value in a C or C++ sidecar",
         ),
     ] {
         let error = parser::parse(source).expect_err("the spelling is refused");
@@ -5926,24 +5926,43 @@ fn equality_of_values_whose_type_owns_a_cell_compares_the_cells() {
     let printed = super::super::printing::source_click_proposition;
     let value = ensures("fn same(b: Box<u32>) -> Box<u32> { ensures result == b; }");
     let (direct, cell) = conjuncts(&value).expect("the values' equality is two comparisons");
-    assert_eq!(printed(&direct), "(result as (uint32*)) == b");
+    assert_eq!(printed(&direct), "(result as *mut u32) == b");
     assert_eq!(printed(&cell), "*result == old(*b)");
+    // The conjunction lowers as `result == b` does, the nicer spelling.
+    assert_eq!(printed(&value), "result == b");
+    let entry_side = ensures("fn same(b: Box<u32>) -> Box<u32> { ensures old(b) == result; }");
+    let (direct, _) = conjuncts(&entry_side).expect("the values' equality");
+    assert_eq!(printed(&direct), "old(b as *mut u32) == result");
+    let entry_cast =
+        ensures("fn same(b: Box<u32>) -> Box<u32> { ensures old(b as *mut u32) == result; }");
+    assert!(conjuncts(&entry_cast).is_none(), "{entry_cast:?}");
     let read_back =
-        ensures("fn same(b: Box<u32>) -> Box<u32> { ensures (result as (uint32*)) == b; }");
+        ensures("fn same(b: Box<u32>) -> Box<u32> { ensures (result as *mut u32) == b; }");
     assert!(
         conjuncts(&read_back).is_none(),
         "a cast compares the direct parts alone: {read_back:?}"
     );
     let nested =
         ensures("fn same(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures result != old(b); }");
+    assert_eq!(printed(&nested), "result != old(b)");
     let SyntaxProposition::Not(nested) = nested else {
         panic!("`!=` negates the values' equality: {nested:?}");
     };
     let (outer_direct, inner) = conjuncts(&nested).expect("the outer boxes' equality");
-    assert_eq!(printed(&outer_direct), "(result as (uint32**)) == old(b)");
+    assert_eq!(
+        printed(&outer_direct),
+        "(result as *mut Box<u32>) == old(b)"
+    );
     let (inner_direct, innermost) = conjuncts(&inner).expect("the inner boxes' equality");
-    assert_eq!(printed(&inner_direct), "(*result as (uint32*)) == old(*b)");
+    assert_eq!(printed(&inner_direct), "(*result as *mut u32) == old(*b)");
     assert_eq!(printed(&innermost), "**result == old(**b)");
+    // At an abstract `T`, the direct part is a `T*`.
+    let generic = ensures("fn same<T>(b: Box<T>) -> Box<T> { ensures result == b; }");
+    let (direct, _) = conjuncts(&generic).expect("the values' equality");
+    assert_eq!(printed(&direct), "(result as *mut T) == b");
+    let generic_cast =
+        ensures("fn same<T>(b: Box<T>) -> Box<T> { ensures (result as *mut T) == b; }");
+    assert!(conjuncts(&generic_cast).is_none(), "{generic_cast:?}");
     let references = ensures("fn same(a: &u32, c: &u32) -> bool { ensures a == c; }");
     assert!(conjuncts(&references).is_none(), "{references:?}");
 }

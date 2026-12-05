@@ -13,7 +13,7 @@ use crate::kernel::{
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -167,6 +167,9 @@ struct OpaqueImport {
     private_birth_generation: u64,
     /// Stable arbitrary exact counts shared by all successors of this import.
     exact_entry_counts: Arc<Mutex<BTreeMap<ResourceDescription, Variable>>>,
+    /// The member each of those counts is the entry count of, so a fact
+    /// about one is spelled `old(count(R(a, k)))` by one lookup.
+    exact_entry_members: Arc<Mutex<HashMap<Variable, ResourceDescription>>>,
     /// The checked definition used to open this exact entry control for a
     /// read-only count observation. Current ownership is checked on each read.
     control: Option<(ResourceFact, Arc<CompositeResourceDefinition>)>,
@@ -1026,17 +1029,6 @@ impl CreationEvents {
         {
             return Err(CreationRefusal::OpaqueImportConflict);
         }
-        if let Some(OldMachineTerm::RetainedVariable(variable)) = &entry_count {
-            crate::kernel::model_fields::register_population_entry_count(
-                *variable.variable(),
-                crate::kernel::model_fields::PopulationEntryCount {
-                    family: Arc::from(description.family()),
-                    anchor: pointer.address().clone(),
-                    wildcards: description.population_arity().map_or(0, |arity| arity - 1),
-                    member: None,
-                },
-            );
-        }
         let has_symbolic_members = symbolic_members.is_some();
         let opaque_imports = self.0.opaque_imports.with_inserted(
             description.clone(),
@@ -1050,6 +1042,7 @@ impl CreationEvents {
                 private_members: PersistentMap::default(),
                 private_birth_generation: 0,
                 exact_entry_counts: Arc::new(Mutex::new(BTreeMap::new())),
+                exact_entry_members: Arc::new(Mutex::new(HashMap::new())),
                 control,
                 entry_owned_members: owned_members,
                 owned_members,
@@ -1495,6 +1488,47 @@ impl CreationEvents {
             })
     }
 
+    /// What `variable` is the function-entry count of: an imported
+    /// population's total or one exact member's count. One visit per
+    /// imported population, bounded by the contract's clauses, and one
+    /// lookup in each.
+    pub(in crate::kernel) fn entry_count_of(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<crate::kernel::model_fields::PopulationEntryCount> {
+        let anchor_of = |description: &ResourceDescription| match description.arguments().first() {
+            Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))) => {
+                Some(anchor.address().clone())
+            }
+            _ => None,
+        };
+        self.0
+            .opaque_imports
+            .iter()
+            .find_map(|(description, import)| {
+                crate::instrumentation::record_deterministic_work(1);
+                if import.entry_count_variable() == Some(variable) {
+                    return Some(crate::kernel::model_fields::PopulationEntryCount {
+                        family: Arc::from(description.family()),
+                        anchor: anchor_of(description)?,
+                        wildcards: description.population_arity().map_or(0, |arity| arity - 1),
+                        member: None,
+                    });
+                }
+                let members = import
+                    .exact_entry_members
+                    .lock()
+                    .expect("exact entry members");
+                let member = members.get(&variable)?;
+                Some(crate::kernel::model_fields::PopulationEntryCount {
+                    family: Arc::from(member.family()),
+                    anchor: anchor_of(member)?,
+                    wildcards: 0,
+                    member: Some(member.arguments().to_vec().into()),
+                })
+            })
+    }
+
     /// For a total a lock acquired, the program point the lock started from.
     pub(in crate::kernel) fn entry_count_acquired_point(
         &self,
@@ -1898,24 +1932,18 @@ impl CreationEvents {
             .map_err(CreationRefusal::from)
     }
 
-    /// A fresh entry count for the exact member `member`, registered so a
-    /// diagnostic spells it `old(count(R(a, k)))`.
-    fn fresh_member_entry_count(member: &ResourceDescription) -> Variable {
+    /// A fresh entry count for the exact member `member`, recorded against
+    /// the member so a diagnostic spells it `old(count(R(a, k)))`.
+    fn fresh_member_entry_count(
+        members: &Mutex<HashMap<Variable, ResourceDescription>>,
+        member: &ResourceDescription,
+    ) -> Variable {
         let variable =
             crate::kernel::Variable::allocate_fresh().expect("exact count identity exhausted");
-        if let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))) =
-            member.arguments().first()
-        {
-            crate::kernel::model_fields::register_population_entry_count(
-                variable,
-                crate::kernel::model_fields::PopulationEntryCount {
-                    family: Arc::from(member.family()),
-                    anchor: anchor.address().clone(),
-                    wildcards: 0,
-                    member: Some(member.arguments().to_vec().into()),
-                },
-            );
-        }
+        members
+            .lock()
+            .expect("exact entry members")
+            .insert(variable, member.clone());
         variable
     }
 
@@ -1953,7 +1981,9 @@ impl CreationEvents {
                         .lock()
                         .expect("exact entry counts")
                         .entry(key.clone())
-                        .or_insert_with(|| Self::fresh_member_entry_count(description)),
+                        .or_insert_with(|| {
+                            Self::fresh_member_entry_count(&import.exact_entry_members, description)
+                        }),
                 );
                 let change = import.named_counts.get(&key).cloned().unwrap_or_default();
                 return Ok(SymbolicPopulationCount {
@@ -2014,7 +2044,9 @@ impl CreationEvents {
                     .lock()
                     .expect("exact entry counts")
                     .entry(key)
-                    .or_insert_with(|| Self::fresh_member_entry_count(member)),
+                    .or_insert_with(|| {
+                        Self::fresh_member_entry_count(&import.exact_entry_members, member)
+                    }),
             );
             return Ok(SymbolicPopulationCount {
                 entry_count: entry_count.into(),

@@ -29,6 +29,25 @@ fn owned_generics::unboxed_word(x: u32) -> u32 {
     ensures result == x;
 }
 
+// `drop_nested` boxes a box by the generic `boxed` and reads the word back
+// out. Dropping the outer box is Rust's box drop: the box in it is dropped
+// first, by the same rule, `Box::drop<u32>(*b)`, and then the outer one,
+// `Box::drop<Box<u32>>(b)`, so nothing leaks. Each frees its allocation and
+// cell, unfolded from the whole `Box<Box<u32>>` that `boxed` returns.
+
+fn owned_generics::drop_nested(x: u32) -> u32 {
+    ensures result == x;
+} by {
+    // `Box::new` gives its box's parts; `boxed` takes a whole `Box<u32>`.
+    step_until(statement(0).call(1).entry);
+    fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
+    // `boxed` returns a whole `Box<Box<u32>>`; dropping it frees each box.
+    step_until(call(Box::drop<u32>, 0).entry);
+    unfold(Box<Box<u32>>(b));
+    unfold(Box<u32>(*b));
+    step_until(function.exit);
+}
+
 // `unwrap_nested` moves the inner box out of the outer one and frees the
 // outer one. A box's value is its address and the value in it, so
 // `result == old(*b)` says the inner box comes out with its `u32`:
@@ -82,4 +101,63 @@ fn owned_generics::wrap(b: Box<u32>) -> Box<Box<u32>> {
     consumes Box<u32>(b);
     produces Box<Box<u32>>(result);
     ensures *result == b;
+}
+
+// Dropping a value drops what it owns. `discard` drops a value of a type
+// parameter by the abstract drop, `mem::drop<T>`, which consumes `T(x)`;
+// `discard_box` drops the value in its box the same way before `Box::drop`
+// frees the box. At `Box<u32>`, `discard_nested`'s drop frees both boxes.
+
+fn owned_generics::discard<T>(x: T) {
+}
+
+fn owned_generics::discard_box<T>(b: Box<T>) {
+    consumes Box<T>(b);
+}
+
+fn owned_generics::discard_nested(x: u32) -> u32 {
+    ensures result == x;
+} by {
+    step_until(statement(0).call(1).entry);
+    fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
+    step_until(function.exit);
+}
+
+// A generic struct owns what its fields' values own: `Wrap<T>(w)` is
+// `T(w.value)`, and a `u32` field owns nothing. A by-value `w: Wrap<T>` and
+// a result `-> Wrap<T>` move it with no clause written, as `x: T` moves
+// `T(x)`. Dropping `w` is the abstract drop, `mem::drop<Wrap<T>>`, which
+// consumes `Wrap<T>(w)`. At `Wrap<Box<u32>>` it is the box's resource:
+// `wrap_nested` moves its box into a `Wrap` and frees it by dropping that.
+
+fn owned_generics::wrap_value<T>(value: T) -> owned_generics::Wrap<T> {
+    ensures result.value == value;
+    ensures result.count == 1u32;
+}
+
+fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {
+}
+
+fn owned_generics::wrap_nested(x: u32) -> u32 {
+    ensures result == x;
+} by {
+    step_until(statement(0).call(1).entry);
+    fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
+    step_until(function.exit);
+}
+
+// A box of a generic struct owns the struct's resource: `Box<Wrap<T>>(b)` is
+// the library's `Box<T>` clauses at `Wrap<T>`, so it holds `T((*b).value)`.
+// Dropping it drops the struct by `mem::drop<Wrap<T>>` before `Box::drop`
+// frees the box. At `Wrap<Box<u32>>`, `boxed_wrap_nested` frees both boxes.
+
+fn owned_generics::discard_boxed_wrap<T>(w: owned_generics::Wrap<T>) {
+}
+
+fn owned_generics::boxed_wrap_nested(x: u32) -> u32 {
+    ensures result == x;
+} by {
+    step_until(statement(0).call(1).entry);
+    fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
+    step_until(function.exit);
 }

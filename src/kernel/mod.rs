@@ -365,11 +365,11 @@ pub struct VerificationSessionState {
     arena: primitives::MemoryArenaState,
     point_nodes: primitives::program_point::session_nodes::PointNodes,
     loads: eval::LoadRegistryState,
-    model_fields: model_fields::ModelFieldRegistryState,
     blocks: primitives::BlockRegistriesState,
     conjunctions: resource_conjunction::Registry,
     required_constructions: spec::required_constructions::RequiredConstructionsState,
     opening_witnesses: u64,
+    mints: u64,
 }
 
 /// The kernel tables of the session a returned error was built in, which
@@ -436,6 +436,7 @@ impl VerificationSession {
             primitives::clear_shared_machine_variable_cache();
             reasoning::order_reasoning::clear_fold_affine_bases();
             quantifiers::reset_opening_witnesses(0);
+            model_fields::reset_mints(0);
             reasoning::clear_memory_lacks_variable();
             VERIFICATION_SESSION_GENERATION
                 .with(|generation| generation.set(generation.get().wrapping_add(1)));
@@ -485,11 +486,11 @@ impl VerificationSession {
             arena: primitives::capture_memory_arena(),
             point_nodes: primitives::program_point::session_nodes::capture(),
             loads: eval::capture_load_variable_registry(),
-            model_fields: model_fields::capture_model_field_registry(),
             blocks: primitives::capture_block_registries(),
             conjunctions: resource_conjunction::capture(),
             required_constructions: spec::required_constructions::capture_required_constructions(),
             opening_witnesses: quantifiers::opening_witness_count(),
+            mints: model_fields::mint_count(),
         }
     }
 
@@ -542,9 +543,9 @@ fn install_session_tables(state: &VerificationSessionState) {
     primitives::restore_memory_arena(&state.arena);
     primitives::program_point::session_nodes::restore(&state.point_nodes);
     eval::restore_load_variable_registry(&state.loads);
-    model_fields::restore_model_field_registry(&state.model_fields);
     primitives::restore_block_registries(&state.blocks);
     quantifiers::reset_opening_witnesses(state.opening_witnesses);
+    model_fields::reset_mints(state.mints);
     reasoning::clear_memory_lacks_variable();
     eval::clear_load_canonicalization_caches();
     memory_history::clear_canonical_form_caches();
@@ -570,6 +571,10 @@ pub fn clear_memory_resolution_memos_and_caches() {
 /// see `registered_load_origin_for_variable`. Ids stay session-wide.
 pub fn begin_load_origin_epoch() {
     eval::begin_load_origin_epoch();
+    // Memo entries earlier functions built are charged again on their first
+    // use, so a function's work is what verifying it alone costs.
+    crate::instrumentation::advance_memo_generation();
+    primitives::start_program_point_numbering();
 }
 
 impl Drop for VerificationSession {
@@ -581,6 +586,8 @@ impl Drop for VerificationSession {
 mod execution_facts;
 #[cfg(test)]
 pub(crate) use execution_facts::indexed_execution_facts;
+#[cfg(test)]
+pub(crate) use execution_facts::merged_index_facts;
 pub use execution_facts::{ExecutionFactSource, ExecutionFacts, ExecutionFactsIter};
 
 // Search has no authority to construct proof successors.

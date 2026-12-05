@@ -2137,6 +2137,8 @@ pub(super) fn combine_names_and_work_in_order(
         .stack_size(64 << 20)
         .spawn(move || {
             let sources = [("pipe.c", c_source.as_str())];
+            let combine_claim =
+                crate::surface::claim_labels::claim(&click_source, &sources, "} ‸by {");
             let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
                 if selected {
                     verify_c_sources_functions(&click_source, &sources, ["combine".to_string()])
@@ -2149,7 +2151,7 @@ pub(super) fn combine_names_and_work_in_order(
             });
             let work = samples
                 .into_iter()
-                .filter(|sample| sample.tactic.claim.starts_with("combine."))
+                .filter(|sample| sample.tactic.claim == combine_claim)
                 .map(|sample| {
                     (
                         format!(
@@ -2356,4 +2358,56 @@ test_batches! {
         execute_until_read_checks_access_and_retains_real_loaded_bounds,
         step_result_binding_names_checked_values_and_survives_overwrite,
     ],
+}
+
+/// A verification session numbers only the points of what it verifies,
+/// whichever entry point reached it. Resolving a source validates its
+/// definitions, and validating a resource whose facts read memory probes
+/// obligations, which numbers points; the source entry resolved inside the
+/// verification session and the project entry before it, so the two
+/// numbered the same proof differently, and a refusal whose goal nests by
+/// that numbering read differently in the gate than on the command line.
+#[test]
+fn source_and_project_entry_points_number_one_verification_alike() {
+    let c = "struct node { struct node *left; struct node *right; int32 augmented; };\n\
+             void set(struct node *n) { n->augmented = 1; }\n";
+    let click = r#"resource shape(node: struct node*) {
+    if node != 0 {
+        owns node->left;
+        owns node->right;
+        owns shape(node->left);
+        owns shape(node->right);
+        fact defined(node->left);
+        fact defined(node->right);
+    }
+}
+
+verifying "set.c";
+
+void set(struct node* n) {
+    requires n != 0;
+    views shape(n);
+    owns n->augmented;
+    ensures n->augmented == 2;
+}
+"#;
+    let sources = [("set.c", c)];
+    let from_source = verify_c_sources(click, &sources)
+        .expect_err("the stored value is not the promised one")
+        .report();
+    let source_points = crate::kernel::program_point_sequence_count();
+    let project = ClickProject::new(
+        "set.click",
+        [ClickModuleSource::new("set.click", click, [])],
+    );
+    let (_, verified) =
+        verify_project_with_summary(&project, &ProgramInputs::Bundle(sources.to_vec()))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    let from_project = verified
+        .expect_err("the stored value is not the promised one")
+        .report();
+    let project_points = crate::kernel::program_point_sequence_count();
+    assert_eq!(source_points, project_points);
+    // The project entry names the module its positions are in.
+    assert_eq!(from_source, from_project.replace("set.click:", ""));
 }

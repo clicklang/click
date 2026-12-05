@@ -4033,6 +4033,16 @@ fn program_function_entry_state_with(
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
+    // Setup ends at the proof entry's binding: copying each by-value
+    // argument into its parameter object is the call's first step, whose
+    // stores later reads are named by. Declaring the input objects is setup.
+    let closed;
+    let caller_state = if !input_aggregates && caller_state.in_function_entry_setup() {
+        closed = caller_state.clone().end_function_entry_setup();
+        &closed
+    } else {
+        caller_state
+    };
     let mut entry = crate::kernel::functions::bind_program_function_arguments_with(
         caller_state,
         function,

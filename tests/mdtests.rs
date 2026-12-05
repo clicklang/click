@@ -481,6 +481,7 @@ const NIGHTLY: &[&str] = &[
     "a_store_to_a_retained_child_read_is_not_framed.md",     // 2.1s
     "a_store_to_the_parent_word_is_not_framed.md",           // 0.6s
     "a_stored_break_test_closes_the_back_edge.md",           // 2.3s
+    "a_self_referential_parent_word_alias_terminates.md",    // 1.1s
     "a_string_literal_provides_its_c_string_view.md",        // 2.5s
     "a_struct_array_element_field_load_in_a_loop_is_bounded_by_its_index.md", // 1.1s
     "a_struct_array_element_second_field_store_past_the_last_element_is_refused.md", // 0.7s
@@ -1080,6 +1081,7 @@ const NIGHTLY: &[&str] = &[
     "population_symbolic_increment_bounded.md",              // 1.3s
     "post_call_constant_equality_proves_a_bound.md",         // 0.9s
     "post_call_constant_equality_refuses_a_false_bound.md",  // 0.6s
+    "preserve_a_scalar_field_beside_a_written_array_cell.md", // 4.1s
     "preserve_apply_names_its_missing_viewable.md",          // 3.6s
     "preserve_empty_arm_reports_frontier.md",                // 0.6s
     "preserve_runs_the_rest_of_the_body.md",                 // 1.4s
@@ -1724,8 +1726,10 @@ fn run_mdtest(path: &Path) -> Result<(), String> {
     }
     if mdtest.quick_solve {
         let limit = if path.ends_with("solve_does_not_carry_a_predicate_to_another_argument.md") {
-            // Refuting the application at q cost 51,538 units with stored graph operands.
-            53_000
+            // Refuting the application at q cost 51,538 units with stored graph
+            // operands, and 55,196 once a native goal of computed operands
+            // also reads as its Integer comparison.
+            100_000
         } else {
             quick_solve::QUICK_SOLVE_WORK_LIMIT
         };

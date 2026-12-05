@@ -32,8 +32,21 @@ It also verifies the static `buffer_skip_whitespace`:
   function exit on its own; the decrement path states the stored `uint64`
   value and converts it with `integer::uint64_subtract_to_integer`.
 
+It also verifies the static `parse_hex4`:
+
+- [Four hex digits](cjson-parse-hex4.click): with readable `input[0..4]`, when
+  all four bytes are hex digits (`0`-`9`, `A`-`F`, `a`-`f`) the result is their
+  big-endian value, `4096 * d0 + 256 * d1 + 16 * d2 + d3`; otherwise it is 0.
+  The loop invariant is one disjunct per pass count, giving the partial value
+  of the digits read so far. Each pass is proved per digit class and per pass
+  count: the class's theorem gives the digit's value, and the `h << 4` is
+  related to multiplication by 16 from the exact result's range. A byte in no
+  class is split at the boundaries the C tests (`< 48`, `< 65`, `< 97`) so each
+  test has one truth value, and its `return 0` proves the postconditions from
+  `not is_hex` of that byte.
+
 The proofs share a compiler import rooted at `cJSON_IsNumber`,
-`parse_string`, and `buffer_skip_whitespace`. The script
+`parse_string`, `buffer_skip_whitespace`, and `parse_hex4`. The script
 extracts the pinned commit, runs the upstream CMake build, and constructs a
 Click project from the C89, visibility, code-generation, and macro switches
 used here. It supplies GCC's system include directories in their native order.

@@ -219,9 +219,6 @@ impl<'a> Proof<'a> {
                 binding.instance()
             )));
         }
-        if let Some(identity) = identity.instance() {
-            crate::kernel::model_fields::register_instance_spelling(identity, binding.instance());
-        }
         bindings
             .insert(binding.binder_identity(), identity)
             .map_err(|()| {
@@ -942,6 +939,13 @@ impl<'a> Proof<'a> {
             self.facts(),
             prerequisite_policy,
         )?;
+        if let ProofStep::StepCall(transport) = &step {
+            checked.execution.core.state = with_call_map_source_names(
+                (*checked.execution.core.state).clone(),
+                transport.binders().iter().chain(transport.produced()),
+            )
+            .into();
+        }
         // A fact the statement introduces (a callee's `ensures`, a store's
         // value) is recorded under its readable spelling at the successor
         // state, so a later premise can name it without re-lowering it against
@@ -1194,6 +1198,10 @@ impl<'a> Proof<'a> {
             crate::surface::proof::execution_planning::refuse_or_record_open_obligation(error)?;
         }
         let added_facts = facts.introduced_since(self.facts()).unwrap_or_default();
+        let state = with_call_map_source_names(
+            state,
+            application.binders().iter().chain(application.produced()),
+        );
         let state = if let Some(outcome) = outcome {
             let mut updated = outcome.clone();
             Arc::make_mut(&mut updated.data).core.state = state.into();
@@ -2350,6 +2358,10 @@ impl<'a> Proof<'a> {
         for fact in &added {
             proof_facts = proof_facts.with_kernel_checked_fact(fact.clone());
         }
+        // Later loops' facts load from states derived from this loop's exit
+        // state. Reserving it once here lets each of them reserve only what
+        // differs, instead of walking back through every earlier loop.
+        proof_facts = proof_facts.with_reserved_state_memory(&execution.core.state);
         // Retain the expanded loop clause as checked evidence so
         // whole-claim expansion serializes it without consulting the
         // transitional builder record.
@@ -2588,4 +2600,23 @@ enum FrontierResult {
     Local(crate::kernel::BindingName),
     /// The typed result the step retained.
     Retained(u32),
+}
+
+/// `state` with each instance a call map names recorded under the caller's
+/// name for it, unless a binder named it first: the names a refusal about
+/// those instances spells.
+fn with_call_map_source_names<'b>(
+    mut state: crate::kernel::ExecutionState,
+    entries: impl Iterator<Item = &'b crate::surface::CallBinderBinding>,
+) -> crate::kernel::ExecutionState {
+    for binding in entries {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(identity) = binding
+            .resolve_identity(&state)
+            .and_then(|binder| binder.instance())
+        {
+            state = state.with_instance_source_name(identity, binding.instance());
+        }
+    }
+    state
 }

@@ -64,10 +64,12 @@ enum Grant {
         resource: &'static TypeResource,
         arguments: Vec<Vec<Token>>,
     },
-    /// A value of a type parameter moved in or out, `x: T`: what it owns,
-    /// `T(x)`, consumed from the caller or produced for it. The type
-    /// resource writer reads it as nothing where `T` is `Copy`.
-    Owned { parameter: String },
+    /// A value of a type parameter or of a generic crate struct's instance
+    /// moved in or out, `x: T` or `w: m::Wrap<T>`: what it owns, `T(x)` or
+    /// `m::Wrap<T>(w)`, consumed from the caller or produced for it, with
+    /// the type's tokens. The type resource writer reads it as nothing where
+    /// the value owns nothing, a `Copy` `T` or a struct of scalars.
+    Owned { owner: Vec<Token> },
 }
 
 /// A type resource the library declares, `type Box<T> { owns
@@ -241,27 +243,29 @@ impl DeclaredRustType {
         self.owned_cell().is_some()
     }
 
-    /// The C spelling of a value of this type's direct part, which a cast
-    /// to it names alone: a box's is its address, `uint32*` for `Box<u32>`.
+    /// The Rust spelling of a value of this type's direct part, which a
+    /// cast to it names alone: a box's is its address, `*mut u32` for
+    /// `Box<u32>` and `*mut T` for `Box<T>`. A type parameter keeps this
+    /// spelling at each instance, `*mut Box<u32>` at `T = Box<u32>`.
     pub(in crate::surface) fn direct_part_spelling(&self) -> Option<String> {
-        if let Some(cell) = self.owned_cell() {
-            return Some(format!("{}*", cell?.direct_part_spelling()?));
-        }
+        Some(format!("*mut {}", self.owned_cell()??))
+    }
+}
+
+impl std::fmt::Display for DeclaredRustType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.name)?;
         if !self.arguments.is_empty() {
-            return None;
+            formatter.write_str("<")?;
+            for (index, argument) in self.arguments.iter().enumerate() {
+                if index > 0 {
+                    formatter.write_str(", ")?;
+                }
+                write!(formatter, "{argument}")?;
+            }
+            formatter.write_str(">")?;
         }
-        Some(match self.name.as_str() {
-            "u8" => "uint8".into(),
-            "u16" => "uint16".into(),
-            "u32" => "uint32".into(),
-            "u64" => "uint64".into(),
-            "i8" => "int8".into(),
-            "i16" => "int16".into(),
-            "i32" => "int32".into(),
-            "i64" => "int64".into(),
-            "bool" => "bool".into(),
-            _ => return None,
-        })
+        Ok(())
     }
 }
 
@@ -305,6 +309,23 @@ pub(in crate::surface) fn declared_type_of(
         } => declared_type_of(inner, values),
         _ => None,
     }
+}
+
+/// Whether `term` is, or reads through, a parameter by name rather than
+/// `result`: its value is the one the parameter held at entry.
+pub(in crate::surface) fn names_parameter(term: &SyntaxTerm) -> bool {
+    let mut expression = match term {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            return name != "result";
+        }
+        SyntaxTerm::ProgramExpression(expression) => expression,
+        SyntaxTerm::CUnary { operand, .. } => return names_parameter(operand),
+        _ => return false,
+    };
+    while let ProgramExpression::Load(inner) = expression {
+        expression = inner;
+    }
+    matches!(expression, ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) if name != "result")
 }
 
 /// The type both sides of `left == right` declare, where it owns a cell
@@ -786,6 +807,25 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
 /// A value of a type parameter, `T`: one name that is no crate type or
 /// scalar, written as Rust writes type parameters.
 fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
+    // An instance of a generic crate struct, `m::Wrap<T>`: a path, then its
+    // type arguments.
+    if let [(Token::Ident(_), _), (Token::ColonColon, _), ..] = tokens
+        && let Some(open) = tokens
+            .iter()
+            .position(|(token, _)| *token == Token::LessThan)
+        && matching(tokens, open) == Some(tokens.len() - 1)
+        && path_type_name(
+            &tokens[..open]
+                .iter()
+                .map(|(token, _)| token.clone())
+                .collect::<Vec<_>>(),
+        )
+        .is_some()
+    {
+        return Some(Grant::Owned {
+            owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
+        });
+    }
     let [(Token::Ident(name), _)] = tokens else {
         return None;
     };
@@ -798,7 +838,7 @@ fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
         && !types.structs.contains_key(name)
         && !types.enums.contains_key(name))
     .then(|| Grant::Owned {
-        parameter: name.clone(),
+        owner: vec![Token::Ident(name.clone())],
     })
 }
 
@@ -829,11 +869,17 @@ fn resource_clause(clause: &[Spanned]) -> bool {
     })
 }
 
-/// Whether `clause` names `parameter` anywhere.
+/// Whether `clause` names `parameter` anywhere. A field or path segment of
+/// the same spelling, `result.value` for a parameter `value`, is not it.
 fn names(clause: &[Spanned], parameter: &str) -> bool {
-    clause
-        .iter()
-        .any(|(token, _)| matches!(token, Token::Ident(word) if word == parameter))
+    clause.iter().enumerate().any(|(at, (token, _))| {
+        matches!(token, Token::Ident(word) if word == parameter)
+            && !(at > 0
+                && matches!(
+                    clause[at - 1].0,
+                    Token::Dot | Token::Arrow | Token::ColonColon
+                ))
+    })
 }
 
 /// The position of an `owns` of a place reached through `parameter`, `owns
@@ -901,13 +947,14 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
             }
             return at(&parameter.position, tokens);
         }
-        Grant::Owned { parameter: owner } => {
+        Grant::Owned { owner } => {
             tokens.push(ident(if parameter.name == "result" {
                 "produces"
             } else {
                 "consumes"
             }));
-            tokens.extend([ident(owner), Token::LParen, name(), Token::RParen]);
+            tokens.extend(owner.iter().cloned());
+            tokens.extend([Token::LParen, name(), Token::RParen]);
         }
         Grant::Reference { mutable, referent } => {
             tokens.push(ident(if *mutable { "owns" } else { "views" }));

@@ -611,22 +611,26 @@ fn algebraic_storage_keys_keep_growing_dags_shared_and_session_scoped() {
     }
 }
 
+/// Two producers of one logical algebraic value build distinct term DAGs.
+/// Their storage keys are hash-consed, so equality and ordering between them
+/// are a pointer comparison at every size, and a value that differs in one
+/// leaf is told apart without a walk proportional to the shared part.
 #[test]
-fn algebraic_storage_comparison_visits_shared_pairs_once() {
+fn algebraic_storage_comparison_is_constant_for_equal_dags() {
     use std::hash::Hash;
-    let mut previous = None;
+    let mut previous_miss = None;
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let native = KernelMatch::test_scrutinee(vec![]);
         // Two producers of one logical pointer: their handles, and so the
-        // two roots, are distinct.
-        let pointer = || {
+        // two roots, are distinct. A third root differs in its leaf.
+        let pointer = |variable| {
             Pointer::new(
-                Address::symbolic(Variable(998740)),
+                Address::symbolic(Variable(variable)),
                 ProgramType::Int32Pointer,
             )
         };
-        let mut roots = [pointer(), pointer()].map(|pointer| {
+        let mut roots = [pointer(998740), pointer(998740), pointer(998741)].map(|pointer| {
             KernelConstructor {
                 algebraic_type: native.algebraic_type.clone(),
                 variant: "Pointer".into(),
@@ -652,14 +656,196 @@ fn algebraic_storage_comparison_visits_shared_pairs_once() {
         for value in &values {
             value.hash(&mut std::collections::hash_map::DefaultHasher::new());
         }
-        let (order, work) =
-            crate::instrumentation::measure_deterministic_work(|| values[0].cmp(&values[1]));
+        let ((equal, order), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (values[0] == values[1], values[0].cmp(&values[1]))
+        });
+        assert!(equal);
         assert!(order.is_eq());
-        assert!(work > 0);
-        if let Some(previous) = previous {
-            assert!(work <= 5 * previous, "{previous} -> {work}");
+        assert_eq!(work, 0, "equal keys compare by identity at size {size}");
+        let ((equal, order, reverse), miss) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                (
+                    values[0] == values[2],
+                    values[0].cmp(&values[2]),
+                    values[2].cmp(&values[0]),
+                )
+            });
+        assert!(!equal);
+        assert!(!order.is_eq());
+        assert_eq!(order, reverse.reverse());
+        // The first differing pair is reached through one spine per level.
+        if let Some(previous) = previous_miss {
+            assert!(miss <= 5 * previous, "{previous} -> {miss}");
         }
-        previous = Some(work);
+        previous_miss = Some(miss);
+    }
+}
+
+/// A key interned before the session's key memos were cleared is not
+/// canonical in the new epoch, so it falls back to the structural comparison
+/// and still equals the same value interned afresh.
+#[test]
+fn algebraic_storage_keys_from_an_earlier_epoch_compare_structurally() {
+    use std::hash::Hash;
+    let native = KernelMatch::test_scrutinee(vec![]);
+    let mut root = KernelTermImport::default().algebraic(&native);
+    for _ in 0..16 {
+        root = KernelConstructor {
+            algebraic_type: native.algebraic_type.clone(),
+            variant: "Shared".into(),
+            fields: vec![root.clone(), root],
+        }
+        .into_term();
+    }
+    let earlier = {
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
+        value.hash(&mut std::collections::hash_map::DefaultHasher::new());
+        value
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let later = StoredExecutionValue::from(ExecutionValue::Shared(root));
+    later.hash(&mut std::collections::hash_map::DefaultHasher::new());
+    assert_eq!(earlier, later);
+    assert!(earlier.cmp(&later).is_eq());
+}
+
+/// Re-keying a constructor whose scalar fields are unchanged and whose
+/// algebraic child differs looks each field's key up by term id instead of
+/// rebuilding it: one unit per field plus the changed spine, at every width.
+#[test]
+fn algebraic_storage_rekey_looks_up_unchanged_fields() {
+    use std::hash::Hash;
+    let mut spine = None;
+    for width in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let native = KernelMatch::test_scrutinee(vec![]);
+        let pointer = |variable| {
+            ExecutionValue::retain_formed_pointer(ProgramValue::Pointer(Pointer::new(
+                Address::symbolic(Variable(variable)),
+                ProgramType::Int32Pointer,
+            )))
+            .common_operand()
+        };
+        let leaf = |variable| {
+            KernelConstructor {
+                algebraic_type: native.algebraic_type.clone(),
+                variant: "Pointer".into(),
+                fields: vec![pointer(variable)],
+            }
+            .into_term()
+        };
+        let fields = (0..width)
+            .map(|index| pointer(998800 + index))
+            .collect::<Vec<_>>();
+        let wide = |child| {
+            let mut fields = fields.clone();
+            fields.push(child);
+            KernelConstructor {
+                algebraic_type: native.algebraic_type.clone(),
+                variant: "Shared".into(),
+                fields,
+            }
+            .into_term()
+        };
+        let key = |root| {
+            StoredExecutionValue::from(ExecutionValue::Shared(root))
+                .hash(&mut std::collections::hash_map::DefaultHasher::new());
+        };
+        let (first, second) = (wide(leaf(998790)), wide(leaf(998791)));
+        let ((), cold) = crate::instrumentation::measure_deterministic_work(|| key(first));
+        let ((), rekey) = crate::instrumentation::measure_deterministic_work(|| key(second));
+        // One lookup per unchanged field; the rest is the changed spine and
+        // does not grow with the width.
+        let overhead = rekey.checked_sub(width as usize).unwrap_or_else(|| {
+            panic!("width {width}: re-keying cost {rekey} is below one unit per field")
+        });
+        assert_eq!(
+            *spine.get_or_insert(overhead),
+            overhead,
+            "width {width}: re-keying cost {rekey} (first key {cold})"
+        );
+        assert!(
+            rekey * 2 < cold,
+            "width {width}: {rekey} vs first key {cold}"
+        );
+    }
+}
+
+/// An algebraic call argument imports its kernel root once: keying the same
+/// argument, or any clone of it, again costs the same small amount at every
+/// argument size, while the first key grows with the argument.
+#[test]
+fn algebraic_argument_keys_import_once_per_argument() {
+    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    let mut repeated = None;
+    let mut previous_first = 0;
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = KernelMatch::test_scrutinee(vec![]);
+        let mut written = leaf.clone();
+        for _ in 0..size {
+            written = AlgebraicTerm {
+                algebraic_type: leaf.algebraic_type.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![AlgebraicValue::Algebraic(written)],
+                },
+            };
+        }
+        let argument = PureFunctionArgument::algebraic(written);
+        let (key, first) =
+            crate::instrumentation::measure_deterministic_work(|| ArgumentKey::native(&argument));
+        let (keys, again) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..32)
+                .map(|_| ArgumentKey::native(&argument.clone()))
+                .collect::<Vec<_>>()
+        });
+        assert!(keys.iter().all(|other| *other == key));
+        assert!(first > previous_first, "size {size}: first key {first}");
+        previous_first = first;
+        assert_eq!(
+            *repeated.get_or_insert(again),
+            again,
+            "size {size}: 32 repeated keys cost {again} (first key {first})"
+        );
+    }
+}
+
+/// Checking a stored call key against the written call compares an algebraic
+/// argument by its imported root, imported once per argument: repeating the
+/// check costs the same at every argument size.
+#[test]
+fn call_key_checks_compare_algebraic_arguments_without_reimport() {
+    use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+    let mut repeated = None;
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = KernelMatch::test_scrutinee(vec![]);
+        let mut written = leaf.clone();
+        for _ in 0..size {
+            written = AlgebraicTerm {
+                algebraic_type: leaf.algebraic_type.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![AlgebraicValue::Algebraic(written)],
+                },
+            };
+        }
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: "probe".into(),
+            arguments: vec![PureFunctionArgument::algebraic(written)],
+        };
+        let key = ScalarStorageKey::native(&word);
+        let (matched, again) = crate::instrumentation::measure_deterministic_work(|| {
+            (0..32).all(|_| key.matches_native(&word.clone()))
+        });
+        assert!(matched, "size {size}: the written call matches its own key");
+        assert_eq!(
+            *repeated.get_or_insert(again),
+            again,
+            "size {size}: 32 repeated key checks cost {again}"
+        );
     }
 }
 

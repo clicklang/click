@@ -1153,10 +1153,10 @@ fn collect_algebraic_term_bitvector_variables(
             point: memory,
             pointer,
         } => {
-            collect_algebraic_value_bitvector_variables(
-                &load_carrier(memory, pointer, &term.algebraic_type),
-                variables,
-            );
+            let read =
+                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
+            let (point, pointer, kind) = read.written_read_parts();
+            collect_machine_read_variables(point, pointer, kind, variables);
         }
         AlgebraicTermNode::If {
             condition,
@@ -3760,7 +3760,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-fn collect_machine_read_variables(
+pub(in crate::kernel) fn collect_machine_read_variables(
     point: &crate::kernel::ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
@@ -4898,6 +4898,12 @@ impl RetainedIntegerScopeSummaries {
                     if matches!(term.ty(), KernelType::Integer | KernelType::Bool) =>
                 {
                     IntegerScopeSummary::integer_variable(*variable)
+                }
+                Node::MemoryLoad { .. }
+                    if let Some((_, address, _)) =
+                        MachineOperandView::Shared(term).written_read_parts() =>
+                {
+                    collect_pointer_scope_summary(address, &mut self.native)
                 }
                 Node::MachineObservation { format, operand } => {
                     if let Some(machine) =
@@ -7120,6 +7126,39 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
 /// names: the variables to reserve beyond those, with `reserved` extended
 /// by the states the collection met, whose variables the reserved ones
 /// then include.
+/// The variables of `memory` a fact set does not already reserve through
+/// `reserved`, which afterwards holds `memory`'s state as reserved: a later
+/// fact naming a state derived from it reserves only what differs.
+pub(in crate::kernel) fn memory_variables_reserving(
+    memory: &crate::kernel::primitives::SharedMemory,
+    reserved: &mut ReservedStates,
+) -> BTreeSet<Variable> {
+    struct Restore(Option<StateReservation>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STATE_RESERVATION.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = STATE_RESERVATION.with(|cell| {
+        cell.borrow_mut().replace(StateReservation {
+            reserved: reserved.variables.clone(),
+            met: BTreeSet::new(),
+            bound_reserved: reserved.bound.clone(),
+            bound_walked: BTreeSet::new(),
+        })
+    });
+    let restore = Restore(previous);
+    let mut variables = BTreeSet::new();
+    extend_with_state_variables(memory, WholeCount::Uncharged, &mut variables);
+    if let Some(reservation) = STATE_RESERVATION.with(|cell| cell.borrow_mut().take()) {
+        for retained_state in reservation.met {
+            reserved.variables = reserved.variables.with_value(retained_state);
+        }
+    }
+    drop(restore);
+    variables
+}
+
 pub(in crate::kernel) fn proposition_variables_reserving(
     proposition: &Proposition,
     reserved: &mut ReservedStates,
@@ -7771,6 +7810,42 @@ pub(crate) fn collect_program_value_bitvector_variables(
 #[cfg(test)]
 mod integer_expression_tests {
     use super::*;
+
+    #[test]
+    fn written_algebraic_read_preserves_free_variable_collection_work() {
+        let collect = |via_carrier| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let variable = Variable(994102);
+            let algebraic_type = crate::kernel::AlgebraicType::parameter("collection::T".into());
+            let pointer = Address::new(AddressBase::Symbolic(variable), AddressOffset::constant(0));
+            let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new())).for_exact_read();
+            let mut collected = BTreeSet::new();
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                execution_variable_ceiling(None, |variables| {
+                    if via_carrier {
+                        collect_algebraic_value_bitvector_variables(
+                            &load_carrier(&point, &pointer, &algebraic_type),
+                            variables,
+                        );
+                    } else {
+                        let term = AlgebraicTerm {
+                            algebraic_type,
+                            node: AlgebraicTermNode::MemoryLoad {
+                                point,
+                                pointer: Box::new(pointer),
+                            },
+                        };
+                        collect_algebraic_term_bitvector_variables(&term, variables);
+                    }
+                    collected.clone_from(variables);
+                })
+            });
+            assert!(collected.contains(&variable));
+            assert!(work > 0, "the selected read point contributes work");
+            (collected, work)
+        };
+        assert_eq!(collect(false), collect(true));
+    }
 
     #[test]
     fn deferred_integer_arithmetic_collects_machine_variables() {

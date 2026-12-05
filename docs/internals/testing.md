@@ -1194,9 +1194,12 @@ the same units on any machine under any load. A record does not interrupt
 its caller; exhaustion leaves a pending limit that the next checkpoint
 reports, and the verifier checks after every function, so a tactic cannot
 finish green past its budget. Nested tactics charge their own budgets, not
-their control parent's. A tactic-budget exhaustion names the tactic, its
-class, its units, and the open and completed operation spans its units went
-to when operation measurement is on (`click profile`, `CLICK_TIMINGS=1`).
+their control parent's; a written `match`, `if`, `cases`, or `branch` in a
+function proof, including a loop body, is a control tactic with its own budget
+for its planning, case partition, and arm joins. A tactic-budget exhaustion
+names the tactic, its class, its units, and the open and completed operation
+spans its units went to when operation measurement is on (`click profile`,
+`CLICK_TIMINGS=1`).
 Completed tactic events report both real CPU time and deterministic work, so
 `click profile` keeps measuring actual latency without making that
 measurement a correctness oracle.
@@ -1668,7 +1671,7 @@ Write the closer as a step in a tactic script. Click profiles the short form
 The mdtest gate checks the ordinary proof verdict and a default limit of
 50,000 deterministic work units for the written closer, including tactics
 and certificate work it runs. The predicate-argument refusal fixture
-`solve_does_not_carry_a_predicate_to_another_argument.md` has a 53,000-unit
+`solve_does_not_carry_a_predicate_to_another_argument.md` has a 100,000-unit
 limit. A limit refusal fails the test even when the
 fixture expects a proof refusal. The nightly expansion audit checks replay.
 Use the scaling tests when the question is how inference cost grows with

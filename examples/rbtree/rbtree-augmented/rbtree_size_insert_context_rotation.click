@@ -233,7 +233,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     // These steps only read nodes and assign C locals.
                     let loop_parent_frame = fold(context_rotation_parent_frame(p, node, g), { color: Color::Red, right: p->rb_right, word: p->__rb_parent_color });
                     let loop_grandparent_frame = fold(context_rotation_parent_frame(g, p, above), { color: Color::Black, right: g->rb_right, word: g->__rb_parent_color });
-                    step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step();
                     unfold(loop_grandparent_frame);
                     unfold(loop_parent_frame);
                     have gparent == g by { close(); }
@@ -268,6 +270,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have ((g->__rb_parent_color & ~3) as (struct rb_node*)) == sized_context_parent(link.model, 0) by {
                         rewrite(sized_context_parent(link.model, 0), above); close();
                     }
+                    have (gparent as (uint8 *) as (struct sized_node *)) == (g as (uint8 *) as (struct sized_node *)) by close();
                     let { after: link } = step(insert::__rb_rotate_set_parents, { c: link });
                     let g_size = fold(size_metadata(g), { value: 3 });
                     unfold(kept_g_left);

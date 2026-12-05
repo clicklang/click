@@ -71,6 +71,7 @@ pub(crate) fn definitions() -> Vec<AlgebraicTypeDefinition> {
                         .collect(),
                 }],
                 primitive: false,
+                struct_value: None,
             }
         })
         .collect()

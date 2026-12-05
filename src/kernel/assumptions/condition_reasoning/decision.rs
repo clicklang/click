@@ -343,17 +343,6 @@ impl PureFactContext {
                 },
             );
         }
-        if let Some((format, relation, operands)) = condition.comparison() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            return self.memoized_machine_comparison(
-                condition,
-                format,
-                relation,
-                written
-                    .each_ref()
-                    .map(|operand| MachineOperandView::Old(operand)),
-            );
-        }
         if condition.is_value_predicate() {
             let field = condition.stored_field();
             let key = ConditionDecisionKey::SharedBoolean(condition.root().id());
@@ -1286,6 +1275,14 @@ impl PureFactContext {
         Self::intrinsic_context().decide_boolean_operand(operand)
     }
 
+    /// [`Self::decide_intrinsic_operand`] with each read kept as written,
+    /// as lowering decides ([`with_reads_as_written`]).
+    pub(in crate::kernel) fn decide_intrinsic_operand_as_written(
+        operand: BooleanOperandView<'_>,
+    ) -> Option<bool> {
+        with_reads_as_written(|| Self::intrinsic_context().decide_boolean_operand(operand))
+    }
+
     pub(super) fn intrinsic_context() -> std::rc::Rc<Self> {
         // Drop the thread-local borrow before deciding: compound guards can
         // ask another intrinsic question recursively.
@@ -1422,7 +1419,7 @@ impl PureFactContext {
         if shifted < minimum || shifted > maximum {
             return Some(!strict);
         }
-        let bound = OldMachineTerm::constant(shifted as u32);
+        let bound = KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(shifted as u32));
         let relation = match (greater, strict) {
             (true, true) => CompareRelation::GreaterEqual,
             (true, false) => CompareRelation::GreaterThan,
@@ -1432,7 +1429,7 @@ impl PureFactContext {
         self.known_stored_condition_value(&condition_for_operand_views(
             format,
             relation,
-            [term, MachineOperandView::Old(&bound)],
+            [term, MachineOperandView::Shared(&bound)],
         ))
     }
 
@@ -3098,10 +3095,18 @@ fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation
 
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
+///
+/// While reads are kept as written ([`with_reads_as_written`]), only reads of
+/// a string literal's bytes are replaced, by the bytes its text defines
+/// (`eval::literal_form`).
 fn condition_after_read(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
-    let Proposition::ConditionIs(resolved, true) =
-        crate::kernel::eval::comparison_form(&Proposition::condition_is(condition.clone(), true))?
-    else {
+    let proposition = Proposition::condition_is(condition.clone(), true);
+    let resolved = if reads_as_written() {
+        crate::kernel::eval::literal_form(&proposition)?
+    } else {
+        crate::kernel::eval::comparison_form(&proposition)?
+    };
+    let Proposition::ConditionIs(resolved, true) = resolved else {
         return None;
     };
     Some(resolved)
@@ -3159,6 +3164,10 @@ fn symbolic_match_premise_lookup_keeps_the_written_arms_cold() {
     let facts = facts.assume_condition_field(premise, false);
     assert_eq!(facts.exact_condition_value(&query), Some(false));
     assert_eq!(facts.known_stored_condition_value(&query), Some(false));
+    assert_eq!(
+        facts.decide_boolean_operand(query.producer_view()),
+        Some(false)
+    );
     assert_eq!(
         (
             KernelTermExport::machine_export_count(),

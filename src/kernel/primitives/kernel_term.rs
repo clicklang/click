@@ -28,6 +28,7 @@ pub use written_unary::StoredMachineUnary;
 mod written_word;
 pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
+pub(in crate::kernel::primitives) use written_word::ExactWrittenKey;
 pub(in crate::kernel) use written_word::PredicateWord;
 use written_word::WrittenWordInput;
 pub(crate) use written_word::{WrittenCompoundPart, WrittenMixedCall, WrittenWordSlot};
@@ -346,6 +347,27 @@ impl KernelImportedScalar {
                 Self::call_input(argument).expect("scalar call argument").1
             }
         }
+    }
+
+    /// Borrow an owned exact read with its outer machine carrier. The read
+    /// still owns its original point, cell and load kind.
+    pub(in crate::kernel) fn exact_machine_read(
+        &self,
+    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+        let ImportedScalarSource::Exact(input) = &self.source else {
+            return None;
+        };
+        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = input.as_ref() else {
+            return None;
+        };
+        Some((MachineIntegerType::from_program_type(self.carrier)?, read))
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_cached_exact_read_word(&self) -> bool {
+        matches!(&self.source, ImportedScalarSource::Exact(input)
+            if matches!(input.as_ref(), WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
+                if word.get().is_some()))
     }
 
     pub(in crate::kernel) fn stored_word_key(&self) -> Option<ScalarStorageKey> {
@@ -2167,24 +2189,31 @@ impl KernelTerm {
             application: application.clone(),
             index,
         };
-        let carrier = application
-            .written_scalar_argument(index)
-            .filter(|producer| !producer.is_pointer_integer())
-            .map(|producer| producer.program_type())
-            .or_else(|| KernelImportedScalar::call_input(&slot).map(|(carrier, _)| carrier));
-        if let Some(carrier) = carrier {
-            let node = KernelTermNode::ImportedScalar(KernelImportedScalar {
-                carrier,
-                machine_key: None,
-                source: ImportedScalarSource::Call {
-                    argument: slot,
-                    observed: false,
-                },
-            });
-            return Self::intern(KernelType::Program(carrier), node);
-        }
-        let ty = Self::native_argument_type(slot.value());
-        Self::intern(ty, KernelTermNode::CallArgument(slot))
+        let carrier = match application.argument_slot(index).expect("written call slot") {
+            ApplicationArgumentView::Scalar(producer) if producer.is_pointer_integer() => {
+                let ty = KernelType::Program(producer.program_type());
+                return Self::intern(ty, KernelTermNode::CallArgument(slot));
+            }
+            ApplicationArgumentView::Scalar(producer) => producer.program_type(),
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::Value(
+                ProgramValue::Bool(_),
+            )) => ProgramType::Bool,
+            ApplicationArgumentView::Descriptor(argument) => {
+                return Self::intern(
+                    Self::native_argument_type(argument),
+                    KernelTermNode::CallArgument(slot),
+                );
+            }
+        };
+        let node = KernelTermNode::ImportedScalar(KernelImportedScalar {
+            carrier,
+            machine_key: None,
+            source: ImportedScalarSource::Call {
+                argument: slot,
+                observed: false,
+            },
+        });
+        Self::intern(KernelType::Program(carrier), node)
     }
 
     fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {
@@ -3186,7 +3215,7 @@ impl KernelTermExport {
             && let KernelType::Algebraic(ty) = term.ty()
         {
             crate::instrumentation::record_deterministic_work(1);
-            return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {
+            return Ok(PureFunctionArgument::algebraic(AlgebraicTerm {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::Variable(*variable),
             }));
@@ -3228,7 +3257,7 @@ impl KernelTermExport {
                     | KernelTermNode::Variable(_)
             )
         {
-            return self.algebraic(term).map(PureFunctionArgument::Algebraic);
+            return self.algebraic(term).map(PureFunctionArgument::algebraic);
         }
         if let Some(value) = self.values.get(term) {
             return Ok(value.clone());

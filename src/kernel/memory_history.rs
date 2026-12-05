@@ -468,8 +468,13 @@ fn pointers_match_for_resource_check(
 /// produced from different memory states compare equal when their
 /// difference is representational.
 pub(crate) fn canonical_memory_deep(memory: &SymbolicMemory) -> SymbolicMemory {
-    // Assumption-free and deterministic; keyed by interned state identity.
-    let key = crate::kernel::intern_memory_ref(memory);
+    let state = crate::kernel::intern_memory_ref(memory);
+    // Equal memories can carry different written producers. The interned
+    // state owns the selected roots for as long as this cache key lives.
+    let written_roots = memory
+        .retains_written_cells
+        .then(|| memory.storage_root_identity());
+    let key = (state, written_roots);
     if let Some(hit) = DEEP_MEMORY_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
         return hit;
     }
@@ -489,49 +494,49 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             canonicalize_atomic_loads(term)
         }
     };
+    let map_value = |value: &ProgramValue| match value {
+        ProgramValue::PointerInteger(record) => ProgramValue::PointerInteger(PointerIntegerValue {
+            kind: record.kind.clone(),
+            numeric: Box::new(match record.numeric.as_ref() {
+                ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
+                ProgramValue::UInt64(t) => ProgramValue::UInt64(canonicalize_atomic_loads(t)),
+                _ => unreachable!("LP64 representation"),
+            }),
+            pointer: Box::new(
+                record
+                    .pointer
+                    .map_addresses(canonicalize_pointer_loads, scalar),
+            ),
+        }),
+        ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
+        ProgramValue::Void => ProgramValue::Void,
+        ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
+        ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
+        ProgramValue::Int16(term) => ProgramValue::Int16(scalar(term)),
+        ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
+        ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
+        ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
+        ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
+        ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
+        ProgramValue::UInt64(term) => ProgramValue::UInt64(scalar(term)),
+        ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
+        ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
+        ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
+        ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
+        ProgramValue::Pointer(pointer) => {
+            ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
+        }
+    };
     let cells = canonical.cells.map_cells_preserving_runs(
+        |pointer, value| (canonicalize_pointer_loads(pointer), map_value(value)),
         |pointer, value| {
             let key = canonicalize_pointer_loads(pointer);
-            let value = match value {
-                ProgramValue::PointerInteger(record) => {
-                    ProgramValue::PointerInteger(PointerIntegerValue {
-                        kind: record.kind.clone(),
-                        numeric: Box::new(match record.numeric.as_ref() {
-                            ProgramValue::Int64(t) => {
-                                ProgramValue::Int64(canonicalize_atomic_loads(t))
-                            }
-                            ProgramValue::UInt64(t) => {
-                                ProgramValue::UInt64(canonicalize_atomic_loads(t))
-                            }
-                            _ => unreachable!("LP64 representation"),
-                        }),
-                        pointer: Box::new(
-                            record
-                                .pointer
-                                .map_addresses(canonicalize_pointer_loads, scalar),
-                        ),
-                    })
-                }
-                ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
-                ProgramValue::Void => ProgramValue::Void,
-                ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
-                ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
-                ProgramValue::Int16(term) => ProgramValue::Int16(scalar(term)),
-                ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
-                ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
-                ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
-                ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
-                ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
-                ProgramValue::UInt64(term) => ProgramValue::UInt64(scalar(term)),
-                ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
-                ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
-                ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
-                ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
-                ProgramValue::Pointer(pointer) => {
-                    ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
-                }
-            };
-            (key, value)
+            if value.written_machine_read().is_some() {
+                // The concrete cell already owns this immutable read. The
+                // pointer key can canonicalize independently of its value.
+                return (key, value.clone());
+            }
+            (key, value.with_native_value(map_value(value.native())))
         },
         |_| None,
         |run| {
@@ -3421,34 +3426,54 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     term: &OldMachineTerm,
     key: Option<&CanonicalWordKey>,
 ) -> OldMachineTerm {
-    if let Some(key) = key
-        && let Some(hit) = ATOMIC_LOADS_CACHE
-            .with(|cache| cache.borrow().get(key).map(|word| word.written().clone()))
-    {
-        return hit;
-    }
-    let result = crate::instrumentation::measure_operation(
-        "kernel",
-        "canonical form",
-        "canonicalize atomic loads: miss",
-        || canonicalize_atomic_loads_deep(term),
-    );
-    if let Some(key) = key {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    let compute = || {
+        crate::instrumentation::measure_operation(
+            "kernel",
+            "canonical form",
+            "canonicalize atomic loads: miss",
+            || canonicalize_atomic_loads_deep(term),
+        )
+    };
+    let Some(key) = key else {
+        return compute();
+    };
+    // The memo outlives a function's verification, so a lookup charges as
+    // if cold: its probe's key comparisons charge nothing, and a hit charges
+    // the entry's computation once per function (see `MemoCharge`).
+    if let Some((hit, charge)) = without_charging(|| {
         ATOMIC_LOADS_CACHE.with(|cache| {
             cache
-                .borrow_mut()
-                .insert(key.clone(), result.clone().into());
-        });
+                .borrow()
+                .get(key)
+                .map(|(word, charge)| (word.written().clone(), charge.clone()))
+        })
+    }) {
+        MemoCharge::hit(&charge);
+        return hit;
     }
+    let ((result, slot), charge) = MemoCharge::compute([], || {
+        let result = compute();
+        let slot = crate::kernel::WrittenWordSlot::from(result.clone());
+        (result, slot)
+    });
+    without_charging(|| {
+        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), (slot, charge)));
+    });
     result
 }
 
+type DeepMemoryCacheKey = (SharedMemory, Option<(usize, usize, usize, usize, usize)>);
+
 thread_local! {
     static DEEP_MEMORY_CACHE: std::cell::RefCell<
-        std::collections::HashMap<crate::kernel::SharedMemory, SymbolicMemory>,
+        std::collections::HashMap<DeepMemoryCacheKey, SymbolicMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static ATOMIC_LOADS_CACHE: std::cell::RefCell<
-        std::collections::HashMap<CanonicalWordKey, crate::kernel::WrittenWordSlot>,
+        std::collections::HashMap<
+            CanonicalWordKey,
+            (crate::kernel::WrittenWordSlot, std::rc::Rc<crate::instrumentation::MemoCharge>),
+        >,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static ATOMIC_CANONICALIZATION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3722,6 +3747,134 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
     true
 }
 
+/// A cache of canonical forms that lives for one operation, such as one
+/// equality rewrite, and is dropped when it ends. Canonicalizing a term
+/// records the canonical form of each of its integer operation subterms at
+/// both stages of `canonical_term` (the deep load walk and read selection),
+/// so canonicalizing such a subterm again inside the same operation looks it
+/// up instead of walking it again. Each stage walks a subterm the same way
+/// wherever it meets it: read selection returns a read-free term unchanged
+/// before its walk starts, so its walk, and every lookup, only meets a term
+/// the walk rebuilds node by node. A hit therefore returns exactly what the
+/// walk would. The cache is scoped to one
+/// operation, so a hit costs a lookup without making the work depend on what
+/// ran before it, unlike a cache that outlives a function's verification.
+pub(in crate::kernel) struct CanonicalFormScope {
+    owner: bool,
+}
+
+type CanonicalFormKey = (
+    crate::kernel::MachineBinaryOp,
+    crate::kernel::MachineIntegerType,
+    u64,
+    u64,
+);
+
+#[derive(Default)]
+struct CanonicalFormCaches {
+    loads: std::collections::HashMap<CanonicalFormKey, OldMachineTerm>,
+    selected: std::collections::HashMap<CanonicalFormKey, OldMachineTerm>,
+}
+
+thread_local! {
+    static CANONICAL_FORM_SCOPE: std::cell::RefCell<Option<CanonicalFormCaches>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Which of the scope's two stages a cache entry belongs to.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum CanonicalFormStage {
+    Loads,
+    Selected,
+}
+
+impl CanonicalFormScope {
+    /// Opens a scope unless one is already open; the scope that opened the
+    /// cache drops it.
+    pub(in crate::kernel) fn enter() -> Self {
+        let owner = CANONICAL_FORM_SCOPE.with(|scope| {
+            let mut scope = scope.borrow_mut();
+            let owner = scope.is_none();
+            if owner {
+                *scope = Some(CanonicalFormCaches::default());
+            }
+            owner
+        });
+        Self { owner }
+    }
+
+    /// The key of an integer operation, by its operands' identities; other
+    /// terms are not cached.
+    fn key(term: &OldMachineTerm) -> Option<CanonicalFormKey> {
+        let OldMachineTerm::RetainedBinary {
+            op,
+            format,
+            left,
+            right,
+        } = term
+        else {
+            return None;
+        };
+        Some((*op, *format, left.root().id(), right.root().id()))
+    }
+
+    /// Whether `term` would be cached by an open scope.
+    pub(in crate::kernel) fn records(term: &OldMachineTerm) -> bool {
+        CANONICAL_FORM_SCOPE.with(|scope| scope.borrow().is_some()) && Self::key(term).is_some()
+    }
+
+    /// The canonical form `stage` recorded for `term` in the open scope.
+    pub(in crate::kernel) fn lookup(
+        stage: CanonicalFormStage,
+        term: &OldMachineTerm,
+    ) -> Option<OldMachineTerm> {
+        let key = Self::key(term)?;
+        let hit = CANONICAL_FORM_SCOPE.with(|scope| {
+            let scope = scope.borrow();
+            let caches = scope.as_ref()?;
+            match stage {
+                CanonicalFormStage::Loads => caches.loads.get(&key),
+                CanonicalFormStage::Selected => caches.selected.get(&key),
+            }
+            .cloned()
+        })?;
+        crate::instrumentation::record_deterministic_work(1);
+        Some(hit)
+    }
+
+    /// Records the canonical form `stage` computed for `term`.
+    pub(in crate::kernel) fn record(
+        stage: CanonicalFormStage,
+        term: &OldMachineTerm,
+        canonical: &OldMachineTerm,
+    ) {
+        let Some(key) = Self::key(term) else {
+            return;
+        };
+        CANONICAL_FORM_SCOPE.with(|scope| {
+            if let Some(caches) = scope.borrow_mut().as_mut() {
+                match stage {
+                    CanonicalFormStage::Loads => caches.loads.insert(key, canonical.clone()),
+                    CanonicalFormStage::Selected => caches.selected.insert(key, canonical.clone()),
+                };
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_open() -> bool {
+        CANONICAL_FORM_SCOPE.with(|scope| scope.borrow().is_some())
+    }
+}
+
+impl Drop for CanonicalFormScope {
+    fn drop(&mut self) {
+        if self.owner {
+            CANONICAL_FORM_SCOPE.with(|scope| scope.borrow_mut().take());
+        }
+    }
+}
+
 enum AtomicCanonicalizationTask<'a> {
     Visit(&'a OldMachineTerm),
     VisitCondition(&'a crate::kernel::StoredConditionTerm),
@@ -3745,6 +3898,9 @@ enum AtomicCanonicalizationTask<'a> {
         name: String,
         argument_count: usize,
     },
+    /// Records the result of the subterm just rebuilt in the open
+    /// [`CanonicalFormScope`].
+    Record(&'a OldMachineTerm),
 }
 
 /// The integer a state's own cell at `pointer` gives a `kind` read there,
@@ -4255,6 +4411,15 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     | OldMachineTerm::IntegerToMachine { .. } => results.push(term.clone()),
                     term => match (term.as_binary(), term.as_unary()) {
                         (Some((op, left, right)), _) => {
+                            if let Some(canonical) =
+                                CanonicalFormScope::lookup(CanonicalFormStage::Loads, term)
+                            {
+                                results.push(canonical);
+                                continue;
+                            }
+                            if CanonicalFormScope::records(term) {
+                                tasks.push(AtomicCanonicalizationTask::Record(term));
+                            }
                             tasks.push(AtomicCanonicalizationTask::RebuildBinary(op));
                             tasks.push(AtomicCanonicalizationTask::Visit(right));
                             tasks.push(AtomicCanonicalizationTask::Visit(left));
@@ -4359,6 +4524,10 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             // Integer operators and conversions are rebuilt as bare nodes;
             // float operators and the machine cast through their smart
             // constructors.
+            AtomicCanonicalizationTask::Record(term) => {
+                let canonical = results.last().expect("rebuilt subterm");
+                CanonicalFormScope::record(CanonicalFormStage::Loads, term, canonical);
+            }
             AtomicCanonicalizationTask::RebuildBinary(op) => {
                 let right = results.pop().expect("visited right term");
                 let left = results.pop().expect("visited left term");

@@ -1,8 +1,10 @@
 # A maintenance match checks its shared continuation
 
 Both constructor arms reach the same program point and rejoin through an
-explicit resource interface. The continuation still owes its `i >= 0` fact,
-which the checked facts at this join do not establish.
+explicit resource interface. The continuation keeps the facts every arm
+establishes: each arm runs `i = i + 1` from the head of the pass, where
+`i >= 0` and `i < n` hold, so `i >= 0` holds after the join. The proof cites
+the head's `i` as `at(loop(0).head, i)`.
 
 ```c filename=loop_body_proof_match_shared_continuation.c
 struct cell { int32 value; };
@@ -84,5 +86,5 @@ void spin(struct cell* node, int32 n) {
 ```
 
 ```expect
-fail: could not establish `i >= 0`
+pass
 ```

@@ -20,7 +20,7 @@ fn match_dependencies_visit_shared_arm_bodies_once() {
                 [body.clone(), body],
             );
         }
-        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(
+        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
             KernelMatch::test_scrutinee(vec![]),
         ));
         let arms = (0..size)

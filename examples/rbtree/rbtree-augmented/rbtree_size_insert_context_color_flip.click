@@ -372,7 +372,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             mark c5; step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(c5, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c6; step();
+                            mark c6;
+                            have gparent == x by close();
+                            step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(c6, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
                             mark c7; step();
@@ -408,7 +410,6 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have parent->__rb_parent_color == address(gparent) + (parent->__rb_parent_color & 1u64) by {
                                 rewrite(parent->__rb_parent_color, address(gparent) | 1u64);
                                 rewrite((address(gparent) | 1u64), address(gparent) + 1u64);
-                                rewrite((parent->__rb_parent_color & 1u64), 1u64);
                                 close();
                             }
                             let black_parent_word = fold(sized_context_flip_black_word(parent, gparent), {

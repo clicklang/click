@@ -655,6 +655,9 @@ pub(super) struct RefinementInstanceBinding {
     implementation_identity: InstanceId,
     entry: ResourceInstance,
     post: ResourceInstance,
+    /// What the two instances' arbitrary field variables stand for, for each
+    /// side's state that holds them to record.
+    origins: std::sync::Arc<MintedOrigins>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -808,16 +811,22 @@ pub(super) fn forced_refinement_instance_bindings(
             return Ok(None);
         }
         let identity = budget.allocate_instance_identity()?;
-        let instance = |budget: &mut ExecutionBudget| -> ExecutionResult<ResourceInstance> {
-            let fields = arbitrary_resource_instance_fields(
+        let instance = |budget: &mut ExecutionBudget,
+                        origins: &mut MintedOrigins|
+         -> ExecutionResult<ResourceInstance> {
+            // Both sides of the comparison share this model; each side's
+            // state that holds it records its origins.
+            let (fields, minted) = arbitrary_resource_instance_fields(
                 &target.schema,
                 ModelFieldMintSite {
                     identity,
                     minted_by: &ModelMint::Refinement,
                     minted_at: None,
+                    mint_id: crate::kernel::model_fields::MintId::next(),
                 },
                 budget,
             )?;
+            origins.extend(minted);
             Ok(ResourceInstance::new(
                 identity,
                 target.family.clone(),
@@ -827,11 +836,15 @@ pub(super) fn forced_refinement_instance_bindings(
             )
             .expect("arbitrary fields have their declared types"))
         };
+        let mut origins = MintedOrigins::new();
+        let entry = instance(budget, &mut origins)?;
+        let post = instance(budget, &mut origins)?;
         bindings.push(RefinementInstanceBinding {
             target_identity: target.identity,
             implementation_identity: implementation.identity,
-            entry: instance(budget)?,
-            post: instance(budget)?,
+            entry,
+            post,
+            origins: std::sync::Arc::new(origins),
         });
     }
     Ok(Some(bindings))
@@ -944,6 +957,7 @@ pub(super) fn refinement_bindings_at_post(
             implementation_identity: binding.implementation_identity,
             entry: binding.entry.clone(),
             post,
+            origins: binding.origins.clone(),
         });
     }
     Ok(Some(at_post))
@@ -970,46 +984,47 @@ pub(in crate::kernel) fn resource_instance_field_value(
 /// field-minting funnels below so each fresh variable is registered as what it
 /// is: a refusal that meets one later has no other way to find out
 /// (`crate::kernel::model_fields`).
+#[derive(Clone, Copy)]
 pub(in crate::kernel) struct ModelFieldMintSite<'a> {
     pub(in crate::kernel) identity: InstanceId,
     pub(in crate::kernel) minted_by: &'a ModelMint,
     /// The point the mint starts from (`IntroducedAt::point`), where it
     /// has one.
     pub(in crate::kernel) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+    /// The mint itself (`crate::kernel::model_fields::MintId::next`).
+    pub(in crate::kernel) mint_id: crate::kernel::model_fields::MintId,
 }
 
 impl ModelFieldMintSite<'_> {
     /// The introduction an instance minted here records.
     pub(in crate::kernel) fn introduction(&self) -> crate::kernel::InstanceIntroduction {
-        crate::kernel::InstanceIntroduction::at(self.minted_at, self.minted_by)
+        crate::kernel::InstanceIntroduction::at(self.minted_at, self.minted_by, Some(self.mint_id))
     }
 }
 
-/// Registers the fields just minted for one instance. One insert per field,
-/// beside the allocation that produced it, so this is bounded by the schema the
-/// mint already walked.
-pub(super) fn register_minted_model_fields(
+/// The origins of the fields just minted for one instance, for the path that
+/// made the mint to record. One entry per field, beside the allocation that
+/// produced it, so this is bounded by the schema the mint already walked.
+pub(super) fn minted_model_field_origins(
     schema: &ResourceFieldSchema,
     site: &ModelFieldMintSite<'_>,
     fields: &[AlgebraicValue],
-) {
-    for (field_index, ((name, _), value)) in schema.fields().iter().zip(fields).enumerate() {
-        let Some(variable) = algebraic_value_variable(value) else {
-            continue;
-        };
-        crate::kernel::model_fields::register_model_field_variable(
-            variable,
-            ModelFieldOrigin {
-                identity: site.identity,
-                field: std::sync::Arc::from(name.as_str()),
-                field_index,
-                minted_by: site.minted_by.clone(),
-                minted_at: site.minted_at,
-                holder: None,
-            },
-        );
-    }
+) -> MintedOrigins {
+    crate::kernel::model_fields::minted_field_origins(
+        site.identity,
+        schema.fields().iter().map(|(name, _)| name.as_str()),
+        fields.iter().map(algebraic_value_variable),
+        site.minted_by,
+        site.minted_at,
+        Some(site.mint_id),
+    )
 }
+
+/// What each field variable one mint drew stands for.
+pub(crate) type MintedOrigins = Vec<(
+    crate::kernel::Variable,
+    crate::kernel::model_fields::ModelFieldOrigin,
+)>;
 
 /// An arbitrary model for one instance, drawn through `variables` so the
 /// fields avoid everything that stream reserves as well as everything else
@@ -1019,7 +1034,7 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
     site: ModelFieldMintSite<'_>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<ResourceFieldValues> {
+) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
     let mut fields = Vec::with_capacity(schema.fields().len());
     for (_, field_type) in schema.fields() {
         fields.push(resource_instance_field_value(
@@ -1027,38 +1042,47 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
             variables.next_in(budget)?,
         ));
     }
-    register_minted_model_fields(schema, &site, &fields);
-    Ok(ResourceFieldValues::from_minted(fields))
+    let origins = minted_model_field_origins(schema, &site, &fields);
+    Ok((ResourceFieldValues::from_minted(fields), origins))
 }
 
 /// The arbitrary model a join gives one named interface instance, drawn from
-/// the join's own fresh-variable counter. Returns the fields and the counter
-/// after them. It depends on nothing but its arguments, so the proof side
-/// and the kernel's check of the join arrive at the same fields.
+/// the join's own fresh-variable counter. Returns the fields, the counter
+/// after them, the mint, and its fields' origins, for the caller to record on
+/// the joined state.
+/// The fields depend on nothing but the arguments, so the proof side and the
+/// kernel's check of the join arrive at the same fields.
 pub(crate) fn interface_join_instance_fields(
     schema: &ResourceFieldSchema,
     identity: InstanceId,
     next_kernel_variable: u64,
-) -> Option<(ResourceFieldValues, u64)> {
+) -> Option<(
+    ResourceFieldValues,
+    u64,
+    crate::kernel::model_fields::MintId,
+    MintedOrigins,
+)> {
     let mut budget = ExecutionBudget::continuing_from(next_kernel_variable);
-    let fields = arbitrary_resource_instance_fields(
+    let mint_id = crate::kernel::model_fields::MintId::next();
+    let (fields, origins) = arbitrary_resource_instance_fields(
         schema,
         ModelFieldMintSite {
             identity,
             minted_by: &ModelMint::Join,
             minted_at: None,
+            mint_id,
         },
         &mut budget,
     )
     .ok()?;
-    Some((fields, budget.next_kernel_variable()))
+    Some((fields, budget.next_kernel_variable(), mint_id, origins))
 }
 
 pub(in crate::kernel) fn arbitrary_resource_instance_fields(
     schema: &ResourceFieldSchema,
     site: ModelFieldMintSite<'_>,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<ResourceFieldValues> {
+) -> ExecutionResult<(ResourceFieldValues, MintedOrigins)> {
     let mut fields = Vec::with_capacity(schema.fields().len());
     for (_, field_type) in schema.fields() {
         fields.push(resource_instance_field_value(
@@ -1066,8 +1090,8 @@ pub(in crate::kernel) fn arbitrary_resource_instance_fields(
             budget.allocate_kernel_variable()?,
         ));
     }
-    register_minted_model_fields(schema, &site, &fields);
-    Ok(ResourceFieldValues::from_minted(fields))
+    let origins = minted_model_field_origins(schema, &site, &fields);
+    Ok((ResourceFieldValues::from_minted(fields), origins))
 }
 
 /// Installs the shared instances one side reads, under the identities that
@@ -1096,6 +1120,7 @@ pub(super) fn state_with_refinement_instances(
         };
         names.insert_instance(declared, instance.identity());
         facts.push(ResourceFact::own(Resource::Instance(instance.clone())));
+        state.record_model_field_origins(binding.origins.iter().cloned());
     }
     state.resource_bindings = Some(std::sync::Arc::new(names));
     state.resources = state

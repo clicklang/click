@@ -2166,3 +2166,142 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
         "{samples:?}"
     );
 }
+
+/// A program read at a symbolic index splits into a case per cell of its
+/// block, decided without the facts, and the facts then refuse every case but
+/// the one they place the index on (`admit_program_read_cases`). The cases
+/// are one chain: each later case reads the first case's reduced memory
+/// without the cells split off since, and each comparison is refused once.
+/// So the work is linear in the cells of the read's block, and cells of
+/// other blocks cost nothing.
+#[test]
+fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
+    let index = Variable(992_101);
+    let work = |cells: u32, unrelated: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = AddressBase::from("global:refused_cases");
+        let mut memory = SymbolicMemory::new().with_block(block.clone(), cells * 4);
+        for cell in 0..cells {
+            memory = memory.store(
+                Address::new(block.clone(), AddressOffset::constant(i64::from(cell) * 4)),
+                int32(cell),
+            );
+        }
+        for other in 0..unrelated {
+            memory = memory.store(
+                Address::new(
+                    AddressBase::Concrete(format!("unrelated{other}")),
+                    AddressOffset::constant(0),
+                ),
+                int32(other),
+            );
+        }
+        let placed = cells - 1;
+        let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(index),
+                OldMachineTerm::constant(placed),
+            ),
+            true,
+        ));
+        let pointer = Address::new(
+            block,
+            AddressOffset::scale_int32(OldMachineTerm::var(index), 4),
+        );
+        let (outcomes, work) = crate::instrumentation::measure_deterministic_work(|| {
+            evaluate_memory_load_paths(
+                &memory,
+                pointer,
+                ProgramType::Int32,
+                Vec::new().into(),
+                Vec::new(),
+                &facts,
+                false,
+                false,
+                None,
+                None,
+            )
+            .into_iter()
+            .map(|path| path.outcome)
+            .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            outcomes,
+            vec![ExpressionOutcome::Value(int32(placed))],
+            "cells={cells} unrelated={unrelated}"
+        );
+        work
+    };
+    let samples = [2, 8, 32, 128].map(|cells| work(cells, 0));
+    eprintln!("refused cases: {samples:?}");
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 6 * pair[0], "{samples:?}");
+    }
+    let unrelated = [0, 64, 256].map(|unrelated| work(32, unrelated));
+    eprintln!("refused cases beside unrelated blocks: {unrelated:?}");
+    assert!(
+        unrelated
+            .iter()
+            .all(|&work| work <= unrelated[0] + unrelated[0] / 10),
+        "{unrelated:?}"
+    );
+}
+
+/// The comparison-form memo outlives a function's verification, so what
+/// earlier functions left in it must not change what asking for a form
+/// costs: a probe's key comparisons are uncharged and a hit charges the
+/// entry's computation once per function. Each fact is rebuilt before it is
+/// asked for, so a hit compares equal keys structurally instead of by
+/// pointer. The same compound facts are asked for with an empty memo, beside
+/// 64 and 256 earlier entries, and after an earlier function memoized them;
+/// each costs the same.
+#[test]
+fn comparison_form_lookups_do_not_depend_on_memo_contents() {
+    fn fact(index: u64) -> Proposition {
+        let address = Address::symbolic(Variable(989_500 + index));
+        let memory = intern_memory(
+            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
+        );
+        let read = crate::kernel::OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            address,
+            LoadKind::Int32,
+        );
+        let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, read).unwrap();
+        let leaf = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observed, IntegerTerm::constant_i64(37)),
+            true,
+        );
+        Proposition::And(
+            Box::new(leaf.clone()),
+            Box::new(Proposition::Not(Box::new(leaf))),
+        )
+    }
+    let _session = crate::kernel::VerificationSession::enter();
+    let ask = |facts: std::ops::Range<u64>| {
+        let facts = facts.map(fact).collect::<Vec<_>>();
+        crate::instrumentation::measure_deterministic_work(|| {
+            for fact in &facts {
+                assert!(comparison_form(fact).is_some());
+            }
+        })
+        .1
+    };
+    let targets = 0..8;
+    let mut samples = Vec::new();
+    for earlier in [0u64, 64, 256] {
+        COMPARISON_FORMS.with(|cache| cache.borrow_mut().clear());
+        for index in 0..earlier {
+            comparison_form(&fact(1_000 + index));
+        }
+        crate::instrumentation::advance_memo_generation();
+        samples.push(ask(targets.clone()));
+    }
+    crate::instrumentation::advance_memo_generation();
+    samples.push(ask(targets));
+    assert!(
+        samples.iter().all(|work| *work == samples[0]),
+        "cold, beside 64 and 256 earlier entries, then memoized: {samples:?}"
+    );
+}
