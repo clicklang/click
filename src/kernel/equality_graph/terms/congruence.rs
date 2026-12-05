@@ -760,6 +760,23 @@ impl TermClasses {
                     if let Some(other) = equivalent.and_then(|child| integer_values.get(child)) {
                         self.close(vec![(value, *other)]);
                     }
+                    // The same identities for an operand whose class holds the
+                    // literal now or learns it later.
+                    let operation = match term.as_ref() {
+                        I::Add(a, b) => Some((IntegerOperation::Add, a, b)),
+                        I::Subtract(a, b) => Some((IntegerOperation::Subtract, a, b)),
+                        I::Multiply(a, b) => Some((IntegerOperation::Multiply, a, b)),
+                        _ => None,
+                    };
+                    if let Some((operation, a, b)) = operation
+                        && let (Some(a), Some(b)) = (
+                            integer_values.get(a).copied(),
+                            integer_values.get(b).copied(),
+                        )
+                        && let Some(union) = self.register_integer_identity(value, operation, a, b)
+                    {
+                        self.close(vec![union]);
+                    }
                     // Surface writes a negative literal as one constant, while
                     // theorem substitution retains Negate(Constant). Connect
                     // these spellings without rewriting either stored term or
@@ -804,6 +821,11 @@ impl TermClasses {
                         I::Constant(value) => {
                             use crate::kernel::{MachineIntegerConstant, MachineIntegerType as M};
                             let literal = self.intern_node(Node::IntegerAtom(shared));
+                            if value == &0.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::Zero);
+                            } else if value == &1.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::One);
+                            }
                             // Literal observations are folded by Integer constructors.
                             // Install their bounded typed spellings so a late machine
                             // equality reaches that same canonical Integer literal.

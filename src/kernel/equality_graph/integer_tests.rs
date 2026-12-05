@@ -710,3 +710,100 @@ fn negated_integer_literals_keep_their_terms_and_share_known_facts() {
     let symbolic = I::Negate(I::Multiply(x.clone().into(), x.into()).into());
     assert!(!EqualityGraph::default().are_integer_equal(&symbolic, &I::constant_i64(-4)));
 }
+
+fn integer_le(a: I, b: I) -> Proposition {
+    Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
+        true,
+    )
+}
+
+/// An operand known to be `0` or `1` gives `c - y`, `y * c` and the other
+/// zero/unit identities their literal reading whichever comes first, the
+/// operation or the literal, and whether or not a query has registered the
+/// written `c - 0` spelling. An unknown operand gives none.
+#[test]
+fn integer_unit_identities_follow_operand_classes_without_an_early_query() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let c = I::constant_i64(2_147_483_646);
+    let x = || I::from_machine(M::Int32, OldMachineTerm::var(Variable(929_111))).unwrap();
+    let word = OldMachineTerm::var(Variable(929_112));
+    let y = || I::from_machine(M::Int32, word.clone()).unwrap();
+    let plain_y = I::var(Variable(929_113));
+    let word_is = |value: u32| {
+        Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::int32_equal(
+                word.clone(),
+                OldMachineTerm::constant(value),
+            ),
+            true,
+        )
+    };
+    let sh = |t: I| -> SharedIntegerTerm { t.into() };
+    // (premise bound, literal premise, early written spelling, goal)
+    let cases: Vec<(I, Proposition, I)> = vec![
+        (
+            I::Subtract(sh(c.clone()), sh(y())),
+            word_is(0),
+            I::Subtract(sh(c.clone()), sh(I::constant_i64(0))),
+        ),
+        (
+            I::Subtract(sh(c.clone()), sh(plain_y.clone())),
+            eq(plain_y.clone(), I::constant_i64(0)),
+            I::Subtract(sh(c.clone()), sh(I::constant_i64(0))),
+        ),
+        (
+            I::Add(sh(y()), sh(c.clone())),
+            word_is(0),
+            I::Add(sh(I::constant_i64(0)), sh(c.clone())),
+        ),
+        (
+            I::Multiply(sh(c.clone()), sh(y())),
+            word_is(1),
+            I::Multiply(sh(c.clone()), sh(I::constant_i64(1))),
+        ),
+    ];
+    for (index, (bound, literal, early)) in cases.into_iter().enumerate() {
+        let premise = integer_le(x(), bound);
+        let goal = integer_le(x(), c.clone());
+        let early = integer_le(x(), early);
+        for literal_first in [false, true] {
+            let context = if literal_first {
+                PureFactContext::new()
+                    .assume_proposition(literal.clone())
+                    .assume_proposition(premise.clone())
+            } else {
+                PureFactContext::new()
+                    .assume_proposition(premise.clone())
+                    .assume_proposition(literal.clone())
+            };
+            let cold = context.contains_known(&goal);
+            assert!(
+                context.contains_known(&early),
+                "case {index} {literal_first}"
+            );
+            assert_eq!(
+                cold,
+                context.contains_known(&goal),
+                "case {index} {literal_first}"
+            );
+            assert!(cold, "case {index} {literal_first}");
+        }
+        // The operand's value is the premise: without it nothing joins.
+        let unknown = PureFactContext::new().assume_proposition(premise.clone());
+        assert!(!unknown.contains_known(&goal));
+        assert!(!unknown.contains_known(&goal));
+    }
+    // A zero factor joins the product to zero, not to the other factor.
+    let product = I::Multiply(sh(y()), sh(c.clone()));
+    let context = PureFactContext::new()
+        .assume_proposition(integer_le(x(), product))
+        .assume_proposition(word_is(0));
+    assert!(context.contains_known(&integer_le(x(), I::constant_i64(0))));
+    assert!(!context.contains_known(&integer_le(x(), I::constant_i64(-1))));
+    // Another literal is not an identity.
+    let context = PureFactContext::new()
+        .assume_proposition(integer_le(x(), I::Subtract(sh(c.clone()), sh(y()))))
+        .assume_proposition(word_is(2));
+    assert!(!context.contains_known(&integer_le(x(), c.clone())));
+}
