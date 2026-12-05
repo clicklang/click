@@ -1599,6 +1599,32 @@ pub(crate) fn enter_ambient_naming(
     });
 }
 
+/// The function last checked, its parameters and entry memory, kept with a
+/// returned error so its report spells reads as `old(...)` and parameters by
+/// name wherever it is rendered.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct CapturedAmbientNaming {
+    naming: Option<std::sync::Arc<NamingTables>>,
+    entry: Option<EntryNaming>,
+}
+
+impl CapturedAmbientNaming {
+    pub(in crate::surface) fn capture() -> Self {
+        Self {
+            naming: AMBIENT_NAMING.with(|slot| slot.borrow().clone()),
+            entry: AMBIENT_ENTRY.with(|slot| slot.borrow().clone()),
+        }
+    }
+
+    /// Makes this the naming in force and returns the one it replaced.
+    pub(in crate::surface) fn install(self) -> Self {
+        Self {
+            naming: AMBIENT_NAMING.replace(self.naming),
+            entry: AMBIENT_ENTRY.replace(self.entry),
+        }
+    }
+}
+
 pub(crate) fn clear_ambient_naming() {
     AMBIENT_NAMING.with(|naming| *naming.borrow_mut() = None);
     AMBIENT_ENTRY.with(|slot| *slot.borrow_mut() = None);

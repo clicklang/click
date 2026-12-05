@@ -53,7 +53,9 @@ mod object_fields;
 mod rust_spelling;
 use cpp_model::describe_model_accessor;
 pub(in crate::surface) use cpp_model::{CapturedModelAccessors, ModelAccessorScope};
+pub(in crate::surface) use object_fields::CapturedObjectFields;
 pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object_fields};
+pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
 pub(crate) use rust_spelling::direct_part_cast;
 use rust_spelling::rust_scalar_spelling;
 pub(crate) use rust_spelling::{
@@ -142,7 +144,7 @@ struct PlaceScope {
     structs: std::sync::Arc<BTreeMap<String, Vec<crate::surface::FieldPlace>>>,
     /// An expansion scope's function: whether its signature is written in
     /// Rust syntax, and its slice parameters (`enter_rust_spelling`).
-    rust_spelling: Option<Option<std::rc::Rc<[String]>>>,
+    rust_spelling: Option<Option<std::sync::Arc<[String]>>>,
     rust_loop_spelling: Option<rust_spelling::RustLoopSpelling>,
 }
 
@@ -284,7 +286,7 @@ impl ParameterPlaceScope {
                     block
                         .signature()
                         .rust_slice_parameters()
-                        .map(std::rc::Rc::<[String]>::from),
+                        .map(std::sync::Arc::<[String]>::from),
                 ),
                 rust_loop_spelling: Some(rust_spelling::RustLoopSpelling::of(block.signature())),
             })

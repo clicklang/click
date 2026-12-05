@@ -4,7 +4,7 @@
 use super::*;
 use crate::languages::interface::RustLoopIterator;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RustLoopSpelling {
     iterators: std::sync::Arc<[Option<RustLoopIterator>]>,
     /// The bindings that hold a loop iterator's own fields, each of which a
@@ -49,7 +49,7 @@ impl RustLoopSpelling {
 thread_local! {
     /// The slice parameters of the function being checked when its
     /// signature is written in Rust syntax; `None` for the C-shaped spelling.
-    static RUST_SPELLING: std::cell::RefCell<Option<std::rc::Rc<[String]>>> =
+    static RUST_SPELLING: std::cell::RefCell<Option<std::sync::Arc<[String]>>> =
         const { std::cell::RefCell::new(None) };
     /// The iterator each loop of that function advances.
     static RUST_LOOP_SPELLING: std::cell::RefCell<RustLoopSpelling> =
@@ -210,7 +210,7 @@ impl Drop for LoopPhaseSpelling {
 pub(crate) fn enter_rust_spelling(signature: Option<&super::FunctionSignature>) {
     let spelling = signature
         .and_then(super::FunctionSignature::rust_slice_parameters)
-        .map(std::rc::Rc::<[String]>::from);
+        .map(std::sync::Arc::<[String]>::from);
     RUST_SPELLING.with(|slot| *slot.borrow_mut() = spelling);
     let loops = signature.map(RustLoopSpelling::of).unwrap_or_default();
     RUST_LOOP_SPELLING.with(|slot| *slot.borrow_mut() = loops);
@@ -219,7 +219,7 @@ pub(crate) fn enter_rust_spelling(signature: Option<&super::FunctionSignature>) 
 /// The slice parameters of the function whose places are printed, when its
 /// signature is written in Rust syntax: an expansion's own function, else
 /// the function last checked.
-pub(super) fn rust_slice_parameters() -> Option<std::rc::Rc<[String]>> {
+pub(super) fn rust_slice_parameters() -> Option<std::sync::Arc<[String]>> {
     REFERENCE_CARRIERS
         .with(|scopes| {
             scopes
@@ -398,4 +398,33 @@ pub(crate) fn direct_part_cast(left: &SyntaxTerm, right: &SyntaxTerm) -> Option<
         crate::surface::parser::declared_owning_comparison(left, right, &loops.declared_values)?
             .direct_part_spelling()
     })
+}
+
+/// The Rust spelling of the function last checked, kept with a returned
+/// error so its report spells places as that function's sidecar does
+/// wherever it is rendered.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct CapturedRustSpelling {
+    slice_parameters: Option<std::sync::Arc<[String]>>,
+    loops: RustLoopSpelling,
+    slice_result_functions: std::collections::BTreeMap<String, crate::kernel::SliceElement>,
+}
+
+impl CapturedRustSpelling {
+    pub(in crate::surface) fn capture() -> Self {
+        Self {
+            slice_parameters: RUST_SPELLING.with(|slot| slot.borrow().clone()),
+            loops: RUST_LOOP_SPELLING.with(|slot| slot.borrow().clone()),
+            slice_result_functions: SLICE_RESULT_FUNCTIONS.with(|slot| slot.borrow().clone()),
+        }
+    }
+
+    /// Makes this the spelling in force and returns the one it replaced.
+    pub(in crate::surface) fn install(self) -> Self {
+        Self {
+            slice_parameters: RUST_SPELLING.replace(self.slice_parameters),
+            loops: RUST_LOOP_SPELLING.replace(self.loops),
+            slice_result_functions: SLICE_RESULT_FUNCTIONS.replace(self.slice_result_functions),
+        }
+    }
 }
