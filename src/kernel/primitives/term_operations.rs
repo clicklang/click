@@ -1335,61 +1335,63 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
 }
 
 fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
-    match term {
-        word if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, bits)) =
-            MachineOperandView::from(word).written_leaf() =>
-        {
-            Some(bits as u64)
+    written_uint64_constant(MachineOperandView::Old(term))
+}
+
+/// The written unsigned reading used by the order constructor. A checked
+/// literal reading alone deliberately excludes unsized inputs.
+fn written_uint64_constant(mut word: MachineOperandView<'_>) -> Option<u64> {
+    use MachineCastSpelling as Cast;
+    use MachineIntegerType::UInt64;
+    use MachineOperandView as V;
+
+    loop {
+        if let Some((UInt64, bits)) = word.written_literal_bits() {
+            return Some(bits as u64);
         }
         // Null converts to the integer zero, exactly as evaluating the C
         // cast `(uint64)p` yields it. The address term reaches a proof only
         // when a pointer proved null is substituted into `(uint64)p`.
-        OldMachineTerm::IntegerAddress(pointer, _) if **pointer == Address::null() => Some(0),
-        cast_term!(UInt64From32, value) => value
-            .word_constant()
-            .map(u64::from)
-            .or_else(|| uint64_constant(value)),
-        cast_term!(UInt64FromInt32, value) => value
-            .word_constant()
-            .map(|bits| i64::from(bits as i32) as u64)
-            .or_else(|| uint64_constant(value)),
-        cast_term!(UInt64FromInt64, value) => match MachineOperandView::from(value.as_ref())
-            .written_leaf()
-        {
-            Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) => Some(bits as u64),
-            _ => uint64_constant(value),
-        },
-        OldMachineTerm::RetainedBinary {
-            format: MachineIntegerType::UInt64,
-            op,
-            left,
-            right,
-        } => {
-            let left = left.root().written_arithmetic_reading()?.unsigned64()?;
-            let right = if op.is_shift() {
-                u64::from(
-                    MachineOperandView::Shared(right.root())
-                        .written_literal()?
-                        .shift_count()?,
-                )
-            } else {
-                right.root().written_arithmetic_reading()?.unsigned64()?
+        if word.integer_address().is_some_and(SharedAddress::is_null) {
+            return Some(0);
+        }
+        if let Some((encoding, _, _, child)) = word.cast() {
+            let value = match encoding {
+                Cast::UInt64From32 => child.written_word32().map(u64::from),
+                Cast::UInt64FromInt32 => child
+                    .written_word32()
+                    .map(|bits| i64::from(bits as i32) as u64),
+                Cast::UInt64FromInt64 => match child.written_literal_bits() {
+                    Some((MachineIntegerType::Int64, bits)) => Some(bits as u64),
+                    _ => None,
+                },
+                _ => return None,
             };
-            op.evaluate_uint64(left, right)
+            if value.is_some() {
+                return value;
+            }
+            word = child;
+            continue;
         }
-        OldMachineTerm::RetainedUnary(unary) if unary.parts().0 == MachineIntegerType::UInt64 => {
-            Some(!unary.parts().2.written_arithmetic_reading()?.unsigned64()?)
+        if let Some((guard, [yes, no])) = word.conditional_view() {
+            word = if guard.constant()? { yes } else { no };
+            continue;
         }
-        OldMachineTerm::If {
-            condition,
-            then_term,
-            else_term,
-        } => match condition.producer_view().constant() {
-            Some(true) => uint64_constant(then_term),
-            Some(false) => uint64_constant(else_term),
+        if let Some((UInt64, op, [V::Shared(left), V::Shared(right)])) = word.binary() {
+            let left = left.written_arithmetic_reading()?.unsigned64()?;
+            let right = if op.is_shift() {
+                u64::from(V::Shared(right).written_literal()?.shift_count()?)
+            } else {
+                right.written_arithmetic_reading()?.unsigned64()?
+            };
+            return op.evaluate_uint64(left, right);
+        }
+        return match word.unary() {
+            Some((UInt64, MachineUnaryOp::BitwiseNot, V::Shared(child))) => {
+                Some(!child.written_arithmetic_reading()?.unsigned64()?)
+            }
             _ => None,
-        },
-        _ => None,
+        };
     }
 }
 
@@ -3084,11 +3086,30 @@ impl StoredConditionTerm {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Self {
-        let b = right.written_input_view().uint64_constant();
+        Self::unsigned_word64_order_with(relation, left, right, MachineOperandView::uint64_constant)
+    }
+
+    /// Build a guard with the legacy written unsigned reading while retaining
+    /// the original operands when the guard remains symbolic.
+    pub(in crate::kernel) fn written_unsigned_word64_order_views(
+        relation: CompareRelation,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
+        Self::unsigned_word64_order_with(relation, left, right, written_uint64_constant)
+    }
+
+    fn unsigned_word64_order_with<'a>(
+        relation: CompareRelation,
+        left: MachineOperandView<'a>,
+        right: MachineOperandView<'a>,
+        constant: impl Fn(MachineOperandView<'a>) -> Option<u64>,
+    ) -> Self {
+        let b = constant(right.written_input_view());
         if relation.proved_by_unsigned_word64_mask(left.written_input_view(), b) {
             return Self::constant(true);
         }
-        let a = left.written_input_view().uint64_constant();
+        let a = constant(left.written_input_view());
         if let (Some(a), Some(b)) = (a, b) {
             return Self::constant(relation.holds(a, b));
         }
@@ -4992,6 +5013,203 @@ mod float_evaluator_differential_tests {
                 "float evaluator mismatch for {}: {:#x} op {:#x} gave {:#x}, expected {:#x}",
                 case.name, case.a, case.b, got, case.expected,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod written_uint64_order_tests {
+    use super::*;
+    use CompareRelation::{GreaterEqual, GreaterThan, LessEqual, LessThan};
+    use MachineOperandView as V;
+
+    #[test]
+    fn retained_written_uint64_order_matches_native_guards() {
+        let _session = crate::kernel::VerificationSession::enter();
+        use MachineCastSpelling as Cast;
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+        let word = |bits| KernelTerm::machine_word(UInt64, bits);
+        let unmasked = KernelTerm::written_machine_literal(UInt64, (1u128 << 64) + 1);
+        let variable = |ty, id| KernelTerm::variable(KernelType::Program(ty), Variable(id));
+        let unknown = variable(ProgramType::UInt64, 998_101);
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(998_102));
+        let conditional =
+            |guard| KernelTerm::machine_if_shared(UInt64, [guard, unmasked.clone(), word(7)]);
+        let extend = |spelling, source, bits| {
+            KernelTerm::machine_cast_shared(
+                spelling,
+                source,
+                UInt64,
+                KernelTerm::written_machine_literal(source, bits),
+            )
+        };
+        let binary =
+            |format, op, left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
+        let mask = binary(
+            UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            unknown.clone(),
+            word(7),
+        );
+        let signed_mask = binary(
+            Int64,
+            MachineBinaryOp::BitwiseAnd,
+            variable(ProgramType::Int64, 998_103),
+            KernelTerm::machine_word(Int64, 7),
+        );
+        let shift = |count| {
+            binary(
+                UInt64,
+                MachineBinaryOp::ShiftLeft,
+                word(1),
+                KernelTerm::written_machine_literal(Int32, count),
+            )
+        };
+        let selected = conditional(KernelTerm::boolean_literal(true));
+        assert_eq!(V::Shared(&selected).uint64_constant(), None);
+        let max = u128::from(u64::MAX);
+
+        let cases = [
+            ("low bits", unmasked.clone(), LessEqual, word(1), Some(true)),
+            ("true arm", selected.clone(), LessEqual, word(1), Some(true)),
+            (
+                "true arm strict",
+                selected.clone(),
+                LessThan,
+                word(1),
+                Some(false),
+            ),
+            (
+                "false arm",
+                conditional(KernelTerm::boolean_literal(false)),
+                GreaterThan,
+                word(1),
+                Some(true),
+            ),
+            (
+                "symbolic guard",
+                conditional(guard),
+                LessEqual,
+                word(1),
+                None,
+            ),
+            (
+                "zero extension",
+                extend(Cast::UInt64From32, UInt32, (1u128 << 32) + 5),
+                LessEqual,
+                word(5),
+                Some(true),
+            ),
+            (
+                "sign extension",
+                extend(Cast::UInt64FromInt32, Int32, (1u128 << 32) + 0xffff_fffe),
+                GreaterThan,
+                word(max - 2),
+                Some(true),
+            ),
+            (
+                "signed 64-bit bits",
+                extend(Cast::UInt64FromInt64, Int64, max - 1),
+                LessEqual,
+                word(max - 2),
+                Some(false),
+            ),
+            (
+                "generic cast",
+                extend(Cast::Generic, Int32, 5),
+                LessEqual,
+                word(5),
+                None,
+            ),
+            (
+                "mask below bound",
+                mask.clone(),
+                LessThan,
+                word(8),
+                Some(true),
+            ),
+            ("mask at bound", mask, LessThan, word(7), None),
+            ("signed mask", signed_mask, LessThan, word(8), None),
+            (
+                "checked mask child",
+                binary(
+                    UInt64,
+                    MachineBinaryOp::BitwiseAnd,
+                    unknown.clone(),
+                    selected,
+                ),
+                LessThan,
+                word(2),
+                None,
+            ),
+            ("valid shift", shift(63), GreaterThan, word(1), Some(true)),
+            ("invalid shift", shift(64), GreaterThan, word(1), None),
+            (
+                "unary bits",
+                KernelTerm::machine_unary_shared(UInt64, MachineUnaryOp::BitwiseNot, word(1)),
+                GreaterThan,
+                word(max - 2),
+                Some(true),
+            ),
+            (
+                "zero lower bound",
+                word(0),
+                LessEqual,
+                unknown.clone(),
+                Some(true),
+            ),
+            (
+                "zero strict bound",
+                unknown.clone(),
+                LessThan,
+                word(0),
+                Some(false),
+            ),
+            (
+                "max lower bound",
+                word(max),
+                GreaterEqual,
+                unknown.clone(),
+                Some(true),
+            ),
+            (
+                "max strict bound",
+                unknown,
+                GreaterThan,
+                word(max),
+                Some(false),
+            ),
+        ];
+
+        for (name, left, relation, right, expected) in cases {
+            let operands = [&left, &right];
+            let [a, b] = operands.map(V::Shared);
+            let exports = KernelTermExport::machine_export_count();
+            let retained = StoredConditionTerm::written_unsigned_word64_order_views(relation, a, b);
+            assert_eq!(retained.producer_view().constant(), expected, "{name}");
+            if expected.is_none() {
+                let (format, written_relation, views) =
+                    retained.producer_view().comparison().unwrap();
+                assert_eq!((format, written_relation), (UInt64, relation), "{name}");
+                for (view, original) in views.into_iter().zip(operands) {
+                    assert!(
+                        matches!(view, V::Shared(root) if root.id() == original.id()),
+                        "{name}"
+                    );
+                }
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports, "{name}");
+
+            let [a, b] =
+                operands.map(|root| KernelTermExport::condition_machine_operand(root).unwrap());
+            let native = StoredConditionTerm::unsigned_word64_order(relation, a, b);
+            assert_eq!(
+                native.producer_view().constant(),
+                expected,
+                "{name} (native)"
+            );
+            assert!(retained.matches_written_field(&native), "{name}");
         }
     }
 }

@@ -7663,10 +7663,12 @@ impl<'a> TermRewrite<'a> {
                     });
                     written.each_ref().map(MachineOperandView::Old)
                 };
-                self.uint64_equality_from_order(operands)
-                    || self
-                        .equality_graph
-                        .is_some_and(|graph| graph.are_uint64_equal(operands[0], operands[1]))
+                self.uint64_equality_from_order(
+                    operands,
+                    StoredConditionTerm::written_unsigned_word64_order_views,
+                ) || self
+                    .equality_graph
+                    .is_some_and(|graph| graph.are_uint64_equal(operands[0], operands[1]))
             }
             _ => false,
         };
@@ -7813,7 +7815,15 @@ impl<'a> TermRewrite<'a> {
             })
     }
 
-    fn uint64_equality_from_order(&mut self, [a, b]: [MachineOperandView<'_>; 2]) -> bool {
+    fn uint64_equality_from_order<'word>(
+        &mut self,
+        [a, b]: [MachineOperandView<'word>; 2],
+        order_guard: impl Fn(
+            CompareRelation,
+            MachineOperandView<'word>,
+            MachineOperandView<'word>,
+        ) -> StoredConditionTerm,
+    ) -> bool {
         if self.collected_conditions.is_none()
             && self.conditions.is_none_or(HashMap::is_empty)
             && self.logical_conditions.is_none_or(HashMap::is_empty)
@@ -7821,8 +7831,8 @@ impl<'a> TermRewrite<'a> {
         {
             return false;
         }
-        let le = StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessEqual, a, b);
-        let lt = StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessThan, a, b);
+        let le = order_guard(CompareRelation::LessEqual, a, b);
+        let lt = order_guard(CompareRelation::LessThan, a, b);
         let proved =
             self.exact_guard_value(&le) == Some(true) && self.exact_guard_value(&lt) == Some(false);
         if let Some(conditions) = &mut self.collected_conditions {
@@ -7967,7 +7977,10 @@ impl<'a> TermRewrite<'a> {
         }
         if format == MachineIntegerType::Int64
             && relation == CompareRelation::Equal
-            && self.uint64_equality_from_order(operands)
+            && self.uint64_equality_from_order(
+                operands,
+                StoredConditionTerm::unsigned_word64_order_views,
+            )
         {
             return Some(StoredConditionTerm::constant(true));
         }
@@ -11009,6 +11022,45 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(guards[0].matches_written_field(&le));
         assert!(guards[1].matches_written_field(&lt));
+    }
+
+    #[test]
+    fn written_uint64_order_replays_selected_arm_with_both_branch_facts() {
+        let _session = VerificationSession::enter();
+        let unsigned = MachineIntegerType::UInt64;
+        let selected = KernelTerm::machine_if_shared(
+            unsigned,
+            [
+                KernelTerm::boolean_literal(true),
+                KernelTerm::written_machine_literal(unsigned, (1u128 << 64) + 1),
+                KernelTerm::machine_word(unsigned, 7),
+            ],
+        );
+        let one = KernelTerm::machine_word(unsigned, 1);
+        let words = [&selected, &one]
+            .map(|root| KernelTermExport::condition_machine_operand(root).unwrap());
+        let le = StoredConditionTerm::uint64_less_equal(words[0].clone(), words[1].clone());
+        let lt = StoredConditionTerm::uint64_less_than(words[0].clone(), words[1].clone());
+        assert_eq!(le.producer_view().constant(), Some(true));
+        assert_eq!(lt.producer_view().constant(), Some(false));
+        let branch = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+        let operands = [&selected, &one].map(MachineOperandView::Shared);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(
+            TermRewrite::for_conditions(&branch).uint64_equality_from_order(
+                operands,
+                StoredConditionTerm::written_unsigned_word64_order_views,
+            )
+        );
+        for sibling in [HashMap::from([(le, true)]), HashMap::from([(lt, false)])] {
+            assert!(
+                !TermRewrite::for_conditions(&sibling).uint64_equality_from_order(
+                    operands,
+                    StoredConditionTerm::written_unsigned_word64_order_views,
+                )
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
