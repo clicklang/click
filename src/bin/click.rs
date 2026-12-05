@@ -777,7 +777,7 @@ int32 f(int32 n) {
     /// Every refused statement names its goal: the requirement it could not
     /// establish at its pre-state, in source names, with the explicit form
     /// that proves it. A refused call precondition, and an overflow that the
-    /// implicit `solve` did not rule out, read alike; a trace repeats the goal
+    /// implicit `close()` did not rule out, read alike; a trace repeats the goal
     /// in its proof refusal and leaves out verifier bookkeeping no proof can
     /// cite.
     #[test]
@@ -838,7 +838,7 @@ int32 f(int32 n) {
             "{call}"
         );
         assert!(call.starts_with("unsuccessful search:\n"), "{call}");
-        // A written `step()` is simple, but the implicit `solve` proves its
+        // A written `step()` is simple, but the implicit closer proves its
         // open requirements, so the refusal is that smart tactic's miss.
         assert!(
             call.contains(
@@ -894,7 +894,7 @@ int32 f(int32 n) {
         );
 
         // Definedness is one of a statement's requirements: under a written
-        // `step()` the implicit `solve` proves it, so an unprovable one is
+        // `step()` the implicit closer proves it, so an unprovable one is
         // that smart tactic's miss.
         let overflow = run(
             "int32 next(int32 x) {\n    requires x >= 0;\n    ensures result == x + 1;\n} by {\n    step(); close();\n}\n",

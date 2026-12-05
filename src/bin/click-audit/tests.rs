@@ -1446,7 +1446,7 @@ int32 write_selected(int32 p[2], int32 flag) {
 fn infeasible_branch_arm_site_audits_instead_of_reporting_a_missing_tactic() {
     // Reduced from `tree_contains` in `examples/modeled-binary-tree`, whose
     // first `branch` guards a C path the contract rules out. Checked
-    // execution drops that arm, so its `solve` never runs; audit used to fail
+    // execution drops that arm, so its `close()` never runs; audit used to fail
     // the site with `has no source tactic 2` while `click verify` passed the
     // same sidecar. The site must audit: it expands by removal, the rewrite
     // verifies, and re-expansion is a fixed point.
@@ -1642,9 +1642,9 @@ void object_retain_many(struct object* obj, int32 amount) {
     fs::remove_dir_all(directory).unwrap();
 }
 
-/// A claim whose only automation is the implicit `solve` proving a bare
+/// A claim whose only automation is the implicit closer proving a bare
 /// step's obligation holds no smart site, but its expansion must still verify
-/// without the implicit `solve`, so discovery makes it a site of its own. A
+/// without the implicit closer, so discovery makes it a site of its own. A
 /// claim with smart sites is already expanded as a whole and is left to them.
 #[test]
 #[ignore = "nightly: 2s in the parallel gate"]
@@ -1709,7 +1709,7 @@ int32 compare_smart(uint8 bytes[]) {
     .unwrap();
     assert!(failures.is_empty(), "{failures:?}");
     let [site] = implicit.as_slice() else {
-        panic!("one claim proved only by the implicit `solve`: {implicit:?}");
+        panic!("one claim proved only by the implicit closer: {implicit:?}");
     };
     assert_eq!(site.claim, compare_self);
     assert_eq!(
@@ -1717,7 +1717,7 @@ int32 compare_smart(uint8 bytes[]) {
         click::instrumentation::IMPLICIT_SOLVE_TACTIC
     );
     entry_with([click_path.display().to_string()])
-        .expect("both claims' expansions verify without the implicit `solve`");
+        .expect("both claims' expansions verify without the implicit closer");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -2621,7 +2621,7 @@ mod scaling_tests {
     include!("../../scaling_tests/bin/click-audit/tests.rs");
 }
 
-/// A selected `solve` leaves the earlier steps' implicit solving intact.
+/// A selected `close()` leaves the earlier steps' implicit solving intact.
 /// A whole-claim candidate that omits that automation must be refused instead.
 #[test]
 #[ignore = "nightly: partial and whole claim cold-verification policy"]

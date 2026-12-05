@@ -47,5 +47,5 @@ int32 run(int32 value) {
 ```
 
 ```expect
-fail: `solve` failed for `14:3 (in run)`
+fail: `close()` failed for `14:3 (in run)`
 ```

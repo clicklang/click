@@ -97,5 +97,5 @@ int32 caller(struct node* p) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

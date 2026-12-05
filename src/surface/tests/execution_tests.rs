@@ -2037,7 +2037,7 @@ fn decrement_contract_checks_nonnegative_and_equality_certificates() {
 /// A source tactic inside a checked branch arm, including the continuation
 /// that follows a `branch`, is its own source operation: the profiler must
 /// time it under its source site. Untimed, its work was reported as the
-/// function's shared verifier work, which made a smart `solve` look like
+/// function's shared verifier work, which made a smart `close()` look like
 /// kernel core cost.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by execution_batch_11")]

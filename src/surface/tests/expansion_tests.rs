@@ -5913,7 +5913,7 @@ fn loop_initialize_after_proof_branch_expands_and_reverifies() {
     assert_eq!(expanded.matches("branch ").count(), 1, "{expanded}");
 }
 
-/// A `solve` in an arm of a `match` nested in a post-execution `if` arm is
+/// A `close()` in an arm of a `match` nested in a post-execution `if` arm is
 /// checked per outcome path. The expansion capture searched only `if` arms
 /// for the selected tactic, so it reported `has no source tactic` for it.
 #[test]
@@ -8034,8 +8034,8 @@ fn whole_claim_expansion_keeps_a_proof_if_after_execution() {
 }
 
 /// After execution, `witness` or `intro` opens a claim's own proof and the
-/// closing `solve` continues it. A grouped proof's expansion must include what
-/// that `solve` added, or it stops at the tactic that opened the claim.
+/// closing `close()` continues it. A grouped proof's expansion must include what
+/// that `close()` added, or it stops at the tactic that opened the claim.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_19")]
 fn whole_claim_expansion_closes_a_claim_opened_after_execution() {
@@ -9961,7 +9961,7 @@ fn grouped_post_execution_solve_publishes_checked_obligations_through_proof() {
         position.column,
     )
     .expect("the retained grouped solve certificate should expand");
-    // The first `solve` acts on the first open goal; the second keeps its own.
+    // The first `close()` acts on the first open goal; the second keeps its own.
     assert!(expanded.contains("intro() {"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
     verify_c_sources(&expanded, &[("identity.c", c_source)])
@@ -11132,7 +11132,7 @@ fn selected_post_branch_resource_close_replays_without_extra_paths() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_31")]
 fn smart_tactic_in_an_infeasible_branch_arm_expands_by_removal() {
     // The `then` arm's C path contradicts the contract, so checked execution
-    // drops that arm without running its tactics. The `solve` written there
+    // drops that arm without running its tactics. The `close()` written there
     // contributes no checked operation to any retained certificate, so its
     // expansion is the empty rewrite. Before this was recorded, `click
     // verify` accepted the proof while `click expand` and `click audit`
@@ -11238,7 +11238,7 @@ fn source_expander_lowers_smart_solve_inside_have() {
         .expect("the expanded smart have should check");
 }
 
-/// The `solve` written in a smart `have` body selects the `have` site, as
+/// The `close()` written in a smart `have` body selects the `have` site, as
 /// the `have` keyword does, for a bare `by close()` and for a block body.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_31")]
@@ -11266,7 +11266,7 @@ fn source_expander_selects_a_smart_have_by_the_solve_in_its_body() {
     }
 }
 
-/// A `have` whose body mixes a smart `have` and a smart `solve` is no smart
+/// A `have` whose body mixes a smart `have` and a smart `close()` is no smart
 /// site itself, but each smart tactic in its body is: expansion rewrites
 /// exactly that tactic's source and leaves its neighbors as written.
 #[test]
@@ -11329,7 +11329,7 @@ fn source_expander_rewrites_one_smart_tactic_inside_a_mixed_have_body() {
     }
 }
 
-/// Expands the smart `solve` written at `line` inside a mixed `have` body,
+/// Expands the smart `close()` written at `line` inside a mixed `have` body,
 /// checks that only that line was replaced (by one or more lines), and
 /// re-verifies the rewrite.
 fn assert_mixed_have_body_solve_expands(
@@ -11361,7 +11361,7 @@ fn assert_mixed_have_body_solve_expands(
 }
 
 /// A mixed `have` in a proof `if` arm after execution is checked per
-/// outcome; its body `solve` expands on its own there too.
+/// outcome; its body `close()` expands on its own there too.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_32")]
 fn source_expander_rewrites_a_have_body_tactic_in_a_post_execution_if_arm() {
@@ -11385,7 +11385,7 @@ fn source_expander_rewrites_a_have_body_tactic_in_a_post_execution_if_arm() {
 }
 
 /// A mixed `have` in a C `branch` arm is checked on the execution frontier;
-/// its body `solve` expands on its own there.
+/// its body `close()` expands on its own there.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_32")]
 fn source_expander_rewrites_a_have_body_tactic_in_a_branch_arm() {
@@ -11420,7 +11420,7 @@ fn source_expander_rewrites_a_have_body_tactic_in_a_branch_arm() {
 }
 
 /// A mixed `have` in a frontier-local loop's `maintain` phase is checked by
-/// the preservation proof; its body `solve` expands on its own there.
+/// the preservation proof; its body `close()` expands on its own there.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.3s in the parallel gate"]
@@ -11496,7 +11496,7 @@ fn count_up_with_initialize(phase: &str) -> String {
 }
 
 /// A loop `initialize` phase addresses the tactics written in a helper
-/// `have`'s body as other phases do, so the smart `solve` there expands on
+/// `have`'s body as other phases do, so the smart `close()` there expands on
 /// its own.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -13452,7 +13452,7 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
             close();
         }
     "#;
-    // The first goal at `solve` can already be an available fact. Expand
+    // The first goal at `close()` can already be an available fact. Expand
     // the whole contract so this checks the quantified prefix as well.
     let selected_claim = crate::surface::claim_labels::claim(
         click_source,
@@ -22176,7 +22176,7 @@ fn smart_closer_after_a_return_inside_an_open_scope_expands_and_reverifies() {
 
 /// `object_retain_many` from `examples/refcount`, whose proof folds the
 /// produced references inside an `with(...)` body and closes the produced
-/// resource claim with a grouped `solve`.
+/// resource claim with a grouped `close()`.
 const PRODUCED_RESOURCE_C: &str = r#"
 struct object {
     int32 refs;
@@ -22223,7 +22223,7 @@ fn grouped_closer_with_a_produced_resource_claim_expands_and_reverifies() {
     // `object_retain_many` in `examples/refcount`. The closer's certificate
     // spells a produced resource claim's closure `close()`, which reads
     // the outcome through the contract's checked resource transition exactly
-    // as the `solve` it replaces does. Without that reading the expansion
+    // as the `close()` it replaces does. Without that reading the expansion
     // failed because the available-fact closer did not match the current goal.
     let sources = [("object_retain_many.c", PRODUCED_RESOURCE_C)];
     verify_c_sources(PRODUCED_RESOURCE_CLICK, &sources)
@@ -24238,7 +24238,7 @@ void put(int32* p, int32* q, int32 i, int32 n) {
     );
 }
 
-/// A loop with no invariant has nothing to initialize, so a `solve` that is
+/// A loop with no invariant has nothing to initialize, so a `close()` that is
 /// its `initialize` block's only tactic contributes no step. A `by { ... }`
 /// block must hold a tactic, so the expansion keeps `close();` there
 /// rather than emptying the block, and the rewritten proof verifies.
@@ -26313,7 +26313,7 @@ int32 caller(int32 a, int32 b) {
         &crate::surface::claim_labels::claim(&without_second, &c_sources, "ensures 1 == 1 by {"),
         || verify_c_sources(&without_second, &c_sources).map_err(|error| error.report()),
     )
-    .expect_err("with the implicit `solve` off, deleting an entry leaves its obligation unproved");
+    .expect_err("with the implicit closer off, deleting an entry leaves its obligation unproved");
     // Compare without grouping parentheses, which the diagnostic renderer may
     // or may not print around each disjunct.
     assert!(
@@ -26346,7 +26346,7 @@ void make(int32 x, int32 y) {
         .expect("the bare fold should expand");
     assert!(
         expanded.contains("fold(either(x, y)) by {"),
-        "the implicit `solve`'s proof of the open body fact should print as the fold's `by`: {expanded}"
+        "the implicit closer's proof of the open body fact should print as the fold's `by`: {expanded}"
     );
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &c_sources))
         .expect("the expansion should reverify cold");
@@ -26362,7 +26362,7 @@ void make(int32 x, int32 y) {
     let error = crate::surface::proof::without_implicit_solve(|| {
         verify_c_sources(&without_proof, &c_sources)
     })
-    .expect_err("with the implicit `solve` off, the fold refuses its unproved body fact");
+    .expect_err("with the implicit closer off, the fold refuses its unproved body fact");
     assert!(
         error
             .message()
@@ -26410,7 +26410,7 @@ void set(int32* p, int32* q, int32 x) {
     let error = crate::surface::proof::without_implicit_solve(|| {
         verify_c_sources(&without_proof, &c_sources)
     })
-    .expect_err("with the implicit `solve` off, the close refuses its unproved body fact");
+    .expect_err("with the implicit closer off, the close refuses its unproved body fact");
     assert!(
         error.message().contains("fold(cell(p))"),
         "the refusal should name the closing fold: {}",
@@ -28480,7 +28480,7 @@ int32 read_first(size_t n) {
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
-// `solve` proves `&q[j] != &q[0]` by stating the index disequality and
+// `close()` proves `&q[j] != &q[0]` by stating the index disequality and
 // applying `separation::distinct_elements`; expansion writes both steps, and
 // the expanded proof replays with no search. The nightly variants cover
 // 64-bit and arithmetic indices.

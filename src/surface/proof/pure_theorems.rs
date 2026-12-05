@@ -2177,7 +2177,7 @@ fn check_direct_pure_goal_with_proof(
     let mut search = super::attempt::search_scope("pure theorem solve");
     // Default proof search has a budget and timing, but no written tactic
     // occurrence. Its failure belongs to the declaration, not a fabricated
-    // `solve` site at the ensures clause.
+    // `close()` site at the ensures clause.
     let (root, _timing) = if has_written_tactic {
         (
             root.at_source_tactic(0),

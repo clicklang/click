@@ -11022,6 +11022,25 @@ fn synthesize_pointer_equality_operand(
         }
         _ => {}
     }
+    // A C local that holds exactly this pointer names it. Several locals can
+    // hold pointers at one address, such as `rb` and a `container_of`
+    // result converted to another struct type with other bounds; the
+    // address routes below name a pointer by its address alone, so they
+    // could pick a local whose name lowers to that other pointer.
+    if let Some(local) =
+        state
+            .locals()
+            .pointer_objects_at(value.address())
+            .find_map(|(name, held)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (held == value
+                    && held.program_type() == value.program_type()
+                    && has_surface_iterator_binding(name))
+                .then(|| ProgramExpression::Variable(surface_local_name(name)))
+            })
+    {
+        return Some(SyntaxTerm::ProgramExpression(local));
+    }
     let mut expression = synthesize_pointer_equality_address(
         value.address(),
         value.program_type(),

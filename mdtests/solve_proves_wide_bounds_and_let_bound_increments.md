@@ -1,6 +1,6 @@
 # solve proves wide equalities and let-bound increments
 
-Two `solve` goals that the removed arithmetic-certificate fallback used to
+Two `close()` goals that the removed arithmetic-certificate fallback used to
 close, kept here so the ordinary composition that replaced it covers them
 in the gate (`width_uniformity.rs` checks every width nightly).
 

@@ -2,7 +2,7 @@
 
 Converting between `int32` and `uint32` changes no bit, so the signed
 reading is negative exactly when the unsigned reading exceeds the signed
-maximum `2147483647`. `solve` proves each direction from the other, at every
+maximum `2147483647`. `close()` proves each direction from the other, at every
 width alike.
 
 ```click

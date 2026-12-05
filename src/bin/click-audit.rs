@@ -92,7 +92,7 @@ of that whole-claim expansion fails the audit. A partial selection is captured t
 its fixed-point check covers only the emitted regions, leaving unselected
 smart tactics unchanged.
 
-A claim with no smart site whose bare simple tactics the implicit `solve`
+A claim with no smart site whose bare simple tactics the implicit closer
 proves is one site of its own, found by verifying its source once during the
 inventory, and is audited as a whole claim.
 
@@ -989,7 +989,7 @@ fn prepare_audit(arguments: &Arguments, deadline: Instant) -> Result<AuditInvent
         sites.len()
     );
     let claims = resolve_audit_claims(&sources, &arguments.claims)?;
-    // A claim the implicit `solve` proves without a smart site is found by
+    // A claim the implicit closer proves without a smart site is found by
     // verifying its source; a run naming claims by location reads only theirs.
     let discovery_sources = if !claims.is_empty() && claims.iter().all(|claim| claim.path.is_some())
     {
@@ -1738,10 +1738,10 @@ fn inventory_sites(sources: &[PathBuf]) -> Result<Vec<AuditSite>, String> {
     Ok(sites.into_values().collect())
 }
 
-/// One site per claim whose bare simple tactics the implicit `solve` proves,
+/// One site per claim whose bare simple tactics the implicit closer proves,
 /// or whose script's implicit tail runs C or closes a goal, and which holds
 /// no smart site: its whole expansion must verify without the implicit
-/// `solve`, so the audit expands it
+/// `close()`, so the audit expands it
 /// as it does a claim of smart sites. Finding them verifies each source once;
 /// a source with no smart site that does not verify is returned as a failure.
 fn implicit_solve_sites(

@@ -9,7 +9,7 @@ then proves the equality from its two bounds, `to_integer(i) <= 1` and
 `1 <= to_integer(i)`, each by the solver, as it already does for an equality
 over a sum.
 
-`i + 1 == 1 implies i == 0` closed before the change because `solve` reads
+`i + 1 == 1 implies i == 0` closed before the change because `close()` reads
 `to_integer(i) + 1 == 1` as `i == 0`; `i + 1 == 2` has no such reading.
 
 ```c filename=word_equality.c

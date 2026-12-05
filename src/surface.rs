@@ -6913,7 +6913,7 @@ pub enum ProofTactic {
         arguments: Vec<SyntaxTerm>,
     },
     Solve,
-    /// The driver schedules ordinary `solve` for every remaining claim.
+    /// The driver schedules ordinary `close()` for every remaining claim.
     /// This has no written spelling; explicit `close()` selects one goal.
     ImplicitSolve,
     Deduce(ProofDeduce),
@@ -7004,7 +7004,7 @@ pub enum SimpleTactic {
 }
 
 /// The smart tactics, each one engine
-/// (`docs/concepts/smart-and-simple-tactics.md`): `solve` closes one goal
+/// (`docs/concepts/smart-and-simple-tactics.md`): `close()` closes one goal
 /// and wraps `arithmetic`; `execute` runs C; `step_until` is a variant
 /// of `execute`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -7024,7 +7024,7 @@ pub enum SmartSite {
     /// `close_invariants() by { ... }` with `close()` on each member.
     CloseInvariants,
     /// What an omitted proof and the end of a script mean: execute the C
-    /// that remains and `solve` each open goal.
+    /// that remains and `close()` each open goal.
     Implicit,
 }
 
@@ -9830,6 +9830,59 @@ pub enum ProofKind {
 struct ReportScope {
     _model_accessors: Option<diagnostics::ModelAccessorScope>,
     _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+    _context: Option<ReportRenderContextScope>,
+}
+
+/// What an error's lazily rendered report reads from its thread beyond the
+/// error itself: the kernel tables of its session, and the naming of the
+/// function that was checked. Taken once, where the error leaves a
+/// verification entry point, and installed as the only such state while the
+/// report renders, so the report is the same on any thread and after any
+/// later verification.
+#[derive(Clone)]
+pub(crate) struct ReportRenderContext {
+    kernel: crate::kernel::ReportSessionTables,
+    naming: proof_diagnostics::render::CapturedAmbientNaming,
+    objects: diagnostics::CapturedObjectFields,
+    rust: diagnostics::CapturedRustSpelling,
+}
+
+impl ReportRenderContext {
+    fn capture() -> Self {
+        Self {
+            kernel: crate::kernel::ReportSessionTables::capture(),
+            naming: proof_diagnostics::render::CapturedAmbientNaming::capture(),
+            objects: diagnostics::CapturedObjectFields::capture(),
+            rust: diagnostics::CapturedRustSpelling::capture(),
+        }
+    }
+
+    /// Makes this the context in force and returns the one it replaced.
+    fn install(self) -> Self {
+        Self {
+            kernel: self.kernel.install(),
+            naming: self.naming.install(),
+            objects: self.objects.install(),
+            rust: self.rust.install(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ReportRenderContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReportRenderContext")
+    }
+}
+
+/// Restores the context a report's own replaced.
+struct ReportRenderContextScope(Option<ReportRenderContext>);
+
+impl Drop for ReportRenderContextScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            previous.install();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -9958,6 +10011,9 @@ pub struct ClickError {
     /// reports the split so a planner can route the proof at this frontier.
     path_case_split: Option<std::sync::Arc<PathCaseSplit>>,
     timing_tactic: Option<Box<TimingTacticContext>>,
+    /// The thread state this error's lazily rendered report reads, taken
+    /// where the error leaves a verification entry point.
+    report_context: Option<std::sync::Arc<ReportRenderContext>>,
 }
 
 /// How to split the checked successors of an operation that refused a linear step.
@@ -11905,6 +11961,7 @@ impl ClickError {
             report_detail: ReportDetail::capture(),
             path_case_split: None,
             timing_tactic: current_timing_tactic().map(Box::new),
+            report_context: None,
         }
     }
 
@@ -11935,6 +11992,7 @@ impl ClickError {
             report_detail: ReportDetail::capture(),
             path_case_split: None,
             timing_tactic: current_timing_tactic().map(Box::new),
+            report_context: None,
         }
     }
 
@@ -12772,7 +12830,22 @@ impl ClickError {
             _c_library_pointers: detail
                 .and_then(|detail| detail.c_library_pointers.as_ref())
                 .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+            _context: self
+                .report_context
+                .as_deref()
+                .map(|context| ReportRenderContextScope(Some(context.clone().install()))),
         }
+    }
+
+    /// Keeps the thread state this error's report reads, as the error
+    /// leaves a verification entry point. The report renders lazily, possibly
+    /// on another thread or after a later verification or a reusable
+    /// session's restore, and reads that state from this capture alone.
+    pub(crate) fn with_report_context(mut self) -> Self {
+        if self.report_context.is_none() {
+            self.report_context = Some(std::sync::Arc::new(ReportRenderContext::capture()));
+        }
+        self
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the
@@ -12998,6 +13071,7 @@ impl ClickError {
             report_detail: self.report_detail,
             path_case_split: self.path_case_split,
             timing_tactic: self.timing_tactic,
+            report_context: self.report_context,
         }
     }
 
@@ -13034,6 +13108,7 @@ impl Clone for ClickError {
             report_detail: self.report_detail.clone(),
             path_case_split: self.path_case_split.clone(),
             timing_tactic: self.timing_tactic.clone(),
+            report_context: self.report_context.clone(),
         }
     }
 }

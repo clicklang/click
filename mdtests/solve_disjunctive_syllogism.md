@@ -1,7 +1,7 @@
 # solve proves one disjunct when the context refutes the other
 
 `a == 0 or b < 5` and `a != 0` give `b < 5` by exact unit propagation.
-The consequence is an ordinary available fact, so `solve` can close it with
+The consequence is an ordinary available fact, so `close()` can close it with
 `close()` without a case split. A Rust overflow check's pre-state requirement takes this
 shape: `rhs == 0 or x <= 4294967295 / rhs` with `rhs != 0` known.
 

@@ -1,7 +1,7 @@
 # solve refuses a uint32 predecessor without its guard
 
 `x - 1 <u x` is false at `x == 0`, where the predecessor wraps to
-`UINT_MAX`. Without the fact `0 <u x` there is no lemma to apply, and `solve`
+`UINT_MAX`. Without the fact `0 <u x` there is no lemma to apply, and `close()`
 leaves the goal open.
 
 ```click quick-solve

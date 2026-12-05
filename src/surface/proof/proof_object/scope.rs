@@ -624,7 +624,7 @@ impl<'a> ProofScope<'a> {
         self.body.certificate_since(checkpoint)
     }
 
-    /// Runs the migrated `solve` search inside the nested proof and retains
+    /// Runs the migrated `close()` search inside the nested proof and retains
     /// the accepted descendant directly.
     /// Whether execution inside the scope reached function exit.
     pub(in crate::surface::proof) fn is_at_function_exit(&self) -> bool {
@@ -878,7 +878,7 @@ impl<'a> ProofScope<'a> {
                     // A `have` inside a proposition scope (under `intro`, or
                     // a nested `have`) is spelled for the premise lookups
                     // later steps of that scope make, exactly as one at the
-                    // scope's outcome or frontier is: a later `solve` can then
+                    // scope's outcome or frontier is: a later `close()` can then
                     // cite it by its written form. The spelling is an index
                     // entry, not authority; a lookup still requires the kernel
                     // fact to be present.
