@@ -12202,6 +12202,24 @@ impl ExecutionPureFact {
         }
     }
 
+    /// A C read kept at its written address equals the cell the facts
+    /// selected for it. The written read is the checked producer, so the
+    /// equation carries its evidence, which shares the two values' origin
+    /// and bounds as well as their addresses.
+    pub(in crate::kernel) fn checked_pointer_value_equation(
+        written: Pointer,
+        selected: Pointer,
+    ) -> Self {
+        let evidence = written
+            .address()
+            .as_loaded_value()
+            .map(|read| Box::new((written.address().clone(), read.point, read.defining_address)));
+        Self {
+            checked_pointer_read: evidence,
+            ..Self::logical_pointer_value_equation(written, selected)
+        }
+    }
+
     /// Records the two addresses this address case compared.
     pub(in crate::kernel) fn with_compared_addresses(mut self, addresses: [Address; 2]) -> Self {
         self.compared_addresses = Some(Box::new(addresses));
