@@ -458,9 +458,16 @@ fn listed_context_pure_facts(
     if let Some(context) = context {
         facts.extend(context.diagnostic_fact_sample(LIMIT - facts.len(), 0).0);
     }
-    facts.sort();
-    facts.dedup();
-    facts
+    // In source order: the step's own facts, then the context's. Sorting
+    // would order them by interned identity, which depends on what this
+    // process interned first, not on the proof.
+    let mut listed = Vec::with_capacity(facts.len());
+    for fact in facts {
+        if !listed.contains(&fact) {
+            listed.push(fact);
+        }
+    }
+    listed
 }
 
 #[cfg(test)]

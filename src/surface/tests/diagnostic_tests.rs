@@ -5008,3 +5008,59 @@ fn a_pointer_read_label_is_defined_by_its_click_spelling() {
         );
     });
 }
+
+/// A refused proof's report renders lazily, from the error alone: the same
+/// on another thread, which never held the session's path graph or the
+/// checked function's naming, and after a later verification on this one,
+/// which replaced both.
+#[test]
+fn a_returned_error_renders_the_same_anywhere() {
+    let c = "struct arena {\n    int *data;\n    int capacity;\n    int live;\n};\n\n\
+             struct region {\n    struct arena *arena;\n    int start;\n};\n\n\
+             void touch(struct region *region) {\n    struct arena *arena;\n    \
+             arena = region->arena;\n    arena->live = 0;\n}\n";
+    let click = "verifying \"r.c\";\n\nvoid touch(struct region* region) {\n    \
+                 owns *region;\n    owns *region->arena;\n} by {\n    step();\n    step();\n    \
+                 have arena->data == 0 by { close(); }\n}\n";
+    let verify = move || {
+        crate::surface::verify_c_sources(click, &[("r.c", c)])
+            .expect_err("the proof claims a value nothing established")
+    };
+    let here = verify();
+    let message = here.message().to_string();
+    let report = here.report();
+    assert!(
+        message.contains("old(region->arena->data) == 0"),
+        "{message}"
+    );
+
+    let elsewhere = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(verify)
+        .expect("spawn the verifying thread")
+        .join()
+        .expect("the verifying thread returns its error");
+    assert_eq!(elsewhere.message(), message);
+    assert_eq!(elsewhere.report(), report);
+
+    crate::surface::verify_c_sources(
+        "verifying \"g.c\";\n\nint32 g(int32 x) { ensures result == 1; }\n",
+        &[("g.c", "int g(int x) { return x; }\n")],
+    )
+    .expect_err("a later, unrelated failure");
+    assert_eq!(here.report(), report);
+
+    // A reusable session checks a rewrite, then restores its own capture
+    // for the next one; the rewrite's error still renders from its own.
+    let proved = click.replace("    have arena->data == 0 by { close(); }\n", "");
+    let (session, _) = crate::surface::ProgramVerificationSession::new(&proved, &[("r.c", c)])
+        .expect("the proof without the claim holds");
+    let at = crate::surface::expansion::position_at_offset(click, click.find("step();").unwrap());
+    let rewritten = session
+        .verify_at(click, at.line, at.column)
+        .expect_err("the rewrite claims a value nothing established");
+    session
+        .verify_at(&proved, at.line, at.column)
+        .expect("the session checks its own proof again");
+    assert_eq!(rewritten.report(), report);
+}
