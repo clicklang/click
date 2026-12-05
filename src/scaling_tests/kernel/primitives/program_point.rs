@@ -989,12 +989,10 @@ fn a_parameter_cell_keeps_its_write_version_across_reference_lifetime_ends() {
     let _session = crate::kernel::VerificationSession::enter();
     let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let entry = ExecutionState::new().begin_function_entry_memory();
-    let written = entry.clone().with_memory(
-        entry
-            .memory()
-            .clone()
-            .store(cell.clone(), ProgramValue::Int32(OldMachineTerm::constant(19))),
-    );
+    let written = entry.clone().with_memory(entry.memory().clone().store(
+        cell.clone(),
+        ProgramValue::Int32(OldMachineTerm::constant(19)),
+    ));
     let version = |state: &ExecutionState| {
         state
             .program_point()
@@ -1011,11 +1009,15 @@ fn a_parameter_cell_keeps_its_write_version_across_reference_lifetime_ends() {
                 instance: crate::kernel::LocalStorageInstance::Implicit,
             };
             let declared = state.memory().clone().with_block(carrier.clone(), 8);
-            state = state.clone().with_memory(declared.without_local_block(&carrier));
+            state = state
+                .clone()
+                .with_memory(declared.without_local_block(&carrier));
         }
         let point = state.program_point();
         let (read, work) = crate::instrumentation::measure_deterministic_work(|| {
-            point.unchanged_since(&cell, 4).and_then(|version| version.id())
+            point
+                .unchanged_since(&cell, 4)
+                .and_then(|version| version.id())
         });
         assert_eq!(read, Some(at_write), "after {count} lifetime ends");
         samples.push(work);
