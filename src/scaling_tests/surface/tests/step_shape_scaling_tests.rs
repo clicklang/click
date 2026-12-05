@@ -1806,9 +1806,8 @@ fn owned_parameter_entry_work<const N: usize>(sizes: [usize; N]) -> [(usize, usi
 /// consecutive sizes grows by the same `c` at each doubling; a term in `n^2`
 /// makes that growth itself grow.
 fn within_indexed_linear_growth(samples: &[(usize, usize); 4]) -> bool {
-    let increment = |i: usize| {
-        (samples[i + 1].1 as f64 - samples[i].1 as f64) / samples[i].0 as f64
-    };
+    let increment =
+        |i: usize| (samples[i + 1].1 as f64 - samples[i].1 as f64) / samples[i].0 as f64;
     let first = increment(1) - increment(0);
     let second = increment(2) - increment(1);
     second <= first + first.abs() / 8.0
@@ -1854,8 +1853,8 @@ fn entry_consumption_per_owned_parameter_is_constant() {
     owned_parameter_entry(1);
     let per_call = [16, 64].map(|n| {
         let (_, events) = owned_parameter_entry(n);
-        let work = operation_work(&events, "resource containment: direct consumption")
-            .collect::<Vec<_>>();
+        let work =
+            operation_work(&events, "resource containment: direct consumption").collect::<Vec<_>>();
         assert_eq!(work.len(), n, "one direct consumption per parameter");
         work.iter().sum::<usize>() / n
     });
