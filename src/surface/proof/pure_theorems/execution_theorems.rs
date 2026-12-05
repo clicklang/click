@@ -22,6 +22,41 @@ fn substitute_requirement(
     })
 }
 
+/// Where the one-call wrapper's claims are written: the wrapper proves the
+/// theorem's conclusion, so each target-contract clause it owes is named at
+/// that conclusion, and its proof at the conclusion's `by`. The cloned
+/// target block would name them at the contract's own clauses and closing
+/// brace, which no claim of the theorem contains, so `click expand --claim`
+/// could not select a printed name. Only the claim and proof names change:
+/// the target's requirement and proof-span positions are kept.
+fn conclusion_positions(
+    theorem: &TheoremDefinition,
+    target: &crate::surface::parser::DeclarationBody,
+) -> crate::surface::parser::DeclarationBody {
+    let written = theorem.parsed_body();
+    let conclusion = written.clauses.first().cloned().flatten();
+    let by = conclusion.as_ref().and_then(|conclusion| {
+        written
+            .proof_clauses
+            .iter()
+            .map(|clause| &clause.start)
+            .filter(|start| *start > conclusion)
+            .min()
+            .cloned()
+    });
+    crate::surface::parser::DeclarationBody {
+        name: written.name.clone(),
+        grouped_proof: by.or_else(|| conclusion.clone()),
+        open: written.open.clone(),
+        close: written.close.clone(),
+        clauses: vec![conclusion.clone(); target.clauses.len().max(1)],
+        requirement_clauses: target.requirement_clauses.clone(),
+        exceptional_clauses: vec![conclusion; target.exceptional_clauses.len()],
+        implicit_proofs: target.implicit_proofs.clone(),
+        proof_clauses: target.proof_clauses.clone(),
+    }
+}
+
 pub(super) fn verify_execution_theorem(
     theorem: &TheoremDefinition,
     spec_definitions: SpecDefinitions<'_>,
@@ -335,6 +370,7 @@ pub(super) fn verify_execution_theorem(
         };
     }
     block.grouped_proof = Some(std::sync::Arc::new(ensure.proof().clone()));
+    block.body = conclusion_positions(theorem, &block.body);
     let arguments = execution
         .parameters
         .iter()
@@ -582,5 +618,79 @@ contract int32 Read(int32* p) {
             detail(ExecutedRefinementRefusal::CallShape),
             "the wrapper's body is not exactly one call passing every parameter in order"
         );
+    }
+}
+
+#[cfg(test)]
+mod claim_name_tests {
+    use super::*;
+
+    const CLICK: &str = "contract const int *Exact(const int *p) {
+    views p[0..1];
+    ensures result == p;
+}
+contract const int *Readable(const int *p) {
+    views p[0..1];
+    ensures result == p;
+    ensures result != 0;
+}
+theorem lift(callback: const int* (*)(const int*)) executes callback(const int* p) {
+    requires Exact(callback);
+    ensures Readable(callback) by { step(Exact); close(); }
+}
+verifying \"main.c\";
+int read_view(const int *(*f)(const int *), const int *p) {
+    requires Exact(f);
+    views p[0..1];
+    ensures result == p[0];
+} by { apply(lift(f)); step(Readable); step_until(function.exit); close(); }
+";
+    const C: &str = "int read_view(const int *(*f)(const int *), const int *p) { return f(p)[0]; }";
+
+    /// Every claim and proof name the one-call wrapper prints selects, by
+    /// the lookup `click expand --claim` uses, the theorem conclusion the
+    /// wrapper proves, for each clause of a target with several.
+    #[test]
+    fn wrapper_claim_names_select_the_theorem_conclusion() {
+        let file = crate::surface::parse(CLICK).unwrap();
+        let theorem = file
+            .theorem_definitions()
+            .iter()
+            .find(|theorem| theorem.name() == "lift")
+            .unwrap();
+        let target = file
+            .contract_definitions()
+            .iter()
+            .find(|contract| contract.name() == "Readable")
+            .unwrap();
+        let mut block = target.function_block().clone();
+        block.signature.name = theorem.name().to_string();
+        block.body = conclusion_positions(theorem, &block.body);
+        let inputs = crate::surface::ProgramInputs::Bundle(vec![("main.c", C)]);
+        let select = |claim: &crate::surface::ClaimId| {
+            let (line, column) = claim.as_str().split_once(':').unwrap();
+            crate::surface::expansion::claim_at(
+                None,
+                CLICK,
+                &inputs,
+                line.parse().unwrap(),
+                Some(column.parse().unwrap()),
+                crate::surface::expansion::ClaimLocationScope::Innermost,
+            )
+            .unwrap_or_else(|error| panic!("`{}`: {}", claim.printed(), error.reason))
+            .label
+            .printed()
+            .to_string()
+        };
+        let conclusion = theorem.ensure_claim_label(0).printed().to_string();
+        assert_eq!(block.ensures().len(), 2);
+        for index in 0..block.ensures().len() {
+            let claim = block.ensure_claim_label(index);
+            assert_eq!(claim.printed(), conclusion);
+            assert_eq!(select(&claim), conclusion);
+        }
+        let proof = block.contract_claim_label();
+        assert_eq!(proof.as_str(), "12:32", "the conclusion's `by`");
+        assert_eq!(select(&proof), conclusion);
     }
 }
