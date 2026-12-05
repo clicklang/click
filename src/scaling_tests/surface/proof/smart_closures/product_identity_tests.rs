@@ -1,8 +1,8 @@
-// Scaling coverage for the product identity `solve` plans
+// Scaling coverage for the product identity `close()` plans
 // (`prove_operation_identities`, `prove_product_bound_from_ranges`).
 
 /// The product's lower bound comes from its operands' type ranges and its
-/// identity from the two bounds, so the `solve` that plans them does no more
+/// identity from the two bounds, so the `close()` that plans them does no more
 /// work as unrelated parameters and facts grow. One theorem per size, in one
 /// source, so the library is set up once.
 #[test]

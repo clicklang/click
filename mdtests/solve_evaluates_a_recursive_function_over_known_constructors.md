@@ -1,6 +1,6 @@
 # solve evaluates a recursive function over known constructors
 
-`solve` unfolds a recursive specification function applied to a known
+`close()` unfolds a recursive specification function applied to a known
 constructor, then keeps unfolding the recursive calls the definition exposes,
 to a fixed fuel (design-review P5, R3). An argument known only through an
 equation such as `u == Tree::Node(..)` is rewritten to its constructor first.

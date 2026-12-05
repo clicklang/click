@@ -2,7 +2,7 @@
 
 Converting between `int8` and `uint8` changes no bit, so the signed
 reading is negative exactly when the unsigned reading exceeds the signed
-maximum `127`. `solve` proves each direction from the other, at every
+maximum `127`. `close()` proves each direction from the other, at every
 width alike.
 
 ```click

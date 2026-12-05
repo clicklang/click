@@ -3255,9 +3255,7 @@ fn shifted_one_count_bounds(
     signed: bool,
 ) -> Option<Vec<Proposition>> {
     use crate::kernel::MachineOperandView as View;
-    use crate::kernel::machine_integer::{
-        comparison::condition_for_operand_views, range::constant_word,
-    };
+    use crate::kernel::machine_integer::range::constant_word;
     let bits = format.format().bits();
     let written = count.binary_right_format(MachineBinaryOp::ShiftLeft, format);
     let count_format = MachineIntegerType::of_format(crate::kernel::MachineIntegerFormat::new(
@@ -3266,17 +3264,16 @@ fn shifted_one_count_bounds(
     ));
     let bound = |relation, endpoint: u32| {
         let literal = constant_word(count_format, &endpoint.into())?;
+        // The bound is the written comparison of the count, as lowering
+        // builds it: its kind follows the count's type, whatever the count
+        // computes, so `(d as uint64) < 64u64` is the native comparison.
         let operands = [count, View::Old(&literal)];
-        let condition = if count.binary().is_some() {
-            crate::kernel::machine_integer::comparison::stored_logical_comparison(
-                count_format,
-                relation,
-                operands,
-                false,
-            )
-        } else {
-            condition_for_operand_views(count_format, relation, operands)
-        };
+        let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
+            count_format,
+            relation,
+            operands,
+            false,
+        );
         Some(Proposition::condition_is(condition, true))
     };
     let upper = bound(CompareRelation::LessThan, bits)?;

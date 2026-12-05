@@ -1,4 +1,4 @@
-# `solve` composes a pointer-field chain across a call
+# `close()` composes a pointer-field chain across a call
 
 `first` and `second` point at one arena. `touch(second)` keeps
 `second->arena` and `second->arena->data`. Each link of
@@ -6,11 +6,11 @@
 `first->arena->data == second->arena->data` (both arena pointers are
 `arena`), `second->arena->data == at(m, second->arena->data)` (the callee's
 frame), and `at(m, second->arena->data) == at(m, first->arena->data)`. The
-closing `solve` composes the three.
+closing `close()` composes the three.
 
 Its equality-rewrite chain used to keep only the first rewrite that changed
 the goal and continue from it; here that was an alias rewrite at the other
-state, from which no further link closed, so `solve` reported that
+state, from which no further link closed, so `close()` reported that
 `first->arena` may have changed. Each link now keeps up to four
 goal-changing rewrites: the first continues the chain and each other gets a
 one-link closing probe, so the order in which candidates were found no

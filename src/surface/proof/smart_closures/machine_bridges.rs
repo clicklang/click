@@ -1013,6 +1013,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         // Arm equality checks use the guard as written. If a
                         // cited Integer order spells it differently, publish
                         // the exact guard before checking the selected arm.
+                        use crate::kernel::machine_integer::comparison::integer_readings_with_promotions;
                         use crate::kernel::proof::fact_reasoning::{
                             known_bridge_leaf, order_claim_forms,
                         };
@@ -1027,9 +1028,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .iter()
                             .any(|form| facts.contains(form))
                             && proof.goal().is_some_and(|goal| {
-                                known_bridge_leaf(goal, &|premise| {
+                                let known = |premise: &Proposition| {
                                     premise == &lowered || facts.pure_known_available(premise)
-                                })
+                                };
+                                // A native goal is read through its Integer
+                                // reading, as checking reads it.
+                                known_bridge_leaf(goal, &known)
+                                    || (native
+                                        && integer_readings_with_promotions(goal)
+                                            .iter()
+                                            .any(|reading| known_bridge_leaf(reading, &known)))
                             })
                         {
                             let guarded =

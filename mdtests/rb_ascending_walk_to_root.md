@@ -31,7 +31,7 @@ be `0` where the invariant says `1` (package A21).
 
 The exit explicitly refutes `Left` and `Right`. Constructor injectivity on the
 `ctx_reroot` invariant gives `identity == parent`. Unfolding that frame exposes
-its nonnull fact `identity != 0`, which `solve` carries across that equality to
+its nonnull fact `identity != 0`, which `close()` carries across that equality to
 `parent != 0`, contradicting the exit's `parent == 0`. The surviving arm states
 `c.model == Context::Top`, so the walk can fold the root frame.
 

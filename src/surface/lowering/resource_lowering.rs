@@ -2212,6 +2212,30 @@ fn lower_resource_clause_with_values_mode_at_entry(
         ResourceClause::Conditional { .. } => Err(ClickError::new(
             "a verified function cannot yet consume a resource under a condition; a library or extern contract can, `if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }`",
         )),
+        ResourceClause::Named { binding, resource } if binding.from_call => {
+            // The produced instance records the arguments its call took; the
+            // clause names it by binder only.
+            let held = match binding.identity {
+                crate::kernel::ResourceBinder::Instance(identity) => state
+                    .owned_resource_instance(identity)
+                    .map(|instance| ResourceFact::own(Resource::Instance(instance.clone()))),
+                crate::kernel::ResourceBinder::MutexAuthority(identity) => {
+                    state.resolve_named_mutex_authority(identity).cloned()
+                }
+            };
+            held.ok_or_else(|| {
+                ClickError::new(format!(
+                    "no `{}` instance is held under the name `{}`; its arguments came \
+                         from the call that produced it, so only that held instance can \
+                         stand for it",
+                    match resource.as_ref() {
+                        ResourceClause::Declared { name, .. } => name.as_str(),
+                        _ => "resource",
+                    },
+                    binding.name
+                ))
+            })
+        }
         ResourceClause::Named { binding, resource } => {
             let lowered = lower_resource_clause_with_values_mode_at_entry(
                 resource,

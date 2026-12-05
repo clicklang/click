@@ -128,6 +128,216 @@ pub(super) fn type_resource_clauses(
     )
 }
 
+/// A Rust type as a signature writes it, `Box<Box<u32>>`: its path and its
+/// type arguments. A value's type keeps the type its declaration gives it,
+/// so `==` on the value can follow what the type owns
+/// (`design/abstract-types.md`, "Values that own memory, and `==`").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct DeclaredRustType {
+    name: String,
+    arguments: Vec<DeclaredRustType>,
+}
+
+impl DeclaredRustType {
+    /// The type `tokens` spell, a path with optional type arguments; `None`
+    /// for a reference, pointer, slice, tuple or `fn` type. A `>>` closes two
+    /// argument lists, and the end of `tokens` closes any left open.
+    pub(super) fn of_tokens(tokens: &[Token]) -> Option<Self> {
+        let mut pending_closes = 0usize;
+        let mut at = 0usize;
+        let parsed = Self::parse(tokens, &mut at, &mut pending_closes)?;
+        (at == tokens.len()).then_some(parsed)
+    }
+
+    fn parse(tokens: &[Token], at: &mut usize, pending_closes: &mut usize) -> Option<Self> {
+        let mut name = String::new();
+        loop {
+            let Some(Token::Ident(segment)) = tokens.get(*at) else {
+                return None;
+            };
+            name.push_str(segment);
+            *at += 1;
+            if tokens.get(*at) != Some(&Token::ColonColon) {
+                break;
+            }
+            name.push_str("::");
+            *at += 1;
+        }
+        let mut arguments = Vec::new();
+        if tokens.get(*at) == Some(&Token::LessThan) {
+            *at += 1;
+            loop {
+                arguments.push(Self::parse(tokens, at, pending_closes)?);
+                if *pending_closes > 0 {
+                    *pending_closes -= 1;
+                    break;
+                }
+                match tokens.get(*at) {
+                    Some(Token::Comma) => *at += 1,
+                    Some(Token::GreaterThan) => {
+                        *at += 1;
+                        break;
+                    }
+                    Some(Token::ShiftRight) => {
+                        *at += 1;
+                        *pending_closes += 1;
+                        break;
+                    }
+                    None => break,
+                    Some(_) => return None,
+                }
+            }
+        }
+        Some(Self { name, arguments })
+    }
+
+    /// The type tokens `name` names in a type declaration's clause, with
+    /// the declaration's parameters bound to this type's arguments.
+    fn substituted(&self, parameters: &[String], name: &str) -> Option<Self> {
+        match parameters.iter().position(|parameter| parameter == name) {
+            Some(index) => self.arguments.get(index).cloned(),
+            None => Some(Self {
+                name: name.to_string(),
+                arguments: Vec::new(),
+            }),
+        }
+    }
+
+    /// The cell a value of this type owns through itself, when its type
+    /// declaration says `owns *self`: `Some(Some(t))` where a clause
+    /// `owns X(*self)` gives the cell the type `X`, here `t`, and
+    /// `Some(None)` where nothing types it. `None` where the type owns no
+    /// such cell, or declares nothing.
+    pub(in crate::surface) fn owned_cell(&self) -> Option<Option<Self>> {
+        let resource = type_resources().get(&self.name)?;
+        if resource.parameters.len() != self.arguments.len() {
+            return None;
+        }
+        let owns = |clause: &[Token]| clause.first() == Some(&Token::Ident("owns".into()));
+        let self_cell = [Token::Star, Token::Ident("self".into())];
+        if !resource
+            .clauses
+            .iter()
+            .any(|clause| owns(clause) && clause[1..] == self_cell)
+        {
+            return None;
+        }
+        let typed = resource.clauses.iter().find_map(|clause| {
+            let [_, Token::Ident(type_name), Token::LParen, rest @ ..] = clause.as_slice() else {
+                return None;
+            };
+            (owns(clause) && rest.len() == 3 && rest[..2] == self_cell && rest[2] == Token::RParen)
+                .then(|| self.substituted(&resource.parameters, type_name))
+                .flatten()
+        });
+        Some(typed)
+    }
+}
+
+impl DeclaredRustType {
+    /// Whether `==` on values of this type compares a cell each owns
+    /// through itself, not only their direct parts.
+    pub(in crate::surface) fn owns_its_cell(&self) -> bool {
+        self.owned_cell().is_some()
+    }
+
+    /// The Rust spelling of a value of this type's direct part, which a
+    /// cast to it names alone: a box's is its address, `*mut u32` for
+    /// `Box<u32>` and `*mut T` for `Box<T>`. A type parameter keeps this
+    /// spelling at each instance, `*mut Box<u32>` at `T = Box<u32>`.
+    pub(in crate::surface) fn direct_part_spelling(&self) -> Option<String> {
+        Some(format!("*mut {}", self.owned_cell()??))
+    }
+}
+
+impl std::fmt::Display for DeclaredRustType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.name)?;
+        if !self.arguments.is_empty() {
+            formatter.write_str("<")?;
+            for (index, argument) in self.arguments.iter().enumerate() {
+                if index > 0 {
+                    formatter.write_str(", ")?;
+                }
+                write!(formatter, "{argument}")?;
+            }
+            formatter.write_str(">")?;
+        }
+        Ok(())
+    }
+}
+
+/// The declared Rust type of the value `term` names, given the types a
+/// function's signature declares (`values`): a parameter or `result` by its
+/// signature, `*e` by the cell `e`'s type owns through itself, and `old(e)`
+/// or `at(p, e)` as `e`. A cast, a field or a call result has none.
+pub(in crate::surface) fn declared_type_of(
+    term: &SyntaxTerm,
+    values: &BTreeMap<String, DeclaredRustType>,
+) -> Option<DeclaredRustType> {
+    let program = |expression: &ProgramExpression| -> Option<DeclaredRustType> {
+        let mut loads = 0usize;
+        let mut expression = expression;
+        while let ProgramExpression::Load(inner) = expression {
+            loads += 1;
+            expression = inner;
+        }
+        let ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) = expression
+        else {
+            return None;
+        };
+        let mut declared = values.get(name.as_str())?.clone();
+        for _ in 0..loads {
+            declared = declared.owned_cell()??;
+        }
+        Some(declared)
+    };
+    match term {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            values.get(name.as_str()).cloned()
+        }
+        SyntaxTerm::ProgramExpression(expression) => program(expression),
+        SyntaxTerm::CUnary {
+            operand,
+            lowered: ProgramExpression::Load(_),
+        } => declared_type_of(operand, values)?.owned_cell()?,
+        SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } => declared_type_of(inner, values),
+        _ => None,
+    }
+}
+
+/// Whether `term` is, or reads through, a parameter by name rather than
+/// `result`: its value is the one the parameter held at entry.
+pub(in crate::surface) fn names_parameter(term: &SyntaxTerm) -> bool {
+    let mut expression = match term {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            return name != "result";
+        }
+        SyntaxTerm::ProgramExpression(expression) => expression,
+        SyntaxTerm::CUnary { operand, .. } => return names_parameter(operand),
+        _ => return false,
+    };
+    while let ProgramExpression::Load(inner) = expression {
+        expression = inner;
+    }
+    matches!(expression, ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) if name != "result")
+}
+
+/// The type both sides of `left == right` declare, where it owns a cell
+/// through itself: `==` then compares that cell's value too.
+pub(in crate::surface) fn declared_owning_comparison(
+    left: &SyntaxTerm,
+    right: &SyntaxTerm,
+    values: &BTreeMap<String, DeclaredRustType>,
+) -> Option<DeclaredRustType> {
+    let declared = declared_type_of(left, values)?;
+    (declared_type_of(right, values).as_ref() == Some(&declared) && declared.owns_its_cell())
+        .then_some(declared)
+}
+
 /// Whether the library declares a type resource for the type `name`.
 pub(super) fn declares_type_resource(name: &str) -> bool {
     type_resources().contains_key(name)

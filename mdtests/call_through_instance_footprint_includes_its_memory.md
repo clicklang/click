@@ -72,5 +72,5 @@ void caller(int32* occupied, int32 capacity, int32 start) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

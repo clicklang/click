@@ -106,7 +106,7 @@ The element law `separation::separate_elements` is verified in
 [`separation_elements_types.md`](separation_elements_types.md).
 The element-address law `separation::distinct_elements` is verified in
 [`solve_proves_element_addresses_distinct_from_their_indices.md`](solve_proves_element_addresses_distinct_from_their_indices.md),
-explicitly and through `solve`.
+explicitly and through `close()`.
 The generic range law `separation::contains_subrange` is verified in
 [`generic_pointer_theorem_parameters.md`](generic_pointer_theorem_parameters.md),
 including nested generic applications and several element widths.

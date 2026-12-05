@@ -1,4 +1,4 @@
-# `solve` does not carry a predicate from one argument to another
+# `close()` does not carry a predicate from one argument to another
 
 `holds(b, p)` asks whether a boxed integer is `p`. Knowing that it is says
 nothing about an unrelated `q`: with `b` the box of `0`, `holds(b, 0)` is `1`

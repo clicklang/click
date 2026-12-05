@@ -788,7 +788,10 @@ bound searches (`has_lower_bound_*` and `has_upper_bound_*` in `bounds.rs`)
 read a term's bounds from `signed_order_bounds`. The outermost search judges
 each bound with one nested decision, and a search inside that decision uses
 constants, exact facts, and the graph only, so a search never follows a chain
-of bounds.
+of bounds. A search keyed by a constant reads nothing: a constant's bucket holds
+every bound against it across the program. `left < 4` is found from `left`'s
+bounds; when it needs a recorded `t <= 4` and a derived `left < t`, the proof
+states `have left < t` first.
 
 A term's constant after equality normalization is a lookup in the equality
 graph's scalar classes (`EqualityGraph::scalar_constant_class` in

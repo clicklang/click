@@ -293,15 +293,20 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, None);
                 continue;
             };
-            let children: Vec<_> = children
+            // A shared root that retains an old-form conditional exposes
+            // old-form arms. Only shared operands are paired here, so such
+            // arms correspond to nothing, as differing shapes do.
+            let Some(children) = children
                 .into_iter()
-                .map(|(format, policy, a, b)| {
-                    let (V(a), V(b)) = (a, b) else {
-                        unreachable!("shared children");
-                    };
-                    (format, policy, a, b)
+                .map(|(format, policy, a, b)| match (a, b) {
+                    (V(a), V(b)) => Some((format, policy, a, b)),
+                    _ => None,
                 })
-                .collect();
+                .collect::<Option<Vec<_>>>()
+            else {
+                pairs.insert(key, None);
+                continue;
+            };
             if !finish {
                 pending.push((format, policy, left, right, true));
                 pending.extend(children.into_iter().map(|(f, p, a, b)| (f, p, a, b, false)));

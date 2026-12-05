@@ -1599,6 +1599,32 @@ pub(crate) fn enter_ambient_naming(
     });
 }
 
+/// The function last checked, its parameters and entry memory, kept with a
+/// returned error so its report spells reads as `old(...)` and parameters by
+/// name wherever it is rendered.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct CapturedAmbientNaming {
+    naming: Option<std::sync::Arc<NamingTables>>,
+    entry: Option<EntryNaming>,
+}
+
+impl CapturedAmbientNaming {
+    pub(in crate::surface) fn capture() -> Self {
+        Self {
+            naming: AMBIENT_NAMING.with(|slot| slot.borrow().clone()),
+            entry: AMBIENT_ENTRY.with(|slot| slot.borrow().clone()),
+        }
+    }
+
+    /// Makes this the naming in force and returns the one it replaced.
+    pub(in crate::surface) fn install(self) -> Self {
+        Self {
+            naming: AMBIENT_NAMING.replace(self.naming),
+            entry: AMBIENT_ENTRY.replace(self.entry),
+        }
+    }
+}
+
 pub(crate) fn clear_ambient_naming() {
     AMBIENT_NAMING.with(|naming| *naming.borrow_mut() = None);
     AMBIENT_ENTRY.with(|slot| *slot.borrow_mut() = None);
@@ -2043,9 +2069,16 @@ impl Renderer<'_> {
                 self.push(")");
             }
             Proposition::ForAll {
-                var, sort, body, ..
+                var,
+                sort,
+                body,
+                name,
             } => {
-                let name = self.variable_name(**var, "bound");
+                // The binder's written name, where the quantifier kept one.
+                let name = match name.as_str() {
+                    Some(name) => name.to_owned(),
+                    None => self.variable_name(**var, "bound"),
+                };
                 self.fmt(format_args!("∀{name}:"));
                 self.sort(sort);
                 self.push(". ");
@@ -3100,7 +3133,82 @@ impl Renderer<'_> {
             }
         }
     }
+    /// Whether `p` mentions a variable an enclosing quantifier binds. Such a
+    /// pointer has no meaning outside that binder, so it cannot be a label.
+    fn mentions_bound(&self, p: &Address) -> bool {
+        fn offset_variables(
+            offset: &AddressOffset,
+            variables: &mut std::collections::BTreeSet<Variable>,
+        ) {
+            match offset.view() {
+                OffsetView::Constant(_) => {}
+                OffsetView::Variable(variable) => {
+                    variables.insert(variable);
+                }
+                OffsetView::Add(left, right) => {
+                    offset_variables(left, variables);
+                    offset_variables(right, variables);
+                }
+                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                    crate::kernel::collect_bitvector_variables(index.operand_view(), variables);
+                }
+            }
+        }
+        if self.bound_names.is_empty() {
+            return false;
+        }
+        let mut variables = std::collections::BTreeSet::new();
+        offset_variables(&p.offset, &mut variables);
+        if let crate::kernel::AddressBase::Symbolic(variable)
+        | crate::kernel::AddressBase::ExternalObject(variable) = &p.base
+        {
+            variables.insert(*variable);
+        }
+        self.bound_names
+            .iter()
+            .any(|(bound, _)| variables.contains(bound))
+    }
+
     fn pointer(&mut self, p: &Address) {
+        if self.trace_facts && self.mentions_bound(p) {
+            // Spell it in place, where the binder's name is in scope. A
+            // displacement from a named pointer reads as that name plus the
+            // shift, as the legend spells it; otherwise the base's own name.
+            if let OffsetView::Add(left, right) = p.offset.view() {
+                for (stem, shift) in [(left, right), (right, left)] {
+                    let stem = p.with_offset(stem.clone());
+                    if let Some(name) = self
+                        .labels
+                        .pointer_sources
+                        .get(&stem)
+                        .or_else(|| self.labels.recorded_pointers.get(&stem))
+                        .cloned()
+                    {
+                        self.push(&name);
+                        self.push(" + ");
+                        self.offset(shift.shared());
+                        return;
+                    }
+                }
+            }
+            let base = p.with_offset(AddressOffset::constant(0));
+            let name = match &p.base {
+                crate::kernel::AddressBase::Symbolic(variable)
+                | crate::kernel::AddressBase::ExternalObject(variable)
+                    if self.bound_names.iter().any(|(bound, _)| bound == variable) =>
+                {
+                    self.variable_name(*variable, "pointer")
+                }
+                _ => match self.labels.pointer_sources.get(&base) {
+                    Some(name) => name.clone(),
+                    None => self.labels.pointer_value_name(&base),
+                },
+            };
+            self.push(&name);
+            self.push(" + ");
+            self.offset(p.offset.shared());
+            return;
+        }
         if self.trace_facts {
             let name = if p == &Address::null() {
                 "0".into()

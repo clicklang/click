@@ -1110,6 +1110,9 @@ pub struct AlgebraicTypeDefinition {
     /// `match` and no induction. The kernel reads each instance as a distinct
     /// rigid type, so nothing follows from its having no written variants.
     primitive: bool,
+    /// For a C or Rust struct's value type, its field names, for printing a
+    /// value back (`struct_values`).
+    struct_value: Option<struct_values::StructValue>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1543,11 +1546,6 @@ pub struct CallBinderBinding {
     /// The resource a produced instance is, from the callee's contract;
     /// `None` for an instance the caller supplies.
     family: Option<String>,
-    /// For an instance a `step(callee, { ... })` produces, the proof-local
-    /// names its resource arguments read, `name.parameter` for each of the
-    /// callee's parameters in order: the step binds each to the frontier
-    /// call's argument.
-    call_arguments: Vec<String>,
 }
 
 impl CallBinderBinding {
@@ -1582,10 +1580,6 @@ impl CallBinderBinding {
 
     pub(crate) fn family(&self) -> Option<&str> {
         self.family.as_deref()
-    }
-
-    pub(crate) fn call_arguments(&self) -> &[String] {
-        &self.call_arguments
     }
 }
 
@@ -1983,11 +1977,27 @@ pub struct FunctionSignature {
 pub(crate) struct RustSignatureSpelling(
     Option<Vec<String>>,
     std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
+    /// The Rust type the signature declares for each parameter and
+    /// `result`, which tells whether `==` on it compares what it owns.
+    std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
 );
 
 impl RustSignatureSpelling {
-    pub(crate) fn rust(slice_parameters: Vec<String>) -> Self {
-        Self(Some(slice_parameters), std::sync::Arc::from([]))
+    pub(crate) fn rust(
+        slice_parameters: Vec<String>,
+        declared_values: BTreeMap<String, parser::DeclaredRustType>,
+    ) -> Self {
+        Self(
+            Some(slice_parameters),
+            std::sync::Arc::from([]),
+            std::sync::Arc::new(declared_values),
+        )
+    }
+
+    pub(in crate::surface) fn declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        &self.2
     }
 
     pub(crate) fn slice_parameters(&self) -> Option<&[String]> {
@@ -2456,6 +2466,11 @@ pub struct ResourceInstanceBinding {
     /// Explicit child slot, surface name, and instance identity. Shared to
     /// keep recursive tactic syntax small.
     child_bindings: Option<std::sync::Arc<[(String, String, crate::kernel::InstanceId)]>>,
+    /// The instance a step that names its function produced. Its resource
+    /// arguments are the values that call took, which the held instance
+    /// records; the clause carries none, so it names the instance only by
+    /// its binder.
+    from_call: bool,
 }
 
 impl ResourceInstanceBinding {
@@ -6901,7 +6916,7 @@ pub enum ProofTactic {
         arguments: Vec<SyntaxTerm>,
     },
     Solve,
-    /// The driver schedules ordinary `solve` for every remaining claim.
+    /// The driver schedules ordinary `close()` for every remaining claim.
     /// This has no written spelling; explicit `close()` selects one goal.
     ImplicitSolve,
     Deduce(ProofDeduce),
@@ -6992,7 +7007,7 @@ pub enum SimpleTactic {
 }
 
 /// The smart tactics, each one engine
-/// (`docs/concepts/smart-and-simple-tactics.md`): `solve` closes one goal
+/// (`docs/concepts/smart-and-simple-tactics.md`): `close()` closes one goal
 /// and wraps `arithmetic`; `execute` runs C; `step_until` is a variant
 /// of `execute`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -7012,7 +7027,7 @@ pub enum SmartSite {
     /// `close_invariants() by { ... }` with `close()` on each member.
     CloseInvariants,
     /// What an omitted proof and the end of a script mean: execute the C
-    /// that remains and `solve` each open goal.
+    /// that remains and `close()` each open goal.
     Implicit,
 }
 
@@ -9818,6 +9833,62 @@ pub enum ProofKind {
 struct ReportScope {
     _model_accessors: Option<diagnostics::ModelAccessorScope>,
     _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+    _context: Option<ReportRenderContextScope>,
+}
+
+/// What an error's lazily rendered report reads from its thread beyond the
+/// error itself: the kernel tables of its session, and the naming of the
+/// function that was checked. Taken once, where the error leaves a
+/// verification entry point, and installed as the only such state while the
+/// report renders, so the report is the same on any thread and after any
+/// later verification.
+#[derive(Clone)]
+pub(crate) struct ReportRenderContext {
+    kernel: crate::kernel::ReportSessionTables,
+    naming: proof_diagnostics::render::CapturedAmbientNaming,
+    objects: diagnostics::CapturedObjectFields,
+    rust: diagnostics::CapturedRustSpelling,
+    struct_values: struct_values::CapturedStructValues,
+}
+
+impl ReportRenderContext {
+    fn capture() -> Self {
+        Self {
+            kernel: crate::kernel::ReportSessionTables::capture(),
+            naming: proof_diagnostics::render::CapturedAmbientNaming::capture(),
+            objects: diagnostics::CapturedObjectFields::capture(),
+            rust: diagnostics::CapturedRustSpelling::capture(),
+            struct_values: struct_values::CapturedStructValues::capture(),
+        }
+    }
+
+    /// Makes this the context in force and returns the one it replaced.
+    fn install(self) -> Self {
+        Self {
+            kernel: self.kernel.install(),
+            naming: self.naming.install(),
+            objects: self.objects.install(),
+            rust: self.rust.install(),
+            struct_values: self.struct_values.install(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ReportRenderContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReportRenderContext")
+    }
+}
+
+/// Restores the context a report's own replaced.
+struct ReportRenderContextScope(Option<ReportRenderContext>);
+
+impl Drop for ReportRenderContextScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            previous.install();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -9946,6 +10017,9 @@ pub struct ClickError {
     /// reports the split so a planner can route the proof at this frontier.
     path_case_split: Option<std::sync::Arc<PathCaseSplit>>,
     timing_tactic: Option<Box<TimingTacticContext>>,
+    /// The thread state this error's lazily rendered report reads, taken
+    /// where the error leaves a verification entry point.
+    report_context: Option<std::sync::Arc<ReportRenderContext>>,
 }
 
 /// How to split the checked successors of an operation that refused a linear step.
@@ -10261,6 +10335,11 @@ impl AlgebraicTypeDefinition {
 
     pub fn is_primitive(&self) -> bool {
         self.primitive
+    }
+
+    /// The field names of a struct's value type, when this is one.
+    pub(in crate::surface) fn struct_value(&self) -> Option<&struct_values::StructValue> {
+        self.struct_value.as_ref()
     }
 }
 
@@ -11075,6 +11154,14 @@ impl FunctionSignature {
         self.rust_spelling.loop_iterators()
     }
 
+    /// The Rust type a signature written in Rust syntax declares for each
+    /// parameter and `result`.
+    pub(in crate::surface) fn rust_declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        self.rust_spelling.declared_values()
+    }
+
     pub(crate) fn with_rust_loop_iterators(
         mut self,
         iterators: &[Option<crate::languages::interface::RustLoopIterator>],
@@ -11885,6 +11972,7 @@ impl ClickError {
             report_detail: ReportDetail::capture(),
             path_case_split: None,
             timing_tactic: current_timing_tactic().map(Box::new),
+            report_context: None,
         }
     }
 
@@ -11915,6 +12003,7 @@ impl ClickError {
             report_detail: ReportDetail::capture(),
             path_case_split: None,
             timing_tactic: current_timing_tactic().map(Box::new),
+            report_context: None,
         }
     }
 
@@ -12752,7 +12841,22 @@ impl ClickError {
             _c_library_pointers: detail
                 .and_then(|detail| detail.c_library_pointers.as_ref())
                 .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+            _context: self
+                .report_context
+                .as_deref()
+                .map(|context| ReportRenderContextScope(Some(context.clone().install()))),
         }
+    }
+
+    /// Keeps the thread state this error's report reads, as the error
+    /// leaves a verification entry point. The report renders lazily, possibly
+    /// on another thread or after a later verification or a reusable
+    /// session's restore, and reads that state from this capture alone.
+    pub(crate) fn with_report_context(mut self) -> Self {
+        if self.report_context.is_none() {
+            self.report_context = Some(std::sync::Arc::new(ReportRenderContext::capture()));
+        }
+        self
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the
@@ -12978,6 +13082,7 @@ impl ClickError {
             report_detail: self.report_detail,
             path_case_split: self.path_case_split,
             timing_tactic: self.timing_tactic,
+            report_context: self.report_context,
         }
     }
 
@@ -13014,6 +13119,7 @@ impl Clone for ClickError {
             report_detail: self.report_detail.clone(),
             path_case_split: self.path_case_split.clone(),
             timing_tactic: self.timing_tactic.clone(),
+            report_context: self.report_context.clone(),
         }
     }
 }

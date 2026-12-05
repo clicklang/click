@@ -925,26 +925,6 @@ impl<'a> Proof<'a> {
             context
         };
         self.require_execution_frontier("`step`")?;
-        // A produced instance of `step(callee, { ... })` reads its resource
-        // arguments as `name.parameter`: each is the frontier call's argument,
-        // evaluated before the call runs, bound below as the result is.
-        let mut produced_arguments = Vec::new();
-        if let (ProofStep::StepCall(transport), Some(call)) = (&step, &frontier_call) {
-            for produced in transport.produced() {
-                for (name, argument) in produced.call_arguments().iter().zip(&call.arguments) {
-                    crate::instrumentation::record_deterministic_work(1);
-                    let value = self.evaluate_at_frontier(
-                        context,
-                        &SyntaxTerm::ProgramExpression(argument.clone()),
-                        &format!("call argument `{name}`"),
-                    )?;
-                    produced_arguments.push((
-                        name.clone(),
-                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
-                    ));
-                }
-            }
-        }
         let mut execution = self
             .execution()
             .cloned()
@@ -1021,14 +1001,13 @@ impl<'a> Proof<'a> {
                 added_facts,
             )
             .map_err(|error| self.execution_update_error("`step`", error))?;
-        let state = if result_binding.is_none() && produced_arguments.is_empty() {
-            state
-        } else {
-            let mut locals = state.locals().clone();
-            for (name, value) in result_binding.into_iter().chain(produced_arguments) {
+        let state = match result_binding {
+            None => state,
+            Some((name, value)) => {
+                let mut locals = state.locals().clone();
                 locals.set_values(locals.values.with_inserted(name, value));
+                state.with_locals(locals)
             }
-            state.with_locals(locals)
         };
         Ok(Self {
             site: self.site.clone(),
@@ -1394,6 +1373,24 @@ impl<'a> Proof<'a> {
     }
 
     pub(super) fn apply_execution_mark(&self, name: &str) -> Result<KernelProofHandle, ClickError> {
+        let record = |recorded_states: &mut RecordedStates, state: &ExecutionState| {
+            let selector = ProgramPointSelector::Mark(name.to_string());
+            if recorded_states.contains_key(&selector) {
+                return Err(self.step_error(format!("duplicate proof mark `{name}`")));
+            }
+            recorded_states.insert(selector, state.clone());
+            Ok(())
+        };
+        if let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() {
+            let mut goal = goal.clone();
+            let mut data = goal.data.as_ref().clone();
+            record(&mut data.presentation.recorded_states, &data.core.state)?;
+            goal.data = Arc::new(data);
+            return self
+                .state
+                .replace_focused_obligation(Obligation::FunctionOutcome(goal))
+                .map_err(|_| self.step_error("outcome goal is no longer open"));
+        }
         if !matches!(self.context.as_ref(), ProofContext::Execution(_)) {
             return Err(self.step_error("`mark` requires an execution-frontier proof"));
         }
@@ -1402,13 +1399,7 @@ impl<'a> Proof<'a> {
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         let mut presentation = execution.presentation.clone();
-        let selector = ProgramPointSelector::Mark(name.to_string());
-        if presentation.recorded_states.contains_key(&selector) {
-            return Err(self.step_error(format!("duplicate proof mark `{name}`")));
-        }
-        presentation
-            .recorded_states
-            .insert(selector, (*execution.core.state).clone());
+        record(&mut presentation.recorded_states, &execution.core.state)?;
         self.state
             .replace_frontier_presentation(presentation)
             .map_err(|error| self.execution_update_error("`mark`", error))
@@ -1984,7 +1975,7 @@ impl<'a> Proof<'a> {
         Ok(proof.with_kernel_state(state))
     }
 
-    /// Records a region-level `solve` for the loop-invariant bundle. The
+    /// Records a region-level `close()` for the loop-invariant bundle. The
     /// tactic's semantic content is the bundle closer certified at the
     /// typed boundary, so only its identity is recorded here — cursor
     /// metadata for expansion capture and timing attribution, never a
@@ -1994,13 +1985,13 @@ impl<'a> Proof<'a> {
         tactic_index: usize,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        self.require_execution_frontier("`solve`")?;
+        self.require_execution_frontier("`close()`")?;
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
         if execution.core.frontier.region != ExecutionRegionKind::LoopBody {
             return Err(
-                self.step_error("a region `solve` is only available in a loop-region proof")
+                self.step_error("a region `close()` is only available in a loop-region proof")
             );
         }
         let (proof, ()) = self.clone().edit_execution_presentation(|presentation| {
@@ -2359,6 +2350,10 @@ impl<'a> Proof<'a> {
         for fact in &added {
             proof_facts = proof_facts.with_kernel_checked_fact(fact.clone());
         }
+        // Later loops' facts load from states derived from this loop's exit
+        // state. Reserving it once here lets each of them reserve only what
+        // differs, instead of walking back through every earlier loop.
+        proof_facts = proof_facts.with_reserved_state_memory(&execution.core.state);
         // Retain the expanded loop clause as checked evidence so
         // whole-claim expansion serializes it without consulting the
         // transitional builder record.
@@ -2513,7 +2508,7 @@ pub(in crate::surface::proof) fn implicit_solve_disabled() -> bool {
         || super::super::implicit_solve_scope::selected_claim_is_strict()
 }
 
-/// Runs `operation` with the implicit `solve` off: a step gets only its fast
+/// Runs `operation` with the implicit closer off: a step gets only its fast
 /// path and its written obligation proofs, with no search, so an obligation
 /// nothing written proves is refused with its structured requirement.
 /// The implicit tail is off with it: a script that leaves C to run, or a

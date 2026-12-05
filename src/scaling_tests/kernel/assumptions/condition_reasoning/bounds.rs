@@ -298,3 +298,65 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
     assert!(costs[0] > 0);
     assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
 }
+
+/// A constant's bucket in the order-bounds index holds every bound against
+/// that constant anywhere in the program (each loop's `i <= 4`). An order
+/// decision against the constant reads the other operand's bounds and never
+/// that bucket, so its work is the same as unrelated `x <= 4` bounds grow,
+/// for a hit (`left <= 2` proves `left < 4`) and a miss alike.
+#[test]
+fn order_decisions_against_a_constant_ignore_its_other_bounds() {
+    use crate::kernel::CompareRelation;
+    let mut samples = Vec::new();
+    for ambient in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let four = OldMachineTerm::constant(4);
+        let left = OldMachineTerm::var(Variable(993001));
+        let other = OldMachineTerm::var(Variable(993002));
+        let mut facts = PureFactContext::new();
+        for i in 0..ambient {
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::var(Variable(993100 + i)),
+                    four.clone(),
+                ),
+                true,
+            );
+        }
+        facts = facts.assume_condition_field(
+            StoredConditionTerm::signed_less_equal(left.clone(), OldMachineTerm::constant(2)),
+            true,
+        );
+        let (decisions, work) = crate::instrumentation::measure_deterministic_work(|| {
+            [
+                facts.decide_signed_order_views(
+                    CompareRelation::LessThan,
+                    V::Old(&left),
+                    V::Old(&four),
+                ),
+                facts.decide_signed_order_views(
+                    CompareRelation::GreaterThan,
+                    V::Old(&four),
+                    V::Old(&left),
+                ),
+                facts.decide_signed_order_views(
+                    CompareRelation::LessThan,
+                    V::Old(&other),
+                    V::Old(&four),
+                ),
+                facts.decide_signed_order_views(
+                    CompareRelation::GreaterThan,
+                    V::Old(&four),
+                    V::Old(&other),
+                ),
+            ]
+        });
+        assert_eq!(decisions, [Some(true), Some(true), None, None]);
+        samples.push((ambient, work));
+    }
+    println!("constant-bucket order decisions: {samples:?}");
+    assert!(
+        samples.iter().all(|(_, work)| *work == samples[0].1),
+        "order decisions against a constant grow with its unrelated bounds: {samples:?}"
+    );
+}

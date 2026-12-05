@@ -977,6 +977,15 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
+/// The premises of an `apply ... using`: written spellings, which the
+/// application lowers where it is checked, or facts the caller already holds,
+/// cited with their spellings and never lowered again.
+#[derive(Clone, Copy)]
+pub(in crate::surface::proof) enum UsingPremises<'p> {
+    Written(&'p [SyntaxProposition]),
+    Cited(&'p [CitedPremise]),
+}
+
 impl<'a> Proof<'a> {
     /// Pair one premise spelling with the fact it lowers to here.
     pub(in crate::surface::proof) fn cite_premise(
@@ -3183,7 +3192,7 @@ impl<'a> Proof<'a> {
     /// this visits only selected equalities connected to that value and one
     /// exact upper-bound premise; it never tries every partially synthesizable
     /// context fact as a candidate step.
-    /// The surface spelling of an exact fact, looked up as `solve` resolves
+    /// The surface spelling of an exact fact, looked up as `close()` resolves
     /// the premises of a derivation it selected.
     fn unsigned_surface_fact(&self, kernel: &Proposition) -> Option<SyntaxProposition> {
         // A reconstructible spelling is not evidence that the fact is held.
@@ -3233,7 +3242,7 @@ impl<'a> Proof<'a> {
         if let Some(reason) = self.unproved_loadable_range_goal_reason() {
             return self
                 .step_error(format!(
-                    "`solve` failed for `{}`: {reason}",
+                    "`close()` failed for `{}`: {reason}",
                     self.claim_label()
                 ))
                 .with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch);
@@ -3271,7 +3280,7 @@ impl<'a> Proof<'a> {
             })
             .unwrap_or_else(|| "a goal that is not a proposition".into());
         self.step_error(format!(
-            "`solve` failed for `{}`: could not establish {goal}{}",
+            "`close()` failed for `{}`: could not establish {goal}{}",
             self.claim_label(),
             self.describe_goal_version_mismatch()
                 .or_else(|| self.describe_goal_decided_false())
@@ -3299,7 +3308,7 @@ impl<'a> Proof<'a> {
     }
 
     /// The one explanation for "the goal and an available fact spell alike
-    /// and read different versions", which is what a `solve` over a term that
+    /// and read different versions", which is what a `close()` over a term that
     /// reads memory most often fails on.
     pub(super) fn describe_goal_version_mismatch(&self) -> Option<String> {
         let goal = self.goal()?;
@@ -3770,13 +3779,13 @@ impl<'a> Proof<'a> {
     }
 }
 
-/// How many resources `solve` opens for one C statement before it reports
+/// How many resources `close()` opens for one C statement before it reports
 /// the statement's refusal. A statement touches a bounded number of places,
 /// and each opening must hold one of them.
 const MAX_AUTO_OPENINGS_PER_STATEMENT: usize = 4;
 
 /// How many forgotten cells the implicit tail tries to keep across one C
-/// statement's stores. Each costs one `solve` of an index disequality.
+/// statement's stores. Each costs one `close()` of an index disequality.
 const MAX_STORE_SEPARATIONS_PER_STATEMENT: usize = 4;
 
 /// How many reads of one failed goal are compared with the path's
@@ -3787,7 +3796,7 @@ const MAX_EXPLAINED_STORE_SEPARATION_READS: usize = 8;
 /// Recording stops at the cap; a report names only a miss it retained.
 pub(in crate::surface::proof) const MAX_RECORDED_STORE_SEPARATION_MISSES: usize = 32;
 
-/// How many available disequalities `solve` tries, in turn, as the fact an
+/// How many available disequalities `close()` tries, in turn, as the fact an
 /// assumed equality of its disequality goal contradicts.
 const MAX_REFUTED_EQUALITY_PREMISES: usize = 4;
 

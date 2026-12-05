@@ -93,7 +93,7 @@ pub(crate) fn cells_forgotten_beside_stores(
 /// and an index format (`int32`, or `int64` or `uint64`), the conclusion
 /// shape of `separation::distinct_elements`: the left address's index, the
 /// right address's, and their format. It reads the two pointers' offsets
-/// only; `solve` uses it to decline other pointer disequalities before
+/// only; `close()` uses it to decline other pointer disequalities before
 /// searching and to spell the law's two indices.
 pub(crate) fn element_address_disequality_indices(
     goal: &Proposition,

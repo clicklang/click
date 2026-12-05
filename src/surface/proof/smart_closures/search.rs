@@ -252,7 +252,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// writes `{ rewrite(p, q); close(); }`.
     fn try_pointer_equality_rewrite_using(
         input: &Proof<'a>,
-        cited: &Option<Vec<CitedPremise>>,
+        cited: Option<&[CitedPremise]>,
         listed: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -1485,7 +1485,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
     }
 
-    /// Searches the currently migrated `solve` vocabulary against this proof.
+    /// Searches the currently migrated `close()` vocabulary against this proof.
     ///
     /// Direct logical closers remain the cheap first choice. For a pure or
     /// fixed-state signed-order/equality derivation, the kernel-selected edge path
@@ -1545,10 +1545,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// Close a mathematical `Integer` bound goal with selected-premise arithmetic behind
-    /// `solve`: refute the goal's negation from the facts connected to it and
+    /// `close()`: refute the goal's negation from the facts connected to it and
     /// apply the resulting certificate as one ordinary checked step. Any
     /// miss leaves the proof unchanged.
-    /// `solve` on an arithmetic goal: `arithmetic` from premises it selects
+    /// `close()` on an arithmetic goal: `arithmetic` from premises it selects
     /// itself, the facts connected to the goal and the type ranges of the
     /// machine values they observe, then the same with a machine order or
     /// equality carried to `Integer`, an equality proved from its two
@@ -1556,7 +1556,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// result. Each returns at once on a goal it does not apply to.
     /// A subgoal of the arithmetic below, such as one bound of an equality
     /// or the definedness of an operand: a direct logical closure, else
-    /// the same arithmetic, else the rest of `solve` with no arithmetic of
+    /// the same arithmetic, else the rest of `close()` with no arithmetic of
     /// its own, so a subgoal does not open subgoals again.
     pub(in crate::surface::proof) fn try_arithmetic_fact_closure(
         search_input: &Proof<'a>,
@@ -1623,7 +1623,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::ProofSearch::try_definedness_by_bounds(search_input)
     }
 
-    /// The arithmetic `solve` tries last, once every other strategy has
+    /// The arithmetic `close()` tries last, once every other strategy has
     /// missed: a 64-bit equality through its `Integer` reading, whose type
     /// is known only after the reading is proved, and a native comparison
     /// through its `Integer` reading.
@@ -3355,7 +3355,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// `((m - 1) as int32) != 0` from the Integer fact `m - 1 != 0` where the
     /// facts keep `m - 1` in range, or the converse. Arithmetic reads no
     /// disequality premise, so the proof is by cases on `a == b`: that arm
-    /// states `p == q`, which `solve` proves from `a == b`, and `close()`
+    /// states `p == q`, which `close()` proves from `a == b`, and `close()`
     /// closes it on the contradictory pair; the other arm holds the goal. The
     /// certificate is an ordinary proof `if`.
     ///
@@ -3511,7 +3511,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// Proves `&p[i] != &p[j]` from `i != j`: states the index disequality
-    /// with `have i != j`, proved by `solve`, then closes the goal with
+    /// with `have i != j`, proved by `close()`, then closes the goal with
     /// `apply(click::separation::distinct_elements(p, i, j))`.
     /// `p` is the written goal's base; `i` and `j` are spelled from the
     /// kernel's two index words as the store search spells its index
@@ -3521,7 +3521,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// goal the kernel reads as two element addresses of one common base
     /// with indices of one width and format (`int32`, or 64-bit of one
     /// signedness), once (it does not nest inside itself), and its one
-    /// search is the nested `solve` of the index disequality.
+    /// search is the nested `close()` of the index disequality.
     pub(in crate::surface::proof) fn try_element_address_disequality(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -3605,11 +3605,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     /// A goal that reads stored cells, proved over the values stored there:
     /// `have` the goal's read-over-write form (`kernel::comparison_form`)
-    /// by `solve`, then close the goal by `close()`, which matches a read
+    /// by `close()`, then close the goal by `close()`, which matches a read
     /// through the value its cell holds. The stored-value form is the goal
-    /// `solve` would have seen had the reads been folded, so this recovers
+    /// `close()` would have seen had the reads been folded, so this recovers
     /// what its rules prove about the stored values. One level: the inner
-    /// `solve` does not take this route again.
+    /// `close()` does not take this route again.
     pub(in crate::surface::proof) fn try_stored_value_goal(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -3664,12 +3664,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
-    /// `solve`'s strategy over the facts connected to the goal: read
+    /// `close()`'s strategy over the facts connected to the goal: read
     /// the goal out of a function fact's definition; rewrite the goal by a
     /// connected equality once and then `close()`, then as a bounded
-    /// chain whose rewritten goals the cheap closers and a nested `solve`
+    /// chain whose rewritten goals the cheap closers and a nested `close()`
     /// try; and join two constructor equations of one value. A nested
-    /// `solve` inside these does not start them again.
+    /// `close()` inside these does not start them again.
     pub(in crate::surface::proof) fn try_connected_fact_closure(
         search_input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -6861,7 +6861,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_ground_recursion_closure");
-        // Closing the goal after an evaluation runs `solve` again, which must
+        // Closing the goal after an evaluation runs `close()` again, which must
         // not evaluate again.
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::GroundRecursion) else {
             return Ok(None);
@@ -7005,7 +7005,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 };
                 if !nested.is_complete() {
                     // `close()` decides a level a constructor states; a
-                    // `Bool` level's guards are decided by `solve`, which does
+                    // `Bool` level's guards are decided by `close()`, which does
                     // not evaluate again (the scope above).
                     if let Some(known) = attempt::candidate_outcome(
                         nested.driver().apply_step(ProofStep::CloseByFact),
@@ -7861,7 +7861,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         if left_variant != right_variant
             || left_fields.len() != right_fields.len()
-            || crate::surface::struct_values::field_names(left_variant).is_none()
+            || !is_struct_value_type(search_input, left_variant)
         {
             return Ok(None);
         }
@@ -12900,11 +12900,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(search_input, surfaces)
-        {
+        // The listed spellings are lowered once; every strategy below cites
+        // the facts they name. A spelling that does not lower here cites
+        // nothing, and only a written theorem application can still read it.
+        let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(
+            search_input,
+            surfaces,
+            cited.as_deref(),
+        ) {
             return Some(closed);
         }
+        let Some(cited) = cited else {
+            return Self::try_single_theorem_using(search_input, surfaces, None);
+        };
         // What the closers above miss goes to the arithmetic engine, as
         // `arithmetic() using` sends it: a bound from the goal's own terms,
         // a sum or chain over the premises, or a refutation of
@@ -12912,26 +12921,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // so a goal they close keeps its expansion.
         search_input
             .driver()
-            .apply_step(ProofStep::ArithmeticUsing(surfaces.to_vec()))
+            .apply_cited_arithmetic(&cited)
             .ok()
             .filter(|closed| closed.is_complete() || closed.focused_discharged())
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_listed_operation_identities(
+                crate::kernel::search::ProofSearch::try_cited_operation_identities(
                     search_input,
-                    surfaces,
+                    &cited,
                 )
                 .ok()
                 .flatten()
             })
-            .or_else(|| Self::try_single_theorem_using(search_input, surfaces))
+            .or_else(|| Self::try_single_theorem_using(search_input, surfaces, Some(&cited)))
     }
 
     /// Discover one application, never its premises or a chain of lemmas.
     /// `ApplyTheoremUsing` receives only the written list, including argument
     /// guards, and retains the ordinary checked step for expansion.
+    /// With `cited`, the application cites those held facts; without, it
+    /// lowers the written `surfaces`.
     fn try_single_theorem_using(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
+        cited: Option<&[CitedPremise]>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_single_theorem_using");
@@ -12990,13 +13002,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         return None;
                     }
                 };
-                let step = ProofStep::ApplyPlannedTheorem {
-                    application,
-                    premises: surfaces.to_vec(),
+                let applied = match cited {
+                    Some(cited) => search_input
+                        .driver()
+                        .apply_cited_planned_theorem(application, cited),
+                    None => search_input
+                        .driver()
+                        .apply_step(ProofStep::ApplyPlannedTheorem {
+                            application,
+                            premises: surfaces.to_vec(),
+                        }),
                 };
-                if let Some(proof) =
-                    attempt::candidate_outcome(search_input.driver().apply_step(step)).ok()?
-                {
+                if let Some(proof) = attempt::candidate_outcome(applied).ok()? {
                     if proof.is_complete() || proof.focused_discharged() {
                         scope.succeed();
                         return Some(proof);
@@ -13035,12 +13052,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Establish the goal's machine-operation identities from only the
     /// listed bounds and type ranges, then retry arithmetic with those
     /// explicit identities. Each bound and identity remains in expansion.
-    pub(in crate::surface::proof) fn try_listed_operation_identities(
+    pub(in crate::surface::proof) fn try_cited_operation_identities(
         search_input: &Proof<'a>,
-        surfaces: &[SyntaxProposition],
+        cited: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_listed_operation_identities");
+        crate::kernel::search::record_discovery("try_cited_operation_identities");
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
         else {
             return Ok(None);
@@ -13048,7 +13065,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if integer_affine_claim(goal).is_none() {
             return Ok(None);
         }
-        let cited = search_input.cite_premises(surfaces, "operation identity premise")?;
         let premises = cited
             .iter()
             .map(|premise| premise.kernel.clone())
@@ -13057,24 +13073,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if identities.is_empty() {
             return Ok(None);
         }
-        let written =
-            written_integer_observations(std::iter::once(surface_goal).chain(surfaces.iter()));
+        let written = written_integer_observations(
+            std::iter::once(surface_goal).chain(cited.iter().map(|premise| &premise.spelling)),
+        );
         let identities = identities.iter().collect::<Vec<_>>();
         let Ok((proof, established)) =
             crate::kernel::search::ProofSearch::prove_operation_identities(
                 search_input,
                 &identities,
                 &written,
-                Some(&cited),
+                Some(cited),
             )?
         else {
             return Ok(None);
         };
-        let mut premises = surfaces.to_vec();
-        premises.extend(established.into_iter().map(|(_, surface)| surface));
+        let mut premises = cited.to_vec();
+        premises.extend(
+            established
+                .into_iter()
+                .map(|(kernel, spelling)| CitedPremise { kernel, spelling }),
+        );
         Ok(proof
             .driver()
-            .apply_step(ProofStep::ArithmeticUsing(premises))
+            .apply_cited_arithmetic(&premises)
             .ok()
             .filter(|closed| closed.is_complete() || closed.focused_discharged()))
     }
@@ -13614,6 +13635,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_deduce_before_arithmetic(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
+        cited: Option<&[CitedPremise]>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_deduce_before_arithmetic");
@@ -13622,8 +13644,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // A spelling that does not lower here cites nothing; the strategies
         // below then have no premises to use.
-        let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
-        if let Some(cited) = &cited {
+        if let Some(cited) = cited {
             if let Ok(Some(closed)) = Self::try_widened_unsigned_sum_using(search_input, cited) {
                 return Some(closed);
             }
@@ -13922,7 +13943,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // A read through one side of a cited pointer equality may name a
             // store through the other side. The checked `rewrite` decides.
             if let Ok(Some(closed)) =
-                Self::try_pointer_equality_rewrite_using(&proof, &cited, &restricted)
+                Self::try_pointer_equality_rewrite_using(&proof, cited, &restricted)
             {
                 return Some(closed);
             }
@@ -14642,7 +14663,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// (`try_index_disequality_closure`), retain it as a `have`, and run the same
     /// statement again, which now keeps the cell. The certificate records the
     /// `have` before the step, so expansion writes it and the expanded proof
-    /// searches nothing. A disequality `solve` cannot prove leaves the
+    /// searches nothing. A disequality `close()` cannot prove leaves the
     /// statement as it first ran; the later read reports the store.
     pub(in crate::surface::proof) fn retry_statement_keeping_store_cells(
         search_input: &Proof<'a>,
@@ -14719,7 +14740,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         record_store_separation_misses(search_input, kept, misses)
     }
 
-    /// `solve`'s automatic opening (design/proof-reuse.md R4): a C operation
+    /// `close()`'s automatic opening (design/proof-reuse.md R4): a C operation
     /// refused because the resource it reads or writes lies inside a folded
     /// resource is retried once that resource is unfolded, one layer per
     /// refused access. The certificate records each `unfold`, so expansion
@@ -15077,4 +15098,17 @@ fn is_bare_application(proposition: &SyntaxProposition) -> bool {
         } => (application(left) && truth(right)) || (truth(left) && application(right)),
         _ => false,
     }
+}
+
+/// Whether `name` is a struct's value type in the proof's own program.
+fn is_struct_value_type(search_input: &Proof<'_>, name: &str) -> bool {
+    let functions = match search_input.context.as_ref() {
+        ProofContext::Pure(context) => context.spec_definitions.functions,
+        ProofContext::FixedState(context) => context.spec_definitions.functions,
+        ProofContext::Execution(context) => context.spec_definitions.functions,
+    };
+    functions
+        .algebraic_type_definitions
+        .get(name)
+        .is_some_and(|definition| definition.struct_value().is_some())
 }

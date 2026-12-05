@@ -408,7 +408,6 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have parent->__rb_parent_color == address(gparent) + (parent->__rb_parent_color & 1u64) by {
                                 rewrite(parent->__rb_parent_color, address(gparent) | 1u64);
                                 rewrite((address(gparent) | 1u64), address(gparent) + 1u64);
-                                rewrite((parent->__rb_parent_color & 1u64), 1u64);
                                 close();
                             }
                             let black_parent_word = fold(sized_context_flip_black_word(parent, gparent), {

@@ -1,7 +1,7 @@
 # A bitwise equality split by bounds misses promptly
 
 Splitting an equality into two bounds opens each bound with only the fast
-path for its lowering requirements. Proving them with `solve` split the same
+path for its lowering requirements. Proving them with `close()` split the same
 equality again without end, and the run overflowed its stack. Now `close()`
 misses with an ordinary refusal: the identity is not a stated fact here, and
 this test pins that the miss is prompt, not that it must stay unproved.

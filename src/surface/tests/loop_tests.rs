@@ -2430,7 +2430,7 @@ fn body_final_branch_preservation_completes_at_typed_back_edge_boundary() {
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn frontier_local_loop_exit_bound_weakens_to_a_looser_ensures() {
     // The negated loop guard leaves `i >= 3` at the loop's exit. The checked
-    // outcome `solve` must retain a checkable proof of the *looser* bounds
+    // outcome `close()` must retain a checkable proof of the *looser* bounds
     // `result >= 1` and `result <= 5` (constant-bound weakening, expanded as
     // explicit `arithmetic() using` certificates), not only the exact
     // `result == 3`.
@@ -3192,6 +3192,35 @@ fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
             outcomes.iter().all(|outcome| outcome == "same"),
             "`{fact}` round-trips: {outcomes:?}"
         );
+    }
+}
+
+/// A viewable fact about a field of a parameter the loop reassigns is read
+/// in the loop head's memory, at the parameter's entry value. It is never
+/// raised as a range of the current `rb` in the current memory: that lowers
+/// to another fact.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in a debug build; verifies a loop mdtest under the audit"]
+fn a_viewable_field_of_a_reassigned_parameter_never_raises_at_the_current_state() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_viewable_field_of_a_reassigned_parameter_keeps_its_loop_head.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let viewable = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(2) == Some("MemoryLoadable"))
+        .collect::<Vec<_>>();
+    assert!(!viewable.is_empty(), "{lines:#?}");
+    for line in viewable {
+        let outcome = line.split('\t').next().unwrap();
+        assert!(matches!(outcome, "same" | "unraised"), "{line}");
     }
 }
 

@@ -1,7 +1,7 @@
 # A bound and a disequality give a strict 64-bit bound
 
 A search over a `size_t` range stops before its end: under `lo <= hi` and
-`lo != hi`, the next probe `lo` is below `hi`. `solve` makes the bound strict
+`lo != hi`, the next probe `lo` is below `hi`. `close()` makes the bound strict
 by the Integer certificate's `less_than_from_not_equal`, which cites the
 disequality of the bound's own difference, at every format and over
 `Integer`; before, only the `signed_int32` certificate had the step, so this

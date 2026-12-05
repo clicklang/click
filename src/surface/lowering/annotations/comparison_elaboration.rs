@@ -440,7 +440,12 @@ impl Elaborator<'_> {
         ) && left_type == right_type
             && left_fields.len() == right_fields.len()
             && !left_fields.is_empty()
-            && crate::surface::struct_values::field_names(&left_type).is_some()
+            && self
+                .definitions
+                .functions
+                .algebraic_type_definitions
+                .get(&left_type)
+                .is_some_and(|definition| definition.struct_value().is_some())
         {
             let mut fields = None;
             for (left, right) in left_fields.iter().zip(&right_fields) {

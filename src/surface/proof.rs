@@ -3161,7 +3161,7 @@ pub(super) fn prove_claim_by_solve(
 ) -> Result<Vec<VerifiedProgramTheorem>, ClickError> {
     if count_loop_regions(parsed_function) != 0 {
         return Err(ClickError::new(format!(
-            "`solve` does not prove loop-backed claims for `{claim_label}`; omit the proof"
+            "`close()` does not prove loop-backed claims for `{claim_label}`; omit the proof"
         )));
     }
 

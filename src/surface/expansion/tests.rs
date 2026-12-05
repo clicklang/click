@@ -2459,7 +2459,7 @@ int32 identity(int32 x) {
 "#;
     let sources = [("identity.c", c_source)];
 
-    // `solve` acts on the first open goal, so each `solve` expands to the
+    // `close()` acts on the first open goal, so each `close()` expands to the
     // closure of one claim and the second still has its own goal.
     let expanded = expand_top_level_tactic_for_test(
         click_source,
@@ -2725,7 +2725,7 @@ int32 contains(uint8 p[], int32 n) {
     )
     .expect("uint8 proposition should expand");
 
-    // The `solve` closes the proof the `witness` opened, so it expands to
+    // The `close()` closes the proof the `witness` opened, so it expands to
     // that one step rather than restating the claim.
     assert!(
         expanded.contains("witness(found);\n        close();"),
@@ -3766,7 +3766,7 @@ fn pure_nested_have_branch_apply_expands_the_retained_proof_object_scope() {
 }
 
 /// An `extern` contract is assumed. Its clauses have no proof, so the
-/// implicit `solve` of an unproved clause is not a site: `click audit` used to
+/// implicit `close()` of an unproved clause is not a site: `click audit` used to
 /// list one per clause and then fail to expand it, reporting that the
 /// function `has no verified ensures clause`.
 #[test]

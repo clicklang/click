@@ -32,5 +32,5 @@ void call(int32* anchor, int32* other) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

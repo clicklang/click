@@ -1,64 +1,134 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
 
+/// Runs `step_until` as ordinary steps on one checked path, refusing
+/// where it would have to split. The returned fact
+/// list is only the prefix's output delta; scope adapters use it to
+/// retain facts introduced inside their owned representation.
+pub(in crate::surface::proof) fn execute_until<'a>(
+    proof: &Proof<'a>,
+    point: &ExecutionPoint,
+) -> Result<Option<(Proof<'a>, Vec<Proposition>)>, ClickError> {
+    let target = match point {
+        ExecutionPoint::BackEdge(loop_index) => {
+            return execute_until_back_edge(proof, *loop_index);
+        }
+        ExecutionPoint::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Function,
+            kind: ProgramPointKind::Exit,
+        }) => {
+            if proof.is_at_function_exit() {
+                return Ok(Some((proof.clone(), Vec::new())));
+            }
+            StepUntilTarget::FunctionExit
+        }
+        ExecutionPoint::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Entry,
+        }) => StepUntilTarget::Region(proof.resolve_statement_target(region)?),
+        ExecutionPoint::ProgramPoint(_) => {
+            return Err(proof.step_error("`step_until` cannot reach this program point"));
+        }
+    };
+    if let StepUntilTarget::Region(target) = target {
+        let Some(current) = proof.current_statement_index()? else {
+            return Err(proof.step_error(format!(
+                "`step_until({})` cannot run after execution already reached function exit",
+                crate::surface::diagnostics::describe_execution_point(point)
+            )));
+        };
+        if target < current {
+            return Err(proof.step_error(format!(
+                "`step_until({})` cannot move backward from region({current})",
+                crate::surface::diagnostics::describe_execution_point(point)
+            )));
+        }
+        if target == current {
+            // Reaching the requested frontier is success, including inside
+            // a proof branch or resource scope. `None` means unsupported to
+            // those drivers and incorrectly declines a valid no-op.
+            return Ok(Some((proof.clone(), Vec::new())));
+        }
+    }
+    if crate::surface::proof::implicit_solve_scope::checked_only() {
+        return Err(proof.step_error("checked-only verification forbids step_until from advancing execution; write its execution steps explicitly"));
+    }
+    crate::kernel::search::ProofSearch::try_execute_until_descendant(proof, target)
+}
+
+fn execute_until_back_edge<'a>(
+    proof: &Proof<'a>,
+    loop_index: Option<usize>,
+) -> Result<Option<(Proof<'a>, Vec<Proposition>)>, ClickError> {
+    let frontier = &proof
+        .execution()
+        .ok_or_else(|| proof.step_error("`loop.back_edge` requires a loop preservation frontier"))?
+        .core
+        .frontier;
+    if !frontier.in_loop_body
+        || frontier.region != crate::kernel::proof::ExecutionRegionKind::LoopBody
+    {
+        return Err(proof.step_error("`loop.back_edge` requires the current loop preservation region; it cannot select a branch arm boundary"));
+    }
+    if let Some(loop_index) = loop_index {
+        let preserved = match proof.context.as_ref() {
+            ProofContext::Execution(context) => context
+                .constants
+                .invariant_body_context
+                .as_ref()
+                .map(|body| body.loop_index),
+            _ => None,
+        };
+        if preserved != Some(loop_index) {
+            let current = preserved
+                .map(|index| format!("; this preservation region is `loop({index})`'s"))
+                .unwrap_or_default();
+            return Err(proof.step_error(format!(
+                "`loop({loop_index}).back_edge` names the back edge of the `loop({loop_index})` preservation region{current}"
+            )));
+        }
+    }
+    if at_back_edge(proof)? {
+        return Ok(Some((proof.clone(), Vec::new())));
+    }
+    if crate::surface::proof::implicit_solve_scope::checked_only() {
+        return Err(proof.step_error("checked-only verification forbids implicit back-edge execution; write its execution steps explicitly"));
+    }
+    crate::kernel::search::ProofSearch::try_execute_to_back_edge_descendant(proof)
+}
+
+fn at_back_edge(proof: &Proof<'_>) -> Result<bool, ClickError> {
+    let frontier = &proof
+        .execution()
+        .ok_or_else(|| proof.step_error("execution proof lost its semantic frontier"))?
+        .core
+        .frontier;
+    if frontier.region != crate::kernel::proof::ExecutionRegionKind::LoopBody {
+        return Err(proof.step_error("`loop.back_edge` cannot finish a nested branch or loop region; prove that region separately"));
+    }
+    if frontier.is_at_region_boundary() {
+        if frontier.loop_control.is_exit() {
+            return Err(
+                proof.step_error("`loop.back_edge` reached a loop exit instead of the back edge")
+            );
+        }
+        return Ok(true);
+    }
+    if frontier.is_at_function_exit() {
+        return Err(
+            proof.step_error("`loop.back_edge` reached function exit instead of the back edge")
+        );
+    }
+    Ok(false)
+}
+
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
-    /// Runs `step_until` as ordinary steps on one checked path, refusing
-    /// where it would have to split. The returned fact
-    /// list is only the prefix's output delta; scope adapters use it to
-    /// retain facts introduced inside their owned representation.
-    pub(in crate::surface::proof) fn try_execute_until_descendant(
+    fn try_execute_until_descendant(
         search_input: &Proof<'a>,
-        point: &ExecutionPoint,
+        target: StepUntilTarget,
     ) -> Result<Option<(Proof<'a>, Vec<Proposition>)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_execute_until_descendant");
-        if crate::surface::proof::implicit_solve_scope::checked_only() {
-            return Err(search_input.step_error("checked-only verification forbids step_until; write its execution steps explicitly"));
-        }
-        let target = match point {
-            ExecutionPoint::BackEdge(loop_index) => {
-                return crate::kernel::search::ProofSearch::try_execute_to_back_edge_descendant(
-                    search_input,
-                    *loop_index,
-                );
-            }
-            ExecutionPoint::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Function,
-                kind: ProgramPointKind::Exit,
-            }) => {
-                if search_input.is_at_function_exit() {
-                    return Ok(Some((search_input.clone(), Vec::new())));
-                }
-                StepUntilTarget::FunctionExit
-            }
-            ExecutionPoint::ProgramPoint(ProgramPointRef {
-                region,
-                kind: ProgramPointKind::Entry,
-            }) => StepUntilTarget::Region(search_input.resolve_statement_target(region)?),
-            ExecutionPoint::ProgramPoint(_) => {
-                return Err(search_input.step_error("`step_until` cannot reach this program point"));
-            }
-        };
-        if let StepUntilTarget::Region(target) = target {
-            let Some(current) = search_input.current_statement_index()? else {
-                return Err(search_input.step_error(format!(
-                    "`step_until({})` cannot run after execution already reached function exit",
-                    crate::surface::diagnostics::describe_execution_point(point)
-                )));
-            };
-            if target < current {
-                return Err(search_input.step_error(format!(
-                    "`step_until({})` cannot move backward from region({current})",
-                    crate::surface::diagnostics::describe_execution_point(point)
-                )));
-            }
-            if target == current {
-                // Reaching the requested frontier is success, including inside
-                // a proof branch or resource scope. `None` means unsupported to
-                // those drivers and incorrectly declines a valid no-op.
-                return Ok(Some((search_input.clone(), Vec::new())));
-            }
-        }
         let mut introduced_facts = Vec::new();
         let Some(proof) = crate::kernel::search::ProofSearch::try_focused_execute_to_exit_within(
             search_input,
@@ -77,88 +147,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Finish only the current preservation region. Every advance is an
     /// ordinary checked step; reaching the boundary grants no invariant or
     /// termination authority. Refuse branch splits and non-back-edge exits.
-    pub(in crate::surface::proof) fn try_execute_to_back_edge_descendant(
+    fn try_execute_to_back_edge_descendant(
         search_input: &Proof<'a>,
-        loop_index: Option<usize>,
     ) -> Result<Option<(Proof<'a>, Vec<Proposition>)>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_execute_to_back_edge_descendant");
-        if crate::surface::proof::implicit_solve_scope::checked_only() {
-            return Err(search_input.step_error("checked-only verification forbids implicit back-edge execution; write its execution steps explicitly"));
-        }
-        let frontier = &search_input
-            .execution()
-            .ok_or_else(|| {
-                search_input.step_error("`loop.back_edge` requires a loop preservation frontier")
-            })?
-            .core
-            .frontier;
-        if !frontier.in_loop_body
-            || frontier.region != crate::kernel::proof::ExecutionRegionKind::LoopBody
-        {
-            return Err(search_input.step_error("`loop.back_edge` requires the current loop preservation region; it cannot select a branch arm boundary"));
-        }
-        if let Some(loop_index) = loop_index {
-            let preserved = match search_input.context.as_ref() {
-                ProofContext::Execution(context) => context
-                    .constants
-                    .invariant_body_context
-                    .as_ref()
-                    .map(|body| body.loop_index),
-                _ => None,
-            };
-            if preserved != Some(loop_index) {
-                let current = preserved
-                    .map(|index| format!("; this preservation region is `loop({index})`'s"))
-                    .unwrap_or_default();
-                return Err(search_input.step_error(format!(
-                    "`loop({loop_index}).back_edge` names the back edge of the `loop({loop_index})` preservation region{current}"
-                )));
-            }
-        }
         let mut proof = search_input.clone();
         let mut facts = Vec::new();
         let mut steps = 0;
         loop {
-            let frontier = &proof
-                .execution()
-                .ok_or_else(|| proof.step_error("execution proof lost its semantic frontier"))?
-                .core
-                .frontier;
-            if frontier.region != crate::kernel::proof::ExecutionRegionKind::LoopBody {
-                return Err(proof.step_error("`loop.back_edge` cannot finish a nested branch or loop region; prove that region separately"));
-            }
-            if frontier.is_at_region_boundary() {
-                if frontier.loop_control.is_exit() {
-                    return Err(proof.step_error(
-                        "`loop.back_edge` reached a loop exit instead of the back edge",
-                    ));
-                }
-                return Ok(Some((proof, facts)));
-            }
-            if frontier.is_at_function_exit() {
-                return Err(proof.step_error(
-                    "`loop.back_edge` reached function exit instead of the back edge",
-                ));
-            }
             proof.charge_execute_step(&mut steps, 0)?;
             proof = proof.driver().apply_step(ProofStep::Step)?;
             facts.extend(proof.added_facts().iter().cloned());
+            if at_back_edge(&proof)? {
+                return Ok(Some((proof, facts)));
+            }
         }
-    }
-
-    /// Runs `step_until` on this Proof and returns only the
-    /// already-accepted descendant.
-    pub(in crate::surface::proof) fn try_execute_until(
-        search_input: &Proof<'a>,
-        point: &ExecutionPoint,
-    ) -> Result<Option<Proof<'a>>, ClickError> {
-        #[cfg(test)]
-        crate::kernel::search::record_discovery("try_execute_until");
-        Ok(
-            crate::kernel::search::ProofSearch::try_execute_until_descendant(search_input, point)?
-                .map(|(proof, _)| proof),
-        )
     }
 
     /// Runs the implicit tail to function exit on checked descendants: one

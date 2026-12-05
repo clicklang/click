@@ -17691,6 +17691,12 @@ struct TypeParameterNames {
     // only candidates a lookup compares, so finding a type does not scan
     // every type the process has interned.
     structural: std::collections::BTreeMap<String, Vec<TypeParameterName>>,
+    // The value types of symbolic layouts: one per layout, by its term name
+    // `Cell<T>@k`, whose key `k` is the layout's content. Each keeps its
+    // plain name, `Cell<T>`; only its size and alignment terms carry the
+    // key, so two programs' different layouts of one name never share one.
+    keyed: std::collections::BTreeMap<String, TypeParameterName>,
+    term_names: std::collections::BTreeMap<TypeParameterName, &'static str>,
 }
 
 impl TypeParameterNames {
@@ -17713,12 +17719,58 @@ static TYPE_PARAMETER_NAMES: std::sync::Mutex<TypeParameterNames> =
         rigid: std::collections::BTreeMap::new(),
         library_instances: std::collections::BTreeSet::new(),
         structural: std::collections::BTreeMap::new(),
+        keyed: std::collections::BTreeMap::new(),
+        term_names: std::collections::BTreeMap::new(),
     });
 
 impl TypeParameterName {
     /// The abstract type parameter of this name.
     pub fn intern(name: &str) -> Self {
         Self::of(&AlgebraicType::parameter(name.to_string()))
+    }
+
+    /// The value type of a symbolic layout named `name` whose content key
+    /// is `key`: a type of abstract size spelled `name`, distinct from every
+    /// other layout's, whose size and alignment terms are `sizeof<name@key>`
+    /// and `alignof<name@key>`.
+    pub(crate) fn intern_keyed(name: &str, key: &str) -> Self {
+        let term_name = format!("{name}@{key}");
+        let mut names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(known) = names.keyed.get(&term_name) {
+            return *known;
+        }
+        let id = Self(names.types.len() as u32);
+        names
+            .types
+            .push(Box::leak(Box::new(AlgebraicType::parameter(
+                name.to_string(),
+            ))));
+        let term_name: &'static str = Box::leak(term_name.into_boxed_str());
+        names.keyed.insert(term_name.to_string(), id);
+        names.term_names.insert(id, term_name);
+        id
+    }
+
+    /// The type an id from this type's derived `Debug` names.
+    pub(in crate::kernel) fn from_id(id: u32) -> Self {
+        let names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
+        assert!(
+            (id as usize) < names.types.len(),
+            "unknown type parameter id {id}"
+        );
+        Self(id)
+    }
+
+    /// The name this type's layout terms carry: its name, or a symbolic
+    /// layout's keyed name `Cell<T>@k`.
+    pub(crate) fn term_name(self) -> &'static str {
+        let names = TYPE_PARAMETER_NAMES.lock().expect("type parameter names");
+        names
+            .term_names
+            .get(&self)
+            .copied()
+            .unwrap_or(&names.types[self.0 as usize].name)
     }
 
     /// The type a value of `algebraic_type` has.
@@ -17783,12 +17835,26 @@ impl TypeParameterName {
     }
 
     pub(crate) fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
-        let parameter = Self::intern(Self::size_operand_name(operand)?);
+        let parameter = Self::of_term_name(Self::size_operand_name(operand)?)?;
         parameter.has_abstract_size().then_some(parameter)
     }
 
+    /// The type whose layout terms carry `term_name`: a symbolic layout's
+    /// value type by its keyed name, otherwise the type of that name.
+    fn of_term_name(term_name: &str) -> Option<Self> {
+        if term_name.contains('@') {
+            return TYPE_PARAMETER_NAMES
+                .lock()
+                .expect("type parameter names")
+                .keyed
+                .get(term_name)
+                .copied();
+        }
+        Some(Self::intern(term_name))
+    }
+
     pub(crate) fn matches_size_operand(self, operand: MachineOperandView<'_>) -> bool {
-        Self::size_operand_name(operand).is_some_and(|name| name == self.name())
+        Self::size_operand_name(operand).is_some_and(|name| name == self.term_name())
     }
 
     fn size_operand_name(operand: MachineOperandView<'_>) -> Option<&str> {
@@ -17799,8 +17865,8 @@ impl TypeParameterName {
         name.strip_prefix("sizeof<")?.strip_suffix('>')
     }
 
-    fn size_call_name(self) -> String {
-        format!("sizeof<{}>", self.name())
+    pub(crate) fn size_call_name(self) -> String {
+        format!("sizeof<{}>", self.term_name())
     }
 
     pub(crate) fn size_expression(self) -> ProgramExpression {
@@ -17817,7 +17883,7 @@ impl TypeParameterName {
     }
 
     fn alignment_call_name(self) -> String {
-        format!("alignof<{}>", self.name())
+        format!("alignof<{}>", self.term_name())
     }
 
     pub(crate) fn alignment_expression(self) -> ProgramExpression {

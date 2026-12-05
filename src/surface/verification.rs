@@ -2067,7 +2067,10 @@ pub(in crate::surface) fn verify_program_with_context(
         expansion_capture,
         resolved_file,
     )
-    .map_err(ClickError::located_by_ambient_source)
+    // The error leaves the verification here; its report renders later,
+    // perhaps on another thread or after a reusable session's restore, so
+    // it keeps the state it reads now.
+    .map_err(|error| error.located_by_ambient_source().with_report_context())
 }
 
 fn verify_program_in_context(
@@ -2123,6 +2126,9 @@ fn verify_program_in_context(
                 c_sources.library_contracts(),
             )?,
         };
+        crate::surface::struct_values::enter_program_struct_values(
+            file.algebraic_type_definitions(),
+        );
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
         let (file, parsed_sources) =

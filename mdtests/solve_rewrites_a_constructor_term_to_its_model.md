@@ -1,7 +1,7 @@
 # The implicit closer rewrites a constructor term back to the model a match arm names
 
 The arm knows `c.model == Walk::At(wd, rest)` and the requirement states
-`black(c.model) == 1`. `solve` misses the goal, which names the constructor term
+`black(c.model) == 1`. `close()` misses the goal, which names the constructor term
 (`have_by_solve_misses_a_constructor_rewrite.md`). The implicit closer searches short chains
 of rewrites by the equalities connected to the goal, in either direction, and
 closes the rewritten goal by `known`. Each rewrite is a checked step, and

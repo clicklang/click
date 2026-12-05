@@ -1,4 +1,4 @@
-# `solve` does not drop a conjunct under a different guard
+# `close()` does not drop a conjunct under a different guard
 
 Dropping a conjunct of a guarded universal keeps its binder and guards
 exactly. `memset(dst, 7, 4)` states its values only for `k < 4`; the claim

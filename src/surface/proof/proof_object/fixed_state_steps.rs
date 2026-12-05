@@ -4,6 +4,7 @@
 use super::*;
 use crate::kernel::proof::fact_reasoning::InstanceArgument;
 use crate::kernel::proof::{CheckedProofCasePartition, OutcomeEvidenceFork, OutcomeForkArm};
+use crate::surface::proof::smart_closures::UsingPremises;
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
 
@@ -642,24 +643,31 @@ impl<'a> Proof<'a> {
     pub(super) fn apply_theorem_using(
         &self,
         application: &TheoremApplication,
-        surface_premises: &[SyntaxProposition],
+        premises: UsingPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         #[cfg(test)]
         let _operation = crate::kernel::search::FastOperationScope::enter("apply_theorem_using");
         let resolved_application = self.resolve_theorem_application(application)?;
-        let surface_premises = surface_premises
-            .iter()
-            .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
-            .collect::<Result<Vec<_>, _>>()?;
+        let substituted;
+        let surface_premises = match premises {
+            UsingPremises::Written(written) => {
+                substituted = written
+                    .iter()
+                    .map(|premise| self.substitute_fixed_state_locals_in_proposition(premise))
+                    .collect::<Result<Vec<_>, _>>()?;
+                UsingPremises::Written(&substituted)
+            }
+            cited @ UsingPremises::Cited(_) => cited,
+        };
         crate::surface::proof::theorem_application::with_application_source(application, || {
             match self.context.as_ref() {
                 ProofContext::Pure(context) => {
-                    self.apply_pure_theorem_using(context, &resolved_application, &surface_premises)
+                    self.apply_pure_theorem_using(context, &resolved_application, surface_premises)
                 }
                 ProofContext::FixedState(context) => self.apply_fixed_state_theorem_using(
                     &self.fixed_state_operation_view(context),
                     &resolved_application,
-                    &surface_premises,
+                    surface_premises,
                 ),
                 // A focused branch function-outcome goal applies theorems through the
                 // fixed-state checker, reading its data from the goal; the effect
@@ -671,13 +679,13 @@ impl<'a> Proof<'a> {
                     self.apply_fixed_state_theorem_using(
                         &view,
                         &resolved_application,
-                        &surface_premises,
+                        surface_premises,
                     )
                 }
                 ProofContext::Execution(context) => self.apply_execution_theorem_using(
                     context,
                     &resolved_application,
-                    &surface_premises,
+                    surface_premises,
                 ),
             }
         })
@@ -699,7 +707,7 @@ impl<'a> Proof<'a> {
         let (prepared, probe) =
             crate::surface::proof::execution_planning::probe_step_obligations(|| {
                 crate::surface::proof::theorem_application::with_application_preparation(|| {
-                    self.apply_theorem_using(application, &[])
+                    self.apply_theorem_using(application, UsingPremises::Written(&[]))
                 })
             });
         Ok(PreparedTheoremApplication {
@@ -772,15 +780,28 @@ impl<'a> Proof<'a> {
         &self,
         context: &PureProofContext<'_>,
         application: &TheoremApplication,
-        surface_premises: &[SyntaxProposition],
+        premises: UsingPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let lowered_premises = surface_premises
-            .iter()
-            .map(|premise| self.lower_surface_proposition(premise, "`apply using` premise"))
-            .collect::<Result<Vec<_>, _>>()?;
+        // A cited premise is the held fact itself; only a written one is
+        // lowered here.
+        let resolved = match premises {
+            UsingPremises::Cited(cited) => cited
+                .iter()
+                .map(|premise| (premise.kernel.clone(), &premise.spelling))
+                .collect::<Vec<_>>(),
+            UsingPremises::Written(written) => written
+                .iter()
+                .map(|premise| {
+                    Ok((
+                        self.lower_surface_proposition(premise, "`apply using` premise")?,
+                        premise,
+                    ))
+                })
+                .collect::<Result<Vec<_>, ClickError>>()?,
+        };
 
         let mut explicit_premises = Vec::new();
-        for (premise, surface) in lowered_premises.iter().zip(surface_premises) {
+        for (premise, surface) in &resolved {
             if !self.facts().listed_premise_available(premise, &[], false) {
                 return Err(self.step_error(format!(
                     "`apply using` requires an unavailable exact premise: `{}`",
@@ -891,7 +912,7 @@ impl<'a> Proof<'a> {
         &self,
         view: &FixedStateOperationView<'_>,
         application: &TheoremApplication,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: UsingPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let algebraic_values = application
             .arguments
@@ -933,7 +954,7 @@ impl<'a> Proof<'a> {
         &self,
         context: &ExecutionProofContext<'a>,
         application: &TheoremApplication,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: UsingPremises<'_>,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let execution = self
             .execution()
@@ -3365,11 +3386,11 @@ impl<'a> Proof<'a> {
         };
         Some(if accepted {
             format!(
-                "`{target}` is accepted by the kernel native view checker in the current proof context, but `solve` did not construct a checked source proof"
+                "`{target}` is accepted by the kernel native view checker in the current proof context, but `close()` did not construct a checked source proof"
             )
         } else {
             format!(
-                "the kernel native view checker did not establish `{target}` in the current proof context; `solve` did not construct a checked source proof"
+                "the kernel native view checker did not establish `{target}` in the current proof context; `close()` did not construct a checked source proof"
             )
         })
     }

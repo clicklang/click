@@ -27,5 +27,5 @@ void retarget(int32 *a, int32 *b, int32 n) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```
