@@ -298,6 +298,19 @@ impl Elaborator<'_> {
                     typing.binding_click_type(name)
                 }
             }
+            // An integer C variable the front end resolved to its declaration
+            // has the type that declaration recorded. (An aggregate's
+            // binding records its storage carrier, not a value type.)
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
+                if name.unresolved_name().is_none()
+                    && name.program_type().is_some_and(|ty| {
+                        crate::kernel::MachineIntegerType::from_program_type(ty).is_some()
+                    }) =>
+            {
+                name.program_type()
+                    .map(crate::surface::generics::interface_type_from_program_type)
+                    .map(ClickType::Program)
+            }
             SyntaxTerm::ProgramBinding(name) => lexical_bindings
                 .iter()
                 .rev()
