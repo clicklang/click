@@ -3600,6 +3600,46 @@ fn a_rewritten_native_goal_stays_native() {
     );
 }
 
+/// A rewrite that changes an Integer comparison inside a goal builds it as
+/// lowering spells it. Rewriting `result` by `to_integer(result) ==
+/// to_integer(x + 3)` in `to_integer(result) == to_integer(x + 4)` leaves two
+/// observations of one format, so the comparison is the native one its
+/// spelling `to_integer(x + 3) == to_integer(x + 4)` lowers to.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a nightly mdtest (2.8s) under the audit"]
+fn a_rewritten_integer_comparison_leaf_is_built_as_lowering_spells_it() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/named_contract_value_parameter_refinement_theorem_rejects_another_value.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap_err();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, raised spelling.
+    let rewritten = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        .filter(|fields| {
+            fields
+                .get(6)
+                .is_some_and(|raised| raised.contains("to_integer(x + 3) == to_integer(x + 4)"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !rewritten.is_empty(),
+        "the search rewrites `result`: {lines:#?}"
+    );
+    assert!(
+        rewritten.iter().all(|fields| fields[0] == "same"),
+        "every rewritten goal round-trips: {rewritten:#?}"
+    );
+}
+
 #[test]
 fn an_allocation_carried_range_raises_through_its_byte_view() {
     let (source, programs) =
