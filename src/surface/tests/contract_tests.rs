@@ -3632,6 +3632,47 @@ fn a_let_bound_resource_instance_raises_as_its_binder() {
     );
 }
 
+/// `main` owns the hosted stdout stream. Its entry instance starts with an
+/// empty write history, and is still the contract's entry instance: once
+/// `keep_stream` takes the stream, the call's footprint holds the entry
+/// instance, spelled `old(out)`.
+#[test]
+fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/hosted_stdout_stream_follows_file_pointer_alias.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let footprints = lines
+        .iter()
+        .filter(|line| {
+            line.split('\t').nth(2) == Some("ResourceContains")
+                && line
+                    .split('\t')
+                    .nth(6)
+                    .is_some_and(|fact| fact.contains(".footprint"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !footprints.is_empty(),
+        "the stream footprint facts are audited: {lines:#?}"
+    );
+    let differing = footprints
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the entry stream round-trips: {differing:#?}"
+    );
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the
