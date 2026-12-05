@@ -2659,6 +2659,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
     }
 
     #[test]
+    #[ignore = "nightly: 31-37s in a debug build, against the gate's 30s kill"]
     fn supported_implication_boundary_verifies_and_expands() {
         verify_and_expand_supported_boundary(
             "implication-verify-expand",
