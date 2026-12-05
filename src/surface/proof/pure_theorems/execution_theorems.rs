@@ -23,30 +23,23 @@ fn substitute_requirement(
 }
 
 /// Where the one-call wrapper's claims are written: the wrapper proves the
-/// theorem's conclusion, so each target-contract clause it owes is named at
-/// that conclusion, and its proof at the conclusion's `by`. The cloned
-/// target block would name them at the contract's own clauses and closing
-/// brace, which no claim of the theorem contains, so `click expand --claim`
-/// could not select a printed name. Only the claim and proof names change:
-/// the target's requirement and proof-span positions are kept.
+/// theorem's conclusion, so each target-contract clause it owes, and the
+/// wrapper's grouped proof, is named as that conclusion's claim
+/// ([`TheoremDefinition::ensure_claim_label`]). The cloned target block
+/// would name them at the contract's own clauses and closing brace, which no
+/// claim of the theorem contains: `click expand --claim` could not select a
+/// printed name, and expansion could not find the proof a trace recorded
+/// under it. Only the names change: the target's requirement and proof-span
+/// positions are kept.
 fn conclusion_positions(
     theorem: &TheoremDefinition,
     target: &crate::surface::parser::DeclarationBody,
 ) -> crate::surface::parser::DeclarationBody {
     let written = theorem.parsed_body();
     let conclusion = written.clauses.first().cloned().flatten();
-    let by = conclusion.as_ref().and_then(|conclusion| {
-        written
-            .proof_clauses
-            .iter()
-            .map(|clause| &clause.start)
-            .filter(|start| *start > conclusion)
-            .min()
-            .cloned()
-    });
     crate::surface::parser::DeclarationBody {
         name: written.name.clone(),
-        grouped_proof: by.or_else(|| conclusion.clone()),
+        grouped_proof: conclusion.clone(),
         open: written.open.clone(),
         close: written.close.clone(),
         clauses: vec![conclusion.clone(); target.clauses.len().max(1)],
@@ -647,9 +640,10 @@ int read_view(const int *(*f)(const int *), const int *p) {
 ";
     const C: &str = "int read_view(const int *(*f)(const int *), const int *p) { return f(p)[0]; }";
 
-    /// Every claim and proof name the one-call wrapper prints selects, by
-    /// the lookup `click expand --claim` uses, the theorem conclusion the
-    /// wrapper proves, for each clause of a target with several.
+    /// Every claim and proof name the one-call wrapper prints is the
+    /// theorem conclusion it proves, and selects that conclusion by the
+    /// lookup `click expand --claim` uses, for each clause of a target with
+    /// several.
     #[test]
     fn wrapper_claim_names_select_the_theorem_conclusion() {
         let file = crate::surface::parse(CLICK).unwrap();
@@ -689,8 +683,10 @@ int read_view(const int *(*f)(const int *), const int *p) {
             assert_eq!(claim.printed(), conclusion);
             assert_eq!(select(&claim), conclusion);
         }
+        // The wrapper's proof is the conclusion's: expansion finds a trace's
+        // proof by this exact name.
         let proof = block.contract_claim_label();
-        assert_eq!(proof.as_str(), "12:32", "the conclusion's `by`");
+        assert_eq!(proof.printed(), conclusion);
         assert_eq!(select(&proof), conclusion);
     }
 }
