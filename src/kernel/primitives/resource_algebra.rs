@@ -8962,6 +8962,14 @@ impl ResourceContext {
             .flat_map(ResourceEntryIds::iter)
             .copied()
             .collect::<Vec<_>>();
+        // Selection is first fit and an exact entry is tried first, so an
+        // exact hit is the answer: consume it without building the shape
+        // bucket, which holds every range in the same block.
+        if let Some(&exact) = candidates.first()
+            && self.consume_fact_from_candidates(fact, assumptions, [exact])
+        {
+            return true;
+        }
         let exact_candidates = candidates.iter().copied().collect::<BTreeSet<_>>();
         if let Some(shape) = self.direct_match_candidate_positions(fact) {
             let remaining = shape

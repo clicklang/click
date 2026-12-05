@@ -987,6 +987,22 @@ pub(super) fn record_loop_program_state(
     kind: ProgramPointKind,
     state: ExecutionState,
 ) {
+    // A loop's `owns name: resource(args);` binders name its instances from
+    // its head on, so the points the body records spell them by that name.
+    if kind == ProgramPointKind::Head
+        && let Some(clause) = function_block.structural_clauses().for_loop(loop_index)
+    {
+        for resource in clause.resources() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let ResourceClause::Named { binding, resource } = resource
+                && let ResourceClause::Declared { name, .. } = resource.as_ref()
+                && let Some(identity) = binding.identity.instance()
+                && !binding.unnamed
+            {
+                recorded_states.bind_scope_name(&binding.name, identity, name);
+            }
+        }
+    }
     record_code_region_program_state(
         recorded_states,
         function_block,

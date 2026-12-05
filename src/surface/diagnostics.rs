@@ -58,7 +58,7 @@ pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object
 pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
 use rust_spelling::rust_scalar_spelling;
 pub(crate) use rust_spelling::{
-    LoopPhaseSpelling, enter_rust_spelling, has_surface_iterator_binding,
+    LoopPhaseSpelling, citable_local_spelling, enter_rust_spelling, has_surface_iterator_binding,
     record_slice_result_function, rust_binding_spelling, rust_spelling, rust_variable_spelling,
     slice_call_spelling, slice_result_element, subslice_spelling,
 };

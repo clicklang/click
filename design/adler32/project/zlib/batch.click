@@ -1013,10 +1013,34 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
        to_integer(sum2) == to_integer(zlib_batch_count(n) + 16) + adler_weighted_sum(old(buf), zlib_batch_count(n) + 16, zlib_batch_count(n) + 16)
       );
      }
+     mark after_advance;
      step();
      have separate(statement(7).statement(2).region(1).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
      have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), statement(7).statement(2).region(1)); }
-     if n == 0u32 { step(); } else {
+     if n == 0u32 {
+      step();
+      // The loop exits after its body: carry the sums the body established
+      // before the counter's decrement to the exit state.
+      have adler == at(after_advance, adler) by close();
+      have sum2 == at(after_advance, sum2) by close();
+      have zlib_batch_count(n) == at(after_advance, zlib_batch_count(n - 1u32)) by close();
+      have buf == at(after_advance, buf) by close();
+      have buf == old(buf) + zlib_batch_count(n) by {
+       rewrite(zlib_batch_count(n), at(after_advance, zlib_batch_count(n - 1u32)));
+       rewrite(buf, at(after_advance, buf));
+       close();
+      }
+      have to_integer(adler) == 1 + adler_byte_sum(old(buf), zlib_batch_count(n)) by {
+       rewrite(zlib_batch_count(n), at(after_advance, zlib_batch_count(n - 1u32)));
+       rewrite(adler, at(after_advance, adler));
+       close();
+      }
+      have to_integer(sum2) == to_integer(zlib_batch_count(n)) + adler_weighted_sum(old(buf), zlib_batch_count(n), zlib_batch_count(n)) by {
+       rewrite(zlib_batch_count(n), at(after_advance, zlib_batch_count(n - 1u32)));
+       rewrite(sum2, at(after_advance, sum2));
+       close();
+      }
+     } else {
       step();
       apply(zlib_batch_positive(n));
       have n <= 347u32 by close();

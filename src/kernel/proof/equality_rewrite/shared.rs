@@ -983,14 +983,26 @@ pub(super) fn rewrite<'a>(
             }
             KernelTermNode::MachineIf { arguments } => {
                 let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
-                KernelTerm::machine_if_shared(
-                    ty,
-                    [
-                        guard,
-                        values[&arguments[1].id()].clone(),
-                        values[&arguments[2].id()].clone(),
-                    ],
-                )
+                // A guard the rewrite changed selects its arm as lowering
+                // does for the written conditional: rewriting `flag(x)` by
+                // `flag(x) == 1` in `if flag(x) == 1 { a } else { 0 }` gives
+                // `a`, not `if true { a } else { 0 }`. A guard lowering
+                // retains, such as a closed literal comparison, keeps both.
+                let arm = (guard != arguments[0])
+                    .then(|| StoredConditionTerm::from_root(guard.clone()))
+                    .flatten()
+                    .and_then(|guard| crate::kernel::spec::logical_spec_if_arm(&guard));
+                match arm {
+                    Some(truth) => values[&arguments[if truth { 1 } else { 2 }].id()].clone(),
+                    None => KernelTerm::machine_if_shared(
+                        ty,
+                        [
+                            guard,
+                            values[&arguments[1].id()].clone(),
+                            values[&arguments[2].id()].clone(),
+                        ],
+                    ),
+                }
             }
             KernelTermNode::MachineBinary {
                 format,

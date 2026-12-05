@@ -1935,6 +1935,14 @@ impl Printer<'_> {
         if let Some(name) = self.variable_name(*variable) {
             return Some(atom(name));
         }
+        // A value no binder, current local, mark or recent state names is
+        // spelled at the recorded point that introduced it, instead of
+        // `<unnamed A>`. This only fills gaps in the older name tables above;
+        // which source should win belongs to routing this renderer through
+        // the canonical raiser.
+        if let Some(name) = self.labels.introduced_variable_name(*variable) {
+            return Some(atom(name));
+        }
         if let Some((memory, pointer)) = crate::kernel::registered_load_for_variable(variable) {
             return self.load(
                 memory.memory(),

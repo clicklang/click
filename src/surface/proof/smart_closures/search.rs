@@ -7855,6 +7855,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(goal @ SyntaxProposition::And(..)) = search_input.surface_goal() {
             return Self::try_written_field_equalities(search_input, goal);
         }
+        // One written field equality is a conjunction's single field: the
+        // unchanged source, or the store bridge from the copy that wrote it.
+        // Not through `try_written_field_equalities`, whose field proof
+        // comes back here.
+        if let Some(
+            goal @ SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right: right @ SyntaxTerm::Field { .. },
+            },
+        ) = search_input.surface_goal()
+            && is_field_observation(left)
+        {
+            if let Some(proof) = Self::try_unchanged_struct_operand(search_input, right)? {
+                return Ok(Some(proof));
+            }
+            return Self::try_struct_field_store_bridge(search_input, goal, true);
+        }
         let Some(SyntaxProposition::Comparison {
             left:
                 SyntaxTerm::AlgebraicConstructor {

@@ -564,6 +564,33 @@ impl MemoryStateLabels {
         self.recorded_states = Some(retained_states.clone());
     }
 
+    /// `at(point, local)` for the integer `variable`, at the recorded point
+    /// whose local first held it: one lookup in the recorded states' value
+    /// index, so a loop-head value is named however many states followed.
+    pub(in crate::surface) fn introduced_variable_name(
+        &self,
+        variable: Variable,
+    ) -> Option<String> {
+        let (selector, name) = self
+            .recorded_states
+            .as_ref()?
+            .point_naming_variable(variable)?;
+        // A local that still holds the value names it as itself.
+        let leaf = crate::kernel::RecordedInteger::Leaf(
+            crate::kernel::WrittenMachineLeaf::Variable(variable),
+        );
+        if self
+            .current_state
+            .as_ref()
+            .is_some_and(|state| state.locals().holds_integer(name, leaf))
+        {
+            return None;
+        }
+        let local = crate::surface::diagnostics::citable_local_spelling(name)?;
+        let point = crate::surface::diagnostics::describe_program_point_selector(selector);
+        (point.len() <= 256).then(|| format!("at({point}, {local})"))
+    }
+
     fn recorded_memory_point(&self, memory: &SymbolicMemory) -> Option<String> {
         let memory = crate::kernel::intern_memory_ref(memory);
         let (selector, _) = self
