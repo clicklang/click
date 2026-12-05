@@ -3600,6 +3600,39 @@ fn a_rewritten_native_goal_stays_native() {
     );
 }
 
+/// A goal that reads memory at an earlier program point still names a
+/// model-field value minted later on the path. Every part of the raised
+/// proposition looks the value's origin up in the raised state's mint log,
+/// not in the log of the state its `at(...)` reads, which predates the mint.
+#[test]
+fn a_value_read_at_an_earlier_point_raises_by_its_path_origin() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/resource_child_pure_arguments_write_footprint.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap_err();
+    });
+    // Fields: outcome, role, kind, claim, tactic.
+    let rewritten = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        .collect::<Vec<_>>();
+    assert!(!rewritten.is_empty(), "the search rewrites the goal");
+    let unraised = rewritten
+        .iter()
+        .filter(|fields| fields.first() == Some(&"unraised"))
+        .collect::<Vec<_>>();
+    assert!(
+        unraised.is_empty(),
+        "every rewritten goal raises: {unraised:#?}"
+    );
+}
+
 #[test]
 fn an_allocation_carried_range_raises_through_its_byte_view() {
     let (source, programs) =
