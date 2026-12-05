@@ -4440,6 +4440,38 @@ fn a_pointer_a_local_no_longer_holds_is_spelled_where_it_was_introduced() {
 }
 
 #[test]
+fn scalar_model_field_lookup_keeps_the_selected_integer_declaration() {
+    use crate::kernel::{
+        AlgebraicValue, ExecutionValue, KernelTermExport, KernelType, ResourceFieldValues,
+        StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let [selected, sibling] = [930_021, 930_022].map(Variable);
+    let format = MachineIntegerType::UInt64;
+    let root = KernelTerm::variable(KernelType::Program(format.program_type()), selected);
+    let boxed = |value| StoredResourceField::Input(AlgebraicValue::Program(value));
+    let fields = ResourceFieldValues::from_stored([
+        StoredResourceField::Program(ExecutionValue::Shared(root.clone()).into()),
+        boxed(format.symbolic_value(sibling)),
+        boxed(
+            format
+                .symbolic_value(selected)
+                .complete_word(Address::symbolic(selected)),
+        ),
+        boxed(ProgramValue::Bool(OldMachineTerm::var(selected))),
+    ]);
+
+    assert_eq!(fields.retained_program_slot(0).unwrap().root(), Some(&root));
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(scalar_model_field_variable(&fields, 0), Some(selected));
+    assert_eq!(scalar_model_field_variable(&fields, 1), Some(sibling));
+    assert_eq!(scalar_model_field_variable(&fields, 2), None);
+    assert_eq!(scalar_model_field_variable(&fields, 3), None);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn entry_model_raising_uses_the_binder_that_minted_the_field() {
     use crate::kernel::{
         AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, Resource, ResourceContext, ResourceFact,
