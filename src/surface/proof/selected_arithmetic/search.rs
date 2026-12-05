@@ -719,6 +719,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// greater cost. At most `SINGLE_REWRITES` rewrites.
     pub(in crate::surface::proof) fn try_single_rewrite_closure(
         search_input: &Proof<'a>,
+        equalities: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_single_rewrite_closure");
@@ -726,14 +727,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
-        let Some(equalities) = crate::kernel::search::proposition_search::connected_equalities(
-            search_input.facts().assumptions(),
-            goal,
-        ) else {
-            return Ok(None);
-        };
         let mut attempts = 0;
-        for equality in &equalities {
+        for equality in equalities {
             let applies = |kernel: &Proposition| {
                 equality_rewrite_applies(goal, kernel)
                     || reverse_equality(kernel)
@@ -793,8 +788,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_connected_equality_chain_closure");
-        #[cfg(test)]
-        super::CHAIN_SEARCHES.with(|count| count.set(count.get() + 1));
         use crate::kernel::proof::equality_rewrite::{equality_rewrite_applies, reverse_equality};
         let Some(goal) = search_input.goal() else {
             return Ok(None);
@@ -807,12 +800,37 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if matches!(goal, Proposition::Implies(..) | Proposition::ForAll { .. }) {
             return Ok(None);
         }
-        let Some(mut equalities) = crate::kernel::search::proposition_search::connected_equalities(
+        let Some(equalities) = crate::kernel::search::proposition_search::connected_equalities(
             search_input.facts().assumptions(),
             goal,
         ) else {
             return Ok(None);
         };
+        crate::kernel::search::ProofSearch::try_equality_chain_closure_over(
+            search_input,
+            equalities,
+            closers,
+        )
+    }
+
+    /// [`Self::try_connected_equality_chain_closure`] over the goal's
+    /// connected equalities, already selected by the caller.
+    pub(in crate::surface::proof) fn try_equality_chain_closure_over(
+        search_input: &Proof<'a>,
+        mut equalities: Vec<Proposition>,
+        closers: RewriteClosers<'_>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_equality_chain_closure_over");
+        #[cfg(test)]
+        super::CHAIN_SEARCHES.with(|count| count.set(count.get() + 1));
+        use crate::kernel::proof::equality_rewrite::{equality_rewrite_applies, reverse_equality};
+        let Some(goal) = search_input.goal() else {
+            return Ok(None);
+        };
+        if matches!(goal, Proposition::Implies(..) | Proposition::ForAll { .. }) {
+            return Ok(None);
+        }
         // Equalities that rewrite the goal itself come first, so the
         // spelling cap keeps the ones a short chain starts from.
         let applies = |kernel: &Proposition| {
@@ -821,6 +839,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .is_some_and(|reverse| equality_rewrite_applies(goal, &reverse))
         };
         equalities.sort_by_cached_key(|equality| !applies(equality));
+        // Every rewrite form below is an equality or its reverse, so a chain
+        // starts only from an equality that rewrites the goal itself. With
+        // none, the search below tries nothing: spell no candidates for it.
+        if !equalities.first().is_some_and(applies) {
+            return Ok(None);
+        }
         let forms = |kernel: Proposition, surface: SyntaxProposition| {
             let mut forms = oriented_forms(kernel.clone(), surface.clone());
             if matches!(closers, RewriteClosers::GoalLocal { .. })
@@ -1042,23 +1066,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// `CONSTRUCTOR_EQUATIONS` connected equations are paired.
     pub(in crate::surface::proof) fn try_constructor_join_closure(
         search_input: &Proof<'a>,
+        equalities: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_constructor_join_closure");
-        let Some(goal) = search_input.goal() else {
-            return Ok(None);
-        };
-        let Some(equalities) = crate::kernel::search::proposition_search::connected_equalities(
-            search_input.facts().assumptions(),
-            goal,
-        ) else {
-            return Ok(None);
-        };
         // Each equation as the value it names, its constructor application,
         // and the fact oriented `application == value`.
         let mut equations: Vec<(crate::kernel::AlgebraicTerm, SyntaxTerm, SyntaxProposition)> =
             Vec::new();
-        for equality in &equalities {
+        for equality in equalities {
             check_verification_deadline()?;
             if equations.len() >= CONSTRUCTOR_EQUATIONS {
                 break;
@@ -1143,6 +1159,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// to prove `f(args) != k` before applying `contradiction`.
     pub(in crate::surface::proof) fn try_definition_condition_closure(
         search_input: &Proof<'a>,
+        equalities: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_definition_condition_closure");
@@ -1150,18 +1167,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let Some(equalities) = crate::kernel::search::proposition_search::connected_equalities(
-            search_input.facts().assumptions(),
-            goal,
-        ) else {
-            return Ok(None);
-        };
         let functions = search_input.spec_functions();
         // Each fact as written, and the constructor each connected equation
         // names a value as, with that equation oriented `C(...) == value`.
         let mut spelled = Vec::new();
         let mut constructors: Vec<(SyntaxTerm, SyntaxTerm, SyntaxProposition)> = Vec::new();
-        for equality in &equalities {
+        for equality in equalities {
             check_verification_deadline()?;
             let Some((kernel, fact)) = crate::kernel::search::ProofSearch::resolve_solve_premises(
                 search_input,
