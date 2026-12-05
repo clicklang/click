@@ -2047,10 +2047,15 @@ fn evaluate_retained_memory_load_case(
                             &normalized,
                             assumptions,
                         );
+                    // A slot the read's own spelling reaches, at a shift or
+                    // an index of the run's base, is read directly; only a
+                    // read spelled over another base reaches it through an
+                    // alias. A slot the facts select by its index is a fold,
+                    // not an alias, and is decided separately.
                     if !matches!(answer.0, SlotSet::Nothing)
-                        && !matches!(
+                        && matches!(
                             crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
-                            crate::kernel::reasoning::memory_resolution::RunAccess::Shift(_)
+                            crate::kernel::reasoning::memory_resolution::RunAccess::Other
                         )
                     {
                         selected_through_alias.set(true);
@@ -2062,8 +2067,15 @@ fn evaluate_retained_memory_load_case(
             found
         },
     ) {
-        if selected_through_alias.get() && keeps_written_cell && value_type.pointee_type().is_some()
-        {
+        // A 64-bit word read still takes the slot's value, chosen by its
+        // declared type alone. This keeps the old behavior only until a
+        // certified equation between two words carries what the facts know
+        // of the slot's bits to the written read in condition decisions;
+        // then the exclusion goes.
+        let keeps_written_type = value_type.pointee_type().is_some()
+            || MachineIntegerType::from_program_type(value_type)
+                .is_some_and(|format| format.format().bits() < 64);
+        if selected_through_alias.get() && keeps_written_cell && keeps_written_type {
             // Facts reached this cell through an alias of the written
             // address. The read stays at the written address, and the
             // cell's value enters as a side equation below.
@@ -5689,7 +5701,12 @@ fn select_scalar_reads_impl(
             right_block: AddressBase,
         },
         RebuildOffsetAdd,
+        Record(&'a OldMachineTerm),
     }
+    use crate::kernel::memory_history::{CanonicalFormScope, CanonicalFormStage};
+    // The scope holds `select_scalar_reads` forms; graph preparation keeps
+    // selected reads and is not cached.
+    let scoped = !retain_selected;
 
     let mut tasks = vec![Task::VisitTerm(term)];
     let mut term_results = Vec::new();
@@ -5772,6 +5789,16 @@ fn select_scalar_reads_impl(
                     }
                     term => match (term.as_binary(), term.as_unary()) {
                         (Some((op, left, right)), _) => {
+                            if scoped
+                                && let Some(selected) =
+                                    CanonicalFormScope::lookup(CanonicalFormStage::Selected, term)
+                            {
+                                term_results.push(selected);
+                                continue;
+                            }
+                            if scoped && CanonicalFormScope::records(term) {
+                                tasks.push(Task::Record(term));
+                            }
                             tasks.push(Task::RebuildBinary(op));
                             tasks.push(Task::VisitTerm(right));
                             tasks.push(Task::VisitTerm(left));
@@ -5868,6 +5895,10 @@ fn select_scalar_reads_impl(
             // Integer operators and conversions are rebuilt as bare nodes;
             // float operators and the machine cast through their smart
             // constructors.
+            Task::Record(term) => {
+                let selected = term_results.last().expect("rebuilt subterm");
+                CanonicalFormScope::record(CanonicalFormStage::Selected, term, selected);
+            }
             Task::RebuildBinary(op) => {
                 let right = term_results.pop().expect("visited right term");
                 let left = term_results.pop().expect("visited left term");
@@ -7441,6 +7472,67 @@ mod tests {
                 .any(ExecutionPureFact::is_logical_read_equation),
             "the slot must enter as a read equation"
         );
+    }
+
+    #[test]
+    fn an_integer_read_reaching_a_run_slot_through_an_alias_keeps_its_written_address() {
+        // As for a pointer read: an int read whose slot the facts reach only
+        // through an alias lowers to its read at the written address, on
+        // the ordinary path and where external reads prefer their symbolic
+        // form, and the slot's value enters as one certified read equation.
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_230)), 1, false),
+        );
+        let alias = Address::symbolic(Variable(95_231));
+        let source = intern_memory_ref(&SymbolicMemory::new());
+        let memory = SymbolicMemory::new().with_seeded_cells(
+            owner.clone(),
+            4,
+            ProgramType::Int32,
+            0,
+            3,
+            source,
+        );
+        for bare in [
+            PureFactContext::new(),
+            PureFactContext::new().prefer_symbolic_external_loads(),
+        ] {
+            let aliased = bare
+                .clone()
+                .assume_condition_field(StoredConditionTerm::address_equal(&owner, &alias), true);
+            let read = |context: &PureFactContext| {
+                let paths = evaluate_memory_load_paths(
+                    &memory,
+                    alias.offset_by_bytes(4),
+                    ProgramType::Int32,
+                    ExecutionFacts::new(),
+                    Vec::new(),
+                    context,
+                    true,
+                    false,
+                    None,
+                    None,
+                );
+                let [path] = paths.as_slice() else {
+                    panic!("one C read expected: {paths:?}");
+                };
+                path.clone()
+            };
+            let with = read(&aliased);
+            let without = read(&bare);
+            assert_eq!(
+                with.outcome, without.outcome,
+                "the alias changed the lowered read"
+            );
+            assert!(
+                with.facts
+                    .iter()
+                    .any(ExecutionPureFact::is_logical_read_equation),
+                "the slot must enter as a read equation"
+            );
+        }
     }
 
     #[test]
@@ -9682,7 +9774,10 @@ mod tests {
                 StoredConditionTerm::address_equal(&alias.clone(), &owner.offset_by_bytes(12)),
                 true,
             );
-        for pointer in [indexed, alias] {
+        // The indexed read reaches its slot by its own index; the alias
+        // reaches it only through the facts, so it keeps its written address
+        // and the slot's 7 enters as a read equation.
+        for (pointer, folds) in [(indexed, true), (alias, false)] {
             assert!(memory.known_retained_value(&pointer).is_none());
             let paths = evaluate_memory_load_paths(
                 &memory,
@@ -9699,7 +9794,17 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("expected one scalar program read: {paths:?}");
             };
-            assert_eq!(path.outcome, ExpressionOutcome::Value(int32(7)));
+            if folds {
+                assert_eq!(path.outcome, ExpressionOutcome::Value(int32(7)));
+            } else {
+                assert_ne!(path.outcome, ExpressionOutcome::Value(int32(7)));
+                assert!(
+                    path.facts
+                        .iter()
+                        .any(ExecutionPureFact::is_logical_read_equation),
+                    "the slot must enter as a read equation"
+                );
+            }
         }
     }
 
