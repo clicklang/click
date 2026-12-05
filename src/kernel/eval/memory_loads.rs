@@ -1845,7 +1845,10 @@ fn evaluate_retained_memory_load_case(
             found
         },
     ) {
-        if selected_through_alias.get() && keeps_written_cell {
+        if selected_through_alias.get()
+            && keeps_written_cell
+            && value_type.pointee_type().is_some()
+        {
             // Facts reached this cell through an alias of the written
             // address. The read stays at the written address, and the
             // cell's value enters as a side equation below.
