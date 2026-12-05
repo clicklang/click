@@ -1425,10 +1425,11 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         }
         .into_term()
     };
-    let direct = construct(KernelTerm::owned_imported_scalar(
-        ProgramType::Int32,
-        word.clone(),
-    ));
+    let direct_field = KernelTerm::owned_imported_scalar(ProgramType::Int32, word.clone());
+    let KernelTermNode::ImportedScalar(input) = direct_field.node() else {
+        panic!("owned scalar field");
+    };
+    let direct = construct(direct_field.clone());
     let application = SharedPureApplication::intern(
         "enum_field_read".into(),
         vec![
@@ -1488,6 +1489,8 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         assert!(read.written_read_key() == point.written_read_key());
         assert_eq!((address, kind), (cell.clone(), LoadKind::Int32));
     }
+    assert!(!input.has_cached_exact_read_word());
+    assert!(!direct_field.has_cached_native_argument());
     assert!(!field.has_cached_native_argument());
     assert!(!slot.has_written_machine_output());
     assert!(!application.has_written_scalar_argument_output(0));

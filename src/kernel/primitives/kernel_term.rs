@@ -348,6 +348,27 @@ impl KernelImportedScalar {
         }
     }
 
+    /// Borrow an owned exact read with its outer machine carrier. The read
+    /// still owns its original point, cell and load kind.
+    pub(in crate::kernel) fn exact_machine_read(
+        &self,
+    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+        let ImportedScalarSource::Exact(input) = &self.source else {
+            return None;
+        };
+        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = input.as_ref() else {
+            return None;
+        };
+        Some((MachineIntegerType::from_program_type(self.carrier)?, read))
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_cached_exact_read_word(&self) -> bool {
+        matches!(&self.source, ImportedScalarSource::Exact(input)
+            if matches!(input.as_ref(), WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
+                if word.get().is_some()))
+    }
+
     pub(in crate::kernel) fn stored_word_key(&self) -> Option<ScalarStorageKey> {
         let (ImportedScalarSource::Exact(word) | ImportedScalarSource::Observed(word)) =
             &self.source
