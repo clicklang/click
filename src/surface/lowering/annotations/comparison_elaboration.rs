@@ -3135,11 +3135,18 @@ impl Elaborator<'_> {
                 element,
             };
         }
-        // `base[index]` of an array field whose access path may project a
-        // by-value aggregate, read at the element type its declaration
-        // gives the field. Lowering decides whether it projects.
+        // `base[index]` of an array field, or of a resolved C value such as
+        // a local array, whose access path may project a by-value
+        // aggregate, read at the element type its declaration gives it.
+        // Lowering decides whether it projects. A named C variable is read
+        // through its name instead.
         if let SyntaxTerm::Index(base, _) = &term
-            && let SyntaxTerm::Field { lowered, .. } = base.as_ref()
+            && let SyntaxTerm::Field { lowered, .. } | SyntaxTerm::ProgramExpression(lowered) =
+                base.as_ref()
+            && !matches!(
+                lowered,
+                ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
+            )
             && let Some(root) = super::aggregate_projection_root(lowered)
             && self.declarations.may_project_aggregate(root)
             && let Some(element) = self.pointee_element_type(base, typing)
@@ -3579,17 +3586,19 @@ impl Elaborator<'_> {
         if projection_root.is_some_and(|root| self.declarations.may_project_aggregate(root)) {
             return None;
         }
-        // A read through a region's result or parameter is lowered from
-        // its recorded storage, not as a pointer here.
+        // A read through a region's parameter is lowered from its recorded
+        // storage, not as a pointer here. So is one through a record
+        // result, which `region_record_read` reads before this; any other
+        // region result is a pointer like any other, once the recorded
+        // states that tell the two apart are in hand.
         let mut root = base;
         while let SyntaxTerm::Field { base, .. } | SyntaxTerm::Index(base, _) = root {
             root = base;
         }
-        if matches!(
-            root,
-            SyntaxTerm::RegionResult(_) | SyntaxTerm::RegionParameter { .. }
-        ) {
-            return None;
+        match root {
+            SyntaxTerm::RegionParameter { .. } => return None,
+            SyntaxTerm::RegionResult(_) if self.retained_states.is_none() => return None,
+            _ => {}
         }
         let element = self.pointee_element_type(base, typing)?;
         Some((
@@ -3601,6 +3610,17 @@ impl Elaborator<'_> {
     /// The array `base` names, read from memory as `lower_array_ref_to_spec`
     /// reads it: an aggregate's name there is an array like any other. A
     /// step's offset is typed where its array is read.
+    /// The array `base` names as lowering reads an array ref: a declared
+    /// array, or else a pointer-valued base.
+    fn memory_or_pointer_array(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
+        self.declared_memory_array(base, typing)
+            .or_else(|| self.pointer_array(base, typing))
+    }
+
     fn declared_memory_array(
         &self,
         base: &SyntaxTerm,
@@ -3658,9 +3678,11 @@ impl Elaborator<'_> {
             }
             SyntaxTerm::Old(array) => {
                 let entry = typing.at_entry(&self.point_inputs()).ok();
+                // Lowering reads the operand's array at entry as it reads one
+                // here: a declared array, or else a pointer-valued base.
                 let (array, element) = match &entry {
-                    Some(entry) => self.declared_memory_array(array, &typing.over(&**entry)),
-                    None => self.declared_memory_array(array, typing),
+                    Some(entry) => self.memory_or_pointer_array(array, &typing.over(&**entry)),
+                    None => self.memory_or_pointer_array(array, typing),
                 }?;
                 Some((SurfaceArray::Old(Box::new(array)), element))
             }
@@ -3673,8 +3695,8 @@ impl Elaborator<'_> {
                     .ok()
                     .flatten();
                 let (array, element) = match &scope {
-                    Some(scope) => self.declared_memory_array(expression, &typing.over(&**scope)),
-                    None => self.declared_memory_array(expression, typing),
+                    Some(scope) => self.memory_or_pointer_array(expression, &typing.over(&**scope)),
+                    None => self.memory_or_pointer_array(expression, typing),
                 }?;
                 Some((
                     SurfaceArray::At {
