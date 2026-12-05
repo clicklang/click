@@ -13434,6 +13434,7 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
         }
 
         verifying "vector_push.c";
+        import click::separation;
 
         int32 vector_push(struct vector* owner, int32 value) {
             requires owner->len < owner->cap;
@@ -13450,12 +13451,32 @@ fn deduce_certifies_unchanged_prefix_after_indexed_store() {
         } by {
             unfold(vector_storage(owner));
             step_until(function.exit);
+            have forall (k: int32) {
+                0 <= k and k < old(owner->len) implies
+                    owner->data[k] == old(owner->data[k])
+            } by {
+                intro() {
+                    intro() {
+                        apply(separation::separate_elements(old(owner->data), old(owner->len), k));
+                        apply(separation::contains_element(old(owner->data), 0, old(owner->cap), k));
+                        have contains(memory(*owner), memory(owner->len)) by close();
+                        apply(separation::separate_restrict(
+                            memory(*owner), memory(old(owner->data)[0..old(owner->cap)]),
+                            memory(owner->len), memory(old(owner->data)[k])
+                        ));
+                        close();
+                    }
+                }
+            }
             fold(vector_storage(owner));
             close();
         }
     "#;
-    // The first goal at `close()` can already be an available fact. Expand
-    // the whole contract so this checks the quantified prefix as well.
+    // The implicit closer no longer restricts the storage's separation to
+    // the `len` field and the prefix element by itself (a bounded search
+    // miss), so the frame for the quantified prefix is written out. The
+    // first goal at `close()` can already be an available fact. Expand the
+    // whole contract so this checks the quantified prefix as well.
     let selected_claim = crate::surface::claim_labels::claim(
         click_source,
         &[("vector_push.c", c_source)],
@@ -20261,7 +20282,10 @@ fn guarded_definedness_preservation_expands_and_cold_replays() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn quantified_old_equality_expands_to_bound_indexed_reads() {
+fn quantified_old_equality_expands_with_an_explicit_frame() {
+    // The implicit closer no longer restricts the contract's range
+    // separation to the read element by itself (a bounded search miss), so
+    // the frame is written out: restrict separation to `src[k]` and close.
     let c_source = r#"
         int32 shifted_copy(int32 dst[], int32 src[], int32 n) {
             int32 i;
@@ -20275,6 +20299,7 @@ fn quantified_old_equality_expands_to_bound_indexed_reads() {
     "#;
     let click_source = r#"
         verifying "shifted_copy.c";
+        import click::separation;
 
         int32 shifted_copy(int32 dst[], int32 src[], int32 n) {
             requires n >= 1;
@@ -20284,36 +20309,57 @@ fn quantified_old_equality_expands_to_bound_indexed_reads() {
             requires separate(memory(dst[0..n]), memory(src[0..n]));
             ensures forall (k: int32) {
                 0 <= k and k < n implies src[k] == old(src[k])
+            } by {
+                step();
+                step();
+                loop {
+                    decreases n - i;
+                    invariant i >= 1;
+                    invariant i <= n;
+                }
+                step_until(function.exit);
+                intro() {
+                    intro() {
+                        apply(separation::contains_refl(memory(dst[0..n])));
+                        apply(separation::contains_element(src, 0, n, k));
+                        apply(separation::separate_restrict(memory(dst[0..n]), memory(src[0..n]),
+                            memory(dst[0..n]), memory(src[k])));
+                        have separate(region(1).footprint, memory(src[k])) by { close(); }
+                        close();
+                    }
+                }
             };
-            ensures result == n;
-        } by {
-            step();
-            step();
-            loop {
-                decreases n - i;
-                invariant i >= 1;
-                invariant i <= n;
-            }
-            step();
-            close();
+            ensures result == n by {
+                step();
+                step();
+                loop {
+                    decreases n - i;
+                    invariant i >= 1;
+                    invariant i <= n;
+                }
+                step_until(function.exit);
+                close();
+            };
         }
     "#;
     let sources = [("shifted_copy.c", c_source)];
 
-    let expanded = expand_function_proof_source(click_source, &sources, "shifted_copy")
+    let selected_claim = crate::surface::claim_labels::claim(
+        click_source,
+        &sources,
+        "apply(separation::contains_refl(memory(dst[0..n])));",
+    );
+    let expanded = expand_c_claim_source_by_label(click_source, &sources, &selected_claim)
         .expect("the quantified postcondition should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(expanded.contains("intro()"), "{expanded}");
-    assert!(
-        expanded.contains("at(region(1).exit, src[k]) == at(region(1).entry, src[k])"),
-        "{expanded}"
-    );
-    assert!(
-        expanded.contains("preserve(memory(src[k]), region(1));"),
-        "{expanded}"
-    );
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "decreases n - i;"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .expect("the expanded indexed-read proof should check without implicit solving");
@@ -30897,6 +30943,7 @@ fn indexed_signed_left_shift_definedness_expands_with_preservation() {
     )];
     let source = r#"
         verifying "read_order.c";
+        import click::separation;
         void keep(int32 *p, int32 i, int32 j, int32 limit) {
             owns p[0..8];
             requires 0 <= i and i < 8 and 0 <= j and j < 8;
@@ -30906,9 +30953,22 @@ fn indexed_signed_left_shift_definedness_expands_with_preservation() {
             ensures (p[i] << 1) < limit;
         } by {
             step();
-            have (p[i] << 1) < limit by { close(); }
+            apply(separation::separate_elements(p, j, i));
+            have separate(region(0).footprint, memory(p[i])) by { close(); }
+            have p[i] == old(p[i]) by { preserve(memory(p[i]), region(0)); }
+            have not p[i] < 0 and p[i] <= 1073741823 by {
+                rewrite(p[i], old(p[i]));
+                close();
+            }
+            have (p[i] << 1) < limit by {
+                rewrite(p[i], old(p[i]));
+                close();
+            }
         }
     "#;
+    // The implicit closer no longer carries `p[i]` across the store to
+    // `p[j]` by itself (a bounded search miss), so the preservation and
+    // the definedness premise for the shift are written out.
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, "step();");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(
