@@ -1543,11 +1543,6 @@ pub struct CallBinderBinding {
     /// The resource a produced instance is, from the callee's contract;
     /// `None` for an instance the caller supplies.
     family: Option<String>,
-    /// For an instance a `step(callee, { ... })` produces, the proof-local
-    /// names its resource arguments read, `name.parameter` for each of the
-    /// callee's parameters in order: the step binds each to the frontier
-    /// call's argument.
-    call_arguments: Vec<String>,
 }
 
 impl CallBinderBinding {
@@ -1582,10 +1577,6 @@ impl CallBinderBinding {
 
     pub(crate) fn family(&self) -> Option<&str> {
         self.family.as_deref()
-    }
-
-    pub(crate) fn call_arguments(&self) -> &[String] {
-        &self.call_arguments
     }
 }
 
@@ -2472,6 +2463,11 @@ pub struct ResourceInstanceBinding {
     /// Explicit child slot, surface name, and instance identity. Shared to
     /// keep recursive tactic syntax small.
     child_bindings: Option<std::sync::Arc<[(String, String, crate::kernel::InstanceId)]>>,
+    /// The instance a step that names its function produced. Its resource
+    /// arguments are the values that call took, which the held instance
+    /// records; the clause carries none, so it names the instance only by
+    /// its binder.
+    from_call: bool,
 }
 
 impl ResourceInstanceBinding {

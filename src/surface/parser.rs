@@ -8915,7 +8915,6 @@ impl Parser {
                 instance,
                 identity,
                 family: None,
-                call_arguments: Vec::new(),
             });
             if self.peek() != Some(&Token::Comma) {
                 break;
@@ -8992,6 +8991,7 @@ impl Parser {
                         fields: None,
                         fold_fields: None,
                         child_bindings: None,
+                        from_call: false,
                     },
                     resource: Box::new(protected),
                 });
@@ -9064,34 +9064,21 @@ impl Parser {
                         )));
                     };
                     // A step that names its function takes the call's
-                    // arguments from the frontier: the produced instance's
-                    // resource arguments are the values it binds as
-                    // `name.parameter` when it runs.
-                    let argument_names = if named_function {
-                        declaration
-                            .parameter_names
-                            .iter()
-                            .map(|parameter| format!("{name}.{parameter}"))
-                            .collect::<Vec<_>>()
-                    } else {
-                        Vec::new()
-                    };
-                    let call_arguments = if named_function {
-                        argument_names
-                            .iter()
-                            .map(|argument| SyntaxTerm::Binding(argument.clone()))
-                            .collect()
-                    } else {
-                        arguments.clone()
-                    };
-                    let mut binding = self.bind_produced_call_instance(
+                    // arguments from the frontier. A produced clause over
+                    // the callee's parameters has the values that call took
+                    // as its resource arguments, which the held instance
+                    // records, so its target names it by binder only. A
+                    // clause with no parameters, such as a lock's state, is
+                    // the caller's own.
+                    let call_arguments = (!named_function
+                        || declaration.parameter_names.is_empty())
+                    .then_some(arguments.as_slice());
+                    produced.push(self.bind_produced_call_instance(
                         &name,
                         &binder,
                         declaration,
-                        &call_arguments,
-                    )?;
-                    binding.call_arguments = argument_names;
-                    produced.push(binding);
+                        call_arguments,
+                    )?);
                 }
                 if bound.len() != produced_declarations.len() + usize::from(result.is_some()) {
                     let missing = produced_declarations
@@ -9127,7 +9114,7 @@ impl Parser {
         name: &str,
         produced: &str,
         declaration: &CalleeResourceBinder,
-        arguments: &[SyntaxTerm],
+        arguments: Option<&[SyntaxTerm]>,
     ) -> Result<CallBinderBinding, ClickError> {
         if self.names.contains_any(NameKind::VALUES, name) {
             return Err(self.error("produced instance conflicts with a C or pure binding"));
@@ -9159,19 +9146,34 @@ impl Parser {
         };
         self.names
             .bind_instance(name.to_string(), (identity, family.clone()));
-        let substitutions = declaration
-            .parameter_names
-            .iter()
-            .zip(arguments.iter())
-            .map(|(parameter, argument)| (parameter.clone(), argument.clone()))
-            .collect::<BTreeMap<_, _>>();
-        let target = substitute_resource_clause_bindings(resource, &substitutions.into())
-            .map_err(|message| self.error(message))?;
-        let ResourceClause::Named { binding, resource } = target else {
+        let target = match arguments {
+            Some(arguments) => {
+                let substitutions = declaration
+                    .parameter_names
+                    .iter()
+                    .zip(arguments.iter())
+                    .map(|(parameter, argument)| (parameter.clone(), argument.clone()))
+                    .collect::<BTreeMap<_, _>>();
+                substitute_resource_clause_bindings(resource, &substitutions.into())
+                    .map_err(|message| self.error(message))?
+            }
+            None => resource.clone(),
+        };
+        let ResourceClause::Named {
+            binding,
+            mut resource,
+        } = target
+        else {
             return Err(self.error(format!(
                 "produced resource binder `{produced}` has no named resource target"
             )));
         };
+        // The callee's parameter names mean nothing at the caller: a target
+        // whose arguments came from the call carries none.
+        let from_call = arguments.is_none();
+        if from_call && let ResourceClause::Declared { arguments, .. } = resource.as_mut() {
+            arguments.clear();
+        }
         self.names.set_instance_target(
             name.to_string(),
             ResourceClause::Named {
@@ -9184,6 +9186,7 @@ impl Parser {
                     fields: binding.fields,
                     fold_fields: None,
                     child_bindings: binding.child_bindings,
+                    from_call,
                 },
                 resource,
             },
@@ -9194,7 +9197,6 @@ impl Parser {
             instance: name.to_string(),
             identity,
             family: Some(family.clone()),
-            call_arguments: Vec::new(),
         })
     }
 
@@ -9234,6 +9236,7 @@ impl Parser {
                         fields: None,
                         fold_fields: None,
                         child_bindings: None,
+                        from_call: false,
                     },
                     resource: Box::new(ResourceClause::Declared {
                         type_schema: None,
@@ -9514,6 +9517,7 @@ impl Parser {
                 fields: None,
                 fold_fields: None,
                 child_bindings: None,
+                from_call: false,
             },
             resource: Box::new(resource),
         };
@@ -9566,6 +9570,7 @@ impl Parser {
                 fields: None,
                 fold_fields: None,
                 child_bindings: None,
+                from_call: false,
             },
             resource: Box::new(target),
         };
@@ -11346,6 +11351,7 @@ impl Parser {
         family: Option<&str>,
         bindings: Vec<(String, String)>,
         introduce: bool,
+        from_call: bool,
     ) -> Result<Vec<(String, String, InstanceId)>, ClickError> {
         let ResourceClause::Declared { name: written, .. } = parent else {
             return Err(self.error("child bindings require a declared resource family"));
@@ -11440,6 +11446,10 @@ impl Parser {
                             fields: None,
                             fold_fields: None,
                             child_bindings: Some(Vec::new().into()),
+                            // A child of a step's produced instance has no
+                            // argument terms either; it is held under its
+                            // own identity once unfolded.
+                            from_call,
                         },
                         resource: Box::new(parent.clone()),
                     },
@@ -11666,8 +11676,14 @@ impl Parser {
                         declared_witnesses.is_some_and(|names| names.contains(label))
                     });
                 binding.child_bindings = Some(
-                    self.bind_resource_child_names(resource, family.as_deref(), members, true)?
-                        .into(),
+                    self.bind_resource_child_names(
+                        resource,
+                        family.as_deref(),
+                        members,
+                        true,
+                        binding.from_call,
+                    )?
+                    .into(),
                 );
                 if witnesses.is_empty() {
                     return Ok(ProofTactic::UnfoldResource(target));
@@ -11817,7 +11833,8 @@ impl Parser {
         } else if self.peek() != Some(&Token::RParen) {
             return Err(self.error("expected a single fold input map or `)`"));
         }
-        let child_bindings = self.bind_resource_child_names(&resource, None, children, false)?;
+        let child_bindings =
+            self.bind_resource_child_names(&resource, None, children, false, false)?;
         self.fill_hidden_fold_fields(&declared, &child_bindings, &mut fields);
         if self.peek() == Some(&Token::Comma) {
             return Err(self.error("fold takes one map containing both fields and child slots"));
@@ -11832,6 +11849,7 @@ impl Parser {
             fields: None,
             fold_fields: None,
             child_bindings: Some(Vec::new().into()),
+            from_call: false,
         };
         let target = ResourceClause::Named {
             binding: binding.clone(),
@@ -11851,6 +11869,7 @@ impl Parser {
             binding: ResourceInstanceBinding {
                 fold_fields: Some(fields),
                 child_bindings: Some(child_bindings.into()),
+                from_call: false,
                 ..binding
             },
             resource: Box::new(resource),
@@ -12910,6 +12929,7 @@ impl Parser {
                 fields: None,
                 fold_fields: None,
                 child_bindings: None,
+                from_call: false,
             },
             resource: Box::new(resource),
         };
@@ -18248,10 +18268,19 @@ impl Parser {
                         ))
                     })?
                     .ok_or_else(|| {
-                        self.error(format!(
-                            "resource selector `{}` has no instance in scope",
-                            crate::surface::diagnostics::describe_contract_expression(&call)
-                        ))
+                        let selector =
+                            crate::surface::diagnostics::describe_contract_expression(&call);
+                        if self.names.resource_targets.has_from_call(&name) {
+                            self.error(format!(
+                                "resource selector `{selector}` has no instance in scope; an \
+                                 instance of `{name}` a step produced took its arguments from \
+                                 the call, so select it by its binder name"
+                            ))
+                        } else {
+                            self.error(format!(
+                                "resource selector `{selector}` has no instance in scope"
+                            ))
+                        }
                     })?;
                 let ResourceClause::Named { binding, .. } = target else {
                     unreachable!()

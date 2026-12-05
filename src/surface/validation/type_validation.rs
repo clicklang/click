@@ -3475,6 +3475,7 @@ pub(in crate::surface) fn describe_resource_clause(resource: &ResourceClause) ->
             crate::surface::diagnostics::describe_click_proposition(condition),
             describe_resource_clause(resource)
         ),
+        ResourceClause::Named { binding, .. } if binding.from_call => binding.name.clone(),
         ResourceClause::Named { binding, resource } => {
             format!("{}: {}", binding.name, describe_resource_clause(resource))
         }
@@ -5187,6 +5188,9 @@ pub(super) fn validate_resource_clause(
                 context,
             )
         }
+        // A step's produced instance carries no argument terms: the held
+        // instance records the call's, checked against its declaration.
+        ResourceClause::Named { binding, .. } if binding.from_call => Ok(()),
         ResourceClause::Named { resource, .. } => validate_resource_clause(
             resource,
             resources,
