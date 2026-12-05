@@ -204,7 +204,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let rotating_word = fold(sized_rotation_entry_word(g), {
                         up: 0 as (int32*), word: 1u64, color: Color::Black
                     });
-                    step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step();
                     have gparent == g by { close(); }
                     have parent == p by { close(); }
                     step(); step(); step();

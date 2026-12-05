@@ -1280,10 +1280,10 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// The reverse: at the exit, the returned read sits at the binder's
-    /// address with the read's provenance, and no C local holds it. The
-    /// binder's name would lower to the binder's own pointer, so the fact
-    /// stays unraised and says why.
+    /// The reverse: at the exit, the returned pointer is the masked cast
+    /// itself, with the cast's own address and provenance, not a pointer at
+    /// the binder's address. The binder never spells it, and the exit fact
+    /// about it round-trips through the cast's written form.
     #[test]
     fn a_read_at_a_match_binder_address_is_not_spelled_by_the_binder() {
         let lines = round_trip_reasons(
@@ -1294,15 +1294,19 @@ void caller(struct node* child, int32* slot) {
         );
         let returned = lines
             .iter()
-            .filter(|(_, original, _)| original == "link_parent_is(t.model, entry_parent) == 1")
-            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .filter(|(_, original, _)| {
+                original.starts_with(
+                    "link_parent_is(Link::Node(entry_identity, entry_parent), $integer-address(",
+                )
+            })
+            .map(|(outcome, _, _)| outcome.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            returned,
-            [(
-                "unraised",
-                "pointer at a proof binder's address with another provenance: no retained form spells it"
-            )],
+        assert!(!returned.is_empty(), "{lines:#?}");
+        assert!(returned.iter().all(|outcome| *outcome == "same"), "{lines:#?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|(_, _, reasons)| reasons.contains("pointer at a proof binder's address")),
             "{lines:#?}"
         );
     }
