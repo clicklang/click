@@ -1183,6 +1183,8 @@ fn prove_claims_by_checked_tactics(
     {
         recorded_states.entry_separation_sources = Some((point, entry_separation_sources));
     }
+    // The contract's own binders name their instances for the whole proof.
+    bind_contract_scope_names(&mut recorded_states, function_block);
     record_current_statement_entry(
         &frontier,
         &mut recorded_states,
@@ -7302,5 +7304,38 @@ mod contract_closing_tests {
                 .contains("no postcondition at contract index 0"),
             "{error}"
         );
+    }
+}
+
+/// Puts the contract's named resource binders in the proof's scope, so the
+/// points the proof records name their instances by the binder the reader
+/// wrote. One insert per declared binder.
+fn bind_contract_scope_names(recorded_states: &mut RecordedStates, function: &FunctionBlock) {
+    let requires = function
+        .requires
+        .iter()
+        .filter_map(|requirement| match requirement {
+            Requirement::Resource(ResourceClause::Named { binding, resource }) => {
+                Some((binding, resource))
+            }
+            _ => None,
+        });
+    let ensures = function
+        .ensures
+        .iter()
+        .filter_map(|ensure| match &ensure.ensure {
+            Ensure::Resource(ResourceClause::Named { binding, resource }) => {
+                Some((binding, resource))
+            }
+            _ => None,
+        });
+    for (binding, resource) in requires.chain(ensures) {
+        crate::instrumentation::record_deterministic_work(1);
+        if let ResourceClause::Declared { name, .. } = resource.as_ref()
+            && let Some(identity) = binding.identity.instance()
+            && !binding.unnamed
+        {
+            recorded_states.bind_scope_name(&binding.name, identity, name);
+        }
     }
 }

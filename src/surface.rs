@@ -4116,9 +4116,63 @@ struct MintNameRank {
 }
 
 /// Resource instance names in a proof scope: each name's instance and the
-/// resource it is. Persistent, so recording a point's scope is one clone.
-pub(crate) type ProofScopeNames =
-    crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>;
+/// resource it is, and the name each instance is bound under. Persistent, so
+/// recording a point's scope is one clone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProofScopeNames {
+    names: crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>,
+    /// The name each instance in scope is bound under: the latest binding
+    /// that named it, while that name still names it.
+    binders: crate::persistent::PersistentMap<crate::kernel::InstanceId, String>,
+}
+
+impl ProofScopeNames {
+    /// The instance and resource `name` names here.
+    pub(crate) fn get(&self, name: &str) -> Option<&(crate::kernel::InstanceId, String)> {
+        self.names.get(name)
+    }
+
+    /// The name `identity` is bound under here.
+    pub(crate) fn name_of(&self, identity: crate::kernel::InstanceId) -> Option<&str> {
+        self.binders.get(&identity).map(String::as_str)
+    }
+
+    /// Binds `name` to `identity` of `resource`. A name rebound to another
+    /// instance no longer names its earlier one.
+    pub(crate) fn insert(
+        &mut self,
+        name: String,
+        (identity, resource): (crate::kernel::InstanceId, String),
+    ) {
+        if let Some((earlier, _)) = self.names.get(&name)
+            && *earlier != identity
+            && self
+                .binders
+                .get(earlier)
+                .is_some_and(|bound| *bound == name)
+        {
+            let earlier = *earlier;
+            self.binders.remove(&earlier);
+        }
+        self.binders.insert(identity, name.clone());
+        self.names.insert(name, (identity, resource));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+        self.names.shares_root_with(&other.names) && self.binders.shares_root_with(&other.binders)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lookup_comparisons(&self, name: &str) -> usize {
+        self.names.lookup_comparisons(&name.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn binder_lookup_comparisons(&self, identity: crate::kernel::InstanceId) -> usize {
+        self.binders.lookup_comparisons(&identity)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
@@ -4280,6 +4334,17 @@ impl RecordedStates {
     ) -> Option<&(crate::kernel::InstanceId, String)> {
         let selector = self.recorded_spelling(selector.clone());
         self.scope_at.get(&selector)?.get(name)
+    }
+
+    /// The name `identity` was bound under in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_binder_at(
+        &self,
+        selector: &ProgramPointSelector,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<&str> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.name_of(identity)
     }
 
     fn record_effect(&mut self, effect: Option<&std::sync::Arc<crate::kernel::RegionFootprint>>) {
