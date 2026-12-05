@@ -7638,14 +7638,35 @@ impl<'a> TermRewrite<'a> {
                     .is_some_and(|facts| !facts.is_empty())
                 || self.conditions.is_some_and(|facts| !facts.is_empty()) =>
             {
-                let [a, b] = arguments.each_ref().map(|word| {
-                    KernelTermExport::condition_machine_operand(word)
-                        .expect("rewritten address word")
-                });
-                self.uint64_equality_from_order([&a, &b].map(MachineOperandView::Old))
+                let retained;
+                let written;
+                let operands = if arguments.iter().all(|word| {
+                    matches!(
+                        word.ty(),
+                        KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+                    ) && match word.node() {
+                        KernelTermNode::IntegerAddress { .. } => true,
+                        KernelTermNode::Variable(variable) => !is_load_variable(variable),
+                        _ => false,
+                    }
+                }) {
+                    // Keep the exact address producer and the unsigned carrier
+                    // used by the written order constructor.
+                    retained = arguments
+                        .each_ref()
+                        .map(|word| word.with_machine_observation_type(MachineIntegerType::UInt64));
+                    retained.each_ref().map(MachineOperandView::Shared)
+                } else {
+                    written = arguments.each_ref().map(|word| {
+                        KernelTermExport::condition_machine_operand(word)
+                            .expect("rewritten address word")
+                    });
+                    written.each_ref().map(MachineOperandView::Old)
+                };
+                self.uint64_equality_from_order(operands)
                     || self
                         .equality_graph
-                        .is_some_and(|graph| graph.are_uint64_equal(&a, &b))
+                        .is_some_and(|graph| graph.are_uint64_equal(operands[0], operands[1]))
             }
             _ => false,
         };
@@ -10905,6 +10926,89 @@ mod tests {
             Some((true, false))
         );
         assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn pointer_word_claim_checks_retained_address_and_variable_without_export() {
+        let _session = VerificationSession::enter();
+        let binding = LocalBindingId::new(
+            LocalFunctionId::new(None, "address_word_claim".into()),
+            false,
+            0,
+            Some("cell".into()),
+        );
+        binding.initialize_program_type(ProgramType::Int32);
+        let address = Address::new(
+            AddressBase::AutomaticLocal {
+                binding,
+                instance: LocalStorageInstance::Implicit,
+            },
+            AddressOffset::constant(4),
+        );
+        let variable = Variable(998_049);
+        let left = OldMachineTerm::object_pointer_address(address.clone(), None);
+        let right = OldMachineTerm::var(variable);
+        let format = MachineIntegerType::Int64;
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [
+                KernelTerm::shared_pointer_address_observation(
+                    format,
+                    address.shared().clone(),
+                    AddressObjectClass::NONE,
+                ),
+                KernelTerm::variable(KernelType::Program(ProgramType::Int64), variable),
+            ],
+        );
+        let le = StoredConditionTerm::uint64_less_equal(left.clone(), right.clone());
+        let lt = StoredConditionTerm::uint64_less_than(left.clone(), right.clone());
+        let incomplete = HashMap::from([(le.clone(), true)]);
+        let complete = HashMap::from([(le.clone(), true), (lt.clone(), false)]);
+        let mut graph = crate::kernel::equality_graph::EqualityGraph::default();
+        assert!(graph.add_uint64_equality(&left, &right));
+
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_conditions(&incomplete);
+        rewrite.collected_conditions = Some(Vec::new());
+        let Proposition::ConditionIs(unproved, false) =
+            rewrite.pointer_comparison_claim(root.clone(), false)
+        else {
+            panic!("expected the original negative comparison");
+        };
+        assert_eq!(unproved.root(), Some(&root));
+        let guards = rewrite.collected_conditions.take().unwrap();
+        assert_eq!(guards.len(), 2);
+        for guard in &guards {
+            let (carrier, _, operands) = guard.producer_view().comparison().unwrap();
+            assert_eq!(carrier, MachineIntegerType::UInt64);
+            assert!(
+                operands[0]
+                    .integer_address()
+                    .is_some_and(|actual| actual.same_written_producer(address.shared()))
+            );
+            assert_eq!(operands[1].variable(), Some(&variable));
+            assert!(operands.iter().all(|operand| matches!(
+                operand,
+                MachineOperandView::Shared(root) if root.ty() == &KernelType::Program(ProgramType::UInt64)
+            )));
+        }
+        assert_eq!(
+            TermRewrite::for_conditions(&complete)
+                .pointer_comparison_claim(root.clone(), false)
+                .literal_condition(),
+            Some((true, false))
+        );
+        let empty = HashMap::new();
+        assert_eq!(
+            TermRewrite::for_conditions_with_graph(&empty, &graph)
+                .pointer_comparison_claim(root, true)
+                .literal_condition(),
+            Some((true, true))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(guards[0].matches_written_field(&le));
+        assert!(guards[1].matches_written_field(&lt));
     }
 
     #[test]
