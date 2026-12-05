@@ -34,7 +34,7 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
             panic!("untyped g")
         };
         let [
-            WrittenWordSlot::Variable(_, x_word),
+            WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), x_word),
             WrittenWordSlot::Call(large),
         ] = &*g.slots
         else {
@@ -45,7 +45,7 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
             assert!(g.native.get().is_none());
             assert!(large.native.get().is_none());
             assert!(large.slots.iter().all(
-                |slot| matches!(slot, WrittenWordSlot::Variable(_, word) if word.get().is_none())
+                |slot| matches!(slot, WrittenWordSlot::Leaf(WrittenOperandLeaf::Variable(_), word) if word.get().is_none())
             ));
         };
         assert_cold_calls();

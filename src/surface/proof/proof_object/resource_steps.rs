@@ -572,6 +572,7 @@ impl<'a> Proof<'a> {
                             before,
                             pre_state,
                             context.parameter_binding(),
+                            execution.presentation.recorded_states.scope_names(),
                         )
                         .unwrap_or(message);
                     self.step_error(format!("fold field `{name}`: {message}"))
@@ -658,9 +659,6 @@ impl<'a> Proof<'a> {
                     })
                     .map(|(slot, name, identity)| {
                         let identity = if unfold {
-                            crate::kernel::model_fields::register_instance_spelling(
-                                *identity, name,
-                            );
                             *identity
                         } else {
                             let path = name
@@ -989,9 +987,14 @@ impl<'a> Proof<'a> {
                     let actual = selected_by_name.get(child_name).ok_or_else(|| {
                         self.step_error("fold body child has no selected instance")
                     })?;
-                    let name =
-                        crate::kernel::model_fields::registered_instance_spelling(*actual)
-                            .ok_or_else(|| self.step_error("fold body child has no source name"))?;
+                    // The child is spelled as this step's source names it.
+                    let name = binding
+                        .child_bindings
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .find_map(|(slot, name, _)| (slot == child_name).then_some(name))
+                        .ok_or_else(|| self.step_error("fold body child has no source name"))?;
                     child_renames.insert(
                         child_name.clone(),
                         crate::surface::lowering::InstanceRename {
@@ -1083,6 +1086,7 @@ impl<'a> Proof<'a> {
                     .zip(&rewrite.witness_values),
             )?;
         }
+        let mut opened_child_paths = Vec::new();
         if unfold
             && let Some(crate::kernel::InstanceConsumption::Opened { children, .. }) = rewrite
                 .state
@@ -1099,14 +1103,11 @@ impl<'a> Proof<'a> {
             for (slot, identity) in children.iter() {
                 crate::instrumentation::record_deterministic_work(1);
                 if !aliases.contains(slot.as_str()) {
-                    crate::kernel::model_fields::register_instance_spelling(
-                        *identity,
-                        &format!("{parent}.{slot}"),
-                    );
+                    let path = format!("{parent}.{slot}");
+                    opened_child_paths.push((path, *identity));
                 }
             }
         }
-        crate::kernel::model_fields::register_instance_spelling(instance.identity(), &binding.name);
         let clause_presentations = if unfold {
             let source_bindings = rewrite.body_clauses.first().and_then(|clause| {
                 let variant = clause.arm.as_deref()?;
@@ -1131,6 +1132,7 @@ impl<'a> Proof<'a> {
                 context.resource_environment,
                 context.spec_definitions.functions,
                 instance,
+                Some(&binding.name),
                 &rewrite.body_clauses,
                 &parameter_values(context.parameter_binding())?,
                 in_scope,
@@ -1181,19 +1183,28 @@ impl<'a> Proof<'a> {
             execution.presentation.resource_body_clauses.push(clause);
         }
         // The names this step binds enter the path's proof scope: the
-        // instance it folds or unfolds, and on unfold each named child.
+        // instance it folds or unfolds, and on unfold each child: a named
+        // child by its name, an unnamed one by its path such as
+        // `r.child.item`, the spelling the opening gives it.
+        // The state records the same names on the instances, so a kernel
+        // refusal about them can spell them.
         let scope = &mut execution.presentation.recorded_states;
-        if !binding.name.contains('.') {
-            scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
-        }
+        scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
+        after = after.with_instance_source_name(instance.identity(), &binding.name);
         if unfold && let Some(children) = binding.child_bindings.as_ref() {
             for (_, name, identity) in children.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(child) = after.resource_instance_at_path(*identity, &[])
-                    && !name.contains('.')
-                {
+                if let Some(child) = after.resource_instance_at_path(*identity, &[]) {
                     scope.bind_scope_name(name, *identity, child.name());
+                    after = after.with_instance_source_name(*identity, name);
                 }
+            }
+        }
+        for (path, identity) in opened_child_paths {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(child) = after.resource_instance_at_path(identity, &[]) {
+                scope.bind_scope_name(&path, identity, child.name());
+                after = after.with_instance_source_name(identity, &path);
             }
         }
         let updated_branch = if let Some(goal) = outcome {
@@ -1201,6 +1212,11 @@ impl<'a> Proof<'a> {
             let mut updated = goal.clone();
             let mut data = (*goal.data).clone();
             data.core.state = after.into();
+            // An outcome records its points in its own presentation, so the
+            // names this step bound take effect there too.
+            data.presentation
+                .recorded_states
+                .restore_scope_names(execution.presentation.recorded_states.scope_names().clone());
             updated.data = Arc::new(data);
             OpenBranch::function_outcome(
                 updated,
@@ -2730,6 +2746,7 @@ impl<'a> Proof<'a> {
                 resources,
                 view.spec_definitions.functions,
                 instance,
+                self.scope_name_of(instance.identity()).as_deref(),
                 &result.body_clauses,
                 &ProgramValueBindings::new(),
                 None,

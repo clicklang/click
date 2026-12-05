@@ -2,6 +2,74 @@ use super::*;
 use crate::instrumentation::measure_deterministic_work;
 use crate::kernel::MachineBinaryOp;
 
+#[test]
+fn algebraic_read_substitution_matches_legacy_selection_and_work() {
+    let rewrite = |legacy, replace| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let binder = Variable(44);
+        let ty = crate::kernel::AlgebraicType::parameter("substitution::ReadModel".into());
+        let kind = LoadKind::of_algebraic(&ty);
+        let base = SymbolicMemory::global_pointer("algebraic_substitution");
+        let source = base.with_offset(AddressOffset::scaled_int32_node(
+            OldMachineTerm::var(binder),
+            8,
+        ));
+        let target = base.with_offset(AddressOffset::constant(24));
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 32));
+        let point = state.program_point().for_exact_read();
+        let cell = crate::kernel::eval::select_exact_scalar_cell(&point, &source, kind, 8);
+        let read = cell.written_read(kind);
+        let term = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::MemoryLoad {
+                point: point.clone(),
+                pointer: Box::new(source.clone()),
+            },
+        };
+        let stored = term.into();
+        let replacement = KernelTerm::int32_literal(3);
+        let from = if replace { binder } else { Variable(45) };
+        let substitution =
+            BitvectorSubstitution::from_operand(from, MachineOperandView::Shared(&replacement));
+        let (node, work) = measure_deterministic_work(|| {
+            if legacy {
+                let carrier = AlgebraicTermNode::memory_load_carrier_value(&point, &source, &ty);
+                let AlgebraicValue::Program(value) = walk_algebraic_value(&carrier, &substitution)
+                else {
+                    panic!("legacy read carrier");
+                };
+                AlgebraicTermNode::memory_load_from_carrier(&value).expect("legacy read result")
+            } else {
+                substitution.algebraic_read(&point, &source, &ty)
+            }
+        });
+        assert_eq!(substitution.algebraic_field(&stored).old_form().node, node);
+        let AlgebraicTermNode::MemoryLoad {
+            point: selected,
+            pointer,
+        } = node
+        else {
+            panic!("an algebraic read");
+        };
+        let expected = if replace { &target } else { &source };
+        assert_eq!(&*pointer, expected);
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert!(selected.is_exact_read());
+        let result = AlgebraicTermNode::written_memory_read(&selected, &pointer, &ty);
+        assert_eq!(result.written_read_parts().2, kind);
+        assert_eq!(result.identity() == read.identity(), !replace);
+        assert_eq!(
+            crate::kernel::eval::observed_scalar_read_width(&selected, &pointer, kind),
+            Some(8)
+        );
+        work
+    };
+    for replace in [false, true] {
+        assert_eq!(rewrite(false, replace), rewrite(true, replace));
+    }
+}
+
 fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
     let _session = crate::kernel::VerificationSession::enter();
     let [binder, base, output_base] = [40, 41, 42].map(Variable);

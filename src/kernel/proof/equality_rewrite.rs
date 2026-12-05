@@ -449,6 +449,68 @@ fn rewrite_with_admitted_equality(
     exact
 }
 
+/// The native comparison an Integer comparison of two computed observations
+/// of one 32- or 64-bit format reads, built from the observed roots without
+/// exporting them. `None` for any other comparison.
+fn native_comparison_of_computed_observations(
+    root: &KernelTerm,
+    value: bool,
+) -> Option<Proposition> {
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = root.node()
+    else {
+        return None;
+    };
+    let observed = arguments.each_ref().map(|argument| match argument.node() {
+        KernelTermNode::MachineObservation { format, operand }
+            if matches!(format.format().bits(), 32 | 64)
+                && !matches!(
+                    operand.node(),
+                    KernelTermNode::Variable(_)
+                        | KernelTermNode::MemoryLoad { .. }
+                        | KernelTermNode::MachineLiteral(_)
+                ) =>
+        {
+            Some((*format, operand))
+        }
+        _ => None,
+    });
+    let [Some((format, left)), Some((right_format, right))] = observed else {
+        return None;
+    };
+    if format != right_format {
+        return None;
+    }
+    use crate::kernel::machine_integer::Relation;
+    let (relation, left, right) =
+        crate::kernel::machine_integer::comparison::order_integer_operands(
+            *operator,
+            [left, right],
+            value,
+        );
+    let (relation, truth) = match relation {
+        Relation::Equal => (CompareRelation::Equal, true),
+        Relation::NotEqual => (CompareRelation::Equal, false),
+        Relation::Less => (CompareRelation::LessThan, true),
+        Relation::LessEqual => (CompareRelation::LessEqual, true),
+    };
+    let condition = crate::kernel::StoredConditionTerm::machine_compare_views(
+        format,
+        relation,
+        [
+            crate::kernel::MachineOperandView::Shared(left),
+            crate::kernel::MachineOperandView::Shared(right),
+        ],
+    );
+    condition
+        .producer_view()
+        .constant()
+        .is_none()
+        .then(|| Proposition::condition_is(condition, truth))
+}
+
 /// The native comparison a rewritten Integer reading of observations of one
 /// machine format reads, or the reading itself when it compares anything
 /// else, such as `to_integer(a) + to_integer(b)`.
@@ -624,6 +686,21 @@ fn rewrite_with_admitted_equality_reading(
                                 )
                                 .unwrap_or_else(|| Proposition::ConditionIs(condition, value));
                                 results.push((claim, true));
+                                continue;
+                            }
+                            // A rewritten Integer comparison of two computed
+                            // observations of one 32- or 64-bit format is the native
+                            // comparison, as lowering spells its written form:
+                            // rewriting `result` in `to_integer(result) ==
+                            // to_integer(x + 4)` gives `(x + 3) == (x + 4)`. It is
+                            // built from the two observed roots, so its cost does
+                            // not depend on their size. A leaf operand keeps the
+                            // Integer form, and a literal takes its form from
+                            // `canonical_observation_form`.
+                            if let Some(native) = condition.root().and_then(|root| {
+                                native_comparison_of_computed_observations(root, value)
+                            }) {
+                                results.push((native, true));
                                 continue;
                             }
                             if matches!(
@@ -1104,6 +1181,9 @@ fn rewrite_term(
     from: &OldMachineTerm,
     to: &OldMachineTerm,
 ) -> OldMachineTerm {
+    // Matching compares each subterm's canonical form with the source's;
+    // the scope lets a subterm reuse the form its parent's comparison built.
+    let _scope = crate::kernel::memory_history::CanonicalFormScope::enter();
     fn rewrite_offset(
         offset: &AddressOffset,
         from: &OldMachineTerm,
@@ -2426,10 +2506,74 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // term, never a partial result. Re-interning through `from_machine` folds a
     // rewritten constant to the ordinary mathematical constant while
     // retaining the carrier when it remains symbolic.
+    /// One `rewrite`'s walk over the Integer operands of a goal comparison.
+    /// A goal is a DAG: each distinct node is rewritten once, keyed by its
+    /// identity, and charged one unit of work, so the walk is linear in the
+    /// selected goal's distinct nodes. An exhausted budget is reported to the
+    /// caller, never taken as an unchanged term.
+    struct IntegerObservationRewrite<'a> {
+        operands: [MachineOperandView<'a>; 2],
+        rewritten: std::collections::HashMap<u64, SharedIntegerTerm>,
+        exhausted: bool,
+    }
+
+    /// The arithmetic `term` with each operand rewritten, or `None` when
+    /// `term` is no arithmetic node. The choice is the node's shape alone.
+    fn rewrite_integer_operands(
+        term: &SharedIntegerTerm,
+        walk: &mut IntegerObservationRewrite<'_>,
+    ) -> Option<SharedIntegerTerm> {
+        let mut operand = |operand: &SharedIntegerTerm| rewrite_integer_observation(operand, walk);
+        let rewritten = match term.as_ref() {
+            IntegerTerm::Negate(value) => IntegerTerm::Negate(operand(value)),
+            IntegerTerm::Add(left, right) => IntegerTerm::Add(operand(left), operand(right)),
+            IntegerTerm::Subtract(left, right) => {
+                IntegerTerm::Subtract(operand(left), operand(right))
+            }
+            IntegerTerm::Multiply(left, right) => {
+                IntegerTerm::Multiply(operand(left), operand(right))
+            }
+            IntegerTerm::TruncatingQuotient(left, right) => {
+                IntegerTerm::TruncatingQuotient(operand(left), operand(right))
+            }
+            IntegerTerm::TruncatingRemainder(left, right) => {
+                IntegerTerm::TruncatingRemainder(operand(left), operand(right))
+            }
+            _ => return None,
+        };
+        Some(if rewritten == *term.as_ref() {
+            term.clone()
+        } else {
+            rewritten.into()
+        })
+    }
+
     fn rewrite_integer_observation(
         term: &SharedIntegerTerm,
-        [from, to]: [MachineOperandView<'_>; 2],
+        walk: &mut IntegerObservationRewrite<'_>,
     ) -> SharedIntegerTerm {
+        if walk.exhausted {
+            return term.clone();
+        }
+        if let Some(rewritten) = walk.rewritten.get(&term.id()) {
+            return rewritten.clone();
+        }
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            walk.exhausted = true;
+            return term.clone();
+        }
+        let rewritten = rewrite_integer_observation_node(term, walk);
+        if !walk.exhausted {
+            walk.rewritten.insert(term.id(), rewritten.clone());
+        }
+        rewritten
+    }
+
+    fn rewrite_integer_observation_node(
+        term: &SharedIntegerTerm,
+        walk: &mut IntegerObservationRewrite<'_>,
+    ) -> SharedIntegerTerm {
+        let [from, to] = walk.operands;
         let rewrite_leaf = written_leaf_rewrite(from, to);
         match term.as_ref() {
             IntegerTerm::Machine(machine) => {
@@ -2545,12 +2689,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 .into()
             }
             _ => {
+                // An Integer claim over observations, such as
+                // `to_integer(a) + 65536 * to_integer(s)`, holds each observed
+                // word below its arithmetic. Arithmetic is visited operand by
+                // operand, so each observation is rewritten as a root by the
+                // arm above: a native word equality filed by its declared type
+                // names the same carrier there, read loads included. Other
+                // nodes are substituted below.
+                if let Some(rewritten) = rewrite_integer_operands(term, walk) {
+                    return rewritten;
+                }
                 let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(from, to);
                 let rewritten = rewrite.integer(term.as_ref());
-                if rewrite.refusal().is_some() {
-                    term.clone()
-                } else {
-                    rewritten.into()
+                match rewrite.refusal() {
+                    Some(super::term_rewrite::RewriteRefusal::WorkExhausted) => {
+                        walk.exhausted = true;
+                        term.clone()
+                    }
+                    Some(_) => term.clone(),
+                    None => rewritten.into(),
                 }
             }
         }
@@ -2635,9 +2792,19 @@ fn rewrite_atomic_proposition_by_exact_equality(
         Proposition::ConditionIs(_, expected)
             if let Some((operator, integer_operands, _)) = goal.written_integer_comparison() =>
         {
+            let mut walk = IntegerObservationRewrite {
+                operands,
+                rewritten: std::collections::HashMap::new(),
+                exhausted: false,
+            };
             let [a, b] = integer_operands
                 .each_ref()
-                .map(|term| rewrite_integer_observation(term, operands));
+                .map(|term| rewrite_integer_observation(term, &mut walk));
+            if walk.exhausted {
+                return Err(
+                    "`rewrite` exhausted its work budget while rewriting Integer terms".into(),
+                );
+            }
             Proposition::condition_is(operator.written(a, b), *expected)
         }
         Proposition::ConditionIs(condition, expected) => {
@@ -4637,6 +4804,83 @@ mod tests {
         }
     }
 
+    /// A chain of `size` exclusive-ors over a read of the 8-byte block
+    /// "canonical-scope" in `memory`.
+    fn xor_chain_over_a_read(memory: &SymbolicMemory, size: u64) -> OldMachineTerm {
+        let pointer = Address::new("canonical-scope".into(), AddressOffset::constant(0));
+        let mut term = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
+            Box::new(pointer),
+            LoadKind::Bits64,
+        );
+        for index in 0..size {
+            term = OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseXor,
+                term,
+                OldMachineTerm::var(Variable(934_000 + index)),
+            );
+        }
+        term
+    }
+
+    /// Inside a scope, canonicalizing a subterm after its parent returns the
+    /// form canonicalizing it alone does, and the rewrite that opens the
+    /// scope drops it when it returns.
+    #[test]
+    fn scoped_canonical_forms_are_the_unscoped_forms_and_end_with_the_rewrite() {
+        use crate::kernel::memory_history::CanonicalFormScope;
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::new("canonical-scope".into(), AddressOffset::constant(0));
+        let before = SymbolicMemory::new().with_block("canonical-scope", 8);
+        let after = before.clone().store(
+            pointer,
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(935_000))),
+        );
+        for memory in [&before, &after] {
+            let chain = xor_chain_over_a_read(memory, 6);
+            let mut subterms = vec![chain.clone()];
+            while let Some((_, left, _)) = subterms.last().unwrap().as_binary() {
+                let left = left.clone();
+                subterms.push(left);
+            }
+            let unscoped = subterms
+                .iter()
+                .map(|term| {
+                    crate::kernel::eval::clear_load_canonicalization_caches();
+                    crate::kernel::eval::canonical_term(term)
+                })
+                .collect::<Vec<_>>();
+            crate::kernel::eval::clear_load_canonicalization_caches();
+            let scope = CanonicalFormScope::enter();
+            let scoped = subterms
+                .iter()
+                .map(crate::kernel::eval::canonical_term)
+                .collect::<Vec<_>>();
+            drop(scope);
+            assert_eq!(scoped, unscoped);
+            assert!(!CanonicalFormScope::is_open());
+        }
+        let eq = |a: OldMachineTerm| {
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [&a, &OldMachineTerm::uint64_constant(1)],
+                ),
+                true,
+            )
+        };
+        let cited = eq(xor_chain_over_a_read(&before, 6));
+        let facts = PureFactStore::from_ordered(std::slice::from_ref(&cited));
+        assert!(
+            facts
+                .check_equality_rewrite(&eq(xor_chain_over_a_read(&after, 6)), &cited)
+                .is_err()
+        );
+        assert!(!CanonicalFormScope::is_open());
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.5s in the parallel gate"]
@@ -4711,6 +4955,7 @@ mod tests {
             );
             costs.push(context_costs[0]);
         }
+        eprintln!("compound read rewrite work at 8, 32 and 128 operations: {costs:?}");
         assert!(
             costs.windows(2).all(|pair| pair[1] <= 4 * pair[0]),
             "{costs:?}"

@@ -759,7 +759,20 @@ impl Parser {
                 }
                 arguments.push(format!("&{pointee}"));
             } else {
-                arguments.push(self.expect_ident("type argument")?);
+                let name = self.expect_ident("type argument")?;
+                // An argument with arguments of its own, `Wrap<Box<u32>>`,
+                // as the importer names that instance.
+                if self.peek() == Some(&Token::LessThan) {
+                    self.position += 1;
+                    let (nested, closes_enclosing) = self.rust_nested_type_arguments()?;
+                    arguments.push(rust_type_instance_name(&[name], &nested));
+                    // Its `>>` closed this list too.
+                    if closes_enclosing {
+                        return Ok(arguments);
+                    }
+                } else {
+                    arguments.push(name);
+                }
             }
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,

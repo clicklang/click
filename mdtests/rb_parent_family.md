@@ -187,14 +187,9 @@ struct rb_node* parent_of(struct rb_node* node) {
     owns linked(node);
     ensures address(result) == (node->__rb_parent_color & ~3);
 } by {
-    unfold(linked(node));
+    let { parent: p } = unfold(linked(node));
     step_until(function.exit);
-    have address(result) == (node->__rb_parent_color & ~3) by {
-        deduce(
-            aligned(result, 8),
-            node->__rb_parent_color == address(result) + (node->__rb_parent_color & 1)
-        );
-    }
+    have address(result) == (node->__rb_parent_color & ~3) by { close(); }
     fold(linked(node));
     close();
 }
@@ -253,14 +248,9 @@ struct rb_node* red_parent_of(struct rb_node* red) {
     owns linked(red);
     ensures address(result) == red->__rb_parent_color;
 } by {
-    unfold(linked(red));
+    let { parent: p } = unfold(linked(red));
     step_until(function.exit);
-    have address(result) == red->__rb_parent_color by {
-        deduce(
-            (red->__rb_parent_color & 1) == 0,
-            red->__rb_parent_color == address(result) + (red->__rb_parent_color & 1)
-        );
-    }
+    have address(result) == red->__rb_parent_color by { close(); }
     fold(linked(red));
     close();
 }

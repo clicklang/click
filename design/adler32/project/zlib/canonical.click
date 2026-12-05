@@ -1411,6 +1411,7 @@ apply(zlib_seed_bounds(adler));
       rewrite(to_integer(zlib_batch_count(n - 1u32)), to_integer(zlib_batch_count(n) + 16));
       deduce(to_integer(sum2) == to_integer(at(loop(2).entry, sum2)) + to_integer(zlib_batch_count(n) + 16) * to_integer(at(loop(2).entry, adler)) + adler_weighted_sum(at(loop(2).entry, buf), zlib_batch_count(n) + 16, zlib_batch_count(n) + 16));
      }
+     mark after_advance;
      step();
      have separate(statement(7).statement(2).region(1).footprint, memory(at(before_block, buf)[0u64..at(before_block, 16u64 * n as uint64 + len)])) by close();
      have viewable(memory(at(before_block, buf)[0u64..at(before_block, 16u64 * n as uint64 + len)])) by { preserve(memory(at(before_block, buf)[0u64..at(before_block, 16u64 * n as uint64 + len)]), statement(7).statement(2).region(1)); }
@@ -1453,6 +1454,27 @@ apply(zlib_seed_bounds(adler));
      if n == 0u32 {
       step();
       have viewable(buf[0u64..16u64 * n as uint64 + len]) by {
+       close();
+      }
+      // The loop exits after its body: carry the sums the body established
+      // before the counter's decrement to the exit state.
+      have adler == at(before_advance, adler) by close();
+      have sum2 == at(before_advance, sum2) by close();
+      have zlib_batch_count(n) == at(before_advance, zlib_batch_count(n - 1u32)) by close();
+      have buf == at(after_advance, buf) by close();
+      have buf == at(loop(2).entry, buf) + zlib_batch_count(n) by {
+       rewrite(zlib_batch_count(n), at(before_advance, zlib_batch_count(n - 1u32)));
+       rewrite(buf, at(after_advance, buf));
+       close();
+      }
+      have to_integer(adler) == to_integer(at(batch_entry, adler)) + adler_byte_sum(at(loop(2).entry, buf), zlib_batch_count(n)) by {
+       rewrite(zlib_batch_count(n), at(before_advance, zlib_batch_count(n - 1u32)));
+       rewrite(adler, at(before_advance, adler));
+       close();
+      }
+      have to_integer(sum2) == to_integer(at(batch_entry, sum2)) + to_integer(zlib_batch_count(n)) * to_integer(at(batch_entry, adler)) + adler_weighted_sum(at(loop(2).entry, buf), zlib_batch_count(n), zlib_batch_count(n)) by {
+       rewrite(zlib_batch_count(n), at(before_advance, zlib_batch_count(n - 1u32)));
+       rewrite(sum2, at(before_advance, sum2));
        close();
       }
      } else {

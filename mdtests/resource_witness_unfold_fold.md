@@ -31,12 +31,13 @@ struct node* unpack(struct node* node) {
 } by {
     let { next: saved_next } = unfold(packed(node));
     step_until(function.exit);
-    have address(result) == (node->word & ~1) by {
+    have address(saved_next) == (node->word & ~1) by {
         deduce(
-            aligned(result, 8),
-            node->word == address(result) + (node->word & 1)
+            aligned(saved_next, 8),
+            node->word == address(saved_next) + (node->word & 1)
         );
     }
+    have address(result) == (node->word & ~1) by close();
     fold(packed(node));
     close();
 }

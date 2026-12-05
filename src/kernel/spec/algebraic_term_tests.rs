@@ -278,6 +278,84 @@ fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {
 }
 
 #[test]
+fn boolean_match_casts_and_conditionals_keep_typed_operands() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let mut matched = value_or_match(SpecAlgebraicExpression {
+        algebraic_type: maybe_type(),
+        node: SpecAlgebraicExpressionNode::Variable(Variable(7032)),
+    });
+    let SpecExpression::AlgebraicMatch { arms, .. } = &mut matched else {
+        unreachable!()
+    };
+    let boolean = |value| SpecExpression::value(ProgramValue::bool_constant(value));
+    arms[0].body = boolean(true);
+    arms[1].body = SpecExpression::If {
+        condition: Box::new(SpecProposition::Comparison {
+            left: SpecExpression::ProgramExpression(ProgramExpression::Variable("value".into())),
+            operator: ComparisonOperator::LessThan,
+            right: SpecExpression::value(int32(0)),
+        }),
+        then_branch: Box::new(boolean(true)),
+        else_branch: Box::new(boolean(false)),
+    };
+
+    let condition = SpecProposition::Comparison {
+        left: SpecExpression::value(int32(OldMachineTerm::var(Variable(7034)))),
+        operator: ComparisonOperator::LessThan,
+        right: SpecExpression::value(int32(0)),
+    };
+    let conditional = |else_branch| SpecExpression::If {
+        condition: Box::new(condition.clone()),
+        then_branch: Box::new(matched.clone()),
+        else_branch: Box::new(else_branch),
+    };
+    let evaluate = |expression, disabled| {
+        let mut execution = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut execution);
+        evaluation.machine_result_production_disabled = disabled;
+        evaluate_spec_expression_paths_with_loop_entry_in(
+            &ExecutionState::new(),
+            expression,
+            None,
+            &PureFactContext::new(),
+            &mut evaluation,
+        )
+    };
+    let exports = || {
+        (
+            KernelTermExport::machine_export_count(),
+            crate::kernel::KernelMatch::scalar_output_count(),
+        )
+    };
+    let expressions = [
+        SpecExpression::Cast(Box::new(matched.clone()), ProgramType::Int8),
+        SpecExpression::Cast(Box::new(matched.clone()), ProgramType::UInt64),
+        conditional(boolean(false)),
+    ];
+    let before = exports();
+    let retained = expressions.each_ref().map(|expression| {
+        let mut paths = evaluate(expression, false).unwrap();
+        assert_eq!(paths.len(), 1);
+        let path = paths.pop().unwrap();
+        assert!(path.value.shared().is_some());
+        path
+    });
+    assert_eq!(exports(), before);
+    for (expression, retained) in expressions.iter().zip(retained) {
+        let mut native = evaluate(expression, true).unwrap();
+        assert_eq!(native.len(), 1);
+        let native = native.pop().unwrap();
+        assert_eq!(retained.value.into_native(), native.value.into_native());
+        assert_eq!(retained.facts, native.facts);
+        assert_eq!(retained.obligations, native.obligations);
+    }
+    assert!(matches!(
+        evaluate(&conditional(SpecExpression::value(int32(0))), false),
+        Err(ExecutionLimit::MixedBoolArms)
+    ));
+}
+
+#[test]
 fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(7031);
@@ -1407,6 +1485,110 @@ fn algebraic_runtime_enum_handoffs_preserve_selected_roots_and_refusals() {
         }
     }
     assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+}
+
+#[test]
+fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let cell = Address::symbolic(Variable(999_763));
+    let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
+    let witnessed = maybe_constructor(Some(ProgramValue::Int32(word.clone())));
+    let construct = |field| {
+        crate::kernel::KernelConstructor {
+            algebraic_type: witnessed.algebraic_type.clone(),
+            variant: "Some".into(),
+            fields: vec![field],
+        }
+        .into_term()
+    };
+    let direct_field = KernelTerm::owned_imported_scalar(ProgramType::Int32, word.clone());
+    let KernelTermNode::ImportedScalar(input) = direct_field.node() else {
+        panic!("owned scalar field");
+    };
+    let direct = construct(direct_field.clone());
+    let application = SharedPureApplication::intern(
+        "enum_field_read".into(),
+        vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(23))),
+        ],
+    );
+    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+    let field = &call.children()[0];
+    let slot = field.written_machine_slot().unwrap();
+    let exact_slot = construct(field.clone());
+    let symbolic = maybe_variable(Variable(999_764));
+    let context_with = |constructor| {
+        PureFactContext::new().assume_proposition(Proposition::Equal(
+            Term::Algebraic(symbolic.clone().into()),
+            Term::Algebraic(constructor),
+        ))
+    };
+    let with_witness = context_with(witnessed.into());
+    let wrong_variant = context_with(maybe_constructor(None).into());
+    let symbolic = KernelTermImport::default().algebraic(&symbolic);
+    let empty = PureFactContext::new();
+    let project = |root, assumptions| {
+        let expression = ProgramExpression::EnumField {
+            value: Box::new(ProgramExpression::value(SpecValue::Shared(root))),
+            variant: "Some".into(),
+            index: 0,
+        };
+        let mut paths = crate::kernel::eval::evaluate_expression_value_paths(
+            &state,
+            &expression,
+            assumptions,
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        paths.pop().unwrap()
+    };
+    for (root, assumptions) in [
+        (direct, &empty),
+        (exact_slot, &empty),
+        (symbolic.clone(), &with_witness),
+        (
+            KernelTerm::program_parameter(symbolic.clone()),
+            &with_witness,
+        ),
+    ] {
+        let path = project(root, assumptions);
+        assert!(path.facts.is_empty() && path.obligations.is_empty());
+        let ExpressionOutcome::Value(value) = path.outcome else {
+            panic!("selected enum field");
+        };
+        assert_eq!(value.program_type(), ProgramType::Int32);
+        let (carrier, operand) = value.written_machine().unwrap();
+        assert_eq!(carrier, MachineIntegerType::Int32);
+        let (read, address, kind) = operand.written_read_point().unwrap();
+        assert!(read.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (cell.clone(), LoadKind::Int32));
+    }
+    assert!(!input.has_cached_exact_read_word());
+    assert!(!direct_field.has_cached_native_argument());
+    assert!(!field.has_cached_native_argument());
+    assert!(!slot.has_written_machine_output());
+    assert!(!application.has_written_scalar_argument_output(0));
+    assert!(!application.has_written_scalar_argument_output(1));
+    assert!(!application.has_native_call_output());
+    for assumptions in [&empty, &wrong_variant] {
+        assert!(matches!(
+            project(symbolic.clone(), assumptions).outcome,
+            ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(_))
+        ));
+    }
+
+    let scalar =
+        KernelTerm::machine_word_call(MachineIntegerType::Int32, "not_enum".into(), vec![]);
+    let exports = KernelTermExport::machine_export_count();
+    assert!(matches!(
+        project(scalar, &empty).outcome,
+        ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]

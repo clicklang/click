@@ -1183,6 +1183,8 @@ fn prove_claims_by_checked_tactics(
     {
         recorded_states.entry_separation_sources = Some((point, entry_separation_sources));
     }
+    // The contract's own binders name their instances for the whole proof.
+    bind_contract_scope_names(&mut recorded_states, function_block);
     record_current_statement_entry(
         &frontier,
         &mut recorded_states,
@@ -2193,6 +2195,9 @@ fn close_claim_directly_from_outcome<'a>(
     if let FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. } = outcome {
         labels.register_current_state(state);
     }
+    if let Some(view) = proof.outcome_fixed_state_view() {
+        labels.register_scope_names(view.fixed_state.recorded_states.scope_names());
+    }
     if let FunctionOutcome::Return { value, .. } = outcome {
         labels.source_retained_result(value);
     }
@@ -2290,6 +2295,9 @@ fn close_claim_directly_from_outcome<'a>(
                             let recorded = proof
                                 .outcome_fixed_state_view()
                                 .map(|view| view.fixed_state.recorded_states);
+                            let scope = recorded
+                                .map(|recorded| recorded.scope_names().clone())
+                                .unwrap_or_default();
                             let read_memory = |value: &StoredProgramValue| {
                                 crate::surface::diagnostics::describe_read_memory(
                                     value,
@@ -2340,6 +2348,7 @@ fn close_claim_directly_from_outcome<'a>(
                                 &left_role,
                                 &right_role,
                                 parameter_binding,
+                                &scope,
                             )
                             .map(|mismatch| format!("; {mismatch}"))
                             .unwrap_or_default();
@@ -2356,6 +2365,10 @@ fn close_claim_directly_from_outcome<'a>(
                             // rather than points on the memory history, so the
                             // tracker is asked about the two states this claim
                             // compares.
+                            let scope = proof
+                                .outcome_fixed_state_view()
+                                .map(|view| view.fixed_state.recorded_states.scope_names().clone())
+                                .unwrap_or_default();
                             let model_field = |value: &StoredProgramValue, role: &str| {
                                 describe_model_field_mismatch(
                                     value,
@@ -2367,6 +2380,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         role
                                     },
                                     parameter_binding,
+                                    &scope,
                                 )
                             };
                             // A separation the path already states is not
@@ -2397,6 +2411,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         &kernel_left,
                                         &stated_facts,
                                         parameter_binding,
+                                        &scope,
                                     )
                                 })
                                 .or_else(|| {
@@ -2404,6 +2419,7 @@ fn close_claim_directly_from_outcome<'a>(
                                         &kernel_right,
                                         &stated_facts,
                                         parameter_binding,
+                                        &scope,
                                     )
                                 })
                                 .or_else(|| {
@@ -5250,12 +5266,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 }
                             }
                             PostExecutionTactic::Apply(application) => {
-                                let FunctionOutcome::Return { .. } = &outcome else {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: theorem application requires a return outcome"
-                                    )));
-                                };
-
                                 let certificate = if let Some(evolving) = outcome_proof.take() {
                                     // The migrated smart case: selection reads
                                     // the goal-aware view and the accepted
@@ -5876,11 +5886,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let rewrite_step = SourceContext::PostExecution
                                     .leaf_step(tactic)
                                     .expect("a post-execution leaf converts to its checked step");
-                                let FunctionOutcome::Return { .. } = &outcome else {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: `rewrite` requires a return outcome"
-                                    )));
-                                };
                                 let root = required_outcome(&outcome_proof)?;
                                 let (claim_index, surface_goal) =
                                     focused_proposition_claim(root, claims, "rewrite")?;
@@ -5963,22 +5968,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     continue;
                                 }
 
-                                // A predicate unfold and a theorem application
-                                // read the returned value.
-                                let return_operation = match tactic {
-                                    ProofTactic::UnfoldProposition(_) => {
-                                        Some("predicate unfolding")
-                                    }
-                                    ProofTactic::ApplyTheoremUsing { .. } => {
-                                        Some("theorem application")
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(operation) = return_operation
+                                if matches!(tactic, ProofTactic::UnfoldProposition(_))
                                     && !matches!(outcome, FunctionOutcome::Return { .. })
                                 {
                                     return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: {operation} requires a return outcome"
+                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: predicate unfolding requires a return outcome"
                                     )));
                                 }
                                 let step = SourceContext::PostExecution
@@ -7302,5 +7296,41 @@ mod contract_closing_tests {
                 .contains("no postcondition at contract index 0"),
             "{error}"
         );
+    }
+}
+
+/// Puts the contract's named resource binders in the proof's scope, so the
+/// points the proof records name their instances by the binder the reader
+/// wrote. One insert per declared binder.
+pub(in crate::surface) fn bind_contract_scope_names(
+    recorded_states: &mut RecordedStates,
+    function: &FunctionBlock,
+) {
+    let requires = function
+        .requires
+        .iter()
+        .filter_map(|requirement| match requirement {
+            Requirement::Resource(ResourceClause::Named { binding, resource }) => {
+                Some((binding, resource))
+            }
+            _ => None,
+        });
+    let ensures = function
+        .ensures
+        .iter()
+        .filter_map(|ensure| match &ensure.ensure {
+            Ensure::Resource(ResourceClause::Named { binding, resource }) => {
+                Some((binding, resource))
+            }
+            _ => None,
+        });
+    for (binding, resource) in requires.chain(ensures) {
+        crate::instrumentation::record_deterministic_work(1);
+        if let ResourceClause::Declared { name, .. } = resource.as_ref()
+            && let Some(identity) = binding.identity.instance()
+            && !binding.unnamed
+        {
+            recorded_states.bind_scope_name(&binding.name, identity, name);
+        }
     }
 }

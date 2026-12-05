@@ -3403,6 +3403,7 @@ test_batches! {
     contract_batch_14: [
         contract_arithmetic_domain_refusal_retains_the_actual_goal_and_checked_context,
         contract_domain_refusal_retains_the_actual_goal_and_checked_context,
+        a_renamed_contract_binder_spells_its_fields_by_the_proof_name,
     ],
 }
 
@@ -3500,6 +3501,40 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
 /// allocation. Their base used to be spelled through `(void *)`, which keeps
 /// the parameter's own carrier, so the raised subject lowered to a range
 /// over a different carrier.
+/// The low-word conversion of `snprintf`'s length sum moves every trailing
+/// zero piece out of the cast, so the call's result fact raises and lowers
+/// back to itself. Peeling only the last literal left
+/// `(d + 0u64 + 0u64) as uint32`, which lowered to `(d + 0u64) as uint32`.
+#[test]
+fn a_formatted_length_with_empty_pieces_round_trips() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_formatted_length_with_empty_pieces_round_trips.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let results = lines
+        .iter()
+        .filter(|line| line.contains("decimal_length") && line.contains(".result =="))
+        .collect::<Vec<_>>();
+    assert!(
+        !results.is_empty(),
+        "the call's result fact is audited: {lines:#?}"
+    );
+    let differing = results
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the call result round-trips: {differing:#?}"
+    );
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the
@@ -3597,6 +3632,166 @@ fn a_rewritten_native_goal_stays_native() {
     assert!(
         readings.is_empty(),
         "every rewritten goal stays the native comparison: {readings:#?}"
+    );
+    // Rewriting `flag(x)` by `flag(x) == 1` changes the guard of
+    // `if flag(x) == 1 { .. } else { 0 }`. The rewrite takes the arm the
+    // changed guard selects, as lowering does for the written conditional, so
+    // no goal holds `if true { .. }` or `if flag(x) == flag(x) { .. }`, which
+    // lower to their selected arm.
+    let differing = rewritten
+        .iter()
+        .filter(|fields| fields.first() != Some(&"same"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every rewritten goal round-trips: {differing:#?}"
+    );
+}
+
+/// A closed `uint32` equality keeps both literals' suffixes when raised:
+/// `4294967295u32 == 0u32`, not `4294967295u32 == 0`, whose unsuffixed `0`
+/// beside another literal lowers to a different comparison. From
+/// `mdtests/closed_word_equality_conditionals.md`.
+#[test]
+fn a_closed_unsigned_equality_raises_with_its_suffixes() {
+    let source = r#"
+theorem unsigned_words() {
+    ensures forall (unused: Integer) {
+        (if 4294967295u32 == 0u32 { 9u32 } else { 3u32 }) == 3u32
+    } by { intro() { close(); } }
+    ensures forall (unused: Integer) {
+        (if 4294967295u32 != 0u32 { 9u32 } else { 3u32 }) == 9u32
+    } by { intro() { close(); } }
+}
+"#;
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &[]).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, original, raised.
+    let records = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    assert!(
+        records.iter().any(|fields| fields
+            .get(7)
+            .is_some_and(|raised| raised.contains("4294967295u32 == 0u32"))),
+        "the closed guard is raised: {records:#?}"
+    );
+    let differing = records
+        .iter()
+        .filter(|fields| fields.first() != Some(&"same"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every goal round-trips: {differing:#?}"
+    );
+}
+
+/// A goal that reads memory at an earlier program point still names a
+/// model-field value minted later on the path. Every part of the raised
+/// proposition looks the value's origin up in the raised state's mint log,
+/// not in the log of the state its `at(...)` reads, which predates the mint.
+#[test]
+fn a_value_read_at_an_earlier_point_raises_by_its_path_origin() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/resource_child_pure_arguments_write_footprint.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap_err();
+    });
+    // Fields: outcome, role, kind, claim, tactic.
+    let rewritten = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        .collect::<Vec<_>>();
+    assert!(!rewritten.is_empty(), "the search rewrites the goal");
+    let unraised = rewritten
+        .iter()
+        .filter(|fields| fields.first() == Some(&"unraised"))
+        .collect::<Vec<_>>();
+    assert!(
+        unraised.is_empty(),
+        "every rewritten goal raises: {unraised:#?}"
+    );
+}
+
+/// A rewrite that changes an Integer comparison inside a goal builds it as
+/// lowering spells it. Rewriting `result` by `to_integer(result) ==
+/// to_integer(x + 3)` in `to_integer(result) == to_integer(x + 4)` leaves two
+/// observations of one format, so the comparison is the native one its
+/// spelling `to_integer(x + 3) == to_integer(x + 4)` lowers to.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a nightly mdtest (2.8s) under the audit"]
+fn a_rewritten_integer_comparison_leaf_is_built_as_lowering_spells_it() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/named_contract_value_parameter_refinement_theorem_rejects_another_value.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap_err();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, raised spelling.
+    let rewritten = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        .filter(|fields| {
+            fields
+                .get(6)
+                .is_some_and(|raised| raised.contains("to_integer(x + 3) == to_integer(x + 4)"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !rewritten.is_empty(),
+        "the search rewrites `result`: {lines:#?}"
+    );
+    assert!(
+        rewritten.iter().all(|fields| fields[0] == "same"),
+        "every rewritten goal round-trips: {rewritten:#?}"
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_14")]
+fn a_renamed_contract_binder_spells_its_fields_by_the_proof_name() {
+    // `ensures Progress(callback) as { cell: k }` renames the contract's
+    // `cell` to `k`; inside its proof only `k` is in scope, so a model field
+    // minted there is spelled `k.revision`, never the contract's `cell`.
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/c_contract_executes_counter.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, original, raised.
+    let raised = lines
+        .iter()
+        .filter_map(|line| line.split('\t').nth(7))
+        .collect::<Vec<_>>();
+    assert!(
+        raised.iter().any(|term| term.contains("k.revision")),
+        "the renamed binder spells its field: {raised:#?}"
+    );
+    let stale = raised
+        .iter()
+        .filter(|term| term.contains("cell.revision"))
+        .collect::<Vec<_>>();
+    assert!(
+        stale.is_empty(),
+        "no raise names the contract's binder: {stale:#?}"
     );
 }
 

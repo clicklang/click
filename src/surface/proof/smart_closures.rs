@@ -3335,6 +3335,7 @@ impl<'a> Proof<'a> {
                 &premises,
                 "the available fact was stated",
                 binding,
+                &self.scope_names(),
             )
         else {
             // No fact compares versions, but the goal may read a cell a
@@ -4939,7 +4940,11 @@ fn source_backed_call_requirement_surface(
                 referenced_instances.contains(&crate::kernel::InstanceRef::Instance(*identity))
             })
             .map(|(binder, identity, actual)| {
-                let name = crate::kernel::model_fields::registered_instance_spelling(actual)?;
+                let name = execution
+                    .presentation
+                    .recorded_states
+                    .scope_names()
+                    .name_of(actual)?;
                 Some((
                     binder.clone(),
                     crate::surface::lowering::InstanceRename {

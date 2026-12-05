@@ -184,6 +184,7 @@ pub(crate) use memory_loads::{
 };
 pub(in crate::kernel) use memory_loads::{
     RewrittenScalarRead, scalar_read_origin_for_cell, select_exact_scalar_cell,
+    written_read_observation,
 };
 pub(crate) use memory_loads::{
     ScalarReadObservation, is_selected_scalar_read, latest_scalar_read_observation,

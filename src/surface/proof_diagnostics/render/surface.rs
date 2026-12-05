@@ -1935,6 +1935,14 @@ impl Printer<'_> {
         if let Some(name) = self.variable_name(*variable) {
             return Some(atom(name));
         }
+        // A value no binder, current local, mark or recent state names is
+        // spelled at the recorded point that introduced it, instead of
+        // `<unnamed A>`. This only fills gaps in the older name tables above;
+        // which source should win belongs to routing this renderer through
+        // the canonical raiser.
+        if let Some(name) = self.labels.introduced_variable_name(*variable) {
+            return Some(atom(name));
+        }
         if let Some((memory, pointer)) = crate::kernel::registered_load_for_variable(variable) {
             return self.load(
                 memory.memory(),
@@ -1949,15 +1957,14 @@ impl Printer<'_> {
                 None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
             };
         }
-        if let Some(count) =
-            crate::kernel::model_fields::registered_population_entry_count(*variable)
+        let entry_count = self.labels.population_entry_count(*variable);
+        if let Some(count) = &entry_count
             && let Some(member) = &count.member
         {
             let member = self.resource_arguments(&count.family, &member.clone().into());
             return Some(atom(format!("old(count({member}))")));
         }
-        if let Some(count) =
-            crate::kernel::model_fields::registered_population_entry_count(*variable)
+        if let Some(count) = entry_count
             && let Some(anchor) = self.pointer(&count.anchor, depth + 1)
         {
             let wildcards = ", _".repeat(count.wildcards);

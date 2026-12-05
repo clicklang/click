@@ -58,7 +58,7 @@ pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object
 pub(in crate::surface) use rust_spelling::CapturedRustSpelling;
 use rust_spelling::rust_scalar_spelling;
 pub(crate) use rust_spelling::{
-    LoopPhaseSpelling, enter_rust_spelling, has_surface_iterator_binding,
+    LoopPhaseSpelling, citable_local_spelling, enter_rust_spelling, has_surface_iterator_binding,
     record_slice_result_function, rust_binding_spelling, rust_spelling, rust_variable_spelling,
     slice_call_spelling, slice_result_element, subslice_spelling,
 };
@@ -3647,6 +3647,7 @@ pub(super) fn describe_model_field_mismatch(
     there: &ExecutionState,
     since: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     // The value is the one `here` reads, so its path minted it.
     let origin = unresolved_model_field(value, here)?;
@@ -3659,7 +3660,14 @@ pub(super) fn describe_model_field_mismatch(
         resource_tracker::StatePoint::at(here),
         resource_tracker::StatePoint::at(there),
     );
-    describe_resource_version_mismatch(&explanation, since, &[], &[here, there], parameter_binding)
+    describe_resource_version_mismatch(
+        &explanation,
+        since,
+        &[],
+        &[here, there],
+        parameter_binding,
+        scope,
+    )
 }
 
 /// Names the write that stopped a comparison side from being carried across
@@ -3674,6 +3682,7 @@ pub(super) fn describe_unseparated_write(
     value: &StoredProgramValue,
     stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let (read, _) = unresolved_load(value)?;
     let origin = read.origin.as_ref().unwrap_or(&read.point);
@@ -3690,6 +3699,7 @@ pub(super) fn describe_unseparated_write(
         stated,
         &[],
         parameter_binding,
+        scope,
     )
     .map(|mismatch| format!("; {mismatch}"))
 }
@@ -3710,13 +3720,18 @@ pub(super) fn describe_unheld_model_field_initializer(
     state: &ExecutionState,
     entry_state: &ExecutionState,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let access = unheld_model_field_access(initializer, state, false)?;
     // The instance identity a fold writes is the reader's binder, so the
-    // registry's spelling is available here too; register it in case this
-    // access is the first one lowered.
+    // access spells it even where the scope does not yet name it.
     let identity = access.identity.instance()?;
-    crate::kernel::model_fields::register_instance_spelling(identity, &access.owner);
+    let mut scope = scope.clone();
+    scope.insert(
+        access.owner.clone(),
+        (identity, access.resource_name.clone()),
+    );
+    let scope = &scope;
     let explanation = resource_tracker::explain_at_states(
         resource_tracker::TrackedResource::ModelField {
             identity,
@@ -3732,6 +3747,7 @@ pub(super) fn describe_unheld_model_field_initializer(
         &[],
         &[state, entry_state],
         parameter_binding,
+        scope,
     )
 }
 
@@ -3805,6 +3821,7 @@ pub(in crate::surface) fn describe_consumed_instance_field_read(
     proposition: &SyntaxProposition,
     state: &ExecutionState,
     through_old: bool,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let mut pending = vec![proposition];
     let mut expressions = Vec::new();
@@ -3877,7 +3894,7 @@ pub(in crate::surface) fn describe_consumed_instance_field_read(
             ),
         },
         Some(crate::kernel::InstanceConsumption::FoldChild { parent, slot }) => {
-            let parent = crate::kernel::model_fields::registered_instance_spelling(*parent);
+            let parent = scope.name_of(*parent);
             match parent {
                 Some(parent) if matches!(access.click_type, Some(ClickType::Algebraic(_))) => {
                     format!(
@@ -4065,6 +4082,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     left_point: &str,
     right_point: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let (left_read, _) = unresolved_load(left)?;
     let (right_read, _) = unresolved_load(right)?;
@@ -4100,7 +4118,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     } else {
         left_point
     };
-    describe_resource_version_mismatch(&explanation, since, &[], &[], parameter_binding)
+    describe_resource_version_mismatch(&explanation, since, &[], &[], parameter_binding, scope)
 }
 
 /// The explanation for a goal and an available fact that spell alike and
@@ -4113,12 +4131,14 @@ pub(super) fn describe_proposition_version_mismatch(
     premises: &[&Proposition],
     premise_point: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     describe_proposition_version_mismatch_explained(
         goal,
         premises,
         premise_point,
         parameter_binding,
+        scope,
     )
     .map(|(message, _)| message)
 }
@@ -4131,6 +4151,7 @@ pub(super) fn describe_proposition_version_mismatch_explained(
     premises: &[&Proposition],
     premise_point: &str,
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<(String, resource_tracker::Explanation)> {
     let (explanation, internal) =
         proposition_version_explanation(goal, premises, parameter_binding)?;
@@ -4144,6 +4165,7 @@ pub(super) fn describe_proposition_version_mismatch_explained(
         premises,
         &[],
         parameter_binding,
+        scope,
     )?;
     Some((message, explanation))
 }
@@ -4257,6 +4279,7 @@ pub(super) fn describe_resource_version_mismatch(
     stated: &[&Proposition],
     holding: &[&ExecutionState],
     parameter_binding: ParameterBinding<'_>,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     let (at, stop) = explanation.outcome.blocking_step()?;
     if stop.reason == resource_tracker::StopReason::HistoryEnds {
@@ -4296,6 +4319,7 @@ pub(super) fn describe_resource_version_mismatch(
             holding,
             stop,
             since,
+            scope,
         )?,
     };
     if explanation.crossed_after > 0 {
@@ -4323,13 +4347,14 @@ fn describe_model_field_version_stop(
     holding: &[&ExecutionState],
     stop: &resource_tracker::Stop,
     since: &str,
+    scope: &crate::surface::ProofScopeNames,
 ) -> Option<String> {
     // A parent-qualified path is not what the registry names, so it has no
     // spelling of its own and this says nothing rather than the parent's.
     if !children.is_empty() {
         return None;
     }
-    let owner = crate::kernel::model_fields::registered_instance_spelling(identity)?;
+    let owner = scope.name_of(identity)?;
     // The field's name is its schema's, read from a compared state that
     // holds the instance: one lookup per state.
     let field_name = holding.iter().find_map(|state| {

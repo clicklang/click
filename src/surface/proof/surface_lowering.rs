@@ -503,6 +503,7 @@ impl<'a> Proof<'a> {
                             &surface,
                             &execution.core.state,
                             false,
+                            execution.presentation.recorded_states.scope_names(),
                         )
                     {
                         return self
@@ -690,6 +691,7 @@ impl<'a> Proof<'a> {
                             &surface,
                             &execution.core.state,
                             false,
+                            execution.presentation.recorded_states.scope_names(),
                         )
                     {
                         return self

@@ -294,6 +294,41 @@ fn trivial_disjuncts_do_not_spell_unrelated_premises() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refused closes beside 16 to 64 connected equalities take 6.7s"]
+fn definition_closure_spells_only_call_and_constructor_equalities() {
+    // `close()`'s definition-condition strategy reads `f(args) == v` and
+    // `C(..) == v` facts. A refused goal beside many connected equalities
+    // of neither shape must not spell each of them to find that out. The
+    // other strategies spell a capped number of them, reached by 16.
+    let mut raising = Vec::new();
+    for size in [16, 32, 64] {
+        let parameters = (0..size)
+            .map(|i| format!(", y{i}: uint64"))
+            .collect::<String>();
+        let premises = (0..size)
+            .map(|i| format!("requires y{i} == x;\n"))
+            .collect::<String>();
+        let source = format!(
+            "theorem refused(x: uint64{parameters}) {{ {premises} ensures x == 7u64 by close(); }}"
+        );
+        let (result, sample) = scaling_sample(size, || verify_c_sources(&source, &[]));
+        result.expect_err("the claim does not follow");
+        raising.push(
+            sample
+                .named_work
+                .get("operation `solve closure: premise raising`")
+                .copied()
+                .unwrap_or(0),
+        );
+    }
+    assert!(
+        raising.iter().all(|work| *work == raising[0]),
+        "premise raising grew with unrelated-shape equalities: {raising:?}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: constructor closure at three heap-history sizes and cold replay"]
 fn refuted_constructor_guards_do_not_spell_connected_heap_history() {
     // The complete pop/deallocate/refold path remains in
@@ -444,8 +479,8 @@ theorem count_step(n: uint64{parameters}) {{
         result.unwrap();
         let work = work
             .iter()
-            .rfind(|sample| sample.tactic.tactic_name == "close")
-            .expect("the final arithmetic closure ran")
+            .rfind(|sample| sample.tactic.tactic_name == "deduce")
+            .expect("the final arithmetic deduction ran")
             .work;
         samples.push((size, work));
     }
@@ -2610,6 +2645,70 @@ fn scaling_assertion_rejects_a_quadratic_curve() {
 /// thread, and dropped twice more with a shared suffix, since a node another
 /// version still holds must stop the walk rather than be unlinked from under
 /// it.
+/// The index of the region whose footprint ends at each memory is kept in
+/// one lookup of the region's entry per region exit, and removed in one
+/// lookup: neither grows with the regions recorded before.
+#[test]
+fn writing_region_index_upkeep_is_constant_per_region() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{Address, OldMachineTerm, ProgramValue, SymbolicMemory, Variable};
+    let point = |index, kind| {
+        ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind,
+        })
+    };
+    let record = |states: &mut RecordedStates, memory: &mut SymbolicMemory, index: usize| {
+        states.insert(
+            point(index, ProgramPointKind::Entry),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+        *memory = memory.clone().store(
+            Address::symbolic(Variable(900_000 + index as u64)),
+            ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
+        );
+        states.insert(
+            point(index, ProgramPointKind::Exit),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+    };
+    let samples = [16_usize, 64, 256].map(|size| {
+        let mut memory = SymbolicMemory::new();
+        let mut states = RecordedStates::new();
+        for index in 0..size {
+            record(&mut states, &mut memory, index);
+        }
+        states.insert(
+            point(size, ProgramPointKind::Entry),
+            ExecutionState::new().with_memory(memory.clone()),
+        );
+        let memory = memory.store(
+            Address::symbolic(Variable(900_000 + size as u64)),
+            ProgramValue::Int32(OldMachineTerm::constant(size as u32)),
+        );
+        let state = ExecutionState::new().with_memory(memory.clone());
+        let exit = crate::kernel::intern_memory_ref(&memory);
+        let (_, insert) = measure_deterministic_work(|| {
+            states.insert(point(size, ProgramPointKind::Exit), state)
+        });
+        assert_eq!(
+            states.region_writing_memory(&exit),
+            Some(&CodeRegionRef::Region(size))
+        );
+        let (_, remove) =
+            measure_deterministic_work(|| states.remove(&point(size, ProgramPointKind::Exit)));
+        assert_eq!(states.region_writing_memory(&exit), None);
+        (size, insert, remove)
+    });
+    eprintln!("writing region upkeep (regions, insert, remove): {samples:?}");
+    assert!(
+        samples
+            .iter()
+            .all(|&(_, insert, remove)| insert <= samples[0].1 + 2 && remove <= samples[0].2 + 2),
+        "writing region upkeep grew with unrelated regions: {samples:?}"
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 9s in the parallel gate"]
@@ -6826,6 +6925,16 @@ void fill(int32* p, int32 n) {{
 /// one store and one `break`, and the exits are the proof's case splits, as
 /// in the rbtree insert fixup.
 fn loop_with_break_exits(exits: usize, c_branches: bool) -> (String, String) {
+    loop_with_break_exits_claiming(exits, c_branches, false)
+}
+
+/// `loop_with_break_exits`, where `exit_claim` writes `have k < 1` on the
+/// first exit's path: a loop exit fact that only that exit states.
+fn loop_with_break_exits_claiming(
+    exits: usize,
+    c_branches: bool,
+    exit_claim: bool,
+) -> (String, String) {
     fn c_tree(low: usize, high: usize, indent: usize) -> String {
         let pad = " ".repeat(indent);
         if high - low == 1 {
@@ -6838,23 +6947,28 @@ fn loop_with_break_exits(exits: usize, c_branches: bool) -> (String, String) {
             c_tree(middle, high, indent + 4)
         )
     }
-    fn proof_tree(low: usize, high: usize, c_branches: bool) -> String {
+    fn proof_tree(low: usize, high: usize, c_branches: bool, exit_claim: bool) -> String {
         if high - low == 1 {
+            let claim = if exit_claim && low == 0 {
+                "have k < 1 by close();\n"
+            } else {
+                ""
+            };
             let color = if !c_branches || low.is_multiple_of(2) {
                 "Red"
             } else {
                 "Black"
             };
             return format!(
-                "step();\nlet c = fold(painted(p), {{ color: Color::{color} }});\nstep();\n"
+                "{claim}step();\nlet c = fold(painted(p), {{ color: Color::{color} }});\nstep();\n"
             );
         }
         let middle = (low + high) / 2;
         let enter = if c_branches { "step();\n" } else { "" };
         format!(
             "if k < {middle} {{\n{enter}{}}} else {{\n{enter}{}}}\n",
-            proof_tree(low, middle, c_branches),
-            proof_tree(middle, high, c_branches)
+            proof_tree(low, middle, c_branches, exit_claim),
+            proof_tree(middle, high, c_branches, exit_claim)
         )
     }
     let body = if c_branches {
@@ -6895,7 +7009,7 @@ void paint(struct node* p, int32 k) {{
     close();
 }}
 ",
-        proof_tree(0, exits, c_branches)
+        proof_tree(0, exits, c_branches, exit_claim)
     );
     (c_source, click_source)
 }
@@ -6912,6 +7026,38 @@ fn loop_with_break_exits_work(exits: usize, c_branches: bool) -> usize {
         )
     });
     work
+}
+
+/// A loop exit fact that one exit states and the next does not stops at that
+/// next exit, so checking it builds the scopes of those exits only: the work
+/// the claim adds is the same however many exits the loop has.
+#[test]
+fn a_loop_exit_claim_builds_only_the_exit_scopes_it_reaches() {
+    let claim_work = |exits| {
+        let work = |exit_claim| {
+            let (c_source, click_source) = loop_with_break_exits_claiming(exits, true, exit_claim);
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verify_c_sources(&click_source, &[("paint.c", &c_source)])
+            });
+            result.unwrap_or_else(|error| {
+                panic!(
+                    "the loop with {exits} exits should verify: {}",
+                    error.message()
+                )
+            });
+            work
+        };
+        let without = work(false);
+        work(true).saturating_sub(without)
+    };
+    // The first verification in a process also pays one-time setup; keep it
+    // out of the samples.
+    claim_work(2);
+    let samples = [4usize, 16].map(|exits| (exits, claim_work(exits)));
+    assert!(
+        samples[1].1 * 100 <= samples[0].1 * 150,
+        "a loop exit claim's work must not grow with the exits: (exits, work) {samples:?}"
+    );
 }
 
 /// Joining a loop's `break` exits costs work proportional to the exits and
@@ -7267,7 +7413,7 @@ fn loop_body_reasoning_ifs_project(count: usize) -> (String, String) {
     );
     for index in 0..count {
         click_source.push_str(&format!(
-            "            if x <= {index} {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }} else {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }}\n"
+            "            if x <= {index} ensuring {{}} then {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }} else {{\n                have x <= {index} or x > {index} by {{ close(); }}\n            }}\n"
         ));
     }
     click_source.push_str("        }\n    }\n    step();\n    close();\n}\n");
@@ -8728,9 +8874,9 @@ fn consecutive_resource_closers_attempt_one_transition() {
             &(outputs + "    produces *anchor;"),
         );
         let tail = source
-            .rfind("    unfold(c);\n}")
+            .rfind("    unfold(after);\n}")
             .expect("caller ends by unfolding its returned cursor")
-            + "    unfold(c);".len();
+            + "    unfold(after);".len();
         source.insert_str(
             tail,
             &format!("\n    step(); {}", "close(); ".repeat(8 + 2 * size)),
@@ -12219,6 +12365,86 @@ fn struct_value_equality_costs_what_its_six_field_equalities_cost() {
     check_struct_value_equality_cost(6);
 }
 
+/// Whole-struct equality follows a field's read back across the writes
+/// between its copy and the claim, one indexed lookup per write: `f0` is
+/// copied, then `stores` separate stores run before `f1` is copied.
+fn struct_field_bridge_work(stores: usize, claim: &str) -> usize {
+    let writes = (0..stores)
+        .map(|index| format!("other[{index}] = {index};"))
+        .collect::<String>();
+    let program = format!(
+        "struct pair {{ int32 f0; int32 f1; }}; void copy(struct pair* dst, const struct pair* src, int32* other) {{ dst->f0 = src->f0; {writes} dst->f1 = src->f1; }}"
+    );
+    let source = format!(
+        "verifying \"probe.c\"; void copy(struct pair* dst, const struct pair* src, int32* other) {{ owns *dst; views *src; owns other[0..{stores}]; requires separate(memory(*dst), memory(*src)); requires separate(memory(other[0..{stores}]), memory(*src)); ensures {claim}; }}"
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        verify_c_sources(&source, &[("probe.c", program.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{stores} stores, `{claim}`: {}", error.message()));
+    work
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multi-size struct copies across separate stores"]
+fn struct_field_bridge_follows_writes_back_linearly() {
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let samples = [4, 8, 16, 32].map(|stores| {
+        let claim = struct_field_bridge_work(stores, "*dst == *src");
+        let control = struct_field_bridge_work(stores, "true");
+        (stores, claim.saturating_sub(control))
+    });
+    eprintln!("struct field bridge work beyond stepping: {samples:?}");
+    // Each write crossed adds one lookup, one separation and one preserve.
+    for pair in samples.windows(2) {
+        let (smaller, larger) = (pair[0].1, pair[1].1);
+        assert!(
+            larger <= smaller * 5 / 2 + 256,
+            "crossing writes is not linear: {samples:?}"
+        );
+    }
+}
+
+/// Recorded points that change no memory, such as proof marks after the
+/// copy, add no hop: the claim costs the same however many follow. The
+/// bridge used to take its regions from the eight newest recorded points,
+/// so a few marks hid the copies from it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multi-size struct copies beside unrelated recorded points"]
+fn struct_field_bridge_ignores_unrelated_recorded_points() {
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let program = "struct quad { int32 f0; int32 f1; int32 f2; int32 f3; }; void copy(struct quad* dst, const struct quad* src) { dst->f0 = src->f0; dst->f1 = src->f1; dst->f2 = src->f2; dst->f3 = src->f3; }";
+    let work = |marks: usize, claim: &str| {
+        let marks = (0..marks)
+            .map(|index| format!(" mark m{index};"))
+            .collect::<String>();
+        let source = format!(
+            "verifying \"probe.c\"; void copy(struct quad* dst, const struct quad* src) {{ owns *dst; views *src; requires separate(memory(*dst), memory(*src)); ensures {claim}; }} by {{ step(); step(); step(); step(); step();{marks} }}"
+        );
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&source, &[("probe.c", program)])
+        });
+        result.unwrap_or_else(|error| panic!("`{claim}`: {}", error.message()));
+        work
+    };
+    let samples = [0, 8, 32, 128].map(|marks| {
+        (
+            marks,
+            work(marks, "*dst == *src").saturating_sub(work(marks, "true")),
+        )
+    });
+    eprintln!("struct field bridge work beside unrelated points: {samples:?}");
+    let base = samples[0].1;
+    assert!(
+        samples
+            .iter()
+            .all(|(_, work)| work.abs_diff(base) <= base / 8 + 64),
+        "unrelated recorded points changed the claim's work: {samples:?}"
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 10s in the parallel gate"]
@@ -12398,5 +12624,64 @@ fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow(
         });
         assert_eq!(found, Some(head_point));
         assert!(work <= 4, "{size}: lookup {work}");
+    }
+}
+
+/// A byte view of a call result or an allocation is typed from that one
+/// region's retained state, so naming the last of `count` regions does not
+/// grow with the regions before it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: six whole verifications, 5 s in a debug build"]
+fn region_byte_views_type_from_their_own_region() {
+    use crate::instrumentation::measure_deterministic_work;
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let call_result = |count: usize| {
+        let program = format!(
+            "struct holder {{ uint8* p; }};\nuint8* make(void);\nvoid f(struct holder* h) {{\n{}}}\n",
+            "    h->p = make();\n    free(h->p);\n".repeat(count)
+        );
+        let last = 2 * (count - 1);
+        let source = format!(
+            "extern uint8* make() {{ produces allocation(result, 2); produces result[0..2]; ensures result[1] == 9u8; }}\n\
+             verifying \"probe.c\";\n\
+             void f(struct holder* h) {{ owns h->p; }} by {{\n    step_until(statement({}).entry);\n    have statement({last}).call(make, 0).result[1] == 9u8 by {{ close(); }}\n    step_until(function.exit);\n}}\n",
+            last + 1
+        );
+        (source, program)
+    };
+    let allocation = |count: usize| {
+        let program = format!(
+            "struct holder {{ uint8* p; }};\nuint8* make(void);\nvoid f(struct holder* h) {{\n{}    uint8* b = malloc(2);\n    if (b == 0) {{ return; }}\n    b[1] = 9;\n    free(b);\n}}\n",
+            "    h->p = make();\n    free(h->p);\n".repeat(count - 1)
+        );
+        let last = 2 * (count - 1);
+        let source = format!(
+            "extern uint8* make() {{ produces allocation(result, 2); produces result[0..2]; }}\n\
+             verifying \"probe.c\";\n\
+             void f(struct holder* h) {{ owns h->p; }} by {{\n    step_until(statement({}).entry);\n    branch {{ true => {{ step(); }} false => {{}} }}\n    step();\n    have statement({last}).allocation[1] == 9u8 by {{ close(); }}\n    step_until(function.exit);\n}}\n",
+            last + 1
+        );
+        (source, program)
+    };
+    for (name, build) in [
+        (
+            "call result",
+            &call_result as &dyn Fn(usize) -> (String, String),
+        ),
+        ("allocation", &allocation),
+    ] {
+        let mut samples = Vec::new();
+        for count in [4, 8, 16] {
+            let (source, program) = build(count);
+            let (result, work) = measure_deterministic_work(|| {
+                verify_c_sources(&source, &[("probe.c", program.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{name} {count}: {}", error.message()));
+            samples.push(work);
+        }
+        for pair in samples.windows(2) {
+            assert!(pair[1] <= pair[0] * 3, "{name}: {samples:?}");
+        }
     }
 }

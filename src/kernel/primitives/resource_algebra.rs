@@ -1868,6 +1868,40 @@ impl ResourceContext {
             .collect()
     }
 
+    /// This context with the instance `identity` names recorded as first
+    /// named `name` by its source binder. Provenance only: the fact compares
+    /// equal before and after, so no index changes; an instance held other
+    /// than once, or already named, is left as it is.
+    pub(crate) fn with_instance_source_name(&self, identity: InstanceId, name: &str) -> Self {
+        let Some(entries) = self.storage.index.instances.get(&identity) else {
+            return self.clone();
+        };
+        if entries.len() != 1 {
+            return self.clone();
+        }
+        let Some(entry) = entries.iter().next().copied() else {
+            return self.clone();
+        };
+        let ResourceFact::Own(Resource::Instance(instance), quantity) = self.fact(entry) else {
+            return self.clone();
+        };
+        if instance.source_name().is_some() {
+            return self.clone();
+        }
+        let named = ResourceFact::Own(
+            Resource::Instance(instance.clone().with_source_name(name)),
+            quantity.clone(),
+        );
+        let mut storage = (*self.storage).clone();
+        storage.facts = storage.facts.with_inserted(entry, named);
+        // A materialized listing would hold the unnamed fact; the next legacy
+        // enumeration builds it again, as for any new state.
+        storage.materialized = std::sync::OnceLock::new();
+        let mut context = self.clone();
+        context.storage = std::sync::Arc::new(storage);
+        context
+    }
+
     pub fn owned_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
         let entries = self.storage.index.instances.get(&identity)?;
         if entries.len() != 1 {
@@ -8962,6 +8996,14 @@ impl ResourceContext {
             .flat_map(ResourceEntryIds::iter)
             .copied()
             .collect::<Vec<_>>();
+        // Selection is first fit and an exact entry is tried first, so an
+        // exact hit is the answer: consume it without building the shape
+        // bucket, which holds every range in the same block.
+        if let Some(&exact) = candidates.first()
+            && self.consume_fact_from_candidates(fact, assumptions, [exact])
+        {
+            return true;
+        }
         let exact_candidates = candidates.iter().copied().collect::<BTreeSet<_>>();
         if let Some(shape) = self.direct_match_candidate_positions(fact) {
             let remaining = shape

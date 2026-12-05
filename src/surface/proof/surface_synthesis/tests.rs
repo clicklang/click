@@ -709,6 +709,82 @@ fn an_integer_converted_pointer_is_spelled_as_its_conversion() {
     );
 }
 
+/// A pointer converted from an entry-state field word raises as the tree
+/// the parser builds for its written spelling: the member read narrowed to
+/// its field, and the conversion as a written Click cast. A different tree
+/// for the same text can lower differently.
+#[test]
+fn an_entry_field_word_conversion_raises_as_its_parsed_tree() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let function = syntax::parse_function(
+        "struct Node { uint64 bits; struct Node* next; }; \
+         void probe(struct Node* n, int32* other) {}",
+    )
+    .unwrap();
+    let parameters = function.parameters().to_vec();
+    let layout = parameters[0]
+        .pointee_struct_layout()
+        .or_else(|| parameters[0].struct_layout())
+        .expect("the parameter points to a struct")
+        .clone();
+    let base = Address::new(
+        AddressBase::ExternalArgument,
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(981_401)), 4),
+    );
+    let other = Address::symbolic(Variable(981_402));
+    let arguments = [
+        ProgramExpression::value(ProgramValue::pointer(base.clone())),
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            other.clone(),
+            ProgramType::Int32Pointer,
+        )),
+    ];
+    let entry = ExecutionState::new()
+        .with_local("n", ProgramValue::pointer(base.clone()))
+        .with_local(
+            "other",
+            ProgramValue::typed_pointer(other, ProgramType::Int32Pointer),
+        )
+        .begin_function_entry_memory();
+    let post = entry.clone().with_memory(entry.memory().clone().store(
+        base,
+        ProgramValue::UInt64(OldMachineTerm::uint64_constant(8)),
+    ));
+    let file = crate::surface::parser::parse_with_layouts_and_aggregate_objects(
+        "void probe(struct Node* n, int32* other) { \
+         requires old(((n->bits & 18446744073709551612u64) as (int32 *))) == other; \
+         ensures true; }",
+        crate::surface::parser::ProgramLayouts {
+            struct_layouts: [("Node".to_string(), layout)].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let Requirement::Proposition(written) = &file.function_blocks()[0].requires()[0] else {
+        panic!("expected a proposition");
+    };
+    let points = RecordedStates::new();
+    let original = relower_written_proposition_with_states(written, &entry, &post, &points)
+        .expect("the entry conversion lowers");
+    let raised = synthesize_surface_proposition_at_entry_and_post(
+        &original,
+        ParameterBinding::new(&parameters, &arguments),
+        &entry,
+        &post,
+    )
+    .expect("the entry conversion has a spelling");
+    assert_eq!(
+        format!("{raised:?}"),
+        format!("{written:?}"),
+        "{}",
+        crate::surface::printing::source_click_proposition(&raised)
+    );
+    assert_eq!(
+        relower_written_proposition_with_states(&raised, &entry, &post, &points),
+        Ok(original),
+    );
+}
+
 fn relower_written_proposition_with_states(
     surface: &SyntaxProposition,
     pre_state: &ExecutionState,
@@ -4364,6 +4440,38 @@ fn a_pointer_a_local_no_longer_holds_is_spelled_where_it_was_introduced() {
 }
 
 #[test]
+fn scalar_model_field_lookup_keeps_the_selected_integer_declaration() {
+    use crate::kernel::{
+        AlgebraicValue, ExecutionValue, KernelTermExport, KernelType, ResourceFieldValues,
+        StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let [selected, sibling] = [930_021, 930_022].map(Variable);
+    let format = MachineIntegerType::UInt64;
+    let root = KernelTerm::variable(KernelType::Program(format.program_type()), selected);
+    let boxed = |value| StoredResourceField::Input(AlgebraicValue::Program(value));
+    let fields = ResourceFieldValues::from_stored([
+        StoredResourceField::Program(ExecutionValue::Shared(root.clone()).into()),
+        boxed(format.symbolic_value(sibling)),
+        boxed(
+            format
+                .symbolic_value(selected)
+                .complete_word(Address::symbolic(selected)),
+        ),
+        boxed(ProgramValue::Bool(OldMachineTerm::var(selected))),
+    ]);
+
+    assert_eq!(fields.retained_program_slot(0).unwrap().root(), Some(&root));
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(scalar_model_field_variable(&fields, 0), Some(selected));
+    assert_eq!(scalar_model_field_variable(&fields, 1), Some(sibling));
+    assert_eq!(scalar_model_field_variable(&fields, 2), None);
+    assert_eq!(scalar_model_field_variable(&fields, 3), None);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn entry_model_raising_uses_the_binder_that_minted_the_field() {
     use crate::kernel::{
         AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, Resource, ResourceContext, ResourceFact,
@@ -4406,8 +4514,6 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
         ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
     );
     let _entry = SynthesisEntryScope(SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry))));
-    // A different binder registered this identity before the current contract.
-    model_fields::register_instance_spelling(identity, "after");
     let mut current = ExecutionState::new();
     current.record_model_field_origins(
         [(model_variable, "model"), (size, "size")]
@@ -4593,7 +4699,6 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
         )
     };
     head.record_mint(Some(mint), [origin(earlier, minted_at, Some(mint))]);
-    crate::kernel::model_fields::register_instance_spelling(identity, "o");
     let point = |index| {
         ProgramPointSelector::from(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -4607,6 +4712,9 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
         origin(later, None, None),
     ]);
     let mut recorded_states = RecordedStates::new();
+    // The proof names the instance `o` before the loop, so every point the
+    // path records has it in scope.
+    recorded_states.bind_scope_name("o", identity, "object");
     let head_point = ProgramPointSelector::from(ProgramPointRef {
         region: CodeRegionRef::Loop(0),
         kind: ProgramPointKind::Head,
@@ -4782,6 +4890,83 @@ fn allocation_result_names_survive_reassignment_and_follow_state_scope() {
     );
     retained_states.remove(&point);
     assert!(retained_states.allocation_result(&second).is_none());
+}
+
+#[test]
+fn a_character_view_of_an_allocation_raises_through_void_pointer() {
+    let function =
+        crate::languages::c::syntax::parse_function("void f() { int32* p; p = malloc(4); }")
+            .unwrap();
+    let layout = crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
+    let region = layout
+        .source_path_region(&[SourcePathStep::Statement(1)], ProgramPointKind::Exit)
+        .unwrap();
+    let point = ProgramPointRef {
+        region: CodeRegionRef::Region(region),
+        kind: ProgramPointKind::Exit,
+    };
+    let allocation = Address::new(AddressBase::Heap(989_040), AddressOffset::constant(0));
+    let state = ExecutionState::new().with_local(
+        crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
+            crate::kernel::LocalFunctionId::new(None, "f".into()),
+            false,
+            0,
+            Some("p".into()),
+        )),
+        ProgramValue::typed_pointer(allocation.clone(), ProgramType::Int32Pointer),
+    );
+    let mut retained_states = RecordedStates::new().with_source_layout(layout);
+    retained_states.insert(point.clone(), state);
+    let current = ExecutionState::new();
+    let raise = |view: ProgramType| {
+        let _points = SynthesisRecordedPointsScope::enter(&retained_states);
+        let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(allocation.clone(), view)
+        else {
+            unreachable!("a typed pointer")
+        };
+        raise_predicate_pointer_argument(
+            &pointer,
+            ParameterBinding::default(),
+            &current,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    // The allocation's own view keeps its region's name.
+    assert_eq!(
+        raise(ProgramType::Int32Pointer),
+        SyntaxTerm::RegionAllocation(point.region.clone())
+    );
+    // A byte view is the C conversion through `void *`, which lowers at the
+    // byte view; the region's name alone lowers at `int32 *`.
+    let bytes = raise(ProgramType::UInt8Pointer);
+    assert_ne!(bytes, SyntaxTerm::RegionAllocation(point.region.clone()));
+    let comparison = |left: SyntaxTerm| SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::QualifiedC {
+            name: "bytes_under_test".to_owned(),
+            lowered: ProgramExpression::value(ProgramValue::typed_pointer(
+                allocation.clone(),
+                ProgramType::UInt8Pointer,
+            )),
+        },
+    };
+    relower_written_proposition_with_states(
+        &comparison(bytes),
+        &current,
+        &current,
+        &retained_states,
+    )
+    .unwrap();
+    let error = relower_written_proposition_with_states(
+        &comparison(SyntaxTerm::RegionAllocation(point.region.clone())),
+        &current,
+        &current,
+        &retained_states,
+    )
+    .unwrap_err();
+    assert!(error.contains("incompatible pointer comparison"), "{error}");
 }
 
 #[test]

@@ -3299,11 +3299,13 @@ impl CellStore {
     /// The first candidate cell, in the whole map's order, that `found`
     /// accepts. A run answers through `run_rule`, as for
     /// [`Self::retain_only_candidates_by`]; a run can hold the match only at
-    /// a slot in the set it answers.
+    /// a slot in the set it answers. With `runs_only` the concrete cells are
+    /// not visited.
     pub(crate) fn find_retained_candidate_by(
         &self,
         candidates: &AliasCandidates,
         point: Option<(&Address, &Address, &PureFactContext)>,
+        runs_only: bool,
         mut found: impl FnMut(&Address, &ProgramValue) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> (Option<ExecutionValue>, usize) {
@@ -3320,13 +3322,17 @@ impl CellStore {
             (Vec::new(), Vec::new(), Vec::new())
         };
         let mut visited = 0usize;
-        let mut best: Option<(Address, ExecutionValue)> = candidates
-            .entries_excluding(&self.concrete, &concrete_gaps, &[])
-            .find(|(pointer, value)| {
-                visited += 1;
-                found(pointer, value.native())
-            })
-            .map(|(pointer, value)| (pointer.clone(), value.value().clone()));
+        let mut best: Option<(Address, ExecutionValue)> = if runs_only {
+            None
+        } else {
+            candidates
+                .entries_excluding(&self.concrete, &concrete_gaps, &[])
+                .find(|(pointer, value)| {
+                    visited += 1;
+                    found(pointer, value.native())
+                })
+                .map(|(pointer, value)| (pointer.clone(), value.value().clone()))
+        };
         for (_, run) in candidates.entries_excluding(&self.runs, &run_gaps, &restored) {
             visited += 1;
             let (decision, answer) = run_rule(run);

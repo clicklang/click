@@ -2275,7 +2275,8 @@ fn lower_resource_clause_with_values_mode_at_entry(
             let held = state
                 .owned_resource_instance(binding.instance()?)
                 .map(|instance| instance.fields().to_vec().into());
-            let introduction = if held.is_none() && binding.fields.is_some() {
+            let introduces = held.is_none() && binding.fields.is_some();
+            let introduction = if introduces {
                 crate::kernel::InstanceIntroduction::at(
                     state.program_point().id(),
                     &crate::kernel::model_fields::ModelMint::ContractEntry {
@@ -2306,6 +2307,27 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 ClickError::new("resource instance fields do not match the declared schema")
             })?
             .introduced(introduction);
+            // The contract's binder names the instance it introduces; an
+            // unnamed clause is spelled as its resource call.
+            let instance = if !introduces {
+                instance
+            } else if binding.unnamed {
+                match resource.as_ref() {
+                    ResourceClause::Declared {
+                        name, arguments, ..
+                    } => instance.with_source_name(
+                        &crate::surface::diagnostics::describe_contract_expression(
+                            &SyntaxTerm::Call {
+                                name: name.clone(),
+                                arguments: arguments.clone(),
+                            },
+                        ),
+                    ),
+                    _ => instance,
+                }
+            } else {
+                instance.with_source_name(&binding.name)
+            };
             Ok(ResourceFact::own(Resource::Instance(instance)))
         }
         ResourceClause::MemoryAggregate { .. } => Err(ClickError::new(

@@ -4017,6 +4017,12 @@ struct RecordedStates {
     /// order: a load registered in a memory between recorded points is read
     /// at the first recorded memory after it.
     memory_points: imbl::OrdMap<(u32, u32), ProgramPointSelector>,
+    /// The region whose recorded footprint ends at each memory, by that
+    /// exit memory: the first region recorded to change memory and end
+    /// there, so the narrowest of nested regions that end at one write.
+    /// A read is followed back across writes one lookup per write, instead
+    /// of trying recently recorded points in turn.
+    writing_regions: imbl::HashMap<crate::kernel::SharedMemory, CodeRegionRef>,
     /// The recorded point at which each scalar local first held each integer
     /// value, keyed like the locals' held-term index by the value's
     /// fingerprint and the local's name. A value no nearer state names is
@@ -4110,9 +4116,63 @@ struct MintNameRank {
 }
 
 /// Resource instance names in a proof scope: each name's instance and the
-/// resource it is. Persistent, so recording a point's scope is one clone.
-pub(crate) type ProofScopeNames =
-    crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>;
+/// resource it is, and the name each instance is bound under. Persistent, so
+/// recording a point's scope is one clone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProofScopeNames {
+    names: crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>,
+    /// The name each instance in scope is bound under: the latest binding
+    /// that named it, while that name still names it.
+    binders: crate::persistent::PersistentMap<crate::kernel::InstanceId, String>,
+}
+
+impl ProofScopeNames {
+    /// The instance and resource `name` names here.
+    pub(crate) fn get(&self, name: &str) -> Option<&(crate::kernel::InstanceId, String)> {
+        self.names.get(name)
+    }
+
+    /// The name `identity` is bound under here.
+    pub(crate) fn name_of(&self, identity: crate::kernel::InstanceId) -> Option<&str> {
+        self.binders.get(&identity).map(String::as_str)
+    }
+
+    /// Binds `name` to `identity` of `resource`. A name rebound to another
+    /// instance no longer names its earlier one.
+    pub(crate) fn insert(
+        &mut self,
+        name: String,
+        (identity, resource): (crate::kernel::InstanceId, String),
+    ) {
+        if let Some((earlier, _)) = self.names.get(&name)
+            && *earlier != identity
+            && self
+                .binders
+                .get(earlier)
+                .is_some_and(|bound| *bound == name)
+        {
+            let earlier = *earlier;
+            self.binders.remove(&earlier);
+        }
+        self.binders.insert(identity, name.clone());
+        self.names.insert(name, (identity, resource));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+        self.names.shares_root_with(&other.names) && self.binders.shares_root_with(&other.binders)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lookup_comparisons(&self, name: &str) -> usize {
+        self.names.lookup_comparisons(&name.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn binder_lookup_comparisons(&self, identity: crate::kernel::InstanceId) -> usize {
+        self.binders.lookup_comparisons(&identity)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
@@ -4152,6 +4212,7 @@ impl Default for RecordedStates {
             point_names: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
+            writing_regions: imbl::HashMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
             allocation_results: crate::persistent::PersistentMap::default(),
@@ -4273,6 +4334,17 @@ impl RecordedStates {
     ) -> Option<&(crate::kernel::InstanceId, String)> {
         let selector = self.recorded_spelling(selector.clone());
         self.scope_at.get(&selector)?.get(name)
+    }
+
+    /// The name `identity` was bound under in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_binder_at(
+        &self,
+        selector: &ProgramPointSelector,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<&str> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.name_of(identity)
     }
 
     fn record_effect(&mut self, effect: Option<&std::sync::Arc<crate::kernel::RegionFootprint>>) {
@@ -5618,6 +5690,43 @@ impl RecordedStates {
         }
     }
 
+    /// Index a region exit under its memory when the region changed memory
+    /// and no region already ends there. One lookup of the region's entry.
+    fn record_writing_region(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let entry = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        }));
+        let Some(before) = self.get(&entry) else {
+            return;
+        };
+        let exit = crate::kernel::intern_memory_ref(state.memory());
+        if crate::kernel::intern_memory_ref(before.memory()) == exit
+            || self.writing_regions.contains_key(&exit)
+        {
+            return;
+        }
+        self.writing_regions.insert(exit, region.clone());
+    }
+
+    /// The region whose recorded footprint ends at `memory` after changing
+    /// it, when one is recorded. One hash lookup.
+    fn region_writing_memory(
+        &self,
+        memory: &crate::kernel::SharedMemory,
+    ) -> Option<&CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.writing_regions.get(memory)
+    }
+
     /// Select a recorded read by its own point and verify the retained view.
     fn point_naming_read(
         &self,
@@ -5664,7 +5773,31 @@ impl RecordedStates {
         &crate::kernel::BindingName,
         &ExecutionState,
     )> {
-        let fingerprint = crate::kernel::held_term_fingerprint(term);
+        self.point_naming_recorded(term.into())
+    }
+
+    /// The recorded point, and the scalar local, that introduced `variable`:
+    /// the same single index range as [`Self::point_naming_integer`], keyed by
+    /// the variable's own leaf.
+    pub(in crate::surface) fn point_naming_variable(
+        &self,
+        variable: crate::kernel::Variable,
+    ) -> Option<(&ProgramPointSelector, &crate::kernel::BindingName)> {
+        let leaf = crate::kernel::WrittenMachineLeaf::Variable(variable);
+        let (selector, name, _) =
+            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf))?;
+        Some((selector, name))
+    }
+
+    fn point_naming_recorded(
+        &self,
+        term: crate::kernel::RecordedInteger<'_>,
+    ) -> Option<(
+        &ProgramPointSelector,
+        &crate::kernel::BindingName,
+        &ExecutionState,
+    )> {
+        let fingerprint = term.fingerprint();
         let mut key = (fingerprint, crate::kernel::BindingName::from(""));
         let mut found = self.value_points.get_key_value(&key);
         loop {
@@ -5675,7 +5808,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term.into())
+                && state.locals().holds_integer(name, term)
             {
                 return Some((selector, name, state));
             }
@@ -5911,6 +6044,7 @@ impl RecordedStates {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());
         }
+        self.record_writing_region(&selector, &state);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,
@@ -6015,6 +6149,17 @@ impl RecordedStates {
             && self.memory_points.get(&memory.read_identity()) == Some(&selector)
         {
             self.memory_points.remove(&memory.read_identity());
+        }
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+            && let Some(prior) = prior.as_ref()
+        {
+            let exit = crate::kernel::intern_memory_ref(prior.memory());
+            if self.writing_regions.get(&exit) == Some(region) {
+                self.writing_regions.remove(&exit);
+            }
         }
         if prior.is_some() {
             self.version = std::sync::Arc::new(RecordedStateVersion {
@@ -12081,6 +12226,34 @@ impl ClickError {
             self.diagnostic = Some(std::sync::Arc::new(diagnostic));
             self.rendered = std::sync::OnceLock::new();
         }
+        self
+    }
+
+    /// Reports a verification stop at the step whose search it left:
+    /// `diagnostic` names that step and its held goal. The diagnostic the
+    /// stop carried, a search candidate's, is kept as a search failure, and
+    /// the candidate's tactic is no longer reported as the failed one.
+    pub(crate) fn with_stop_reported_at_step(
+        mut self,
+        diagnostic: proof_diagnostics::ProofFailureDiagnostic,
+    ) -> Self {
+        if let Some(candidate) = self.diagnostic.replace(std::sync::Arc::new(diagnostic)) {
+            let strategy = match self.failed_tactic {
+                Some(tactic) => format!("checked candidate ({tactic})"),
+                None => "checked candidate".to_owned(),
+            };
+            let mut failures = self.search_failures.as_deref().cloned().unwrap_or_default();
+            failures.push(proof_diagnostics::ProofSearchFailure {
+                strategy,
+                reason: candidate.reason.clone(),
+                kind: "Stopped".to_owned(),
+                diagnostic: Some(candidate),
+                premise_excerpt: None,
+            });
+            self.search_failures = Some(std::sync::Arc::new(failures));
+        }
+        self.failed_tactic = None;
+        self.rendered = std::sync::OnceLock::new();
         self
     }
 

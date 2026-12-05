@@ -37,6 +37,9 @@ thread_local! {
     /// entry is neither the function entry nor the current state, and the
     /// ranking members compare the two ends of one iteration.
     static SYNTHESIS_REFERENCE_STATE: std::cell::RefCell<Option<(ExecutionState, ProgramPointSelector)>> = const { std::cell::RefCell::new(None) };
+    /// The mints of the path the outermost proposition is raised against:
+    /// where every part of it looks a model-field value's origin up.
+    static SYNTHESIS_PATH_MINTS: std::cell::RefCell<Option<crate::kernel::MintLog>> = const { std::cell::RefCell::new(None) };
     /// The proof's recorded points. A load registered in a memory that
     /// neither the spelled state nor the entry state reads is spelled at the
     /// point whose memory reads it, found by
@@ -473,6 +476,25 @@ fn owner_field_pointer(
     }
 }
 
+/// The address the parser lowers a written member read `base->field` to:
+/// the field's place, narrowed to the field as the C frontend's member
+/// address is. A raised field read lowers through this address, so it must
+/// be the parser's; a pointer converted from the field's word checks its
+/// complete read against it.
+fn owner_member_pointer(
+    base: &ProgramExpression,
+    field: &crate::languages::interface::RecordField,
+) -> ProgramExpression {
+    let pointer = owner_field_pointer(base, field.offset_bytes());
+    if field.byte_width() == 0 {
+        return pointer;
+    }
+    ProgramExpression::Subobject {
+        pointer: Box::new(pointer),
+        width: field.byte_width(),
+    }
+}
+
 /// A range base synthesis can name: a parameter or local by its spelling,
 /// or a pointer field read through a struct-pointer parameter or local.
 struct NamedRangeBase {
@@ -656,7 +678,7 @@ fn field_pointer_bases(
                 _ => continue,
             };
             let lowered = ProgramExpression::TypedLoad {
-                pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                pointer: Box::new(owner_member_pointer(&owner.base, field)),
                 value_type,
                 volatile: false,
                 pointee_constant: false,
@@ -790,6 +812,44 @@ impl Drop for SynthesisReferenceStateScope {
             slot.replace(self.0.take());
         });
     }
+}
+
+/// Holds the raised state's mints for the outermost proposition, so every
+/// part of it looks origins up on that one path.
+struct SynthesisPathMintsScope(bool);
+
+impl SynthesisPathMintsScope {
+    fn enter_outermost(state: &ExecutionState) -> Self {
+        Self(SYNTHESIS_PATH_MINTS.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            slot.is_none()
+                .then(|| *slot = Some(state.mint_log().clone()))
+                .is_some()
+        }))
+    }
+}
+
+impl Drop for SynthesisPathMintsScope {
+    fn drop(&mut self) {
+        if self.0 {
+            SYNTHESIS_PATH_MINTS.with(|slot| slot.borrow_mut().take());
+        }
+    }
+}
+
+/// The origin of a minted model-field value, where it was minted: one
+/// lookup in the mint log of the state the outermost proposition is raised
+/// against, which holds every mint the proposition names. `at(...)` changes
+/// which state memory reads use, not where origins are looked up. A term
+/// raised outside a proposition is its own outermost raise.
+fn model_field_origin_on_path(
+    variable: Variable,
+    state: &ExecutionState,
+) -> Option<crate::kernel::model_fields::ModelFieldOrigin> {
+    SYNTHESIS_PATH_MINTS.with(|slot| match slot.borrow().as_ref() {
+        Some(path) => path.origin(variable).cloned(),
+        None => state.model_field_origin(variable).cloned(),
+    })
 }
 
 /// Spells loads registered at the proof's recorded points while alive.
@@ -1868,6 +1928,7 @@ fn synthesize_surface_proposition_with_bound_variables_unaudited(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let _frame = SurfaceSynthesisFrame::enter("proposition")?;
+    let _path_mints = SynthesisPathMintsScope::enter_outermost(state);
     match proposition {
         Proposition::And(left, right)
         | Proposition::Or(left, right)
@@ -3576,7 +3637,7 @@ fn synthesize_surface_atomic_proposition(
                     };
                     let pointer = value.pointer()?;
                     call_arguments.push(synthesize_at_read_origin(point, state, |selected| {
-                        synthesize_surface_pointer_expression(
+                        raise_predicate_pointer_argument(
                             pointer,
                             parameter_binding,
                             selected,
@@ -3587,7 +3648,7 @@ fn synthesize_surface_atomic_proposition(
                 }
                 Term::ProgramValue(value) => {
                     let expression = if let Some(pointer) = value.pointer() {
-                        synthesize_surface_pointer_expression(
+                        raise_predicate_pointer_argument(
                             pointer,
                             parameter_binding,
                             state,
@@ -4050,10 +4111,18 @@ fn synthesize_surface_atomic_proposition(
         // A `uint32` equality's constant whose word reads negative as an
         // `int32` is written as its `uint32` value: the word it compares is
         // the same either way, but `-56` beside a `uint32` value would read
-        // as a claim it cannot satisfy. Smaller constants read alike.
+        // as a claim it cannot satisfy. A smaller constant reads alike beside
+        // a `uint32` expression, which gives it that type; beside another
+        // literal nothing does, so it keeps its suffix: `0u32 != 4000000000u32`,
+        // not `0 != 4000000000u32`.
+        let sibling = if std::ptr::eq(term, left) {
+            right
+        } else {
+            left
+        };
         if unsigned_word_equality
             && let Some(bits) = term.constant32()
-            && bits >= 1 << 31
+            && (bits >= 1 << 31 || sibling.constant32().is_some())
         {
             return Some(SyntaxTerm::ProgramExpression(
                 crate::kernel::program_expression::uint32_literal(bits),
@@ -5202,6 +5271,49 @@ fn binder_addressed_pointer_at_address(
 /// A whole pointer: a binder's own value by the binder, another value at a
 /// binder's address from its retained form, and any other pointer through
 /// the address routes.
+/// A predicate's pointer argument, at the view the kernel passed.
+fn raise_predicate_pointer_argument(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let expression =
+        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    spelled_at_character_view(expression, pointer.program_type())
+}
+
+/// `expression`, an address route's spelling, at the pointer type `view`.
+/// The address routes name an allocation by its region, which lowers at the
+/// pointer type that region recorded; a character view of it, such as C's
+/// `(unsigned char *)(void *)p`, is spelled through `void *`, whose
+/// conversion to a character pointer keeps the value (C11 6.3.2.3p7).
+fn spelled_at_character_view(expression: SyntaxTerm, view: ProgramType) -> Option<SyntaxTerm> {
+    let SyntaxTerm::RegionAllocation(region) = &expression else {
+        return Some(expression);
+    };
+    if !view.is_character_pointer() {
+        return Some(expression);
+    }
+    let recorded = SYNTHESIS_RECORDED_POINTS.with(|points| {
+        Some(
+            points
+                .borrow()
+                .as_ref()?
+                .region_allocation(region)
+                .ok()?
+                .program_type(),
+        )
+    })?;
+    if recorded == view {
+        return Some(expression);
+    }
+    synthesize_observation_operand(
+        synthesize_observation_operand(expression, ProgramType::VoidPointer)?,
+        view,
+    )
+}
+
 fn raise_whole_pointer(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
@@ -5213,13 +5325,38 @@ fn raise_whole_pointer(
         Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
             synthesize_pointer_equality_operand(pointer, parameter_binding, state, bound_variables)
         }
-        None => synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        ),
+        None => exact_pointer_holder(pointer, state)
+            .map(SyntaxTerm::ProgramExpression)
+            .or_else(|| {
+                synthesize_surface_pointer_expression(
+                    pointer.address(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            }),
     }
+}
+
+/// A C local that holds exactly this pointer names it. Several locals can
+/// hold pointers at one address, such as `rb` and a `container_of` result
+/// converted to another struct type with other bounds. The address routes
+/// name a pointer by its address alone, so they could pick a local whose
+/// name lowers to that other pointer. One probe of the held-address index.
+fn exact_pointer_holder(
+    value: &crate::kernel::Pointer,
+    state: &ExecutionState,
+) -> Option<ProgramExpression> {
+    state
+        .locals()
+        .pointer_objects_at(value.address())
+        .find_map(|(name, held)| {
+            crate::instrumentation::record_deterministic_work(1);
+            (held == value
+                && held.program_type() == value.program_type()
+                && has_surface_iterator_binding(name))
+            .then(|| ProgramExpression::Variable(surface_local_name(name)))
+        })
 }
 
 fn raise_constructor_pointer(
@@ -7466,14 +7603,7 @@ fn synthesize_parameter_field_pointer_value(
             let base_expression = ProgramExpression::Variable(
                 crate::surface::surface_parameter_binding(parameter.binding_name()),
             );
-            let lowered_pointer = if field.offset_bytes() == 0 {
-                base_expression.clone()
-            } else {
-                ProgramExpression::PointerOffsetBytes {
-                    pointer: Box::new(base_expression.clone()),
-                    bytes: field.offset_bytes().into(),
-                }
-            };
+            let lowered_pointer = owner_member_pointer(&base_expression, field);
             return Some(SyntaxTerm::Field {
                 pointee_struct: None,
                 base: Box::new(program_operand(base_expression)),
@@ -7518,7 +7648,7 @@ fn synthesize_parameter_field_pointer_value(
                 field: field_name.clone(),
                 field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
-                    pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                    pointer: Box::new(owner_member_pointer(&owner.base, field)),
                     value_type,
                     volatile: false,
                     pointee_constant: field.pointee_is_constant(),
@@ -7699,6 +7829,64 @@ fn synthesize_cell_place(
     Some((synthesize_memory_load(address, load_type), load_type))
 }
 
+/// The value field of a by-value struct parameter's input object at
+/// `pointer`, spelled `p.f` as the parser builds it. The input object is the
+/// parameter's retained argument, so the field is found from the parameter's
+/// layout and that argument, never from the names a state holds.
+fn by_value_parameter_input_field(
+    pointer: &Address,
+    value_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<(SyntaxTerm, ProgramType)> {
+    let (parameter, input) = parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .filter(|(parameter, _)| parameter.is_struct_value())
+        .find_map(|(parameter, argument)| {
+            let input = argument.pointer_literal()?;
+            (input.base == pointer.base).then_some((parameter, input))
+        })?;
+    let offset = pointer
+        .element_index_from_base_with_width(input, 1)?
+        .as_const()?;
+    let (name, field) = parameter
+        .struct_layout()?
+        .fields()
+        .iter()
+        .find(|(_, field)| field.offset_bytes() == offset)?;
+    let declared = field.interface_type().to_kernel_type();
+    // An embedded aggregate or array field has no value of its own to read.
+    if field.struct_name().is_some()
+        || field.union_name().is_some()
+        || field.array_element_width().is_some()
+        || !place_names_read_at(value_type, declared)
+    {
+        return None;
+    }
+    let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
+        parameter.binding_name(),
+    ));
+    Some((
+        SyntaxTerm::Field {
+            pointee_struct: None,
+            base: Box::new(program_operand(base.clone())),
+            field: name.clone(),
+            field_type: Some(field.interface_type()),
+            lowered: ProgramExpression::TypedLoad {
+                pointer: Box::new(owner_member_pointer(&base, field)),
+                value_type: declared,
+                volatile: false,
+                pointee_constant: field.pointee_is_constant(),
+                access_class: None,
+                source: Default::default(),
+            },
+            offset_bytes: field.offset(),
+        },
+        declared,
+    ))
+}
+
 /// The field of a global or static struct object at `pointer`, spelled
 /// through the object's declaration and read at the field's declared type.
 fn synthesize_storage_field(
@@ -7868,6 +8056,16 @@ fn synthesize_spelled_point_read(
             selects_at(state, value_type)
         }
     };
+    // A by-value struct parameter's input object is read only at entry, as
+    // `old(p.f)`: after the body binds its own copy, the bare name `p` names
+    // the copy, whichever object the current state's locals hold.
+    if let Some((field, ty)) =
+        by_value_parameter_input_field(pointer, value_type, parameter_binding)
+        && let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+        && (unchanged_at(&entry) || selects_at(&entry, ty))
+    {
+        return Some((SyntaxTerm::Old(Box::new(field)), ty));
+    }
     if selects_version(state) {
         return expression(state);
     }
@@ -9462,7 +9660,7 @@ fn synthesize_local_struct_pointer_field(
                 field: field_name.clone(),
                 field_type: Some(field.interface_type()),
                 lowered: ProgramExpression::TypedLoad {
-                    pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                    pointer: Box::new(owner_member_pointer(&owner.base, field)),
                     value_type,
                     volatile: false,
                     pointee_constant: field.pointee_is_constant(),
@@ -9794,14 +9992,7 @@ fn synthesize_parameter_field_load_matching(
         let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
             parameter.binding_name(),
         ));
-        let field_pointer = if offset_bytes == 0 {
-            base.clone()
-        } else {
-            ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(base.clone()),
-                bytes: offset_bytes.into(),
-            }
-        };
+        let field_pointer = owner_member_pointer(&base, field);
         return Some(SyntaxTerm::Field {
             pointee_struct: None,
             base: Box::new(program_operand(base)),
@@ -9864,7 +10055,7 @@ fn synthesize_local_field_load_matching(
             field: field_name.clone(),
             field_type: Some(field.interface_type()),
             lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(owner_field_pointer(&owner.base, field.offset_bytes())),
+                pointer: Box::new(owner_member_pointer(&owner.base, field)),
                 value_type,
                 volatile: false,
                 pointee_constant: field.pointee_is_constant(),
@@ -10776,9 +10967,20 @@ fn synthesize_pointer_equality_operand(
         None => {}
     }
     // A pointer converted from an integer word is the written conversion,
-    // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
-    // names its pointer type.
+    // `(word) as (T *)`, unless a C local holds exactly this conversion: the
+    // assignment that made it retains that local's name for it.
     if let Some(operand) = value.integer_cast_operand() {
+        if let Some(local) = state
+            .locals()
+            .pointer_objects_in_block(&value.base)
+            .find_map(|(name, held)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (held == value && has_surface_iterator_binding(name))
+                    .then(|| ProgramExpression::Variable(surface_local_name(name)))
+            })
+        {
+            return Some(SyntaxTerm::ProgramExpression(local));
+        }
         use crate::surface::proof::raise_lower_audit::note_reason;
         // The word is unsigned; spelled from its bare bits, a 64-bit read
         // would default to `int64` and lower with a conversion.
@@ -10843,7 +11045,13 @@ fn synthesize_pointer_equality_operand(
             } else {
                 None
             };
-            synthesize_integer_pointer_cast(word, value.program_type(), mask_on_left, read_at_cast)
+            synthesize_integer_pointer_cast(
+                word,
+                value.program_type(),
+                pointee_struct_tag(value),
+                mask_on_left,
+                read_at_cast,
+            )
         };
         let cast = match &split_origin {
             Some(origin)
@@ -10897,23 +11105,7 @@ fn synthesize_pointer_equality_operand(
         }
         _ => {}
     }
-    // A C local that holds exactly this pointer names it. Several locals can
-    // hold pointers at one address, such as `rb` and a `container_of`
-    // result converted to another struct type with other bounds; the
-    // address routes below name a pointer by its address alone, so they
-    // could pick a local whose name lowers to that other pointer.
-    if let Some(local) =
-        state
-            .locals()
-            .pointer_objects_at(value.address())
-            .find_map(|(name, held)| {
-                crate::instrumentation::record_deterministic_work(1);
-                (held == value
-                    && held.program_type() == value.program_type()
-                    && has_surface_iterator_binding(name))
-                .then(|| ProgramExpression::Variable(surface_local_name(name)))
-            })
-    {
+    if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
     let mut expression = synthesize_pointer_equality_address(
@@ -10938,9 +11130,19 @@ fn synthesize_pointer_equality_operand(
 
 /// A historic read's point wraps the complete cast, which Surface parses
 /// as a C expression at that point. A literal mask can move with the read.
+/// The struct a pointer's declared object class names, which a written
+/// conversion spells as `(struct tag *)`.
+fn pointee_struct_tag(pointer: &crate::kernel::Pointer) -> Option<String> {
+    match pointer.object_class()? {
+        crate::kernel::effective_type::CAccessClass::Struct(class) => Some(class.tag().to_string()),
+        _ => None,
+    }
+}
+
 fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
     target_type: ProgramType,
+    pointee_struct: Option<String>,
     mask_on_left: Option<bool>,
     read_at_cast: Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
@@ -10956,6 +11158,16 @@ fn synthesize_integer_pointer_cast(
             None => read,
         };
         let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
+        // The node the parser builds for the written cast, so the raised
+        // cast lowers as the written one does.
+        let Some(pointee_struct) = pointee_struct.clone() else {
+            return Some(crate::surface::lowering::click_cast_term(
+                word,
+                target_type,
+                false,
+                false,
+            ));
+        };
         Some(crate::surface::lowering::contract_c_unary(
             word,
             ProgramExpression::Cast {
@@ -10963,7 +11175,7 @@ fn synthesize_integer_pointer_cast(
                 target_type,
                 integer_mode: crate::kernel::IntegerCastMode::Standard,
                 pointee_struct_size: None,
-                pointee_struct: None,
+                pointee_struct: Some(pointee_struct),
                 pointee_volatile: false,
                 pointee_constant: false,
                 explicit_qualification: false,
@@ -11007,7 +11219,7 @@ fn synthesize_pointer_equality_address(
     ) {
         synthesize_observation_operand(expression, program_type)
     } else {
-        Some(expression)
+        spelled_at_character_view(expression, program_type)
     }
 }
 
@@ -11593,18 +11805,16 @@ fn recorded_point_of_pointer_read(
 /// current state's instance holds it at that field, and otherwise the
 /// spelling its mint gives it (`spell_minted_model_field`).
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let origin = state.model_field_origin(variable)?.clone();
+    let origin = model_field_origin_on_path(variable, state)?;
     // The current state holds the value where its last recorded move put it;
     // the earlier states read below hold it where it was minted.
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     state: &ExecutionState| {
         let owner = holder.owner.as_ref()?;
         let instance = state.resource_instance_at_path(holder.identity, &[])?;
-        matches!(
-            instance.fields().get(holder.field_index),
-            Some(crate::kernel::ResourceFieldValue::Program(crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(held)))) if *held.variable() == variable
-        )
-        .then_some(())?;
+        if scalar_model_field_variable(instance.fields(), holder.field_index)? != variable {
+            return None;
+        }
         // The field's declared C type, as the parser's elaboration records it.
         let crate::kernel::ResourceFieldType::Program(interface_type) =
             instance.schema().fields().get(holder.field_index)?.1
@@ -11624,11 +11834,49 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
             point_scoped: false,
         }))
     };
-    let minted = origin.minted_holder();
-    if let Some(field) = field_at(&origin.current_holder(), state) {
+    if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {
         return Some(field);
     }
-    spell_minted_model_field(&origin, |state| field_at(&minted, state))
+    spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
+}
+
+fn scalar_model_field_variable(
+    fields: &crate::kernel::ResourceFieldValues,
+    index: usize,
+) -> Option<Variable> {
+    if let Some(slot) = fields.retained_program_slot(index)
+        && MachineIntegerType::from_program_type(slot.program_type()).is_some()
+        && let Some(root) = slot.root()
+        && let crate::kernel::KernelTermNode::Variable(variable) = root.node()
+    {
+        return Some(*variable);
+    }
+
+    let value = fields.get(index)?.as_program_value()?;
+    if matches!(value, ProgramValue::PointerInteger(_)) {
+        return None;
+    }
+    MachineIntegerType::from_program_type(value.program_type())?;
+    crate::kernel::proof::term_rewrite::program_declaration_variable(value)
+}
+
+/// The instance field that holds a model-field value in the state being
+/// read, spelled by the binder that names that instance in the proof's
+/// current scope. Raising outside a proof has no scope and keeps the
+/// holder's own spelling.
+fn current_holder_in_scope(
+    origin: &crate::kernel::model_fields::ModelFieldOrigin,
+) -> crate::kernel::model_fields::ModelFieldHolder {
+    let mut holder = origin.current_holder();
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        if let Some(points) = slot.borrow().as_ref() {
+            holder.owner = points
+                .scope_names()
+                .name_of(holder.identity)
+                .map(std::sync::Arc::from);
+        }
+    });
+    holder
 }
 
 /// The spelling of a model-field value the state being read no longer
@@ -11637,9 +11885,14 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
 /// `at(<point>, o.f)` at the loop head or join it was minted at. One name
 /// lookup, and `field_at` confirms in O(1) that the state there holds this
 /// very value; otherwise the raise is refused with a reason naming why.
+/// Outside a contract entry, the instance is spelled by the binder that named
+/// it in the proof scope recorded at that point.
 fn spell_minted_model_field(
     origin: &crate::kernel::model_fields::ModelFieldOrigin,
-    field_at: impl Fn(&ExecutionState) -> Option<SyntaxTerm>,
+    field_at: impl Fn(
+        &crate::kernel::model_fields::ModelFieldHolder,
+        &ExecutionState,
+    ) -> Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
     use crate::kernel::model_fields::ModelMint;
     let refuse = |reason: &'static str| {
@@ -11649,7 +11902,9 @@ fn spell_minted_model_field(
     match &origin.minted_by {
         // A contract-entry value is read at the entry, as `old`.
         ModelMint::ContractEntry { .. } => {
-            let field = SYNTHESIS_ENTRY_STATE.with(|slot| field_at(slot.borrow().as_ref()?));
+            let minted = origin.minted_holder();
+            let field =
+                SYNTHESIS_ENTRY_STATE.with(|slot| field_at(&minted, slot.borrow().as_ref()?));
             match field {
                 Some(field) => Some(SyntaxTerm::Old(Box::new(field))),
                 None => refuse("model field: the contract entry it was minted at does not hold it"),
@@ -11673,7 +11928,25 @@ fn spell_minted_model_field(
                     });
                     return None;
                 };
-                let Some(field) = field_at(state) else {
+                let Some(owner) = points
+                    .as_ref()
+                    .and_then(|points| points.scope_binder_at(&selector, origin.identity))
+                else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!(
+                            "model field: no proof binder names its instance at `{}`, where its {minted_by:?} mint is named",
+                            crate::surface::diagnostics::describe_program_point_selector(&selector)
+                        )
+                    });
+                    return None;
+                };
+                let holder = crate::kernel::model_fields::ModelFieldHolder {
+                    identity: origin.identity,
+                    field: origin.field.clone(),
+                    field_index: origin.field_index,
+                    owner: Some(std::sync::Arc::from(owner)),
+                };
+                let Some(field) = field_at(&holder, state) else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
                             "model field: the state named `{}` by its {minted_by:?} mint does not hold it",
@@ -11955,7 +12228,7 @@ fn synthesize_surface_algebraic_unaudited(
             }) {
                 return Some(local);
             }
-            let origin = state.model_field_origin(*variable)?.clone();
+            let origin = model_field_origin_on_path(*variable, state)?;
             // As for a scalar field: the current state holds the value where
             // its last recorded move put it, earlier states where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
@@ -11984,11 +12257,10 @@ fn synthesize_surface_algebraic_unaudited(
                     point_scoped: false,
                 }))
             };
-            let minted = origin.minted_holder();
-            if let Some(field) = field_at(&origin.current_holder(), state) {
+            if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {
                 return Some(field);
             }
-            spell_minted_model_field(&origin, |state| field_at(&minted, state))
+            spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
         }
 
         crate::kernel::AlgebraicTermNode::MemoryLoad { point, pointer }

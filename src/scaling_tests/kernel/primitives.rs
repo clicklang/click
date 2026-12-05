@@ -143,3 +143,55 @@ fn rigid_type_lookup_is_indexed_in_registered_types() {
         assert_eq!(work, 5, "registered growth={size}");
     }
 }
+
+/// The condition side index orders its keys by a hash first. A lookup that
+/// misses charges no work, and a hit charges one walk of the key it finds,
+/// whatever the depth of the stored keys. The keys share every operator and
+/// differ only in their innermost leaf, the last place a structural walk of
+/// two keys would reach.
+#[test]
+fn condition_side_index_lookups_charge_only_the_key_found() {
+    use crate::kernel::assumptions::NumericWordKey;
+    use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+    let mut hits = Vec::new();
+    for depth in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let side = |leaf: u64| {
+            let mut word = OldMachineTerm::var(Variable(931_000 + leaf));
+            for _ in 0..depth {
+                word = OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    word,
+                    OldMachineTerm::constant(1),
+                );
+            }
+            NumericWordKey::Compound(ScalarStorageKey::native(&word))
+        };
+        let key = |leaf: u64| ConditionMatchKey::Equal([side(leaf), side(leaf + 1_000)]);
+        let index = (0..64).fold(ConditionSideIndex::default(), |index, leaf| {
+            index.with_inserted(key(leaf), Default::default())
+        });
+        let probes = (64..96).map(key).collect::<Vec<_>>();
+        let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
+            probes
+                .iter()
+                .filter(|probe| index.get(probe).is_some())
+                .count()
+        });
+        assert_eq!(found, 0, "depth {depth}: no probe is filed");
+        assert_eq!(
+            missing, 0,
+            "depth {depth}: 32 missing lookups charge {missing}"
+        );
+        let probe = key(5);
+        let (found, hit) =
+            crate::instrumentation::measure_deterministic_work(|| index.get(&probe).is_some());
+        assert!(found, "depth {depth}: a rebuilt key is found");
+        hits.push((depth, hit));
+    }
+    assert!(
+        hits.iter().all(|&(depth, hit)| hit <= 4 * depth + 16),
+        "one hit charges one walk of the key found: {hits:?}"
+    );
+}

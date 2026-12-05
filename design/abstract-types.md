@@ -309,6 +309,16 @@ Each step is one pull request.
      struct's derived drop glue at `T` is step 5. Acceptance case 3 holds.
 5. Derived type resources and drop glue for generic structs and enums (case
    4), then a first library container with its own `type` declaration.
+   - Non-recursive generic structs (implemented; `wrap_value`,
+     `discard_wrap` and `wrap_nested` in
+     `design/charon-trial/owned-generics`): a generic struct with no box
+     field owns what its fields' values own, `Wrap<T>(w)` is `T(w.value)`,
+     written out transparently; a by-value value or result of one moves it;
+     its drop is `mem::drop<Wrap<T>>`, a step consuming it, with no glue
+     function. A struct holding a box (a list's node) keeps its sidecar's
+     glue contract and its own resource. A named `Wrap<T>(v)` resource needs
+     field access on a value in a resource body, which resource bodies do not
+     have.
 
 Acceptance case 5 is part of every step.
 
