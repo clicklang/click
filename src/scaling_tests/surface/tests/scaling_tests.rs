@@ -12219,6 +12219,86 @@ fn struct_value_equality_costs_what_its_six_field_equalities_cost() {
     check_struct_value_equality_cost(6);
 }
 
+/// Whole-struct equality follows a field's read back across the writes
+/// between its copy and the claim, one indexed lookup per write: `f0` is
+/// copied, then `stores` separate stores run before `f1` is copied.
+fn struct_field_bridge_work(stores: usize, claim: &str) -> usize {
+    let writes = (0..stores)
+        .map(|index| format!("other[{index}] = {index};"))
+        .collect::<String>();
+    let program = format!(
+        "struct pair {{ int32 f0; int32 f1; }}; void copy(struct pair* dst, const struct pair* src, int32* other) {{ dst->f0 = src->f0; {writes} dst->f1 = src->f1; }}"
+    );
+    let source = format!(
+        "verifying \"probe.c\"; void copy(struct pair* dst, const struct pair* src, int32* other) {{ owns *dst; views *src; owns other[0..{stores}]; requires separate(memory(*dst), memory(*src)); requires separate(memory(other[0..{stores}]), memory(*src)); ensures {claim}; }}"
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        verify_c_sources(&source, &[("probe.c", program.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{stores} stores, `{claim}`: {}", error.message()));
+    work
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multi-size struct copies across separate stores"]
+fn struct_field_bridge_follows_writes_back_linearly() {
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let samples = [4, 8, 16, 32].map(|stores| {
+        let claim = struct_field_bridge_work(stores, "*dst == *src");
+        let control = struct_field_bridge_work(stores, "true");
+        (stores, claim.saturating_sub(control))
+    });
+    eprintln!("struct field bridge work beyond stepping: {samples:?}");
+    // Each write crossed adds one lookup, one separation and one preserve.
+    for pair in samples.windows(2) {
+        let (smaller, larger) = (pair[0].1, pair[1].1);
+        assert!(
+            larger <= smaller * 5 / 2 + 256,
+            "crossing writes is not linear: {samples:?}"
+        );
+    }
+}
+
+/// Recorded points that change no memory, such as proof marks after the
+/// copy, add no hop: the claim costs the same however many follow. The
+/// bridge used to take its regions from the eight newest recorded points,
+/// so a few marks hid the copies from it.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multi-size struct copies beside unrelated recorded points"]
+fn struct_field_bridge_ignores_unrelated_recorded_points() {
+    verify_c_sources("theorem warm() { ensures true by close(); }", &[]).unwrap();
+    let program = "struct quad { int32 f0; int32 f1; int32 f2; int32 f3; }; void copy(struct quad* dst, const struct quad* src) { dst->f0 = src->f0; dst->f1 = src->f1; dst->f2 = src->f2; dst->f3 = src->f3; }";
+    let work = |marks: usize, claim: &str| {
+        let marks = (0..marks)
+            .map(|index| format!(" mark m{index};"))
+            .collect::<String>();
+        let source = format!(
+            "verifying \"probe.c\"; void copy(struct quad* dst, const struct quad* src) {{ owns *dst; views *src; requires separate(memory(*dst), memory(*src)); ensures {claim}; }} by {{ step(); step(); step(); step(); step();{marks} }}"
+        );
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            verify_c_sources(&source, &[("probe.c", program)])
+        });
+        result.unwrap_or_else(|error| panic!("`{claim}`: {}", error.message()));
+        work
+    };
+    let samples = [0, 8, 32, 128].map(|marks| {
+        (
+            marks,
+            work(marks, "*dst == *src").saturating_sub(work(marks, "true")),
+        )
+    });
+    eprintln!("struct field bridge work beside unrelated points: {samples:?}");
+    let base = samples[0].1;
+    assert!(
+        samples
+            .iter()
+            .all(|(_, work)| work.abs_diff(base) <= base / 8 + 64),
+        "unrelated recorded points changed the claim's work: {samples:?}"
+    );
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 10s in the parallel gate"]
