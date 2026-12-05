@@ -3614,6 +3614,48 @@ fn a_rewritten_native_goal_stays_native() {
     );
 }
 
+/// Rewriting `x` by `0` in a conditional whose guard reads an inner
+/// conditional on `x == 0u64` selects the outer arm, as lowering does for
+/// the rewritten goal's spelling, though the inner closed guard
+/// `0u64 == 0u64` stays retained. From
+/// `mdtests/pure_conditional_compound_guards.md`.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn a_rewrite_selects_the_arm_its_changed_guard_decides() {
+    let source = r#"
+function or_value(x: uint64, y: uint64) -> int32 {
+    if x == 0 or y == 1 { 7 } else { 9 }
+}
+theorem or_left(x: uint64, y: uint64) {
+    requires x == 0;
+    ensures or_value(x, y) == 7 by {
+        unfold(or_value(x, y));
+        rewrite(x, 0);
+        close();
+    }
+}
+"#;
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &[]).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic.
+    let rewritten = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        .collect::<Vec<_>>();
+    assert!(!rewritten.is_empty(), "the rewrite records its goal");
+    let differing = rewritten
+        .iter()
+        .filter(|fields| fields.first() != Some(&"same"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the rewritten goal round-trips: {differing:#?}"
+    );
+}
+
 /// A closed `uint32` equality keeps both literals' suffixes when raised:
 /// `4294967295u32 == 0u32`, not `4294967295u32 == 0`, whose unsuffixed `0`
 /// beside another literal lowers to a different comparison. From

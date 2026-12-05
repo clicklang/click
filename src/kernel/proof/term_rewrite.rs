@@ -8726,8 +8726,24 @@ impl<'a> TermRewrite<'a> {
                 else_term,
             } => {
                 let preserve = self.preserves_machine_conditional(condition);
-                let condition = self.rewrite_conditional_guard(condition, preserve);
-                if !preserve && let Some(value) = condition.producer_view().constant() {
+                let original = condition;
+                let condition = self.rewrite_conditional_guard(original, preserve);
+                // A changed guard selects its arm as lowering does for the
+                // written conditional: rewriting `x` by `0` in
+                // `if (if x == 0u64 { 1 } else { y }) == 1 { 7 } else { 9 }`
+                // gives `7`, though the inner guard stays retained.
+                let truth = if preserve {
+                    None
+                } else {
+                    condition.producer_view().constant().or_else(|| {
+                        (!condition
+                            .producer_view()
+                            .syntax_equal(original.operand_view()))
+                        .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
+                        .flatten()
+                    })
+                };
+                if let Some(value) = truth {
                     return self.bits(if value { then_term } else { else_term });
                 }
                 let then_term = self.bits(then_term);
