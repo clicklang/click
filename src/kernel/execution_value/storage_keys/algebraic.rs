@@ -202,7 +202,19 @@ impl AlgebraicStorageKey {
         }
         Self::field(&KernelTermImport::for_exact_field_inputs().match_field(value))
     }
+    /// A field's key depends only on its term, so it is memoized by term id
+    /// as [`for_root`] memoizes algebraic nodes: re-keying a constructor whose
+    /// fields are unchanged costs one lookup per field.
     pub(in crate::kernel) fn field(root: &KernelTerm) -> Self {
+        if let Some(key) = FIELD_KEYS.with(|keys| keys.borrow().get(&root.id()).cloned()) {
+            crate::instrumentation::record_deterministic_work(1);
+            return key;
+        }
+        let key = Self::field_uncached(root);
+        FIELD_KEYS.with(|keys| keys.borrow_mut().insert(root.id(), key.clone()));
+        key
+    }
+    fn field_uncached(root: &KernelTerm) -> Self {
         // AlgebraicValue has Program / Integer / Algebraic order; call arguments
         // have an extra SharedMachine arm, whose original carrier is retained.
         let argument = Self::argument(root, None);
@@ -397,10 +409,12 @@ impl Default for Interner {
 thread_local! {
     static INTERNED: std::cell::RefCell<Interner> = Default::default();
     static KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default();
+    static FIELD_KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default();
     static VARIABLE_KEYS: std::cell::RefCell<std::collections::HashMap<(AlgebraicType, Variable), AlgebraicStorageKey>> = Default::default();
 }
 pub(super) fn clear_session_key_memos() {
     KEYS.with(|keys| keys.borrow_mut().clear());
+    FIELD_KEYS.with(|keys| keys.borrow_mut().clear());
     VARIABLE_KEYS.with(|keys| keys.borrow_mut().clear());
     let previous = INTERNED.with(|interned| std::mem::take(&mut *interned.borrow_mut()));
     drop(previous);
