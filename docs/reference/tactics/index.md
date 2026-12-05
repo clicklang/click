@@ -2779,7 +2779,11 @@ state must hold any resources listed in the interface.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).
 
 A `match ... ensuring` in a `maintain` body rejoins before the rest of
-the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`).
+the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`). The
+rest of the body keeps the facts every arm establishes, including those about
+the head of the pass, spelled `at(loop(i).head, ...)`
+(`mdtests/loop_body_proof_match_shared_continuation.md`), and not a fact only
+some arms establish (`mdtests/loop_body_proof_match_keeps_only_common_facts.md`).
 
 The constructor equation is an entry assumption of the whole function only
 when the `match` ran before any C step. Proposition proof arms use fresh,
