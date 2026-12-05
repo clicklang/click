@@ -388,16 +388,30 @@ fn subslice_of(slice: &str, start: &str, end: &str) -> String {
     format!("{slice}[{start}..{end}]")
 }
 
+/// The type both sides of `left == right` declare, where it owns a cell
+/// through itself, in the function whose places are printed.
+fn declared_owning_type(
+    left: &SyntaxTerm,
+    right: &SyntaxTerm,
+) -> Option<crate::surface::parser::DeclaredRustType> {
+    with_rust_loop_spelling(|loops| {
+        crate::surface::parser::declared_owning_comparison(left, right, &loops.declared_values)
+    })
+}
+
 /// `left == right` compares only the direct parts of two values whose
 /// declared type owns a cell through itself, as a raised fact does: the
 /// spelling of that part, which `left` is cast to so the comparison reads
 /// back as itself and not as the values' equality
 /// (`design/abstract-types.md`, "Values that own memory, and `==`").
 pub(crate) fn direct_part_cast(left: &SyntaxTerm, right: &SyntaxTerm) -> Option<String> {
-    with_rust_loop_spelling(|loops| {
-        crate::surface::parser::declared_owning_comparison(left, right, &loops.declared_values)?
-            .direct_part_spelling()
-    })
+    declared_owning_type(left, right)?.direct_part_spelling()
+}
+
+/// Whether `left` and `right` are two values of one declared type that owns
+/// a cell through itself, so `left == right` compares their cells too.
+pub(crate) fn compares_owned_cells(left: &SyntaxTerm, right: &SyntaxTerm) -> bool {
+    declared_owning_type(left, right).is_some()
 }
 
 /// The Rust spelling of the function last checked, kept with a returned

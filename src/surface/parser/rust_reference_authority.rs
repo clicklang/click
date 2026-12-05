@@ -241,27 +241,29 @@ impl DeclaredRustType {
         self.owned_cell().is_some()
     }
 
-    /// The C spelling of a value of this type's direct part, which a cast
-    /// to it names alone: a box's is its address, `uint32*` for `Box<u32>`.
+    /// The Rust spelling of a value of this type's direct part, which a
+    /// cast to it names alone: a box's is its address, `*mut u32` for
+    /// `Box<u32>` and `*mut T` for `Box<T>`. A type parameter keeps this
+    /// spelling at each instance, `*mut Box<u32>` at `T = Box<u32>`.
     pub(in crate::surface) fn direct_part_spelling(&self) -> Option<String> {
-        if let Some(cell) = self.owned_cell() {
-            return Some(format!("{}*", cell?.direct_part_spelling()?));
-        }
+        Some(format!("*mut {}", self.owned_cell()??))
+    }
+}
+
+impl std::fmt::Display for DeclaredRustType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.name)?;
         if !self.arguments.is_empty() {
-            return None;
+            formatter.write_str("<")?;
+            for (index, argument) in self.arguments.iter().enumerate() {
+                if index > 0 {
+                    formatter.write_str(", ")?;
+                }
+                write!(formatter, "{argument}")?;
+            }
+            formatter.write_str(">")?;
         }
-        Some(match self.name.as_str() {
-            "u8" => "uint8".into(),
-            "u16" => "uint16".into(),
-            "u32" => "uint32".into(),
-            "u64" => "uint64".into(),
-            "i8" => "int8".into(),
-            "i16" => "int16".into(),
-            "i32" => "int32".into(),
-            "i64" => "int64".into(),
-            "bool" => "bool".into(),
-            _ => return None,
-        })
+        Ok(())
     }
 }
 
@@ -305,6 +307,23 @@ pub(in crate::surface) fn declared_type_of(
         } => declared_type_of(inner, values),
         _ => None,
     }
+}
+
+/// Whether `term` is, or reads through, a parameter by name rather than
+/// `result`: its value is the one the parameter held at entry.
+pub(in crate::surface) fn names_parameter(term: &SyntaxTerm) -> bool {
+    let mut expression = match term {
+        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+            return name != "result";
+        }
+        SyntaxTerm::ProgramExpression(expression) => expression,
+        SyntaxTerm::CUnary { operand, .. } => return names_parameter(operand),
+        _ => return false,
+    };
+    while let ProgramExpression::Load(inner) = expression {
+        expression = inner;
+    }
+    matches!(expression, ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) if name != "result")
 }
 
 /// The type both sides of `left == right` declare, where it owns a cell
