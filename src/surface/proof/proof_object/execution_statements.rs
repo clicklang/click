@@ -2350,6 +2350,10 @@ impl<'a> Proof<'a> {
         for fact in &added {
             proof_facts = proof_facts.with_kernel_checked_fact(fact.clone());
         }
+        // Later loops' facts load from states derived from this loop's exit
+        // state. Reserving it once here lets each of them reserve only what
+        // differs, instead of walking back through every earlier loop.
+        proof_facts = proof_facts.with_reserved_state_memory(&execution.core.state);
         // Retain the expanded loop clause as checked evidence so
         // whole-claim expansion serializes it without consulting the
         // transitional builder record.

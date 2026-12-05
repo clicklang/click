@@ -7120,6 +7120,39 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
 /// names: the variables to reserve beyond those, with `reserved` extended
 /// by the states the collection met, whose variables the reserved ones
 /// then include.
+/// The variables of `memory` a fact set does not already reserve through
+/// `reserved`, which afterwards holds `memory`'s state as reserved: a later
+/// fact naming a state derived from it reserves only what differs.
+pub(in crate::kernel) fn memory_variables_reserving(
+    memory: &crate::kernel::primitives::SharedMemory,
+    reserved: &mut ReservedStates,
+) -> BTreeSet<Variable> {
+    struct Restore(Option<StateReservation>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STATE_RESERVATION.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = STATE_RESERVATION.with(|cell| {
+        cell.borrow_mut().replace(StateReservation {
+            reserved: reserved.variables.clone(),
+            met: BTreeSet::new(),
+            bound_reserved: reserved.bound.clone(),
+            bound_walked: BTreeSet::new(),
+        })
+    });
+    let restore = Restore(previous);
+    let mut variables = BTreeSet::new();
+    extend_with_state_variables(memory, WholeCount::Uncharged, &mut variables);
+    if let Some(reservation) = STATE_RESERVATION.with(|cell| cell.borrow_mut().take()) {
+        for retained_state in reservation.met {
+            reserved.variables = reserved.variables.with_value(retained_state);
+        }
+    }
+    drop(restore);
+    variables
+}
+
 pub(in crate::kernel) fn proposition_variables_reserving(
     proposition: &Proposition,
     reserved: &mut ReservedStates,
