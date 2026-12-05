@@ -2978,7 +2978,9 @@ void f(struct node* p) {
         assert_eq!(report.matches("\ngoal: ").count(), 1, "{report}");
         assert!(report.contains("child `right`, argument 1"), "{report}");
         assert!(report.contains("supplied: at("), "{report}");
-        assert!(report.contains("required: 0"), "{report}");
+        // The parent body's read of `id->right` keeps its written address;
+        // the stored 0 the alias `p == id` selects enters as a side equation.
+        assert!(report.contains("required: pointer_read("), "{report}");
         assert!(report.contains("at(region(1).entry, p)->right"), "{report}");
         let have = report.split("have p->right == link").nth(1).unwrap();
         let added = have.lines().find(|line| line.contains("adds")).unwrap();
