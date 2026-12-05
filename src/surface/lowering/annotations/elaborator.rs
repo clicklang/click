@@ -47,7 +47,7 @@ impl<'a> Elaborator<'a> {
     /// An `Elaborator` for `function`'s contract, from its declarations
     /// alone, with no lowerer and no kernel state.
     pub(super) fn of_function(
-        function: &crate::languages::interface::ImportedFunction,
+        function: &'a crate::languages::interface::ImportedFunction,
         definitions: SpecDefinitions<'a>,
     ) -> Self {
         Elaborator {
@@ -1602,6 +1602,9 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
 ) -> ElaboratedProofClause<'s> {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
+    // A proof clause reads a statement's locals from the state its proof
+    // recorded there; it builds no source layout of its own.
+    declarations.statement_declarations = None;
     let values = PersistentBinderMap::default();
     let declared = super::declared_scope::DeclaredScope {
         declarations: &declarations,

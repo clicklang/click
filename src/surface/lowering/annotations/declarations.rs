@@ -88,16 +88,17 @@ impl<'a> AnnotationLowerer<'a> {
             parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
             spelled_local_types: Default::default(),
             aggregate_parameters: self.aggregate_parameters.clone(),
-            statement_declarations: self.statement_declarations.clone(),
+            statement_declarations: None,
         }
     }
 }
 
-impl Declarations<'static> {
+impl<'a> Declarations<'a> {
     /// The declarations of `function` alone, with no lowering context: its
-    /// parameters, result and pointer elements, and its global and static
-    /// objects. What a function contract's clauses can name.
-    pub(super) fn of_function(function: &crate::languages::interface::ImportedFunction) -> Self {
+    /// parameters, result and pointer elements, its global and static
+    /// objects, and the locals in scope at each of its statements. What a
+    /// function contract's clauses can name.
+    pub(super) fn of_function(function: &'a crate::languages::interface::ImportedFunction) -> Self {
         Declarations {
             source_bindings: None,
             entry_state: None,
@@ -153,7 +154,7 @@ impl Declarations<'static> {
                 .map(|parameter| parameter.name().to_string())
                 .collect::<BTreeSet<_>>()
                 .into(),
-            statement_declarations: None,
+            statement_declarations: Some(StatementDeclarations::of(function)),
         }
     }
 }

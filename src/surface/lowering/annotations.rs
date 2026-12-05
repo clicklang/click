@@ -870,7 +870,6 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
         let entry_state = ExecutionState::new().with_population_creation_tracking();
         let mut lowerer = AnnotationLowerer {
             capture_referenced_names: None,
-            statement_declarations: None,
             source_bindings: None,
             structural_clauses: StructuralClauses::empty(),
             elaborated_loop_invariants: BTreeMap::new(),
@@ -1049,7 +1048,6 @@ pub(in crate::surface) fn lower_composite_resource_condition(
     let entry_state = ExecutionState::new().with_population_creation_tracking();
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -1147,7 +1145,6 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
     let entry_state = ExecutionState::new().with_population_creation_tracking();
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -1690,7 +1687,6 @@ pub(in crate::surface) fn annotated_loop_function_extending(
     };
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -2199,7 +2195,6 @@ fn annotate_function(
     };
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -2565,7 +2560,6 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     };
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -2658,7 +2652,6 @@ fn fixed_state_elaboration<'a>(
     let result = result.map(|value| RetainedProgramValue::from(value.to_stored().into_value()));
     let lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -3174,7 +3167,6 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         };
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -3286,7 +3278,6 @@ fn function_contract_summary_with_source(
     );
     let mut lowerer = AnnotationLowerer {
         capture_referenced_names: None,
-        statement_declarations: Some(declarations::StatementDeclarations::of(parsed_function)),
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
         elaborated_loop_invariants: BTreeMap::new(),
@@ -4020,9 +4011,6 @@ struct LoopResourceDeclaration {
 
 struct AnnotationLowerer<'a> {
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
-    /// The declarations in scope at each statement of the function whose
-    /// contract this lowers, where it has one (`Declarations`).
-    statement_declarations: Option<declarations::StatementDeclarations<'a>>,
     source_bindings: Option<syntax::CSourceBindings>,
     structural_clauses: &'a StructuralClauses,
     /// Each loop invariant of `structural_clauses`, by loop and item, as it
