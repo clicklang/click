@@ -2277,6 +2277,52 @@ pub(crate) fn connected_equalities(
     Some(equalities)
 }
 
+/// Whether a connected equality may state `f(args) == v` or `C(..) == v`.
+/// A word, Integer, Bool or algebraic equality does only when one of its
+/// sides is a function application or a constructor, read through the
+/// observations and casts a written side keeps; every other equality is
+/// kept. `close()`'s definition-condition strategy reads only such facts,
+/// so it spells only these.
+pub(crate) fn equality_names_application_or_constructor(fact: &Proposition) -> bool {
+    use crate::kernel::KernelTermNode as Node;
+    fn side(term: &crate::kernel::KernelTerm) -> bool {
+        match term.node() {
+            Node::Call { .. }
+            | Node::AlgebraicCall(_)
+            | Node::FloatCall(_)
+            | Node::PointerCall { .. }
+            | Node::MachineWordCall { .. }
+            | Node::Constructor(_) => true,
+            Node::MachineObservation { operand, .. }
+            | Node::IntegerToMachine { operand, .. }
+            | Node::MachineCast { operand, .. }
+            | Node::BoolCast { operand, .. }
+            | Node::ProgramParameter { operand } => side(operand),
+            // A mixed-sort call is carried as its written machine word.
+            Node::WrittenMachine(written) => matches!(
+                written.value(),
+                OldMachineTerm::ClickFunctionApplication { .. }
+            ),
+            _ => term.captured_machine_application().is_some(),
+        }
+    }
+    let condition = match fact {
+        Proposition::ConditionIs(condition, _) => condition,
+        // Equalities between whole terms of any sort are few; keep each.
+        _ => return true,
+    };
+    let root = condition.producer_view().root();
+    match root.node() {
+        Node::BoolEqual { arguments }
+        | Node::AlgebraicEqual { arguments }
+        | Node::IntegerCompare { arguments, .. }
+        | Node::BoolCompare { arguments, .. } => arguments.iter().any(side),
+        // A call, a pointer or address equality, or another shape this
+        // reading does not take apart: keep it.
+        _ => true,
+    }
+}
+
 /// Every fact connected to `goal` through shared atoms, of any shape: a
 /// disjunctive postcondition `result == f(..) or result < 0` among them.
 /// `close()`'s evaluation of a recursive call over constants reads the calls
