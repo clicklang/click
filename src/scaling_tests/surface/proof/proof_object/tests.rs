@@ -2877,11 +2877,17 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
             arguments: vec![SyntaxTerm::Binding("x".into())],
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            root.apply_theorem_using(&application, std::slice::from_ref(&premise))
+            root.apply_theorem_using(
+                &application,
+                crate::surface::proof::smart_closures::UsingPremises::Written(std::slice::from_ref(&premise)),
+            )
         });
         result.unwrap();
         let (repeated, repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
-            root.apply_theorem_using(&application, std::slice::from_ref(&premise))
+            root.apply_theorem_using(
+                &application,
+                crate::surface::proof::smart_closures::UsingPremises::Written(std::slice::from_ref(&premise)),
+            )
         });
         repeated.unwrap();
         // A retained argument caches its selected native compatibility output.

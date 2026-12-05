@@ -337,6 +337,41 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
+    /// A planned theorem application on premises the caller already holds as
+    /// checked facts. It is observed and recorded as the planned `apply ...
+    /// using` of their spellings, which are not lowered again. At a returned
+    /// function outcome the application is proved through its conclusions'
+    /// `have` scopes, which replay the recorded step.
+    pub(in crate::surface::proof) fn apply_cited_planned_theorem(
+        &self,
+        application: TheoremApplication,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::ApplyPlannedTheorem {
+            application,
+            premises: crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+        };
+        if matches!(
+            self.proof.focused_obligation(),
+            Some(Obligation::FunctionOutcome(_))
+        ) {
+            return self.apply_step(step);
+        }
+        self.observe_step(step, false, |step| {
+            let driver_proof = self.proof;
+            if driver_proof.focused_discharged() {
+                return Err(driver_proof.step_error(format!(
+                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
+                    proof_step_source_name(&step)
+                )));
+            }
+            driver_proof.driver().apply_theorem_using_step(
+                step,
+                crate::surface::proof::smart_closures::UsingPremises::Cited(premises),
+            )
+        })
+    }
+
     /// Check a planner's selected step, then close its goal with the indexed closer.
     pub(in crate::surface::proof) fn apply_step_then_close(
         &self,
@@ -480,15 +515,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             });
         }
 
-        // A generated `using` application is presented bare when a bare
-        // replay would reconstruct it from ambient facts; the checked
-        // application notes what that replay would owe.
-        let presents_bare_candidate = match &step {
-            ProofStep::ApplyPlannedTheorem { .. } => true,
-            ProofStep::ApplyTheoremUsing { .. } => driver_proof.site().is_generated(),
-            _ => false,
-        };
-        let mut bare_replay_requirements = None;
+        if let ProofStep::ApplyTheoremUsing { premises, .. }
+        | ProofStep::ApplyPlannedTheorem { premises, .. } = &step
+        {
+            let premises = premises.clone();
+            return driver_proof.driver().apply_theorem_using_step(
+                step,
+                crate::surface::proof::smart_closures::UsingPremises::Written(&premises),
+            );
+        }
         let mut transition = match &step {
             ProofStep::Induct {
                 parameter,
@@ -498,29 +533,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 hypothesis,
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
-            ProofStep::ApplyTheoremUsing {
-                application,
-                premises,
-            }
-            | ProofStep::ApplyPlannedTheorem {
-                application,
-                premises,
-            } if presents_bare_candidate => {
-                let (checked, requirements) =
-                    crate::surface::proof::theorem_application::with_bare_replay_requirements(
-                        || driver_proof.apply_theorem_using(application, premises),
-                    );
-                bare_replay_requirements = requirements;
-                checked
-            }
-            ProofStep::ApplyTheoremUsing {
-                application,
-                premises,
-            }
-            | ProofStep::ApplyPlannedTheorem {
-                application,
-                premises,
-            } => driver_proof.apply_theorem_using(application, premises),
             ProofStep::UnfoldProposition(target) => {
                 driver_proof.apply_local_predicate_unfold(target)
             }
@@ -571,6 +583,54 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             transition.clear_existential_projection();
         }
 
+        let state = driver_proof.publish_checked_transition(transition)?;
+        Ok(Proof {
+            site: driver_proof.site.clone(),
+            context: driver_proof.context.clone(),
+            state,
+            node: ProofNode::step_child(
+                &driver_proof.node,
+                driver_proof.focused_branch_id(),
+                Arc::new(step),
+            ),
+        })
+    }
+
+    /// Check an `apply ... using` step whose premises are `premises`: the
+    /// step's own spellings, or the held facts they cite. The node records
+    /// `step`, or the bare application when a bare replay would reconstruct
+    /// it from ambient facts.
+    fn apply_theorem_using_step(
+        &self,
+        step: ProofStep,
+        premises: crate::surface::proof::smart_closures::UsingPremises<'_>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let driver_proof = self.proof;
+        let (ProofStep::ApplyTheoremUsing { application, .. }
+        | ProofStep::ApplyPlannedTheorem { application, .. }) = &step
+        else {
+            unreachable!("only `apply ... using` steps are checked here")
+        };
+        let application = application.clone();
+        // A generated `using` application is presented bare when a bare
+        // replay would reconstruct it from ambient facts; the checked
+        // application notes what that replay would owe.
+        let presents_bare_candidate = match &step {
+            ProofStep::ApplyPlannedTheorem { .. } => true,
+            _ => driver_proof.site().is_generated(),
+        };
+        let (transition, bare_replay_requirements) = if presents_bare_candidate {
+            let (checked, requirements) =
+                crate::surface::proof::theorem_application::with_bare_replay_requirements(|| {
+                    driver_proof.apply_theorem_using(&application, premises)
+                });
+            (checked?, requirements)
+        } else {
+            (
+                driver_proof.apply_theorem_using(&application, premises)?,
+                None,
+            )
+        };
         let replays_bare = presents_bare_candidate
             && bare_replay_requirements
                 .as_ref()
@@ -579,22 +639,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .iter()
                         .all(|requirement| driver_proof.theorem_requirement_available(requirement))
                 });
-        let step = match step {
-            ProofStep::ApplyPlannedTheorem { application, .. }
-            | ProofStep::ApplyTheoremUsing { application, .. }
-                if replays_bare =>
-            {
-                ProofStep::ApplyTheorem(application)
-            }
-            step => step,
+        let step = if replays_bare {
+            ProofStep::ApplyTheorem(application.clone())
+        } else {
+            step
         };
         let state = driver_proof.publish_checked_transition(transition)?;
-        let application = match &step {
-            ProofStep::ApplyTheorem(application)
-            | ProofStep::ApplyTheoremUsing { application, .. }
-            | ProofStep::ApplyPlannedTheorem { application, .. } => Some(application.clone()),
-            _ => None,
-        };
         let applied = Proof {
             site: driver_proof.site.clone(),
             context: driver_proof.context.clone(),
@@ -605,12 +655,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Arc::new(step),
             ),
         };
-        Ok(match application {
-            Some(application) => driver_proof
-                .driver()
-                .spell_applied_conclusions(&application, applied),
-            None => applied,
-        })
+        Ok(driver_proof
+            .driver()
+            .spell_applied_conclusions(&application, applied))
     }
 
     pub(in crate::surface::proof) fn apply_step_at(
