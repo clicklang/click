@@ -3495,6 +3495,38 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
     );
 }
 
+/// An existential's body carries the span guard its range owes, and the
+/// raised body writes it as its first conjunct. Lowering that text again
+/// owes the span once more under the written guard; an obligation that is
+/// its own guard is discharged, so the body does not gain
+/// `guard implies guard` and the fact lowers back to itself.
+#[test]
+fn an_existential_range_guard_is_owed_once_when_lowered_again() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/cstr_dynamic_choose_extract.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let existentials = lines
+        .iter()
+        .filter(|line| line.contains("\thave\t") && line.contains("exists (len: uint64)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !existentials.is_empty(),
+        "the witnessed existential is audited: {lines:#?}"
+    );
+    for line in &existentials {
+        assert!(
+            line.starts_with("same\t"),
+            "the existential round-trips: {line}"
+        );
+    }
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
