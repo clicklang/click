@@ -292,9 +292,14 @@ impl Drop for OffsetKey {
     }
 }
 thread_local! {
-    static OFFSETS: std::cell::RefCell<std::collections::HashMap<SharedAddressOffset, OffsetKey>> = Default::default();
-    static POINTERS: std::cell::RefCell<crate::id_hash::U64Map<PointerStorageKey>> = Default::default();
+    static OFFSETS: std::cell::RefCell<
+        std::collections::HashMap<SharedAddressOffset, (OffsetKey, std::rc::Rc<MemoCharge>)>,
+    > = Default::default();
+    static POINTERS: std::cell::RefCell<
+        crate::id_hash::U64Map<(PointerStorageKey, std::rc::Rc<MemoCharge>)>,
+    > = Default::default();
 }
+use crate::instrumentation::MemoCharge;
 pub(in crate::kernel) fn offset_for_root(source: &SharedAddressOffset) -> OffsetKey {
     // A constant or variable leaf is its own key. A scaled index's key
     // interns its index term, so it is memoized like a sum: ordered index
@@ -306,9 +311,12 @@ pub(in crate::kernel) fn offset_for_root(source: &SharedAddressOffset) -> Offset
         return OffsetKey::shared(source);
     }
     OFFSETS.with(|keys| {
+        let charge_of =
+            |root: &SharedAddressOffset| keys.borrow().get(root).map(|(_, c)| c.clone());
         let mut pending = vec![(source, false)];
         while let Some((root, finish)) = pending.pop() {
-            if keys.borrow().contains_key(root) {
+            if let Some(charge) = charge_of(root) {
+                MemoCharge::hit(&charge);
                 continue;
             }
             if !finish && let KernelAddressOffset::Add(children) = root.node() {
@@ -316,23 +324,33 @@ pub(in crate::kernel) fn offset_for_root(source: &SharedAddressOffset) -> Offset
                 pending.extend(children.iter().rev().map(|child| (child, false)));
                 continue;
             }
-            let key = OffsetKey::shared(root);
-            keys.borrow_mut().insert(root.clone(), key);
+            let consulted = match root.node() {
+                KernelAddressOffset::Add(children) => {
+                    children.iter().filter_map(charge_of).collect::<Vec<_>>()
+                }
+                _ => Vec::new(),
+            };
+            let entry = MemoCharge::compute(consulted, || OffsetKey::shared(root));
+            keys.borrow_mut().insert(root.clone(), entry);
         }
         keys.borrow()
             .get(source)
             .expect("shared offset key")
+            .0
             .clone()
     })
 }
 pub(in crate::kernel) fn for_root(source: &KernelTerm) -> PointerStorageKey {
     POINTERS.with(|keys| {
-        if let Some(key) = keys.borrow().get(&source.id()) {
+        if let Some((key, charge)) = keys.borrow().get(&source.id()) {
+            MemoCharge::hit(charge);
             return key.clone();
         }
-        let key =
-            PointerStorageKey::shared(source.pointer_payload().expect("retained pointer key"));
-        keys.borrow_mut().insert(source.id(), key.clone());
+        let entry = MemoCharge::compute([], || {
+            PointerStorageKey::shared(source.pointer_payload().expect("retained pointer key"))
+        });
+        let key = entry.0.clone();
+        keys.borrow_mut().insert(source.id(), entry);
         key
     })
 }

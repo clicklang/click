@@ -226,7 +226,7 @@ fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
         );
         samples
             .iter()
-            .find(|sample| sample.tactic.claim == label && sample.tactic.tactic_name == "close")
+            .find(|sample| sample.tactic.claim == label && sample.tactic.tactic_name == "deduce")
             .expect("the typed equality certificate ran")
             .work
     });

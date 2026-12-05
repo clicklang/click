@@ -570,6 +570,9 @@ pub fn clear_memory_resolution_memos_and_caches() {
 /// see `registered_load_origin_for_variable`. Ids stay session-wide.
 pub fn begin_load_origin_epoch() {
     eval::begin_load_origin_epoch();
+    // Memo entries earlier functions built are charged again on their first
+    // use, so a function's work is what verifying it alone costs.
+    crate::instrumentation::advance_memo_generation();
 }
 
 impl Drop for VerificationSession {
