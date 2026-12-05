@@ -200,7 +200,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
 }
 
 #[test]
-fn machine_match_guard_carriers_keep_the_first_read_and_visit_shared_bodies_once() {
+fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
     for exact_first in [false, true] {
         for depth in [1, 4, 16] {
             let _session = VerificationSession::enter();
@@ -271,11 +271,13 @@ fn machine_match_guard_carriers_keep_the_first_read_and_visit_shared_bodies_once
             collector.extend_into(&mut variables);
             assert!(variables.contains(&binding));
             let mut reads = collector.take_read_inputs();
-            let (read, kind) = reads.next().unwrap();
+            for exact in [exact_first, !exact_first] {
+                let (read, kind) = reads.next().unwrap();
+                assert_eq!(kind, LoadKind::Int32);
+                assert_eq!(read.parts().0.is_exact_read(), exact);
+                assert_eq!(read.parts().1, cell.shared());
+            }
             assert!(reads.next().is_none());
-            assert_eq!(kind, LoadKind::Int32);
-            assert_eq!(read.parts().0.is_exact_read(), exact_first);
-            assert_eq!(read.parts().1, cell.shared());
         }
     }
 }

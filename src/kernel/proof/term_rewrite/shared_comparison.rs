@@ -316,13 +316,7 @@ impl TermRewrite<'_> {
                     if self.checked_work_exhausted() {
                         return None;
                     }
-                    if let Some((point, address, kind)) = view.written_read_point()
-                        && let Some((replacement, variables)) =
-                            self.comparison_reads.and_then(|reads| {
-                                reads.get(&(point.seen_memory().arena_id(), address.clone(), kind))
-                            })
-                        && !variables.is_bound_in(&self.scope)
-                    {
+                    if let Some(replacement) = self.comparison_read_replacement(view) {
                         self.changed = true;
                         let view = match replacement {
                             WrittenWordSlot::Produced(producer) => producer.operand_view(),
