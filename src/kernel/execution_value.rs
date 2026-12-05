@@ -671,6 +671,16 @@ impl StoredMemoryValue {
         }
         Self::labeled(self.into_value(), observed)
     }
+    /// The cell owns the defining load and the selected read spelling.
+    pub(in crate::kernel) fn written_machine_read(&self) -> Option<&WrittenMachineRead> {
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Read { read, .. },
+                ..
+            } => Some(read),
+            _ => None,
+        }
+    }
     pub fn native(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
     }
@@ -808,7 +818,15 @@ impl From<ExecutionValue> for StoredMemoryValue {
 }
 impl StoredMemoryValue {
     fn labeled(value: ExecutionValue, observed: bool) -> Self {
-        let value = if value.shared().is_some_and(|root| {
+        let exact_read = value.shared().and_then(|root| match root.node() {
+            KernelTermNode::ImportedScalar(input) => input.exact_machine_read(),
+            _ => None,
+        });
+        let value = if let Some((carrier, read)) = exact_read {
+            // The imported descriptor already owns the load and its selected
+            // spelling. Admit it without asking for the native argument.
+            StoredProgramPayload::from_written_read(carrier, read.clone())
+        } else if value.shared().is_some_and(|root| {
             root.pointer_payload().is_none()
                 && !root.is_shared_machine_operand()
                 && !matches!(
@@ -818,13 +836,13 @@ impl StoredMemoryValue {
                 && !matches!(root.ty(), KernelType::Algebraic(_))
                 && FloatOperandView::from_shared(root).is_none()
         }) {
-            value.into_native().into()
+            StoredProgramPayload::new(value.into_native().into())
         } else {
-            value
+            StoredProgramPayload::new(value)
         };
         Self(std::sync::Arc::new(StoredMemoryData {
             word_output: Default::default(),
-            value: StoredProgramPayload::new(value),
+            value,
             key: Default::default(),
             observed,
         }))
@@ -2024,6 +2042,17 @@ impl StoredProgramPayload {
         Self::from_machine_word(carrier, word)
     }
 
+    fn from_written_read(carrier: MachineIntegerType, read: WrittenMachineRead) -> Self {
+        Self::Machine {
+            carrier,
+            written: WrittenMachineProducer::Read {
+                read,
+                root: Default::default(),
+            },
+            output: Default::default(),
+        }
+    }
+
     fn from_machine_word(carrier: MachineIntegerType, word: OldMachineTerm) -> Self {
         if let Some(root) = KernelTerm::from_written_machine_leaf(carrier, &word) {
             return Self::Value(root.into());
@@ -2090,10 +2119,12 @@ impl StoredProgramPayload {
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 WrittenMachineProducer::MixedCall(SharedPureApplication::intern(name, arguments))
             }
-            read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read {
-                read: WrittenMachineRead::from_word(read).expect("matched read"),
-                root: Default::default(),
-            },
+            read @ OldMachineTerm::MemoryLoad(..) => {
+                return Self::from_written_read(
+                    carrier,
+                    WrittenMachineRead::from_word(read).expect("matched read"),
+                );
+            }
             OldMachineTerm::IntegerToMachine { value, destination } => {
                 WrittenMachineProducer::IntegerConversion(value, destination)
             }

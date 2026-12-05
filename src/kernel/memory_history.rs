@@ -468,8 +468,13 @@ fn pointers_match_for_resource_check(
 /// produced from different memory states compare equal when their
 /// difference is representational.
 pub(crate) fn canonical_memory_deep(memory: &SymbolicMemory) -> SymbolicMemory {
-    // Assumption-free and deterministic; keyed by interned state identity.
-    let key = crate::kernel::intern_memory_ref(memory);
+    let state = crate::kernel::intern_memory_ref(memory);
+    // Equal memories can carry different written producers. The interned
+    // state owns the selected roots for as long as this cache key lives.
+    let written_roots = memory
+        .retains_written_cells
+        .then(|| memory.storage_root_identity());
+    let key = (state, written_roots);
     if let Some(hit) = DEEP_MEMORY_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
         return hit;
     }
@@ -489,49 +494,49 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             canonicalize_atomic_loads(term)
         }
     };
+    let map_value = |value: &ProgramValue| match value {
+        ProgramValue::PointerInteger(record) => ProgramValue::PointerInteger(PointerIntegerValue {
+            kind: record.kind.clone(),
+            numeric: Box::new(match record.numeric.as_ref() {
+                ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
+                ProgramValue::UInt64(t) => ProgramValue::UInt64(canonicalize_atomic_loads(t)),
+                _ => unreachable!("LP64 representation"),
+            }),
+            pointer: Box::new(
+                record
+                    .pointer
+                    .map_addresses(canonicalize_pointer_loads, scalar),
+            ),
+        }),
+        ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
+        ProgramValue::Void => ProgramValue::Void,
+        ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
+        ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
+        ProgramValue::Int16(term) => ProgramValue::Int16(scalar(term)),
+        ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
+        ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
+        ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
+        ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
+        ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
+        ProgramValue::UInt64(term) => ProgramValue::UInt64(scalar(term)),
+        ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
+        ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
+        ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
+        ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
+        ProgramValue::Pointer(pointer) => {
+            ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
+        }
+    };
     let cells = canonical.cells.map_cells_preserving_runs(
+        |pointer, value| (canonicalize_pointer_loads(pointer), map_value(value)),
         |pointer, value| {
             let key = canonicalize_pointer_loads(pointer);
-            let value = match value {
-                ProgramValue::PointerInteger(record) => {
-                    ProgramValue::PointerInteger(PointerIntegerValue {
-                        kind: record.kind.clone(),
-                        numeric: Box::new(match record.numeric.as_ref() {
-                            ProgramValue::Int64(t) => {
-                                ProgramValue::Int64(canonicalize_atomic_loads(t))
-                            }
-                            ProgramValue::UInt64(t) => {
-                                ProgramValue::UInt64(canonicalize_atomic_loads(t))
-                            }
-                            _ => unreachable!("LP64 representation"),
-                        }),
-                        pointer: Box::new(
-                            record
-                                .pointer
-                                .map_addresses(canonicalize_pointer_loads, scalar),
-                        ),
-                    })
-                }
-                ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
-                ProgramValue::Void => ProgramValue::Void,
-                ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
-                ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
-                ProgramValue::Int16(term) => ProgramValue::Int16(scalar(term)),
-                ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
-                ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
-                ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
-                ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
-                ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
-                ProgramValue::UInt64(term) => ProgramValue::UInt64(scalar(term)),
-                ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
-                ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
-                ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
-                ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
-                ProgramValue::Pointer(pointer) => {
-                    ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
-                }
-            };
-            (key, value)
+            if value.written_machine_read().is_some() {
+                // The concrete cell already owns this immutable read. The
+                // pointer key can canonicalize independently of its value.
+                return (key, value.clone());
+            }
+            (key, value.with_native_value(map_value(value.native())))
         },
         |_| None,
         |run| {
@@ -3443,9 +3448,11 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     result
 }
 
+type DeepMemoryCacheKey = (SharedMemory, Option<(usize, usize, usize, usize, usize)>);
+
 thread_local! {
     static DEEP_MEMORY_CACHE: std::cell::RefCell<
-        std::collections::HashMap<crate::kernel::SharedMemory, SymbolicMemory>,
+        std::collections::HashMap<DeepMemoryCacheKey, SymbolicMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static ATOMIC_LOADS_CACHE: std::cell::RefCell<
         std::collections::HashMap<CanonicalWordKey, crate::kernel::WrittenWordSlot>,
