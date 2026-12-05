@@ -3735,6 +3735,30 @@ impl ProgramValue {
         }
     }
 
+    /// Borrow the written operand of an ordinary machine integer.
+    /// A complete pointer word requires an explicit numeric projection.
+    pub(crate) fn written_integer_operand(
+        &self,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        let word = match self {
+            Self::UInt64(word) => word,
+            Self::Int8(word)
+            | Self::Int16(word)
+            | Self::Int32(word)
+            | Self::Int64(word)
+            | Self::Int128(word)
+            | Self::UInt8(word)
+            | Self::UInt16(word)
+            | Self::UInt32(word)
+            | Self::UInt128(word) => word,
+            _ => return None,
+        };
+        Some((
+            MachineIntegerType::from_program_type(self.program_type())?,
+            MachineOperandView::Old(word),
+        ))
+    }
+
     /// Mathematical observation, deliberately without a representation record.
     pub(crate) fn numeric_value(&self) -> &Self {
         match self {
