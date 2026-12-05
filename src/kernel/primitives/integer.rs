@@ -160,7 +160,15 @@ enum ApplicationArguments {
     Slots {
         slots: Vec<ApplicationSlot>,
         written: OnceLock<Vec<PureFunctionArgument>>,
+        rebuilt: bool,
     },
+}
+
+/// One checked action for an argument at its original index.
+pub(in crate::kernel) enum ApplicationSlotRewrite {
+    Keep,
+    BoxedMachine(KernelTerm),
+    Descriptor(PureFunctionArgument),
 }
 
 #[derive(Debug)]
@@ -449,10 +457,19 @@ impl SharedPureApplication {
             ApplicationArguments::Slots {
                 slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
                 written: OnceLock::new(),
+                rebuilt: false,
             }
         } else {
             ApplicationArguments::Descriptors(arguments)
         };
+        Self::with_arguments(identity, name, arguments)
+    }
+
+    fn with_arguments(
+        identity: Arc<PureApplicationIdentity>,
+        name: String,
+        arguments: ApplicationArguments,
+    ) -> Self {
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
             name,
@@ -462,10 +479,111 @@ impl SharedPureApplication {
         }))
     }
 
+    /// Rebuild the ordered payload with the existing written-slot keys. A
+    /// retained boxed replacement remains a boxed argument on explicit output.
+    pub(in crate::kernel) fn rebuild_slots(
+        &self,
+        rewrites: Vec<ApplicationSlotRewrite>,
+    ) -> Option<Self> {
+        use ApplicationSlotRewrite as Rewrite;
+
+        if rewrites.len() != self.arity() {
+            return None;
+        }
+        if rewrites
+            .iter()
+            .all(|action| matches!(action, Rewrite::Keep))
+        {
+            return Some(self.clone());
+        }
+        let mut slots = Vec::with_capacity(self.arity());
+        let mut keys = Vec::with_capacity(self.arity());
+        for (index, action) in rewrites.into_iter().enumerate() {
+            let slot = match action {
+                Rewrite::Keep => {
+                    if let Some(producer) = self.written_scalar_argument(index) {
+                        ApplicationSlot::Scalar {
+                            producer: producer.clone(),
+                            output: OnceLock::new(),
+                        }
+                    } else {
+                        ApplicationSlot::Input(self.descriptor_argument(index)?.clone())
+                    }
+                }
+                Rewrite::BoxedMachine(root) => {
+                    let original = self.written_machine_argument(index)?;
+                    if root.ty() != &KernelType::Program(original.program_type())
+                        || !root.is_shared_machine_operand()
+                    {
+                        return None;
+                    }
+                    ApplicationSlot::Scalar {
+                        producer: crate::kernel::ExecutionValue::from(root).into(),
+                        output: OnceLock::new(),
+                    }
+                }
+                Rewrite::Descriptor(replacement) => {
+                    match (self.descriptor_argument(index)?, &replacement) {
+                        (PureFunctionArgument::Integer(_), PureFunctionArgument::Integer(_)) => {}
+                        (
+                            PureFunctionArgument::SharedMachine(before),
+                            PureFunctionArgument::SharedMachine(after),
+                        ) if before.ty() == after.ty() => {}
+                        _ => return None,
+                    }
+                    ApplicationSlot::Input(replacement)
+                }
+            };
+            // A rebuild must not materialize a kept or new boxed argument just
+            // to compute its key. Unsupported scalar shapes use the old path.
+            let key = match &slot {
+                ApplicationSlot::Scalar { producer, .. } => {
+                    PureApplicationArgumentKey::from_scalar_producer(producer)?
+                }
+                ApplicationSlot::Input(argument) => {
+                    PureApplicationArgumentKey::from_descriptor(argument)
+                }
+            };
+            keys.push(key);
+            slots.push(slot);
+        }
+        Some(Self::with_arguments(
+            Self::intern_identity(self.name(), keys),
+            self.name().to_owned(),
+            ApplicationArguments::Slots {
+                slots,
+                written: OnceLock::new(),
+                rebuilt: true,
+            },
+        ))
+    }
+
+    /// Borrow an argument whose own envelope is already a descriptor.
+    pub(in crate::kernel) fn descriptor_argument(
+        &self,
+        index: usize,
+    ) -> Option<&PureFunctionArgument> {
+        match &self.0.arguments {
+            ApplicationArguments::Descriptors(arguments) => arguments.get(index),
+            ApplicationArguments::Slots { slots, .. } => match slots.get(index)? {
+                ApplicationSlot::Input(argument) => Some(argument),
+                ApplicationSlot::Scalar { .. } => None,
+            },
+        }
+    }
+
     /// Prepared children belong to this exact producer payload. Opaque fallback
     /// identities are created by callers and must not be cached here: they name
     /// this application and would create a reference cycle.
     pub(crate) fn common_argument(&self, index: usize) -> Option<KernelTerm> {
+        if let ApplicationArguments::Slots { rebuilt: true, .. } = &self.0.arguments
+            && let Some(root) = self
+                .written_machine_argument(index)
+                .and_then(|producer| producer.producer_root())
+            && root.is_shared_machine_operand()
+        {
+            return Some(root);
+        }
         let generation = crate::kernel::verification_session_generation();
         let thread = std::thread::current().id();
         let mut cached = self
@@ -703,7 +821,7 @@ impl SharedPureApplication {
     pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
         match &self.0.arguments {
             ApplicationArguments::Descriptors(arguments) => arguments,
-            ApplicationArguments::Slots { slots, written } => written.get_or_init(|| {
+            ApplicationArguments::Slots { slots, written, .. } => written.get_or_init(|| {
                 crate::instrumentation::record_deterministic_work(slots.len());
                 slots.iter().map(|slot| slot.written().clone()).collect()
             }),
@@ -3516,6 +3634,93 @@ impl StoredConditionTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rebuild_mixed_application_slots_preserves_order_carriers_and_producers() {
+        use ApplicationSlotRewrite as Rewrite;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let entry = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let point = entry.for_indexed_cell_read();
+        let address = Address::symbolic(Variable(997560));
+        let read = OldMachineTerm::read_named(point.clone(), address, LoadKind::Int32);
+        let source = SharedPureApplication::intern(
+            "rebuild_mixed_slots".into(),
+            vec![
+                PureFunctionArgument::Value(ProgramValue::Int32(read)),
+                PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
+                    MachineIntegerType::UInt64,
+                    OldMachineTerm::uint64_constant(1 << 63),
+                )),
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(5))),
+            ],
+        );
+        let keep = source
+            .rebuild_slots(vec![Rewrite::Keep, Rewrite::Keep, Rewrite::Keep])
+            .unwrap();
+        assert_eq!(keep.payload_id(), source.payload_id());
+        assert!(source.rebuild_slots(vec![Rewrite::Keep]).is_none());
+        assert!(
+            source
+                .rebuild_slots(vec![
+                    Rewrite::Keep,
+                    Rewrite::Keep,
+                    Rewrite::BoxedMachine(KernelTerm::machine_word(MachineIntegerType::UInt32, 7)),
+                ])
+                .is_none()
+        );
+        assert!(
+            source
+                .rebuild_slots(vec![
+                    Rewrite::Keep,
+                    Rewrite::BoxedMachine(KernelTerm::machine_word(MachineIntegerType::UInt64, 7)),
+                    Rewrite::Keep,
+                ])
+                .is_none()
+        );
+
+        let root = KernelTerm::int32_literal(7);
+        let rebuilt = source
+            .rebuild_slots(vec![
+                Rewrite::Keep,
+                Rewrite::Keep,
+                Rewrite::BoxedMachine(root.clone()),
+            ])
+            .unwrap();
+        assert_ne!(rebuilt.payload_id(), source.payload_id());
+        assert_eq!(rebuilt.common_argument(2).unwrap().id(), root.id());
+        let kept = source.written_machine_argument(0).unwrap();
+        let copied = rebuilt.written_machine_argument(0).unwrap();
+        assert_eq!(
+            kept.producer_root().unwrap().id(),
+            copied.producer_root().unwrap().id()
+        );
+        let kept_root = copied.producer_root().unwrap();
+        let (selected, _, _) = MachineOperandView::Shared(&kept_root)
+            .written_read_point()
+            .unwrap();
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert!(!source.has_written_scalar_argument_output(0));
+        assert!(!rebuilt.has_written_scalar_argument_output(0));
+        assert!(!rebuilt.has_written_scalar_argument_output(2));
+
+        let [
+            PureFunctionArgument::Value(ProgramValue::Int32(_)),
+            PureFunctionArgument::SharedMachine(shared),
+            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+        ] = rebuilt.arguments()
+        else {
+            panic!("kept boxed, shared, and replaced boxed arguments in order");
+        };
+        assert_eq!(shared.ty(), MachineIntegerType::UInt64);
+        assert_eq!(word, &OldMachineTerm::constant(7));
+        let native =
+            SharedPureApplication::intern(rebuilt.name().into(), rebuilt.arguments().to_vec());
+        assert_eq!(rebuilt.id(), native.id());
+    }
+
     use std::collections::BTreeSet;
 
     /// The shared root a lowering builds for `tree`: leaves as retained
