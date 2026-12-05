@@ -666,12 +666,13 @@ fn outcome_if_guard_reads_a_preceding_obtain() {
     )
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    let undecided = source.replace("if k < n {", "if k == 0 {");
+    // With a guard the obtained facts do not decide, the else arm cannot
+    // refute its case.
+    let guard = "if k < n ensuring { fact k < n; } then {";
+    let undecided = source.replace(guard, "if k == 0 ensuring { fact k < n; } then {");
+    assert_ne!(undecided, source);
     let error = verify_c_sources(&undecided, &program).unwrap_err().report();
-    assert!(
-        error.contains("does not decide the post-execution `if` condition"),
-        "{error}"
-    );
+    assert!(error.contains("could not establish `false`"), "{error}");
 }
 
 #[test]
