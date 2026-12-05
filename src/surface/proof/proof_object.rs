@@ -4031,11 +4031,35 @@ impl<'a> Proof<'a> {
         {
             return error;
         }
+        let diagnostic = self.step_diagnostic(error.raw_summary());
+        error.with_diagnostic_if_missing(diagnostic)
+    }
+
+    /// A verification stop that leaves this step's search reports this
+    /// step and the goal it holds, not the state of the search candidate
+    /// whose check the stop interrupted; that candidate stays among the
+    /// search failures. Any other error is attached as
+    /// [`Self::attach_step_diagnostic`] attaches it.
+    pub(in crate::surface::proof) fn attach_search_stop_diagnostic(
+        &self,
+        error: ClickError,
+    ) -> ClickError {
+        if !error.verification_stopped() || error.proof_claim_label().is_none() {
+            return self.attach_step_diagnostic(error);
+        }
+        let diagnostic = self.step_diagnostic(error.raw_summary());
+        error.with_stop_reported_at_step(diagnostic)
+    }
+
+    fn step_diagnostic(
+        &self,
+        reason: &str,
+    ) -> crate::surface::proof_diagnostics::ProofFailureDiagnostic {
         let location = self
             .site
             .path()
             .unwrap_or_else(|| format!("checked step {}", self.node.depth + 1));
-        let diagnostic = crate::surface::proof_diagnostics::ProofFailureDiagnostic {
+        crate::surface::proof_diagnostics::ProofFailureDiagnostic {
             failing_path: None,
             checks: None,
             origin: crate::surface::proof_diagnostics::ProofDiagnosticOrigin {
@@ -4044,10 +4068,9 @@ impl<'a> Proof<'a> {
                 source_tactic_path: self.site.source_tactic_path(),
             },
             claim_label: self.context.claim_label().to_owned(),
-            reason: error.raw_summary().to_owned(),
+            reason: reason.to_owned(),
             state: Some(Arc::new(self.diagnostic_state())),
-        };
-        error.with_diagnostic_if_missing(diagnostic)
+        }
     }
 
     /// The step position this proof's diagnostics report.

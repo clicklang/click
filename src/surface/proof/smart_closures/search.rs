@@ -1539,7 +1539,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         })
         .map_err(|error| {
             crate::surface::proof::planned_steps::classify_escaped(
-                search_input.attach_step_diagnostic(error),
+                search_input.attach_search_stop_diagnostic(error),
             )
         })
     }
