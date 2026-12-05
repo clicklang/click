@@ -1495,7 +1495,7 @@ copy closes at any width. When search finds ordinary separation and
 preservation steps, expansion writes them into the proof
 ([`solve_frames_a_read_across_a_separate_store.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_frames_a_read_across_a_separate_store.md)).
 One field of a field-by-field copy, `dst->x == src->x`, closes the same way,
-alone as in a conjunction of fields or a whole-struct `*dst == *src`
+alone as well as in a conjunction of fields or a whole-struct `*dst == *src`
 ([`a_copied_field_equality_closes_across_later_stores.md`](https://github.com/clicklang/click/blob/master/mdtests/a_copied_field_equality_closes_across_later_stores.md)).
 
 A goal that held at function entry or at one of the eight most recently
