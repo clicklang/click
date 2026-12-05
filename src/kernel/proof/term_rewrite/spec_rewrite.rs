@@ -663,8 +663,9 @@ fn collect_spec_resource_carriers(
             return;
         }
         SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
-            arguments
+            arguments.as_slice()
         }
+        SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
     };
     for argument in arguments {
         if variables.exhausted() {
@@ -1773,6 +1774,17 @@ impl<'a> TermRewrite<'a> {
                     .iter()
                     .map(|argument| self.rewrite_spec_expression(argument))
                     .collect::<Result<Vec<_>, _>>()?,
+            },
+            SpecResource::PopulationAuthority {
+                family,
+                anchor,
+                schema,
+                population_arity,
+            } => SpecResource::PopulationAuthority {
+                family: family.clone(),
+                anchor: Box::new(self.rewrite_spec_expression(anchor)?),
+                schema: schema.clone(),
+                population_arity: *population_arity,
             },
         })
     }

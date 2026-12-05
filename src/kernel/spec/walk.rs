@@ -308,6 +308,9 @@ impl<'a> SpecNode<'a> {
                         .iter()
                         .for_each(|argument| visit(N::Expression(argument)));
                 }
+                SpecResource::PopulationAuthority { anchor, .. } => {
+                    visit(N::Expression(anchor));
+                }
             },
         }
     }

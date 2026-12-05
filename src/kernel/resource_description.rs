@@ -211,6 +211,23 @@ impl ResourceDescription {
         })))
     }
 
+    /// The population authority over the scope `family(anchor)`, or
+    /// `family(anchor, _, ...)` with `population_arity` arguments. Contract
+    /// clauses and proof resource subjects both construct authority here.
+    pub fn population_authority(
+        family: String,
+        anchor: ResourceArguments,
+        schema: ResourceFieldSchema,
+        population_arity: Option<usize>,
+    ) -> Result<super::Resource, &'static str> {
+        let description = Self::new(family, anchor, schema);
+        let description = match population_arity {
+            Some(arity) => description.with_population_arity(arity)?,
+            None => description,
+        };
+        Ok(super::Resource::PopulationAuthority(description))
+    }
+
     pub fn population_arity(&self) -> Option<usize> {
         self.0.population_arity
     }

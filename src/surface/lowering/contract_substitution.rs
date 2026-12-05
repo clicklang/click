@@ -1108,6 +1108,11 @@ fn rewrite_resource_subject_exact(
                 changed,
             )
         }
+        ResourceSubject::Authority(protected) => {
+            let (protected, changed) =
+                rewrite_resource_clause_exact(protected, source, target, preserve_states);
+            (ResourceSubject::Authority(Box::new(protected)), changed)
+        }
     }
 }
 
@@ -1822,6 +1827,11 @@ fn substitute_resource_subject(
                 .collect::<Result<Vec<_>, _>>()?,
             parameter_types: parameter_types.clone(),
         }),
+        ResourceSubject::Authority(protected) => {
+            crate::surface::map_authority_subject(protected, |argument| {
+                substitute_contract_expression_in(argument, substitutions)
+            })
+        }
     }
 }
 
@@ -1997,6 +2007,9 @@ fn apply_contract_lets_to_resource_subject(
                 .collect::<Result<Vec<_>, _>>()?,
             parameter_types,
         }),
+        ResourceSubject::Authority(protected) => Ok(ResourceSubject::Authority(Box::new(
+            apply_contract_lets_to_resource_clause(*protected, bindings)?,
+        ))),
     }
 }
 
@@ -2868,6 +2881,11 @@ fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
         }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                collect_contract_expression_referenced_bindings(argument, names);
+            }
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
                 collect_contract_expression_referenced_bindings(argument, names);
             }
         }

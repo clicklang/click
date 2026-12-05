@@ -4405,6 +4405,9 @@ impl Elaborator<'_> {
                     .map(|argument| self.native_operand(argument, typing))
                     .collect::<Option<Vec<_>>>()?,
             },
+            // Like a segment, authority stays untyped: lowering reads its
+            // checked protected type from the syntax.
+            ResourceSubject::Authority(_) => return None,
         })
     }
 

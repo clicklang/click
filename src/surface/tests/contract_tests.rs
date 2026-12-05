@@ -3601,6 +3601,57 @@ fn a_let_bound_resource_instance_raises_as_its_binder() {
     );
 }
 
+fn assert_authority_facts_round_trip(path: &str, spelling: &str) {
+    let (source, programs) = super::expansion_tests::mdtest_sources(path);
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let authorities = lines
+        .iter()
+        .filter(|line| line.contains(spelling))
+        .collect::<Vec<_>>();
+    assert!(
+        !authorities.is_empty(),
+        "a fact holding the authority is audited: {lines:#?}"
+    );
+    let differing = authorities
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the authority round-trips: {differing:#?}"
+    );
+}
+
+/// A proof's `separate(authority(slot(pool, _)), memory(p[0..1]))` raises
+/// with the authority spelled as the contract spells it.
+#[test]
+#[ignore = "nightly: 0.6s in the parallel gate"]
+fn a_proof_authority_subject_round_trips() {
+    assert_authority_facts_round_trip(
+        "mdtests/authority_proof_subject.md",
+        "authority(slot(pool, _))",
+    );
+}
+
+/// A held population authority raises as the contract spells it,
+/// `authority(slot(&pool, _))`, and lowers back to the same resource: the
+/// footprint containment the `lifecycle` claim records round-trips.
+#[test]
+#[ignore = "nightly: verifies a nightly mdtest fixture"]
+fn a_held_population_authority_raises_as_its_contract_subject() {
+    assert_authority_facts_round_trip(
+        "mdtests/authority_wildcard_contained_resource.md",
+        "authority(slot(&pool, _))",
+    );
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the

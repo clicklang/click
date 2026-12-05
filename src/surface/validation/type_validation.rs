@@ -3276,6 +3276,37 @@ fn validate_resource_subject_expression_types(
             }
             Ok(())
         }
+        ResourceSubject::Authority(protected) => {
+            let ResourceClause::Declared {
+                name,
+                parameter_types,
+                ..
+            } = protected.as_ref()
+            else {
+                return Ok(());
+            };
+            for (index, argument) in crate::surface::authority_subject_arguments(protected)
+                .iter()
+                .enumerate()
+            {
+                if matches!(argument, SyntaxTerm::ResourceWildcard) {
+                    continue;
+                }
+                let actual =
+                    infer_contract_expression_type(argument, variables, click_functions, context)?;
+                if let (Some(actual), Some(expected)) = (actual, parameter_types.get(index))
+                    && !resource_types_compatible(name, index, actual, *expected)
+                    && !crate::surface::lowering::argument_is_null_pointer_constant(
+                        argument, *expected,
+                    )
+                {
+                    return Err(ClickError::new(resource_argument_type_message(
+                        name, index, *expected, actual, context,
+                    )));
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -5725,6 +5756,12 @@ fn validate_resource_subject_calls(
         }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                validate_contract_expression_calls(argument, click_functions, context)?;
+            }
+            Ok(())
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
                 validate_contract_expression_calls(argument, click_functions, context)?;
             }
             Ok(())

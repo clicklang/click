@@ -2401,6 +2401,20 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        ResourceSubject::Authority(protected) => match protected.as_ref() {
+            crate::surface::ResourceClause::Declared { name, .. } => format!(
+                "authority({name}({}))",
+                crate::surface::authority_subject_arguments(protected)
+                    .iter()
+                    .map(|argument| match argument {
+                        SyntaxTerm::ResourceWildcard => "_".to_string(),
+                        argument => describe_contract_expression(argument),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => "authority(...)".to_string(),
+        },
     }
 }
 

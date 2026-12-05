@@ -9269,6 +9269,19 @@ fn substitute_pointer_variable_in_spec_resource(
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
                 .collect(),
         },
+        SpecResource::PopulationAuthority {
+            family,
+            anchor,
+            schema,
+            population_arity,
+        } => SpecResource::PopulationAuthority {
+            family: family.clone(),
+            anchor: Box::new(substitute_pointer_variable_in_spec_expression(
+                anchor, from, to,
+            )),
+            schema: schema.clone(),
+            population_arity: *population_arity,
+        },
     }
 }
 

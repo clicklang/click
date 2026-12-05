@@ -8571,6 +8571,18 @@ impl Parser {
             return Ok(ResourceSubject::Footprint(region));
         }
         self.position = saved;
+        if self.peek_ident() == Some("authority") && self.peek_next() == Some(&Token::LParen) {
+            // The contract clause's parser: `authority(R(anchor, _, ...))`.
+            return match self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)? {
+                ResourceClause::Declared {
+                    mut resource_type_arguments,
+                    ..
+                } if resource_type_arguments.len() == 1 => Ok(ResourceSubject::Authority(
+                    Box::new(resource_type_arguments.remove(0)),
+                )),
+                _ => Err(self.error("authority expects one declared resource type")),
+            };
+        }
         let (name, arguments) = self.parse_call_arguments("resource subject name")?;
         Ok(ResourceSubject::Declared {
             kind: ResourceKind::Token,

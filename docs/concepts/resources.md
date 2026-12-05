@@ -442,6 +442,15 @@ authority cannot justify it. At function entry the count is arbitrary,
 constrained by the control invariant and supplied preconditions; it is not zero.
 Contracts and proof expressions use the same checked rule.
 
+A proof also names authority as a resource subject in `contains`, `separate`
+and `*`, written as in a contract: `authority(slot(&pool, _))` names the
+population authority anchored at `&pool`. The argument must be an `authorized`
+family applied to a pointer anchor followed only by `_`; any other argument is
+refused with `authority requires R(anchor) or R(anchor, _, ...) with a pointer
+anchor`. The subject lowers through the same construction as the contract
+clause, and a held authority raises back to this form
+(`mdtests/authority_proof_subject.md`).
+
 Locally created concrete batches can be consumed in pieces: after
 `fold(3 of token(p))`, `unfold(token(p))` leaves two members, and
 `unfold(2 of token(p))` leaves none. Each change requires the matching authority;

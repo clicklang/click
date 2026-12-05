@@ -625,6 +625,9 @@ fn old_collect_spec_resource_bound_identities(
                 old_collect_spec_integer_bound_expression(argument, variables, integer_seen);
             }
         }
+        SpecResource::PopulationAuthority { anchor, .. } => {
+            old_collect_spec_integer_bound_expression(anchor, variables, integer_seen);
+        }
     }
 }
 
@@ -850,6 +853,9 @@ fn old_collect_spec_resource_bitvector_variables(
             for argument in arguments {
                 old_collect_spec_expression_bitvector_variables(argument, variables);
             }
+        }
+        SpecResource::PopulationAuthority { anchor, .. } => {
+            old_collect_spec_expression_bitvector_variables(anchor, variables);
         }
     }
 }
