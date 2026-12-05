@@ -1938,8 +1938,8 @@ pub(super) enum PostExecutionTactic {
         arms: Vec<DeferredArm>,
         routes_finish: bool,
     },
-    /// `close()` closing the pending claims: `close()`, then the rest of
-    /// `close()`'s search on each claim `close()` leaves open.
+    /// The implicit closer on the pending claims: `close()`, then the rest of
+    /// the closer's search on each claim `close()` leaves open.
     ImplicitSolve,
     Solve,
     Deduce(ProofDeduce),

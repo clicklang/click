@@ -752,8 +752,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let kernel = equality.clone();
             let mut forms = Vec::new();
             if let Some(unanchored) = unanchored_equality(&surface)
-                && let Ok(lowered) =
-                    search_input.lower_surface_proposition(&unanchored, "`close()` rewrite equality")
+                && let Ok(lowered) = search_input
+                    .lower_surface_proposition(&unanchored, "`close()` rewrite equality")
             {
                 forms.extend(oriented_forms(lowered, unanchored));
             }
