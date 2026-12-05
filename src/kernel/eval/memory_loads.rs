@@ -3796,31 +3796,54 @@ fn stored_pointer_address(address: &Address) -> Option<Address> {
 
 /// A comparison rewrite belongs to its input producer. Its root already
 /// identifies the full written arithmetic DAG, including its selected reads.
+///
+/// The memo outlives a function's verification, so it charges as if cold
+/// (see [`MemoCharge`](crate::instrumentation::MemoCharge)): a probe's key
+/// comparisons charge nothing, the caller computes a missing entry under
+/// `MemoCharge::compute`, and the first hit in a function charges that
+/// entry's computation.
 #[derive(Default)]
 pub(in crate::kernel) struct ComparisonMemo {
-    conditions: std::collections::HashMap<(KernelTerm, bool), Option<Proposition>>,
-    others: std::collections::HashMap<Proposition, Option<Proposition>>,
+    conditions: std::collections::HashMap<(KernelTerm, bool), ComparisonMemoEntry>,
+    others: std::collections::HashMap<Proposition, ComparisonMemoEntry>,
 }
+type ComparisonMemoEntry = (
+    Option<Proposition>,
+    std::rc::Rc<crate::instrumentation::MemoCharge>,
+);
 impl ComparisonMemo {
-    pub(in crate::kernel) fn get(&self, input: &Proposition) -> Option<&Option<Proposition>> {
-        match input {
+    pub(in crate::kernel) fn get(&self, input: &Proposition) -> Option<Option<Proposition>> {
+        let entry = match input {
             Proposition::ConditionIs(field, truth) => {
-                self.conditions.get(&(field.kernel_operand(), *truth))
+                let key = (field.kernel_operand(), *truth);
+                crate::instrumentation::without_charging(|| self.conditions.get(&key).cloned())
             }
-            _ => self.others.get(input),
-        }
+            _ => crate::instrumentation::without_charging(|| self.others.get(input).cloned()),
+        };
+        let (result, charge) = entry?;
+        crate::instrumentation::MemoCharge::hit(&charge);
+        Some(result)
     }
-    pub(in crate::kernel) fn insert(&mut self, input: &Proposition, result: Option<Proposition>) {
+    pub(in crate::kernel) fn insert(
+        &mut self,
+        input: &Proposition,
+        result: Option<Proposition>,
+        charge: std::rc::Rc<crate::instrumentation::MemoCharge>,
+    ) {
         if self.conditions.len() + self.others.len() >= 4096 {
             self.clear();
         }
         match input {
             Proposition::ConditionIs(field, truth) => {
-                self.conditions
-                    .insert((field.kernel_operand(), *truth), result);
+                let key = (field.kernel_operand(), *truth);
+                crate::instrumentation::without_charging(|| {
+                    self.conditions.insert(key, (result, charge));
+                });
             }
             _ => {
-                self.others.insert(input.clone(), result);
+                crate::instrumentation::without_charging(|| {
+                    self.others.insert(input.clone(), (result, charge));
+                });
             }
         }
     }
@@ -3853,6 +3876,11 @@ thread_local! {
 /// `true == false`), has the comparison form of the constant it decides, so
 /// it matches the folded `false` a kernel constructor produced for the same
 /// fact. Only the two literal roots are inspected.
+///
+/// Computing a form is charged as if cold, the same with or without the
+/// memo: the memo is session-wide and outlives each function, so the first
+/// use of an entry in a function charges its computation, and looking an
+/// entry up charges nothing (see [`ComparisonMemo`]).
 pub(crate) fn comparison_form(proposition: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(condition, value) = proposition
         && let Some(decided) = crate::kernel::machine_integer::comparison::closed_condition_value(
@@ -3867,21 +3895,26 @@ pub(crate) fn comparison_form(proposition: &Proposition) -> Option<Proposition> 
     if crate::instrumentation::deadline_exceeded_with_work(0) {
         return None;
     }
-    if let Some(result) = COMPARISON_FORMS.with(|cache| cache.borrow().get(proposition).cloned()) {
+    if let Some(result) = COMPARISON_FORMS.with(|cache| cache.borrow().get(proposition)) {
         return result;
     }
-    let mut result = comparison_form_uncached(proposition);
+    let (result, charge) = crate::instrumentation::MemoCharge::compute([], || {
+        let mut result = comparison_form_uncached(proposition);
+        // A closed comparison nested under connectives or binders, such as
+        // the antecedent of `0 == 0 implies x == 1`, stands for the constant
+        // it decides, as the top-level case above does.
+        if let Some(decided) = decide_closed_conditions(result.as_ref().unwrap_or(proposition)) {
+            result = Some(decided);
+        }
+        result
+    });
     if crate::instrumentation::deadline_exceeded_with_work(0) {
         return None;
     }
-    // A closed comparison nested under connectives or binders, such as the
-    // antecedent of `0 == 0 implies x == 1`, stands for the constant it
-    // decides, as the top-level case above does.
-    if let Some(decided) = decide_closed_conditions(result.as_ref().unwrap_or(proposition)) {
-        result = Some(decided);
-    }
     COMPARISON_FORMS.with(|cache| {
-        cache.borrow_mut().insert(proposition, result.clone());
+        cache
+            .borrow_mut()
+            .insert(proposition, result.clone(), charge)
     });
     result
 }
@@ -3890,8 +3923,8 @@ pub(crate) fn comparison_form(proposition: &Proposition) -> Option<Proposition> 
 /// binders replaced by the constant it decides from its literal roots, or
 /// `None` when it contains none. Visits only the proposition's own nodes.
 ///
-/// Uncharged, like the rest of the comparison form: the form is memoized, so
-/// charging its walk would make the same lookup cost differ by cache state.
+/// Uncharged: the walk visits only the proposition's own nodes. Computing a
+/// comparison form is charged once per function through [`ComparisonMemo`].
 fn decide_closed_conditions(proposition: &Proposition) -> Option<Proposition> {
     let pair = |left: &Proposition, right: &Proposition| {
         let decided_left = decide_closed_conditions(left);

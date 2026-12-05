@@ -2759,19 +2759,22 @@ impl<'a> TermRewrite<'a> {
         if crate::instrumentation::deadline_exceeded_with_work(0) {
             return None;
         }
-        if let Some(result) =
-            ARITHMETIC_COMPARISONS.with(|cache| cache.borrow().get(proposition).cloned())
-        {
+        if let Some(result) = ARITHMETIC_COMPARISONS.with(|cache| cache.borrow().get(proposition)) {
             return result;
         }
-        let mut rewrite = Self::for_arithmetic_comparison();
-        let result = rewrite.proposition(proposition);
-        if rewrite.refusal().is_some() || crate::instrumentation::deadline_exceeded_with_work(0) {
+        let ((result, refused), charge) = crate::instrumentation::MemoCharge::compute([], || {
+            let mut rewrite = Self::for_arithmetic_comparison();
+            let result = rewrite.proposition(proposition);
+            (result, rewrite.refusal().is_some())
+        });
+        if refused || crate::instrumentation::deadline_exceeded_with_work(0) {
             return None;
         }
         let result = (result != *proposition).then_some(result);
         ARITHMETIC_COMPARISONS.with(|cache| {
-            cache.borrow_mut().insert(proposition, result.clone());
+            cache
+                .borrow_mut()
+                .insert(proposition, result.clone(), charge);
         });
         result
     }
