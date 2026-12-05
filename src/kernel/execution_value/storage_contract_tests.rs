@@ -1136,6 +1136,71 @@ fn indexed_store_version_checks_keep_its_written_read_cold() {
 }
 
 #[test]
+fn canonical_read_chain_keeps_the_stored_exact_uint64_producer_cold() {
+    use crate::kernel::eval::{scalar_read_for_exact_cell_at, written_read_observation};
+
+    let _session = VerificationSession::enter();
+    let destination = SymbolicMemory::local_pointer("canonical_indexed_store");
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(destination.base.clone(), 8))
+        .begin_function_entry_memory();
+    let selected = state.program_point().for_exact_read();
+    let source = Address::symbolic(Variable(997_110));
+    let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+    let witness = scalar_read_for_exact_cell_at(&selected, &source, kind, 8);
+    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, witness.clone());
+    let memory = state
+        .memory()
+        .clone()
+        .store_retained(destination.clone(), root.clone().into());
+    let state = state.with_memory(memory);
+    let stored = state.memory().cells.concrete().get(&destination).unwrap();
+    let StoredProgramPayload::Machine {
+        carrier,
+        written: WrittenMachineProducer::Read { read, .. },
+        output,
+    } = &stored.0.value
+    else {
+        panic!("owned exact read after #5898");
+    };
+    assert_eq!(*carrier, MachineIntegerType::UInt64);
+    assert!(output.get().is_none());
+
+    // The landed UInt64 admission can own this complete descriptor.
+    let held = StoredMachineTerm::from_uint64_read(read.clone());
+    assert_eq!(held.format(), *carrier);
+    assert!(!held.has_written_output());
+    assert_eq!(written_read_observation(read).bytes, 8);
+
+    let indexed = state
+        .program_point()
+        .indexed_integer_version(&destination, kind)
+        .expect("defining indexed store");
+    let check_result = |canonical| {
+        let canonical = WrittenMachineRead::from_word(canonical).expect("selected source read");
+        let (point, address, actual_kind) = canonical.written_read_parts();
+        assert!(point.written_read_key() == selected.written_read_key());
+        assert_eq!((address, actual_kind), (&source, kind));
+        assert_eq!(canonical.identity(), read.identity());
+        assert_eq!(written_read_observation(&canonical).bytes, 8);
+        assert!(
+            output.get().is_none(),
+            "full read canonicalization must leave the source cell's native output cold"
+        );
+    };
+    for point in [indexed, state.program_point().for_exact_read()] {
+        let input = OldMachineTerm::read_named(point, destination.clone(), kind);
+        check_result(crate::kernel::memory_history::canonicalize_atomic_loads(
+            &input,
+        ));
+        assert!(crate::kernel::memory_history::atomic_canonicalization_keeps_owned_uint64(&input));
+        check_result(crate::kernel::memory_history::canonicalize_atomic_loads(
+            &input,
+        ));
+    }
+}
+
+#[test]
 fn deep_canonicalization_keeps_distinct_written_reads_of_equal_memories() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
