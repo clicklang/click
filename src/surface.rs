@@ -4397,6 +4397,12 @@ impl RecordedStates {
     }
 
     fn footprint(&self, region: &CodeRegionRef) -> Result<crate::kernel::Resource, String> {
+        // A source path that names no point says why, as `at` and
+        // `step_until` do, before its spelling is looked up.
+        self.source_point(&ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        })?;
         let before = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: region.clone(),
             kind: ProgramPointKind::Entry,
