@@ -10,7 +10,7 @@ fn match_scope_readers_share_growing_arm_bodies() {
                 KernelTerm::integer_operation(KernelIntegerOperator::Add, vec![body.clone(), body])
                     .unwrap();
         }
-        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(
+        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]),
         ));
         let arms = (0..size)
@@ -65,7 +65,7 @@ fn match_scope_readers_merge_only_changed_binding_paths() {
                 std::collections::BTreeMap::from([(key, variants)]),
             ));
         let scrutinee =
-            KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(scrutinee));
+            KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee));
         let arms = (0..size)
             .map(|n| {
                 (

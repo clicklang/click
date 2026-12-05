@@ -206,7 +206,7 @@ impl ArgumentKey {
             PureFunctionArgument::SharedMachine(value) => Self::SharedMachine(value.clone()),
             PureFunctionArgument::Integer(value) => Self::Integer(value.clone()),
             PureFunctionArgument::Algebraic(value) => {
-                Self::Algebraic(AlgebraicStorageKey::native(value))
+                Self::Algebraic(AlgebraicStorageKey::argument_native(value))
             }
             PureFunctionArgument::ArrayRef {
                 point,

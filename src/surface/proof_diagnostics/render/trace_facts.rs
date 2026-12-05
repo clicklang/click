@@ -182,7 +182,7 @@ mod tests {
                         [
                             &OldMachineTerm::ClickFunctionApplication {
                                 name: "rb_root_black".into(),
-                                arguments: vec![PureFunctionArgument::Algebraic(model.clone())],
+                                arguments: vec![PureFunctionArgument::algebraic(model.clone())],
                             },
                             &OldMachineTerm::constant(1),
                         ]

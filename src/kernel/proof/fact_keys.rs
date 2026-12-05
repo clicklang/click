@@ -3622,7 +3622,7 @@ mod proposition_identity_tests {
                                 pointer: ProgramValue::pointer(pointer.clone()),
                                 element_type: ProgramType::Int32,
                             },
-                            PureFunctionArgument::Algebraic(AlgebraicTerm {
+                            PureFunctionArgument::algebraic(AlgebraicTerm {
                                 algebraic_type: ty.clone(),
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             }),

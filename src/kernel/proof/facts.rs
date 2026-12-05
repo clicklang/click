@@ -4456,7 +4456,7 @@ mod integer_equality_fact_index_tests {
                     Term::Bitvector32(
                         OldMachineTerm::ClickFunctionApplication {
                             name: "walk".into(),
-                            arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
+                            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                                 algebraic_type: path_type.clone(),
                                 node: AlgebraicTermNode::Variable(binder),
                             })],

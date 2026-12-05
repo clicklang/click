@@ -4868,7 +4868,7 @@ impl PureFactContext {
         let atom = |term: &AlgebraicTerm| {
             SharedPureApplication::intern(
                 "equality:algebraic-edge".into(),
-                vec![PureFunctionArgument::Algebraic(term.clone())],
+                vec![PureFunctionArgument::algebraic(term.clone())],
             )
         };
         let (left_atom, right_atom) = (atom(left), atom(right));
