@@ -695,6 +695,20 @@ impl StoredMemoryValue {
         };
         stored.with_observed(self.is_observed())
     }
+    pub(in crate::kernel) fn with_checked_machine_read(
+        &self,
+        producer: &StoredMachineTerm,
+    ) -> Option<Self> {
+        let (carrier, read) = producer.exact_written_read()?;
+        (self.program_type() == carrier.program_type()).then(|| {
+            Self(std::sync::Arc::new(StoredMemoryData {
+                word_output: Default::default(),
+                value: StoredProgramPayload::from_written_read(carrier, read.clone()),
+                key: Default::default(),
+                observed: self.is_observed(),
+            }))
+        })
+    }
     pub(crate) fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
             Ok(data) => data.value.into_value(),
@@ -745,6 +759,13 @@ impl StoredMemoryValue {
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 match root.retained_observation_producer().node() {
                     KernelTermNode::Match(_) => return None,
+                    // A slice's metadata already has a checked UInt64 type.
+                    // The native scalar width checker has no rule for pointers.
+                    KernelTermNode::Pointer(pointer)
+                        if pointer.node().program_type.is_slice_pointer() =>
+                    {
+                        return None;
+                    }
                     KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
                     KernelTermNode::ApplicationCount(_) | KernelTermNode::ThreadHandle(_) => {
                         Some(CarrierWidth::Bits64)
