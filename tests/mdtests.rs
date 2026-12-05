@@ -481,6 +481,7 @@ const NIGHTLY: &[&str] = &[
     "a_store_to_a_retained_child_read_is_not_framed.md",     // 2.1s
     "a_store_to_the_parent_word_is_not_framed.md",           // 0.6s
     "a_stored_break_test_closes_the_back_edge.md",           // 2.3s
+    "a_self_referential_parent_word_alias_terminates.md",    // 1.1s
     "a_string_literal_provides_its_c_string_view.md",        // 2.5s
     "a_struct_array_element_field_load_in_a_loop_is_bounded_by_its_index.md", // 1.1s
     "a_struct_array_element_second_field_store_past_the_last_element_is_refused.md", // 0.7s

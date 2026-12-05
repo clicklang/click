@@ -141,6 +141,11 @@ fn alignment_mask(expression: &E) -> Option<(E, &E)> {
         _ => None,
     }
 }
+/// A rewrite's result: final, or to be normalized again by the caller.
+enum Rewritten {
+    Done(E),
+    Again(E),
+}
 struct Words<'p, 'a> {
     input: &'p Proof<'a>,
     alignments: Vec<(E, u64, SyntaxProposition)>,
@@ -148,6 +153,9 @@ struct Words<'p, 'a> {
     written_steps: usize,
     aliases: Vec<(E, E)>,
     active_aliases: std::collections::HashSet<usize>,
+    /// The terms being normalized on the current recursion path. A rewrite
+    /// that leads back to one of them makes no progress.
+    normalizing: Vec<E>,
 }
 /// The program value of `e`, or `None` when `e` is not a program value, as
 /// for a mathematical `to_integer(..)` observation. Address words only
@@ -450,8 +458,21 @@ impl Words<'_, '_> {
         }
         Ok(None)
     }
+    /// Normalize `e`, keeping it as an atom when it is already being
+    /// normalized further up this path. A self-referential alias such as
+    /// `w == address(p) + (w & 1)` otherwise re-expands `w` every time a
+    /// mask law hands `w & 1` back, and never terminates.
     fn normalize(&mut self, e: &E, depth: usize) -> Result<E, ClickError> {
         self.charge(depth)?;
+        if self.normalizing.contains(e) {
+            return Ok(e.clone());
+        }
+        self.normalizing.push(e.clone());
+        let result = self.normalize_once(e, depth);
+        self.normalizing.pop();
+        result
+    }
+    fn normalize_once(&mut self, e: &E, depth: usize) -> Result<E, ClickError> {
         for i in 0..self.aliases.len() {
             if self.active_aliases.contains(&i) {
                 continue;
@@ -526,197 +547,213 @@ impl Words<'_, '_> {
                         ..
                     },
             } => self.normalize(operand, depth + 1),
-            E::Add(a, b) | E::Subtract(a, b) => {
-                let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
-                let value = if matches!(e, E::Add(..)) {
-                    add(a.clone(), b.clone())
+            E::Add(a, b) | E::Subtract(a, b) => self.normalize_sum(e, a, b, depth),
+            E::BitwiseAnd(a, b) => self.normalize_and(e, a, b, depth),
+            E::BitwiseOr(a, b) => self.normalize_or(a, b, depth),
+            _ => Ok(e.clone()),
+        }
+    }
+    fn normalize_sum(&mut self, e: &E, a: &E, b: &E, depth: usize) -> Result<E, ClickError> {
+        let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
+        let value = if matches!(e, E::Add(..)) {
+            add(a.clone(), b.clone())
+        } else {
+            sub(a.clone(), b.clone())
+        };
+        if self.constant(&b)? == Some(0) {
+            self.known(value, a.clone())?;
+            return Ok(a);
+        }
+        if matches!(e, E::Add(..)) && self.constant(&a)? == Some(0) {
+            self.known(value, b.clone())?;
+            return Ok(b);
+        }
+        let form = if let Some((base, tag)) = self.split(&a)? {
+            Some((
+                base,
+                if matches!(e, E::Add(..)) {
+                    add(tag, b.clone())
                 } else {
-                    sub(a.clone(), b.clone())
-                };
-                if self.constant(&b)? == Some(0) {
-                    self.known(value, a.clone())?;
-                    return Ok(a);
-                }
-                if matches!(e, E::Add(..)) && self.constant(&a)? == Some(0) {
-                    self.known(value, b.clone())?;
-                    return Ok(b);
-                }
-                let form = if let Some((base, tag)) = self.split(&a)? {
-                    Some((
-                        base,
-                        if matches!(e, E::Add(..)) {
-                            add(tag, b.clone())
-                        } else {
-                            sub(tag, b.clone())
-                        },
-                    ))
-                } else if matches!(e, E::Add(..)) {
-                    self.split(&b)?
-                        .map(|(base, tag)| (base, add(a.clone(), tag)))
-                } else {
-                    None
-                };
-                if let Some((base, tag)) = form {
-                    let tag = self.normalize(&tag, depth + 1)?;
-                    let result = if self.constant(&tag)? == Some(0) {
-                        base
-                    } else {
-                        add(base, tag)
-                    };
-                    self.known(value, result.clone())?;
-                    Ok(result)
-                } else {
-                    Ok(value)
+                    sub(tag, b.clone())
+                },
+            ))
+        } else if matches!(e, E::Add(..)) {
+            self.split(&b)?
+                .map(|(base, tag)| (base, add(a.clone(), tag)))
+        } else {
+            None
+        };
+        if let Some((base, tag)) = form {
+            let tag = self.normalize(&tag, depth + 1)?;
+            let result = if self.constant(&tag)? == Some(0) {
+                base
+            } else {
+                add(base, tag)
+            };
+            self.known(value, result.clone())?;
+            Ok(result)
+        } else {
+            Ok(value)
+        }
+    }
+    fn normalize_and(&mut self, e: &E, a: &E, b: &E, depth: usize) -> Result<E, ClickError> {
+        // Source evaluation distributes a constant OR through a
+        // literal mask before checking. Keep the proof in that same
+        // shape, rather than emitting a rewrite of an erased subterm.
+        if let Some(mask) = self.constant(b)?
+            && let E::BitwiseOr(x, y) = a
+        {
+            for (value, bits) in [(x.as_ref(), y.as_ref()), (y.as_ref(), x.as_ref())] {
+                if let Some(bits) = self.constant(bits)? {
+                    let distributed = or(and(value.clone(), number(mask)), number(bits & mask));
+                    self.law(
+                        "uint64_and_or",
+                        vec![value.clone(), number(bits), number(mask)],
+                        vec![],
+                        e.clone(),
+                        distributed.clone(),
+                    )?;
+                    return self.normalize(&distributed, depth + 1);
                 }
             }
-            E::BitwiseAnd(a, b) => {
-                // Source evaluation distributes a constant OR through a
-                // literal mask before checking. Keep the proof in that same
-                // shape, rather than emitting a rewrite of an erased subterm.
-                if let Some(mask) = self.constant(b)?
-                    && let E::BitwiseOr(x, y) = a.as_ref()
-                {
-                    for (value, bits) in [(x.as_ref(), y.as_ref()), (y.as_ref(), x.as_ref())] {
-                        if let Some(bits) = self.constant(bits)? {
-                            let distributed =
-                                or(and(value.clone(), number(mask)), number(bits & mask));
-                            self.law(
-                                "uint64_and_or",
-                                vec![value.clone(), number(bits), number(mask)],
-                                vec![],
-                                e.clone(),
-                                distributed.clone(),
-                            )?;
-                            return self.normalize(&distributed, depth + 1);
-                        }
-                    }
-                }
-                let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
-                let (inner, mask) = if let Some(m) = self.constant(&b)? {
-                    (a, m)
-                } else if let Some(m) = self.constant(&a)? {
-                    self.law(
-                        "uint64_and_commute",
-                        vec![a.clone(), b.clone()],
-                        vec![],
-                        and(a.clone(), b.clone()),
-                        and(b.clone(), a),
-                    )?;
-                    (b, m)
-                } else {
-                    return Ok(and(a, b));
-                };
-                self.mask(inner, mask, depth + 1)
-            }
-            E::BitwiseOr(a, b) => {
-                let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
-                if self.constant(&b)? == Some(0) {
-                    self.law(
-                        "uint64_or_zero",
-                        vec![a.clone()],
-                        vec![],
-                        or(a.clone(), b),
-                        a.clone(),
-                    )?;
-                    return Ok(a);
-                }
-                if self.constant(&a)? == Some(0) {
+        }
+        let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
+        let (inner, mask) = if let Some(m) = self.constant(&b)? {
+            (a, m)
+        } else if let Some(m) = self.constant(&a)? {
+            self.law(
+                "uint64_and_commute",
+                vec![a.clone(), b.clone()],
+                vec![],
+                and(a.clone(), b.clone()),
+                and(b.clone(), a),
+            )?;
+            (b, m)
+        } else {
+            return Ok(and(a, b));
+        };
+        self.mask(inner, mask, depth + 1)
+    }
+    fn normalize_or(&mut self, a: &E, b: &E, depth: usize) -> Result<E, ClickError> {
+        let (a, b) = (self.normalize(a, depth + 1)?, self.normalize(b, depth + 1)?);
+        match self.rewrite_or(a, b)? {
+            Rewritten::Done(e) => Ok(e),
+            Rewritten::Again(e) => self.normalize(&e, depth + 1),
+        }
+    }
+    /// One `|` rewrite of normalized operands. It does not recurse, so its
+    /// large frame is gone before the result is normalized again.
+    fn rewrite_or(&mut self, a: E, b: E) -> Result<Rewritten, ClickError> {
+        if self.constant(&b)? == Some(0) {
+            self.law(
+                "uint64_or_zero",
+                vec![a.clone()],
+                vec![],
+                or(a.clone(), b),
+                a.clone(),
+            )?;
+            return Ok(Rewritten::Done(a));
+        }
+        if self.constant(&a)? == Some(0) {
+            self.law(
+                "uint64_or_commute",
+                vec![a.clone(), b.clone()],
+                vec![],
+                or(a.clone(), b.clone()),
+                or(b.clone(), a),
+            )?;
+            self.law(
+                "uint64_or_zero",
+                vec![b.clone()],
+                vec![],
+                or(b.clone(), number(0)),
+                b.clone(),
+            )?;
+            return Ok(Rewritten::Done(b));
+        }
+        for (base, bits, commute) in [(a.clone(), b.clone(), false), (b.clone(), a.clone(), true)] {
+            if let E::BitwiseAnd(tag, mask) = &bits
+                && let Some(mask) = self.constant(mask)?
+                && let Some(fact) = self.aligned(&base, mask)?
+            {
+                if commute {
                     self.law(
                         "uint64_or_commute",
                         vec![a.clone(), b.clone()],
                         vec![],
                         or(a.clone(), b.clone()),
-                        or(b.clone(), a),
+                        or(base.clone(), bits.clone()),
                     )?;
-                    self.law(
-                        "uint64_or_zero",
-                        vec![b.clone()],
-                        vec![],
-                        or(b.clone(), number(0)),
-                        b.clone(),
-                    )?;
-                    return Ok(b);
                 }
-                for (base, bits, commute) in
-                    [(a.clone(), b.clone(), false), (b.clone(), a.clone(), true)]
-                {
-                    if let E::BitwiseAnd(tag, mask) = &bits
-                        && let Some(mask) = self.constant(mask)?
-                        && let Some(fact) = self.aligned(&base, mask)?
-                    {
-                        if commute {
-                            self.law(
-                                "uint64_or_commute",
-                                vec![a.clone(), b.clone()],
-                                vec![],
-                                or(a.clone(), b.clone()),
-                                or(base.clone(), bits.clone()),
-                            )?;
-                        }
-                        let result = add(base.clone(), bits.clone());
-                        self.law(
-                            "uint64_or_masked",
-                            vec![base, tag.as_ref().clone(), number(mask)],
-                            vec![fact],
-                            or(if commute { b.clone() } else { a.clone() }, bits),
-                            result.clone(),
-                        )?;
-                        return Ok(result);
-                    }
-                    if let Some(bits_value) = self.constant(&bits)?
-                        && let Some((address, tag)) = self.split(&base)?
-                    {
-                        let alignment = bits_value
-                            .checked_add(1)
-                            .and_then(|v| v.checked_next_power_of_two());
-                        if let Some(mask) = alignment.map(|v| v - 1)
-                            && let Some(fact) = self.aligned(&address, mask)?
-                        {
-                            if commute {
-                                self.law(
-                                    "uint64_or_commute",
-                                    vec![a.clone(), b.clone()],
-                                    vec![],
-                                    or(a.clone(), b.clone()),
-                                    or(base.clone(), bits.clone()),
-                                )?;
-                            }
-                            let sum = add(address.clone(), tag.clone());
-                            self.known(base.clone(), sum.clone())?;
-                            let result = add(address.clone(), or(tag.clone(), bits.clone()));
-                            self.law(
-                                "uint64_or_add_low",
-                                vec![address, tag, bits.clone(), number(mask)],
-                                vec![
-                                    eq(and(number(mask), add(number(mask), number(1))), number(0)),
-                                    fact,
-                                    eq(and(bits.clone(), number(mask)), bits.clone()),
-                                ],
-                                or(sum, bits),
-                                result.clone(),
-                            )?;
-                            return self.normalize(&result, depth + 1);
-                        }
-                    }
-                }
-                Ok(or(a, b))
+                let result = add(base.clone(), bits.clone());
+                self.law(
+                    "uint64_or_masked",
+                    vec![base, tag.as_ref().clone(), number(mask)],
+                    vec![fact],
+                    or(if commute { b.clone() } else { a.clone() }, bits),
+                    result.clone(),
+                )?;
+                return Ok(Rewritten::Done(result));
             }
-            _ => Ok(e.clone()),
+            if let Some(bits_value) = self.constant(&bits)?
+                && let Some((address, tag)) = self.split(&base)?
+            {
+                let alignment = bits_value
+                    .checked_add(1)
+                    .and_then(|v| v.checked_next_power_of_two());
+                if let Some(mask) = alignment.map(|v| v - 1)
+                    && let Some(fact) = self.aligned(&address, mask)?
+                {
+                    if commute {
+                        self.law(
+                            "uint64_or_commute",
+                            vec![a.clone(), b.clone()],
+                            vec![],
+                            or(a.clone(), b.clone()),
+                            or(base.clone(), bits.clone()),
+                        )?;
+                    }
+                    let sum = add(address.clone(), tag.clone());
+                    self.known(base.clone(), sum.clone())?;
+                    let result = add(address.clone(), or(tag.clone(), bits.clone()));
+                    self.law(
+                        "uint64_or_add_low",
+                        vec![address, tag, bits.clone(), number(mask)],
+                        vec![
+                            eq(and(number(mask), add(number(mask), number(1))), number(0)),
+                            fact,
+                            eq(and(bits.clone(), number(mask)), bits.clone()),
+                        ],
+                        or(sum, bits),
+                        result.clone(),
+                    )?;
+                    return Ok(Rewritten::Again(result));
+                }
+            }
         }
+        Ok(Rewritten::Done(or(a, b)))
     }
     fn mask(&mut self, inner: E, mask: u64, depth: usize) -> Result<E, ClickError> {
         self.charge(depth)?;
+        match self.rewrite_mask(inner, mask, depth)? {
+            Rewritten::Done(e) => Ok(e),
+            Rewritten::Again(e) => self.normalize(&e, depth + 1),
+        }
+    }
+    /// One mask rewrite. Its result is normalized by `mask`, after this
+    /// large frame is gone; only a mask of a strictly smaller tag recurses here.
+    fn rewrite_mask(&mut self, inner: E, mask: u64, depth: usize) -> Result<Rewritten, ClickError> {
         let original = and(inner.clone(), number(mask));
         if mask == 0 {
             self.law("uint64_and_zero", vec![inner], vec![], original, number(0))?;
-            return Ok(number(0));
+            return Ok(Rewritten::Done(number(0)));
         }
         if let Some(fact) = self.aligned(&inner, mask)? {
             self.steps.push(super::super::wide_arithmetic::have(
                 fact,
                 vec![ProofStep::CloseByFact],
             ));
-            return Ok(number(0));
+            return Ok(Rewritten::Done(number(0)));
         }
         if let E::BitwiseAnd(a, b) = &inner
             && let Some(m) = self.constant(b)?
@@ -729,7 +766,7 @@ impl Words<'_, '_> {
                 original,
                 result.clone(),
             )?;
-            return self.normalize(&result, depth + 1);
+            return Ok(Rewritten::Again(result));
         }
         if let E::BitwiseOr(a, b) = &inner {
             let result = or(
@@ -743,7 +780,7 @@ impl Words<'_, '_> {
                 original,
                 result.clone(),
             )?;
-            return self.normalize(&result, depth + 1);
+            return Ok(Rewritten::Again(result));
         }
         if let E::Multiply(value, factor) = &inner
             && mask & mask.wrapping_add(1) == 0
@@ -760,7 +797,7 @@ impl Words<'_, '_> {
                 original,
                 number(0),
             )?;
-            return Ok(number(0));
+            return Ok(Rewritten::Done(number(0)));
         }
         if let Some((base, tag)) = self.split(&inner)? {
             let low = mask & mask.wrapping_add(1) == 0;
@@ -777,7 +814,7 @@ impl Words<'_, '_> {
                         original,
                         base.clone(),
                     )?;
-                    return Ok(base);
+                    return Ok(Rewritten::Done(base));
                 }
                 let sum = add(base.clone(), tag.clone());
                 self.known(inner, sum.clone())?;
@@ -796,7 +833,7 @@ impl Words<'_, '_> {
                             and(sum, number(mask)),
                             base.clone(),
                         )?;
-                        return Ok(base);
+                        return Ok(Rewritten::Done(base));
                     }
                 }
                 let result = if low {
@@ -823,10 +860,10 @@ impl Words<'_, '_> {
                     and(sum, number(mask)),
                     result.clone(),
                 )?;
-                return self.normalize(&result, depth + 1);
+                return Ok(Rewritten::Again(result));
             }
         }
-        Ok(original)
+        Ok(Rewritten::Done(original))
     }
 }
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
@@ -965,6 +1002,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             written_steps: 0,
             aliases: Vec::new(),
             active_aliases: std::collections::HashSet::new(),
+            normalizing: Vec::new(),
         };
         for premise in premises {
             let k = premise.kernel.clone();
