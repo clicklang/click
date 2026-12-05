@@ -4000,7 +4000,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let ProgramValue::Parameter(stored) = point.seen_memory().known_value(address)? else {
                 return None;
             };
-            Some(((point.clone(), address.clone()), *stored))
+            Some(((read.clone(), *kind), *stored))
         })
         .collect::<std::collections::HashMap<_, _>>();
     let replacements = variables
