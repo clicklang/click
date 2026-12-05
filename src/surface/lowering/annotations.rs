@@ -6619,6 +6619,33 @@ impl AnnotationLowerer<'_> {
         )
     }
 
+    /// The Integer resource field `access` reads: its fixed value where the
+    /// context fixes one, and its projection otherwise.
+    pub(super) fn integer_resource_field_to_spec(
+        &mut self,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        if access.click_type != Some(ClickType::Integer) {
+            return Err("expected an Integer resource field".into());
+        }
+        if let Some(value) = self.fixed_resource_field(access, environment)? {
+            let AlgebraicValue::Integer(value) = value else {
+                return Err("resource field type mismatch".into());
+            };
+            return Ok(crate::kernel::SpecIntegerExpression::Term(value));
+        }
+        Ok(crate::kernel::SpecIntegerExpression::ResourceField(
+            crate::kernel::ResourceFieldProjection {
+                identity: access.identity,
+                children: access.children.clone(),
+                field_name: access.projected_name(),
+                field_index: access.field_index,
+                at_entry: environment.at_function_entry,
+            },
+        ))
+    }
+
     fn lower_contract_integer_to_spec(
         &mut self,
         expression: &SyntaxTerm,
@@ -6654,24 +6681,7 @@ impl AnnotationLowerer<'_> {
             _ => {}
         }
         if let SyntaxTerm::ResourceField(access) = expression {
-            if access.click_type != Some(ClickType::Integer) {
-                return Err("expected an Integer resource field".into());
-            }
-            if let Some(value) = self.fixed_resource_field(access, environment)? {
-                let AlgebraicValue::Integer(value) = value else {
-                    return Err("resource field type mismatch".into());
-                };
-                return Ok(crate::kernel::SpecIntegerExpression::Term(value));
-            }
-            return Ok(crate::kernel::SpecIntegerExpression::ResourceField(
-                crate::kernel::ResourceFieldProjection {
-                    identity: access.identity,
-                    children: access.children.clone(),
-                    field_name: access.projected_name(),
-                    field_index: access.field_index,
-                    at_entry: environment.at_function_entry,
-                },
-            ));
+            return self.integer_resource_field_to_spec(access, environment);
         }
         if let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = expression {
             let scrutinee = self.lower_contract_algebraic_to_spec(scrutinee, environment)?;

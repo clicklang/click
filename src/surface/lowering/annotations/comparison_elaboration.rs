@@ -1655,6 +1655,14 @@ impl AnnotationLowerer<'_> {
                 body,
                 environment,
             ),
+            // As the Syntax lowering reads an Integer resource field: one
+            // unit of integer work, then the field.
+            SurfaceTerm::ResourceField { access }
+                if access.click_type == Some(ClickType::Integer) =>
+            {
+                check_integer_lowering_work(1)?;
+                self.integer_resource_field_to_spec(access, environment)
+            }
             // As the Syntax lowering reads a generated Integer binder.
             SurfaceTerm::GeneratedInteger { binder } => environment
                 .integer_values
@@ -2451,6 +2459,11 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
+            // An Integer resource field carries the type the parser resolved
+            // for it.
+            SyntaxTerm::ResourceField(access) if access.click_type == Some(ClickType::Integer) => {
+                SurfaceTerm::ResourceField { access }
+            }
             // An Integer context's operand is an Integer.
             SyntaxTerm::IntegerContext(operand) => SurfaceTerm::IntegerContext {
                 operand: Box::new(self.integer_surface_term(*operand, typing)),
