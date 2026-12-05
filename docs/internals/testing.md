@@ -1668,7 +1668,7 @@ Write the closer as a step in a tactic script. Click profiles the short form
 The mdtest gate checks the ordinary proof verdict and a default limit of
 50,000 deterministic work units for the written closer, including tactics
 and certificate work it runs. The predicate-argument refusal fixture
-`solve_does_not_carry_a_predicate_to_another_argument.md` has a 53,000-unit
+`solve_does_not_carry_a_predicate_to_another_argument.md` has a 100,000-unit
 limit. A limit refusal fails the test even when the
 fixture expects a proof refusal. The nightly expansion audit checks replay.
 Use the scaling tests when the question is how inference cost grows with

@@ -15155,18 +15155,13 @@ fn lower_selected_resource_body_clauses(
                 limit.describe()
             )),
         })?;
-        let mut path = crate::kernel::api::exactly_selected_spec_proposition_path(&paths, &context)
+        let path = crate::kernel::api::exactly_selected_spec_proposition_path(&paths, &context)
             .ok_or("instance body fact needs an unsupported conditional proof")?
             .clone();
-        if let Proposition::ConditionIs(condition, truth) = &path.proposition
-            && let Some((format, relation, operands)) = condition.producer_view().comparison()
-            && let Some(condition) =
-                crate::kernel::machine_integer::comparison::retained_operand_comparison(
-                    format, relation, operands,
-                )
-        {
-            path.proposition = Proposition::condition_is(condition, *truth);
-        }
+        // The body fact is the written comparison as evaluation builds it,
+        // the same term fold proves: its kind follows the operands' declared
+        // type, so unfold files no other reading of it.
+
         // An undischarged pure undefined-behavior condition (unchecked
         // arithmetic) is exposed alongside the body fact instead of
         // refusing the rewrite: the author asserted the C meaning, which

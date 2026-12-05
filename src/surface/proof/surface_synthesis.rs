@@ -3870,7 +3870,6 @@ fn synthesize_surface_atomic_proposition(
     if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
         let comparison = synthesize_unsigned_comparison(
             operator,
-            relation,
             operands,
             parameter_binding,
             state,
@@ -4047,14 +4046,12 @@ fn synthesize_surface_atomic_proposition(
             spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
-        // Give the generated uint32 word of `int32` arithmetic an explicit
-        // machine context. Arithmetic at `uint32` itself raises with
-        // observations below.
+        // Give the generated uint32 word expression an explicit machine context.
         if unsigned_word_equality
             && matches!(
                 term,
                 OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::Int32,
+                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                     op: MachineBinaryOp::Add
                         | MachineBinaryOp::Subtract
                         | MachineBinaryOp::Multiply,
@@ -4090,11 +4087,7 @@ fn synthesize_surface_atomic_proposition(
                 relation,
                 CompareRelation::GreaterThan | CompareRelation::GreaterEqual
             )
-            // The `uint32` spelling test serves `int32` orders, where such an
-            // operand is written converted; at `uint32` it is the operand's
-            // own format.
-            && (format == MachineIntegerType::UInt32
-                || !bitvector_spells_uint32(term, parameter_binding, state, bound_variables))
+            && !bitvector_spells_uint32(term, parameter_binding, state, bound_variables)
         {
             observed.set(true);
             Some(SyntaxTerm::Call {
@@ -4192,23 +4185,6 @@ fn comparison_observation_format(
         && compares_unsigned_bits_to_address(operands)
     {
         return Some((MachineIntegerType::UInt64, operator));
-    }
-    // A retained int32 comparison can come from explicit observations of a
-    // conditional. Bare operands can instead lower to an Integer comparison,
-    // for example when the guard compares a selected cell read.
-    if format == MachineIntegerType::Int32
-        && operands
-            .iter()
-            .any(|operand| operand.conditional_view().is_some())
-        && machine_spelling_lowers_to_integer(
-            format,
-            relation,
-            operands.map(|operand| {
-                crate::kernel::KernelTerm::retained_machine_operand(format, operand)
-            }),
-        )
-    {
-        return Some((format, operator));
     }
     let conditional = |term: MachineOperandView<'_>, observed| {
         term.conditional_view().is_some_and(|(_, arms)| {
@@ -4362,34 +4338,6 @@ fn compares_unsigned_bits_to_address(operands: [MachineOperandView<'_>; 2]) -> b
 }
 
 /// Opaque specification applications retain their source boundary.
-/// Whether a comparison written over these machine operands lowers to the
-/// Integer comparison of their observations rather than the native
-/// comparison: logical lowering keeps a comparison over a retained compound
-/// operand Integer (`comparison::condition_for_operand_views`). This is the
-/// lowering's own operand-root test, so the raiser picks the spelling that
-/// lowers back to the term it raises.
-fn machine_spelling_lowers_to_integer(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [crate::kernel::KernelTerm; 2],
-) -> bool {
-    use crate::kernel::machine_integer::comparison;
-    let operands = operands
-        .each_ref()
-        .map(crate::kernel::MachineOperandView::Shared);
-    if operands
-        .iter()
-        .all(|operand| operand.integer_address().is_some())
-    {
-        return false;
-    }
-    if comparison::retains_int32_match(format, operands) {
-        return false;
-    }
-    let condition = comparison::logical_condition_for_operand_views(format, relation, operands);
-    condition.producer_view().constant().is_none()
-        && condition.producer_view().comparison().is_none()
-}
 
 fn raise_integer_comparison(
     operator: crate::kernel::IntegerComparisonOperator,
@@ -4399,70 +4347,6 @@ fn raise_integer_comparison(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
-    // An Integer comparison of observations keeps machine Surface operands
-    // exactly when the machine spelling lowers back to it: lowering keeps a
-    // comparison over a retained compound operand (an operation, a
-    // conditional, a cast) Integer. Over atomic operands the machine
-    // spelling lowers native, so those keep explicit `to_integer`.
-    if let Some(view) =
-        crate::kernel::machine_integer::comparison::structural_integer_comparison_view(
-            operator,
-            operands.each_ref(),
-        )
-        && matches!(
-            view.format,
-            MachineIntegerType::Int32
-                | MachineIntegerType::UInt32
-                | MachineIntegerType::Int64
-                | MachineIntegerType::UInt64
-        )
-        && machine_spelling_lowers_to_integer(
-            view.format,
-            view.relation,
-            view.operands.each_ref().map(|operand| {
-                crate::kernel::KernelTerm::retained_machine_operand(
-                    view.format,
-                    operand.operand_view(),
-                )
-            }),
-        )
-    {
-        let operator = match view.relation {
-            CompareRelation::Equal => ComparisonOperator::Equal,
-            CompareRelation::LessThan => ComparisonOperator::LessThan,
-            CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-            CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-            CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-        };
-        let raise = |operand: &crate::kernel::machine_integer::comparison::ComparisonOperand<
-            '_,
-        >| {
-            let root = crate::kernel::KernelTerm::retained_machine_operand(
-                view.format,
-                operand.operand_view(),
-            );
-            let expression = raise_kernel_term(&root, parameter_binding, state, bound_variables)?;
-            if view.format == MachineIntegerType::UInt64
-                && operand.operand_view().integer_address().is_some()
-            {
-                // address(p) already supplies a UInt64. Recasting the complete
-                // pointer-sized word would change the comparison's lowering.
-                Some(expression)
-            } else {
-                synthesize_observation_operand(expression, view.format.program_type())
-            }
-        };
-        let comparison = SyntaxProposition::Comparison {
-            left: raise(&view.operands[0])?,
-            operator,
-            right: raise(&view.operands[1])?,
-        };
-        return Some(if value != view.negated {
-            comparison
-        } else {
-            SyntaxProposition::Not(Box::new(comparison))
-        });
-    }
     integer_observation_comparison(
         &operands[0],
         operator.into(),
@@ -4575,33 +4459,7 @@ fn raise_machine_comparison_guard(
             bound_variables,
         );
     }
-    let (format @ MachineIntegerType::Int32, relation, operands) = view.comparison()? else {
-        return None;
-    };
-    let operator = match relation {
-        CompareRelation::Equal => ComparisonOperator::Equal,
-        CompareRelation::LessThan => ComparisonOperator::LessThan,
-        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-        _ => return None,
-    };
-    if !machine_spelling_lowers_to_integer(
-        format,
-        relation,
-        operands
-            .map(|operand| crate::kernel::KernelTerm::retained_machine_operand(format, operand)),
-    ) {
-        return None;
-    }
-    let [left, right] = operands;
-    integer_observation_comparison(
-        &left.observe(format)?.into(),
-        operator,
-        &right.observe(format)?.into(),
-        true,
-        parameter_binding,
-        state,
-        bound_variables,
-    )
+    None
 }
 
 // The comparison renderer spells a proposition used as a Bool via
@@ -6326,6 +6184,12 @@ fn wide_operand_sign(
             }
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
+        // An operation the source wrote at `uint64` (`word | 1u64`,
+        // `address(p) + tag`): its spelling is that unsigned operation.
+        OldMachineTerm::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => WideOperandSign::Unsigned,
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
@@ -6397,6 +6261,16 @@ fn synthesize_unsigned_wide_operand(
         OldMachineTerm::IntegerAddress(..) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
         }
+        // The operation at its written `uint64` format, as the source wrote it.
+        OldMachineTerm::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => raise_kernel_term(
+            &crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, term),
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
         )),
@@ -6480,27 +6354,21 @@ fn synthesize_observation_operand(
 /// so that it reads as `uint32`: constants and `uint32` locals keep their
 /// direct spellings, and computed operands and signed locals receive an
 /// explicit `uint32` cast; a state-relative operand is spelled in its state.
-/// The comparison lowers back to the same `uint32` order when lowering keeps
-/// its operands' machine comparison, which the caller establishes.
+/// A written comparison of two `uint32` values is the `uint32` comparison,
+/// whatever a named local holds, so the spelling lowers back to this order.
 fn synthesize_unsigned_comparison(
     operator: ComparisonOperator,
-    relation: CompareRelation,
-    words @ [left, right]: [&OldMachineTerm; 2],
+    [left, right]: [&OldMachineTerm; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     // The `uint32` local holding the operand, named directly: a signed local
     // can hold the same bits, and its name would make the comparison signed.
-    // A named local lowers to the value it holds, which is returned beside
-    // its spelling.
     let operand = |term: &OldMachineTerm| match term.as_const() {
-        Some(_) => Some((
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
-                term.clone(),
-            ))),
-            None,
-        )),
+        Some(_) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::UInt32(term.clone()),
+        ))),
         None => state
             .locals()
             .names_holding_integer(term)
@@ -6515,14 +6383,11 @@ fn synthesize_unsigned_comparison(
                     })
             })
             .map(|name| {
-                (
-                    synthesize_call_capture(state, name).unwrap_or_else(|| {
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                            surface_local_name(name),
-                        ))
-                    }),
-                    state.locals().get(name),
-                )
+                synthesize_call_capture(state, name).unwrap_or_else(|| {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(
+                        name,
+                    )))
+                })
             })
             .or_else(|| {
                 let expression =
@@ -6530,76 +6395,13 @@ fn synthesize_unsigned_comparison(
                 // A state-relative operand is the uint32 word itself, spelled
                 // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
-                    return Some((expression, None));
+                    return Some(expression);
                 }
-                Some((synthesize_uint32_operand(expression)?, None))
+                synthesize_uint32_operand(expression)
             }),
     };
-    // A `uint32` order over C arithmetic or a conversion at `uint32` lowers
-    // as an Integer comparison of observations, as at every other format, so
-    // it raises as one: `to_integer(x - 1u32) < to_integer(x)`. `>` and `>=`
-    // keep their spelling, whose Integer form lowers with its operands
-    // swapped.
-    if !matches!(
-        relation,
-        CompareRelation::GreaterThan | CompareRelation::GreaterEqual
-    ) && words.iter().any(|word| {
-        matches!(
-            word,
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt32,
-                op: MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide,
-                ..
-            } | OldMachineTerm::Cast {
-                to: MachineIntegerType::UInt32,
-                ..
-            }
-        )
-    }) {
-        let observe = |term: &OldMachineTerm| -> Option<SyntaxTerm> {
-            let expression = if term.as_const().is_some() {
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
-                    term.clone(),
-                )))
-            } else {
-                synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
-            };
-            Some(if is_integer_observation(&expression) {
-                expression
-            } else {
-                SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![expression],
-                }
-            })
-        };
-        return Some(SyntaxProposition::Comparison {
-            left: observe(left)?,
-            operator,
-            right: observe(right)?,
-        });
-    }
-    let (left, left_held) = operand(left)?;
-    let (right, right_held) = operand(right)?;
-    // A written comparison of a local holding computed arithmetic lowers to
-    // the Integer comparison of that value's observation, so this machine
-    // comparison has no spelling through the local's name.
-    if !crate::kernel::machine_integer::comparison::logical_comparison_keeps_machine_kind(
-        MachineIntegerType::UInt32,
-        relation,
-        [left_held, right_held].map(|held| held.map(|value| &**value)),
-        words,
-    ) {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "uint32 comparison unspelled: a local holding computed arithmetic lowers to an \
-             Integer comparison"
-                .to_string()
-        });
-        return None;
-    }
+    let left = operand(left)?;
+    let right = operand(right)?;
     Some(SyntaxProposition::Comparison {
         left,
         operator,

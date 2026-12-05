@@ -18,7 +18,9 @@ void pack(uint64 *dst, uint64 *target) {
     have load<uint64>(dst) == address(target) by close();
     have (load<uint64>(dst) & ~3u64) == address(target) by {
         rewrite(load<uint64>(dst), address(target));
-        close();
+        have (address(target) & 3u64) == 0u64 by { deduce(aligned(target, 8)); }
+        have (address(target) & ~(~3u64)) == 0u64 by close();
+        apply(click::integer::uint64_mask_keep(address(target), ~3u64));
     }
     step_until(function.exit);
     close();
