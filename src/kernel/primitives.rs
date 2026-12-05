@@ -10892,10 +10892,13 @@ struct MemoryArena {
     static_block_versions: Vec<Option<StaticBlockVersions>>,
     /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
-    /// The last program point sequence this arena handed out
-    /// ([`program_point::ProgramPointId`]). Shared by every capture of the
+    /// The token of the current program point numbering and the last
+    /// sequence it handed out ([`program_point::ProgramPointId`]). Each
+    /// verified function starts a numbering of its own
+    /// ([`start_program_point_numbering`]), so a point's sequence counts only
+    /// that function's points. The counter is shared by every capture of the
     /// arena, so restoring a capture never hands out a sequence again.
-    point_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    point_numbering: (u32, std::sync::Arc<std::sync::atomic::AtomicU32>),
 }
 
 impl MemoryArena {
@@ -11170,7 +11173,13 @@ impl MemoryShallowIdentity {
 thread_local! {
     static C_MEMORY_ARENA: std::cell::RefCell<(u32, MemoryArena)> = std::cell::RefCell::new((
         NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        MemoryArena::default(),
+        MemoryArena {
+            point_numbering: (
+                NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                Default::default(),
+            ),
+            ..MemoryArena::default()
+        },
     ));
     static C_MEMORY_DERIVATION_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -11230,7 +11239,8 @@ pub(crate) fn program_point_sequence_count() -> u32 {
         arena
             .borrow()
             .1
-            .point_sequence
+            .point_numbering
+            .1
             .load(std::sync::atomic::Ordering::Relaxed)
     })
 }
@@ -11238,12 +11248,10 @@ pub(crate) fn program_point_sequence_count() -> u32 {
 fn next_program_point_sequence() -> (u32, u32) {
     C_MEMORY_ARENA.with(|arena| {
         let arena = arena.borrow();
-        let previous = arena
-            .1
-            .point_sequence
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (token, sequence) = &arena.1.point_numbering;
+        let previous = sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         (
-            arena.0,
+            *token,
             previous
                 .checked_add(1)
                 .expect("program point sequence exhausted"),
@@ -11256,6 +11264,21 @@ pub(super) fn start_fresh_memory_arena() {
         *arena.borrow_mut() = (
             NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             MemoryArena::default(),
+        );
+    });
+    start_program_point_numbering();
+}
+
+/// Starts numbering program points from one under a fresh token, for the
+/// function about to be verified. A point's hash and order use its sequence
+/// ([`program_point::ProgramPointId`]), so they count only this function's
+/// own points, whatever an earlier function in the same session numbered.
+/// The fresh token keeps every id unique within the process.
+pub(super) fn start_program_point_numbering() {
+    C_MEMORY_ARENA.with(|arena| {
+        arena.borrow_mut().1.point_numbering = (
+            NEXT_MEMORY_ARENA_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            Default::default(),
         );
     });
 }
