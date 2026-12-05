@@ -1122,6 +1122,50 @@ fn logical_memory_load_address(
     }
 }
 
+/// The certified equation between a read at its written address and the
+/// same read at the coordinates a checked opaque address alias selected for
+/// it (`logical_memory_load_address`), or `None` when the two are one term.
+/// The alias that selected those coordinates is the equation's evidence: the
+/// read took its value there before it kept its written address.
+fn read_value_equation(
+    written: &ProgramValue,
+    selected: &ProgramValue,
+) -> Option<ExecutionPureFact> {
+    if written == selected {
+        return None;
+    }
+    if let (ProgramValue::Pointer(written), ProgramValue::Pointer(selected)) = (written, selected) {
+        return Some(ExecutionPureFact::logical_pointer_value_equation(
+            written.clone(),
+            selected.clone(),
+        ));
+    }
+    let (written, selected) = (written.numeric_value(), selected.numeric_value());
+    let condition = match (&written, &selected) {
+        (ProgramValue::Int128(_), ProgramValue::Int128(_))
+        | (ProgramValue::UInt128(_), ProgramValue::UInt128(_)) => {
+            wide_integer_comparison_condition(ComparisonOperator::Equal, &written, &selected)?
+        }
+        _ => {
+            let format = MachineIntegerType::from_program_type(written.program_type())?;
+            if MachineIntegerType::from_program_type(selected.program_type())? != format {
+                return None;
+            }
+            let left = crate::kernel::spec::program_value_bitvector_input(&written)?;
+            let right = crate::kernel::spec::program_value_bitvector_input(&selected)?;
+            StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [left, right],
+            )
+        }
+    };
+    Some(ExecutionPureFact {
+        logical_read_equation: true,
+        ..ExecutionPureFact::certified(Proposition::condition_is(condition, true))
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LoadPurpose {
     Program,
@@ -2744,11 +2788,78 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     // still selects footprint coordinates through a checked opaque address
     // alias; only the symbolic value's coordinates change, and C access
     // validity still checks the original pointer and its provenance.
-    let address = if purpose == LoadPurpose::Logical {
-        pointer.clone()
-    } else {
-        logical_memory_load_address(memory, pointer.clone(), value_type, assumptions)
-    };
+    // A C read keeps the address it was written with too. Where a checked
+    // opaque address alias selects other footprint coordinates, the read at
+    // those coordinates is related to it by a side equation; the facts that
+    // select the alias never change the term the read lowers to.
+    if purpose != LoadPurpose::Logical {
+        let selected =
+            logical_memory_load_address(memory, pointer.clone(), value_type, assumptions);
+        if selected != *pointer {
+            let mut selected_facts = ExecutionFacts::new();
+            let at_selected = canonicalized_retained_symbolic_load_value_at(
+                memory,
+                read,
+                pointer,
+                &selected,
+                value_type,
+                &mut selected_facts,
+                assumptions,
+                source,
+                purpose,
+            );
+            let written = canonicalized_retained_symbolic_load_value_at(
+                memory,
+                read,
+                pointer,
+                pointer,
+                value_type,
+                facts,
+                assumptions,
+                source,
+                purpose,
+            )?;
+            if let Some(at_selected) = at_selected {
+                facts.extend(selected_facts);
+                if let Some(equation) =
+                    read_value_equation(&written.clone().into_native(), &at_selected.into_native())
+                {
+                    facts.push(equation);
+                }
+            }
+            return Some(written);
+        }
+    }
+    canonicalized_retained_symbolic_load_value_at(
+        memory,
+        read,
+        pointer,
+        pointer,
+        value_type,
+        facts,
+        assumptions,
+        source,
+        purpose,
+    )
+}
+
+/// A symbolic read of `pointer` at the footprint coordinates `address`:
+/// `pointer` itself, or the coordinates a checked opaque address alias
+/// selected for it.
+#[allow(clippy::too_many_arguments)]
+fn canonicalized_retained_symbolic_load_value_at(
+    memory: &SymbolicMemory,
+    read: ReadContext<'_>,
+    pointer: &Address,
+    address: &Address,
+    value_type: ProgramType,
+    facts: &mut ExecutionFacts,
+    assumptions: &PureFactContext,
+    source: Option<&LoadSourceId>,
+    purpose: LoadPurpose,
+) -> Option<ExecutionValue> {
+    let site = read.site;
+    let address = address.clone();
     // Only a complete stored word supplies a representation record. Numeric
     // equalities between loads are not a source of complete C values. A
     // logical read names its version under any spelling; the equality graph
@@ -6952,6 +7063,82 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_c_read_respelled_through_a_footprint_alias_keeps_its_written_address() {
+        // A footprint and an admitted alias select the owner's spelling for
+        // a model pointer's cell. The C read keeps the address it was written
+        // at, so the term is the one it lowers to without the alias; one
+        // certified read equation relates it to the read at the owner.
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_100)), 1, false),
+        );
+        let alias = Address::symbolic(Variable(95_101));
+        let empty = PureFactContext::new();
+        let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(
+            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                owner.clone(),
+                0u32.into(),
+                3u32.into(),
+                4,
+            )),
+        );
+        let before = empty.assume_proposition(Proposition::ResourceComposition(resources));
+        let context = before
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&owner, &alias), true);
+        let memory = SymbolicMemory::new();
+        let read = |pointer: &Address, context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                &memory,
+                pointer.clone(),
+                ProgramType::Int32,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one C read expected: {paths:?}");
+            };
+            path.clone()
+        };
+        let written = alias.offset_by_bytes(4);
+        assert_eq!(
+            logical_memory_load_address(&memory, written.clone(), ProgramType::Int32, &context),
+            owner.offset_by_bytes(4),
+            "the footprint must select the owner's spelling"
+        );
+        let with = read(&written, &context);
+        let without = read(&written, &before);
+        assert_eq!(
+            with.outcome, without.outcome,
+            "the alias changed the lowered read"
+        );
+        assert!(without.facts.is_empty());
+        assert!(
+            with.facts
+                .iter()
+                .any(ExecutionPureFact::is_logical_read_equation),
+            "the selected cell must enter as a read equation"
+        );
+        let ExpressionOutcome::Value(ProgramValue::Int32(value)) = &with.outcome else {
+            panic!("int32 read expected");
+        };
+        let ExpressionOutcome::Value(ProgramValue::Int32(at_owner)) =
+            read(&owner.offset_by_bytes(4), &before).outcome
+        else {
+            panic!("int32 read expected");
+        };
+        assert_ne!(value, &at_owner, "the two spellings are distinct reads");
+        let retained = assumptions_with_path_context(&context, &with.facts, &[]);
+        assert!(retained.equality_graph.are_int32_equal(value, &at_owner));
+    }
 
     #[test]
     fn a_pointer_read_over_a_seeded_int32_prefix_does_not_depend_on_alias_facts() {
