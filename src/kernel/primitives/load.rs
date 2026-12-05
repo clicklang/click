@@ -179,6 +179,17 @@ impl Load {
         self.node.id
     }
 
+    /// The current arena may have reused this slot after a registry restore.
+    /// Check the retained handle itself without probing or inserting a load.
+    pub(in crate::kernel) fn is_interned(&self) -> bool {
+        LOAD_INTERNER.with(|interner| {
+            interner
+                .borrow()
+                .get(&self.id())
+                .is_some_and(|current| Arc::ptr_eq(&current.node, &self.node))
+        })
+    }
+
     /// Whether a version point names the load.
     pub(crate) fn is_point_named(&self) -> bool {
         self.node.point.read_version_id().is_some()
