@@ -2740,6 +2740,13 @@ fn try_check_structural_function_proof_inner<'a>(
             saw_structure = true;
             break;
         }
+        // A written `match`, `if`, `cases`, or `branch` is a control tactic:
+        // its own planning and joins charge its budget, not the enclosing one.
+        let _node_scope = TacticTiming::structural_node(
+            proof.claim_label().as_str(),
+            current,
+            proof.execution_frontier_index().unwrap_or_default(),
+        );
         match current {
             InternalProofNode::Match {
                 index,
@@ -3929,6 +3936,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
             leaves.push(proof.clone());
             return Ok(proof);
         }
+        // A written `match`, `if`, `cases`, or `branch` is a control tactic:
+        // its own planning and joins charge its budget, not the enclosing one.
+        let _node_scope = TacticTiming::structural_node(
+            proof.claim_label().as_str(),
+            node,
+            proof.execution_frontier_index().unwrap_or_default(),
+        );
         return match node {
             InternalProofNode::Match {
                 index,
@@ -5846,6 +5860,13 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
         if proof.ends_with_frontier_close() {
             return join_terminal_execution_cases(proof, &mut terminal_cases);
         }
+        // A written `match`, `if`, `cases`, or `branch` is a control tactic:
+        // its own planning and joins charge its budget, not the enclosing one.
+        let _node_scope = TacticTiming::structural_node(
+            proof.claim_label().as_str(),
+            region,
+            proof.execution_frontier_index().unwrap_or_default(),
+        );
         match region {
             InternalProofNode::Match {
                 index,
@@ -8120,4 +8141,9 @@ mod tests {
             1000 + count - 1
         ));
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/proof/driver/execution.rs");
 }
