@@ -3260,8 +3260,8 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "wrong_cleanup_order",
             sidecar_source.replacen(
-                "            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            step();\n            have first_cell == old(first_cell);\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            mark before_second_destructor;\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            mark before_second_destructor;\n            have first_cell == old(first_cell);\n            step();\n            have second_cell == old(second_cell);",
                 1,
             ),
             "the first guard cannot be restored before the second cleanup",
@@ -3269,8 +3269,8 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "omitted_cleanup",
             sidecar_source.replacen(
-                "            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            mark before_second_destructor;\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            mark before_second_destructor;\n            have second_cell == old(second_cell);",
                 1,
             ),
             "a proof cannot omit a required destructor",
@@ -3281,10 +3281,10 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "duplicated_cleanup",
             sidecar_source.replacen(
-                "            step();\n            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            mark before_second_destructor;\n            step();\n            have second_cell == old(second_cell);",
                 &format!(
-                    "{}            have second_cell == old(second_cell);",
-                    "            step();\n".repeat(9)
+                    "            step();\n            mark before_second_destructor;\n{}            have second_cell == old(second_cell);",
+                    "            step();\n".repeat(8)
                 ),
                 1,
             ),
@@ -14750,13 +14750,13 @@ ensures round_down == false implies (to_integer(result) + -1) * to_integer(d) < 
         let rounded = click::surface::expand_verified_function_claim_source_by_label(
             &proof,
             &verified,
-            &claims::claim(&proof, &inputs, "requires d <= 100;\n    ‸ensures"),
+            &claims::claim_in_project(&parsed, &inputs, "requires d <= 100;\n    ‸ensures"),
         )
         .unwrap()
         .unwrap();
         let rewritten = parsed.with_entry_source(expanded.clone());
-        let position =
-            project_tactic_source_position(&rewritten, &inputs, &selected.claim_label, 0).unwrap();
+        let label = claim_after_expansion(&parsed, &expanded, &inputs, &selected.claim_label);
+        let position = project_tactic_source_position(&rewritten, &inputs, &label, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
             .unwrap();
@@ -21150,28 +21150,27 @@ fn bound_class_object_call_obligations_expand_and_cold_replay() {
         let import = load_import(&project.config()).unwrap();
         fs::remove_file(&project.exporter).unwrap();
         // Naming the pack's output is sufficient: the ordinary call-obligation
-        // solver proves its model-field bounds, without an extra written have.
-        assert!(source.contains("object_resource(): packed"));
-        assert!(!source.contains("have "));
+        // solver proves its model-field bounds, without an extra written have
+        // in the caller's proof. Other functions' proofs may write their own.
+        let caller_proof = &source[source
+            .find(&caller_contract.replace('‸', ""))
+            .expect("the caller's contract")..];
+        assert!(caller_proof.contains("object_resource(): packed"));
+        assert!(!caller_proof.contains("have "));
         let parsed = read_click_project(&path, &source).unwrap();
         let (session, verified) =
             ProgramVerificationSession::new_program_prepared_project(&parsed, &import).unwrap();
+        let inputs = ProgramInputs::program(&import);
+        let caller = claims::claim_in_project(&parsed, &inputs, caller_contract);
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
-            &source,
-            &verified,
-            &claims::claim(&source, &ProgramInputs::program(&import), caller_contract),
+            &source, &verified, &caller,
         )
         .unwrap()
         .expect("the caller's written proof has a certificate");
         assert!(expanded.contains("object_resource(): packed"), "{expanded}");
         let rewritten = parsed.with_entry_source(expanded.clone());
-        let position = project_tactic_source_position(
-            &rewritten,
-            &ProgramInputs::program(&import),
-            &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
-            0,
-        )
-        .unwrap();
+        let caller = claim_after_expansion(&parsed, &expanded, &inputs, &caller);
+        let position = project_tactic_source_position(&rewritten, &inputs, &caller, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
             .expect("the bound object certificate must verify retained");
