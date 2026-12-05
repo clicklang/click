@@ -7786,6 +7786,64 @@ fn synthesize_cell_place(
     Some((synthesize_memory_load(address, load_type), load_type))
 }
 
+/// The value field of a by-value struct parameter's input object at
+/// `pointer`, spelled `p.f` as the parser builds it. The input object is the
+/// parameter's retained argument, so the field is found from the parameter's
+/// layout and that argument, never from the names a state holds.
+fn by_value_parameter_input_field(
+    pointer: &Address,
+    value_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<(SyntaxTerm, ProgramType)> {
+    let (parameter, input) = parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .filter(|(parameter, _)| parameter.is_struct_value())
+        .find_map(|(parameter, argument)| {
+            let input = argument.pointer_literal()?;
+            (input.base == pointer.base).then_some((parameter, input))
+        })?;
+    let offset = pointer
+        .element_index_from_base_with_width(input, 1)?
+        .as_const()?;
+    let (name, field) = parameter
+        .struct_layout()?
+        .fields()
+        .iter()
+        .find(|(_, field)| field.offset_bytes() == offset)?;
+    let declared = field.interface_type().to_kernel_type();
+    // An embedded aggregate or array field has no value of its own to read.
+    if field.struct_name().is_some()
+        || field.union_name().is_some()
+        || field.array_element_width().is_some()
+        || !place_names_read_at(value_type, declared)
+    {
+        return None;
+    }
+    let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
+        parameter.binding_name(),
+    ));
+    Some((
+        SyntaxTerm::Field {
+            pointee_struct: None,
+            base: Box::new(program_operand(base.clone())),
+            field: name.clone(),
+            field_type: Some(field.interface_type()),
+            lowered: ProgramExpression::TypedLoad {
+                pointer: Box::new(owner_member_pointer(&base, field)),
+                value_type: declared,
+                volatile: false,
+                pointee_constant: field.pointee_is_constant(),
+                access_class: None,
+                source: Default::default(),
+            },
+            offset_bytes: field.offset(),
+        },
+        declared,
+    ))
+}
+
 /// The field of a global or static struct object at `pointer`, spelled
 /// through the object's declaration and read at the field's declared type.
 fn synthesize_storage_field(
@@ -7955,6 +8013,16 @@ fn synthesize_spelled_point_read(
             selects_at(state, value_type)
         }
     };
+    // A by-value struct parameter's input object is read only at entry, as
+    // `old(p.f)`: after the body binds its own copy, the bare name `p` names
+    // the copy, whichever object the current state's locals hold.
+    if let Some((field, ty)) =
+        by_value_parameter_input_field(pointer, value_type, parameter_binding)
+        && let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+        && (unchanged_at(&entry) || selects_at(&entry, ty))
+    {
+        return Some((SyntaxTerm::Old(Box::new(field)), ty));
+    }
     if selects_version(state) {
         return expression(state);
     }
