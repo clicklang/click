@@ -2426,6 +2426,47 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // term, never a partial result. Re-interning through `from_machine` folds a
     // rewritten constant to the ordinary mathematical constant while
     // retaining the carrier when it remains symbolic.
+    /// The arithmetic `term` with its operands' observations rewritten, or
+    /// `None` when it is no arithmetic node or no operand changes.
+    fn rewrite_integer_operands(
+        term: &SharedIntegerTerm,
+        [from, to]: [MachineOperandView<'_>; 2],
+    ) -> Option<SharedIntegerTerm> {
+        let pair = |left: &SharedIntegerTerm, right: &SharedIntegerTerm| {
+            let rewritten =
+                [left, right].map(|operand| rewrite_integer_observation(operand, [from, to]));
+            (rewritten[0] != *left || rewritten[1] != *right).then_some(rewritten)
+        };
+        let rewritten = match term.as_ref() {
+            IntegerTerm::Negate(value) => {
+                let rewritten = rewrite_integer_observation(value, [from, to]);
+                (rewritten != *value).then(|| IntegerTerm::Negate(rewritten))?
+            }
+            IntegerTerm::Add(left, right) => {
+                let [left, right] = pair(left, right)?;
+                IntegerTerm::Add(left, right)
+            }
+            IntegerTerm::Subtract(left, right) => {
+                let [left, right] = pair(left, right)?;
+                IntegerTerm::Subtract(left, right)
+            }
+            IntegerTerm::Multiply(left, right) => {
+                let [left, right] = pair(left, right)?;
+                IntegerTerm::Multiply(left, right)
+            }
+            IntegerTerm::TruncatingQuotient(left, right) => {
+                let [left, right] = pair(left, right)?;
+                IntegerTerm::TruncatingQuotient(left, right)
+            }
+            IntegerTerm::TruncatingRemainder(left, right) => {
+                let [left, right] = pair(left, right)?;
+                IntegerTerm::TruncatingRemainder(left, right)
+            }
+            _ => return None,
+        };
+        Some(rewritten.into())
+    }
+
     fn rewrite_integer_observation(
         term: &SharedIntegerTerm,
         [from, to]: [MachineOperandView<'_>; 2],
@@ -2545,6 +2586,15 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 .into()
             }
             _ => {
+                // An Integer claim over observations, such as
+                // `to_integer(a) + 65536 * to_integer(s)`, holds each observed
+                // word below its arithmetic. Visit the operands first, so each
+                // observation is rewritten as a root by the arm above: a
+                // native word equality filed by its declared type names the
+                // same carrier there, read loads included.
+                if let Some(rewritten) = rewrite_integer_operands(term, [from, to]) {
+                    return rewritten;
+                }
                 let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(from, to);
                 let rewritten = rewrite.integer(term.as_ref());
                 if rewrite.refusal().is_some() {
