@@ -3376,6 +3376,7 @@ impl Parser {
             type_parameters,
             variants,
             primitive: false,
+            struct_value: None,
         })
     }
 
@@ -3455,6 +3456,7 @@ impl Parser {
             type_parameters,
             variants: Vec::new(),
             primitive: true,
+            struct_value: None,
         })
     }
 
@@ -15342,11 +15344,6 @@ impl Parser {
         } else {
             format!("struct {struct_name}")
         };
-        crate::surface::struct_values::register(
-            &name,
-            field_names,
-            self.language == SourceLanguage::Rust,
-        );
         self.struct_value_types.insert(
             struct_name.to_string(),
             AlgebraicTypeDefinition {
@@ -15357,6 +15354,10 @@ impl Parser {
                     fields,
                 }],
                 primitive: false,
+                struct_value: Some(crate::surface::struct_values::StructValue::new(
+                    field_names,
+                    self.language == SourceLanguage::Rust,
+                )),
             },
         );
         Ok(name)

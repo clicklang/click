@@ -2126,6 +2126,9 @@ fn verify_program_in_context(
                 c_sources.library_contracts(),
             )?,
         };
+        crate::surface::struct_values::enter_program_struct_values(
+            file.algebraic_type_definitions(),
+        );
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
         let (file, parsed_sources) =

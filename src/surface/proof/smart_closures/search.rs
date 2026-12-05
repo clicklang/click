@@ -7861,7 +7861,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         if left_variant != right_variant
             || left_fields.len() != right_fields.len()
-            || crate::surface::struct_values::field_names(left_variant).is_none()
+            || !is_struct_value_type(search_input, left_variant)
         {
             return Ok(None);
         }
@@ -15098,4 +15098,17 @@ fn is_bare_application(proposition: &SyntaxProposition) -> bool {
         } => (application(left) && truth(right)) || (truth(left) && application(right)),
         _ => false,
     }
+}
+
+/// Whether `name` is a struct's value type in the proof's own program.
+fn is_struct_value_type(search_input: &Proof<'_>, name: &str) -> bool {
+    let functions = match search_input.context.as_ref() {
+        ProofContext::Pure(context) => context.spec_definitions.functions,
+        ProofContext::FixedState(context) => context.spec_definitions.functions,
+        ProofContext::Execution(context) => context.spec_definitions.functions,
+    };
+    functions
+        .algebraic_type_definitions
+        .get(name)
+        .is_some_and(|definition| definition.struct_value().is_some())
 }

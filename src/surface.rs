@@ -1110,6 +1110,9 @@ pub struct AlgebraicTypeDefinition {
     /// `match` and no induction. The kernel reads each instance as a distinct
     /// rigid type, so nothing follows from its having no written variants.
     primitive: bool,
+    /// For a C or Rust struct's value type, its field names, for printing a
+    /// value back (`struct_values`).
+    struct_value: Option<struct_values::StructValue>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -9845,6 +9848,7 @@ pub(crate) struct ReportRenderContext {
     naming: proof_diagnostics::render::CapturedAmbientNaming,
     objects: diagnostics::CapturedObjectFields,
     rust: diagnostics::CapturedRustSpelling,
+    struct_values: struct_values::CapturedStructValues,
 }
 
 impl ReportRenderContext {
@@ -9854,6 +9858,7 @@ impl ReportRenderContext {
             naming: proof_diagnostics::render::CapturedAmbientNaming::capture(),
             objects: diagnostics::CapturedObjectFields::capture(),
             rust: diagnostics::CapturedRustSpelling::capture(),
+            struct_values: struct_values::CapturedStructValues::capture(),
         }
     }
 
@@ -9864,6 +9869,7 @@ impl ReportRenderContext {
             naming: self.naming.install(),
             objects: self.objects.install(),
             rust: self.rust.install(),
+            struct_values: self.struct_values.install(),
         }
     }
 }
@@ -10329,6 +10335,11 @@ impl AlgebraicTypeDefinition {
 
     pub fn is_primitive(&self) -> bool {
         self.primitive
+    }
+
+    /// The field names of a struct's value type, when this is one.
+    pub(in crate::surface) fn struct_value(&self) -> Option<&struct_values::StructValue> {
+        self.struct_value.as_ref()
     }
 }
 
