@@ -378,8 +378,8 @@ fn check_trivial_record_parameter_copy(tools: bool) {
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             proof,
             &verified,
-            &claims::claim(
-                proof,
+            &claims::claim_in_project(
+                &parsed,
                 &ProgramInputs::program(&import),
                 "ensures input.data[0] == 9;\n} ‸by",
             ),
@@ -416,8 +416,8 @@ fn check_trivial_record_parameter_copy(tools: bool) {
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             &expanded.source,
             &verified,
-            &claims::claim(
-                &expanded.source,
+            &claims::claim_in_project(
+                &parsed.with_entry_source(expanded.source.clone()),
                 &ProgramInputs::program(&import),
                 "‸ensures result == 7",
             ),
@@ -15709,7 +15709,7 @@ fn nested_pointer_fields_keep_const_object_and_pointee_authority_separate() {
         ),
         (
             "write",
-            "verifying \"pointer_nested.cpp\"; void write(const struct Outer& state, int* value, int next) { views state.child.pointer; owns value[0..1]; requires state.child.pointer == value; ensures value[0] == next; ensures state.child.pointer == old(state.child.pointer); }",
+            "verifying \"pointer_nested.cpp\"; void write(const struct Outer& state, int* value, int next) { views state.child.pointer; owns value[0..1]; requires state.child.pointer == value; ensures value[0] == next; ensures state.child.pointer == old(state.child.pointer); } by { have separate(memory(state.child.pointer[0]), memory(state.child.pointer)) by close(); step(); have separate(region(0).footprint, memory(state.child.pointer)) by { deduce(at(region(0).entry, separate(memory(state.child.pointer[0]), memory(state.child.pointer)))); } have state.child.pointer == at(region(0).entry, state.child.pointer) by { preserve(memory(state.child.pointer), region(0)); } }",
         ),
     ] {
         let project = Project::with_fixture("pointer_nested.cpp", selected, source);
@@ -23100,20 +23100,26 @@ fn check_noexcept_cleanup(profile: &str, declaration: &str, thrown: &str) {
             apply(separation::separate_restrict(memory(*this), memory(this->slot[0..1]), memory(this->slot), memory(this->slot[0..1])));
             close();
         }
-        step_until(function.exit);
+        step();
+        have separate(region(0).footprint, memory(this->slot)) by {
+            deduce(at(region(0).entry, separate(memory(this->slot[0..1]), memory(this->slot))));
+        }
+        have this->slot == at(region(0).entry, this->slot) by {
+            preserve(memory(this->slot), region(0));
+        }
         have this->slot == old(this->slot) by {
-            apply(same_pointer(old(this->slot)));
+            rewrite(this->slot, at(region(0).entry, this->slot));
             close();
         }
         have this->slot[0] == 9 by {
             rewrite(this->slot, old(this->slot));
             close();
         }
+        step_until(function.exit);
         close();
     }
     int32 fallible(bool fail) { requires fail == false; ensures result == 4; }
     int32 probe(int32* slot, bool fail) { requires fail == false; owns slot[0]; ensures slot[0] == 9; ensures result == 4; }
-    theorem same_pointer(p: int32*) { ensures p == p by { close(); } }
     "#.to_string();
     click::surface::with_proof_trace("probe", || {
         check_noexcept_replay_all(&project, &import, &source)
