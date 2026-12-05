@@ -7926,8 +7926,7 @@ impl<'a> TermRewrite<'a> {
         }
         if needs_index_guards
             && (self.collected_conditions.is_some() || self.conditions.is_some())
-            && let [left, right] = operands.map(MachineOperandView::written_predicate_operand)
-            && let Some(guards) = relation.uint64_index_order_guards(&left, &right)
+            && let Some(guards) = relation.uint64_index_order_guards(operands)
         {
             if let Some(conditions) = &mut self.collected_conditions {
                 conditions.extend(guards.iter().cloned());
