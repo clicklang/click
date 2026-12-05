@@ -220,7 +220,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     // These steps only read nodes and assign C locals.
                     let loop_parent_frame = fold(mirrored_context_rotation_parent_frame(p, node, g), { color: Color::Red, left: p->rb_left, word: p->__rb_parent_color });
                     let loop_grandparent_frame = fold(mirrored_context_rotation_parent_frame(g, p, above), { color: Color::Black, left: g->rb_left, word: g->__rb_parent_color });
-                    step(); step(); step(); step(); step(); step(); step(); step();
+                    step(); step(); step(); step(); step(); step();
+                    have gparent == g by close();
+                    step(); step();
                     unfold(loop_grandparent_frame);
                     unfold(loop_parent_frame);
                     have gparent == g by { close(); }

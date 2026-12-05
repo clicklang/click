@@ -372,7 +372,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             mark c5; step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(c5, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c6; step();
+                            mark c6;
+                            have gparent == x by close();
+                            step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(c6, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
                             mark c7; step();
