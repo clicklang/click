@@ -4669,7 +4669,6 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
         )
     };
     head.record_mint(Some(mint), [origin(earlier, minted_at, Some(mint))]);
-    crate::kernel::model_fields::register_instance_spelling(identity, "o");
     let point = |index| {
         ProgramPointSelector::from(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -4683,6 +4682,9 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
         origin(later, None, None),
     ]);
     let mut recorded_states = RecordedStates::new();
+    // The proof names the instance `o` before the loop, so every point the
+    // path records has it in scope.
+    recorded_states.bind_scope_name("o", identity, "object");
     let head_point = ProgramPointSelector::from(ProgramPointRef {
         region: CodeRegionRef::Loop(0),
         kind: ProgramPointKind::Head,
