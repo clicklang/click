@@ -2503,14 +2503,24 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // term, never a partial result. Re-interning through `from_machine` folds a
     // rewritten constant to the ordinary mathematical constant while
     // retaining the carrier when it remains symbolic.
+    /// One `rewrite`'s walk over the Integer operands of a goal comparison.
+    /// A goal is a DAG: each distinct node is rewritten once, keyed by its
+    /// identity, and charged one unit of work, so the walk is linear in the
+    /// selected goal's distinct nodes. An exhausted budget is reported to the
+    /// caller, never taken as an unchanged term.
+    struct IntegerObservationRewrite<'a> {
+        operands: [MachineOperandView<'a>; 2],
+        rewritten: std::collections::HashMap<u64, SharedIntegerTerm>,
+        exhausted: bool,
+    }
+
     /// The arithmetic `term` with each operand rewritten, or `None` when
     /// `term` is no arithmetic node. The choice is the node's shape alone.
     fn rewrite_integer_operands(
         term: &SharedIntegerTerm,
-        [from, to]: [MachineOperandView<'_>; 2],
+        walk: &mut IntegerObservationRewrite<'_>,
     ) -> Option<SharedIntegerTerm> {
-        let operand =
-            |operand: &SharedIntegerTerm| rewrite_integer_observation(operand, [from, to]);
+        let mut operand = |operand: &SharedIntegerTerm| rewrite_integer_observation(operand, walk);
         let rewritten = match term.as_ref() {
             IntegerTerm::Negate(value) => IntegerTerm::Negate(operand(value)),
             IntegerTerm::Add(left, right) => IntegerTerm::Add(operand(left), operand(right)),
@@ -2537,8 +2547,30 @@ fn rewrite_atomic_proposition_by_exact_equality(
 
     fn rewrite_integer_observation(
         term: &SharedIntegerTerm,
-        [from, to]: [MachineOperandView<'_>; 2],
+        walk: &mut IntegerObservationRewrite<'_>,
     ) -> SharedIntegerTerm {
+        if walk.exhausted {
+            return term.clone();
+        }
+        if let Some(rewritten) = walk.rewritten.get(&term.id()) {
+            return rewritten.clone();
+        }
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            walk.exhausted = true;
+            return term.clone();
+        }
+        let rewritten = rewrite_integer_observation_node(term, walk);
+        if !walk.exhausted {
+            walk.rewritten.insert(term.id(), rewritten.clone());
+        }
+        rewritten
+    }
+
+    fn rewrite_integer_observation_node(
+        term: &SharedIntegerTerm,
+        walk: &mut IntegerObservationRewrite<'_>,
+    ) -> SharedIntegerTerm {
+        let [from, to] = walk.operands;
         let rewrite_leaf = written_leaf_rewrite(from, to);
         match term.as_ref() {
             IntegerTerm::Machine(machine) => {
@@ -2661,15 +2693,18 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 // arm above: a native word equality filed by its declared type
                 // names the same carrier there, read loads included. Other
                 // nodes are substituted below.
-                if let Some(rewritten) = rewrite_integer_operands(term, [from, to]) {
+                if let Some(rewritten) = rewrite_integer_operands(term, walk) {
                     return rewritten;
                 }
                 let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(from, to);
                 let rewritten = rewrite.integer(term.as_ref());
-                if rewrite.refusal().is_some() {
-                    term.clone()
-                } else {
-                    rewritten.into()
+                match rewrite.refusal() {
+                    Some(super::term_rewrite::RewriteRefusal::WorkExhausted) => {
+                        walk.exhausted = true;
+                        term.clone()
+                    }
+                    Some(_) => term.clone(),
+                    None => rewritten.into(),
                 }
             }
         }
@@ -2754,9 +2789,19 @@ fn rewrite_atomic_proposition_by_exact_equality(
         Proposition::ConditionIs(_, expected)
             if let Some((operator, integer_operands, _)) = goal.written_integer_comparison() =>
         {
+            let mut walk = IntegerObservationRewrite {
+                operands,
+                rewritten: std::collections::HashMap::new(),
+                exhausted: false,
+            };
             let [a, b] = integer_operands
                 .each_ref()
-                .map(|term| rewrite_integer_observation(term, operands));
+                .map(|term| rewrite_integer_observation(term, &mut walk));
+            if walk.exhausted {
+                return Err(
+                    "`rewrite` exhausted its work budget while rewriting Integer terms".into(),
+                );
+            }
             Proposition::condition_is(operator.written(a, b), *expected)
         }
         Proposition::ConditionIs(condition, expected) => {
