@@ -154,9 +154,10 @@ pub(crate) fn term_head(sort: &str, term: &dyn std::fmt::Debug) -> String {
 pub(super) enum RoundTrip {
     /// The raised form lowered back to the same proposition, up to bound names.
     Same,
-    /// It lowered to the same comparison stated with the other polarity,
-    /// such as `a < b` held false for `a >= b`: a normalization, not the
-    /// same proposition.
+    /// It lowered to the same condition with its truth written another way,
+    /// such as `a < b` held false for `a >= b` over the same operands: a
+    /// normalization, not the same proposition. Any other difference, even
+    /// between equivalent comparisons, is [`RoundTrip::Differs`].
     Polarity,
     /// It lowered to a different proposition.
     Differs,
@@ -185,11 +186,23 @@ impl RoundTrip {
 pub(super) fn classify(original: &KernelProposition, lowered: &KernelProposition) -> RoundTrip {
     if crate::kernel::fact_stability::same_up_to_binders(original, lowered) {
         RoundTrip::Same
-    } else if super::condition_polarity_equivalent(lowered, original) {
+    } else if super::condition_polarity_equivalent(lowered, original)
+        && super::differs_only_in_polarity(lowered, original)
+    {
         RoundTrip::Polarity
     } else {
         RoundTrip::Differs
     }
+}
+
+/// Whether the lowered form is one condition fact with the original: the
+/// same proposition, or one every availability path accepts for it
+/// ([`condition_polarity_equivalent`](super::condition_polarity_equivalent)).
+/// Wider than [`RoundTrip::Same`] and [`RoundTrip::Polarity`], which report
+/// representation changes.
+pub(super) fn denotes_same_fact(original: &KernelProposition, lowered: &KernelProposition) -> bool {
+    crate::kernel::fact_stability::same_up_to_binders(original, lowered)
+        || super::condition_polarity_equivalent(lowered, original)
 }
 
 /// Appends one audit line: the outcome, the role (`fact` or `goal`), the
@@ -268,6 +281,24 @@ mod tests {
             ),
             value,
         )
+    }
+
+    /// A flip of how one condition's truth is written is `polarity`; a
+    /// different condition is `differs`, and both still denote one fact
+    /// only when they are.
+    #[test]
+    fn only_a_rewritten_truth_over_the_same_operands_is_polarity() {
+        let below = compare(CompareRelation::LessThan, true);
+        for flipped in [
+            compare(CompareRelation::GreaterEqual, false),
+            KernelProposition::Not(Box::new(compare(CompareRelation::GreaterEqual, true))),
+        ] {
+            assert_eq!(classify(&below, &flipped), RoundTrip::Polarity);
+            assert!(denotes_same_fact(&below, &flipped));
+        }
+        let other = compare(CompareRelation::LessEqual, true);
+        assert_eq!(classify(&below, &other), RoundTrip::Differs);
+        assert!(!denotes_same_fact(&below, &other));
     }
 
     /// Reasons are kept only while a fact is being raised, once each, and

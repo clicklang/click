@@ -113,10 +113,10 @@ pub(super) use execution_state::{
     capture_program_proof_site_expansion, capture_program_tactic_expansion,
     capture_project_proof_site_expansion, capture_project_tactic_expansion,
 };
-pub(super) use fact_reasoning::condition_polarity_equivalent;
 #[cfg(test)]
 pub(super) use fact_reasoning::describe_condition_search_miss;
 use fact_reasoning::*;
+pub(super) use fact_reasoning::{condition_polarity_equivalent, differs_only_in_polarity};
 use fixed_state_proofs::*;
 use language_context::*;
 use proof_object::*;

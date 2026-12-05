@@ -494,7 +494,9 @@ it leaves focused, as goal presentation does
 entry state and the path's recorded points, so `at(point, ..)`, `old(..)`
 and `<call>.result` forms are available), lowers that Surface form again,
 and compares the complete proposition up to bound-variable renaming. It records
-`same`, `polarity` (an equivalent comparison that changed representation),
+`same`, `polarity` (the same condition with its truth written another way: a
+`not` around it, or an order mirrored or complemented over the same operands;
+any other change, even to an equivalent comparison, is `differs`),
 `differs`, `unlowered`,
 `unraised`, or `no-state`. It measures the raiser alone, not premise raising,
 which searches recorded Surface forms first and keeps only one that lowers
@@ -530,6 +532,10 @@ fact stability 0 `differs`, 0 `paths:N`, 129 `refused`; round trip 76,957
 records, of which 34,508 `same`, 932 `polarity`, 1,076 `differs`, 338
 `unlowered`, 1,650 `unraised` and 38,453 `no-state`. The two runs take about
 18 minutes together.
+
+These baselines predate 2026-12-05, when `polarity` also counted any
+comparison the availability paths accept as equivalent, including different
+operands or comparison kinds; those rows now count as `differs`.
 
 The nightly workflow's `raise-lower-audit` and `fact-stability-audit` jobs
 run them (`scripts/check.sh --audit <audit>`). A fact-stability `differs` or `paths:N` line
