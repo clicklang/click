@@ -3403,6 +3403,7 @@ test_batches! {
     contract_batch_14: [
         contract_arithmetic_domain_refusal_retains_the_actual_goal_and_checked_context,
         contract_domain_refusal_retains_the_actual_goal_and_checked_context,
+        a_renamed_contract_binder_spells_its_fields_by_the_proof_name,
     ],
 }
 
@@ -3670,6 +3671,40 @@ fn a_rewritten_integer_comparison_leaf_is_built_as_lowering_spells_it() {
     assert!(
         rewritten.iter().all(|fields| fields[0] == "same"),
         "every rewritten goal round-trips: {rewritten:#?}"
+    );
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by contract_batch_14")]
+fn a_renamed_contract_binder_spells_its_fields_by_the_proof_name() {
+    // `ensures Progress(callback) as { cell: k }` renames the contract's
+    // `cell` to `k`; inside its proof only `k` is in scope, so a model field
+    // minted there is spelled `k.revision`, never the contract's `cell`.
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/c_contract_executes_counter.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, original, raised.
+    let raised = lines
+        .iter()
+        .filter_map(|line| line.split('\t').nth(7))
+        .collect::<Vec<_>>();
+    assert!(
+        raised.iter().any(|term| term.contains("k.revision")),
+        "the renamed binder spells its field: {raised:#?}"
+    );
+    let stale = raised
+        .iter()
+        .filter(|term| term.contains("cell.revision"))
+        .collect::<Vec<_>>();
+    assert!(
+        stale.is_empty(),
+        "no raise names the contract's binder: {stale:#?}"
     );
 }
 

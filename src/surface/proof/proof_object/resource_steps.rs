@@ -1083,6 +1083,7 @@ impl<'a> Proof<'a> {
                     .zip(&rewrite.witness_values),
             )?;
         }
+        let mut opened_child_paths = Vec::new();
         if unfold
             && let Some(crate::kernel::InstanceConsumption::Opened { children, .. }) = rewrite
                 .state
@@ -1099,10 +1100,9 @@ impl<'a> Proof<'a> {
             for (slot, identity) in children.iter() {
                 crate::instrumentation::record_deterministic_work(1);
                 if !aliases.contains(slot.as_str()) {
-                    crate::kernel::model_fields::register_instance_spelling(
-                        *identity,
-                        &format!("{parent}.{slot}"),
-                    );
+                    let path = format!("{parent}.{slot}");
+                    crate::kernel::model_fields::register_instance_spelling(*identity, &path);
+                    opened_child_paths.push((path, *identity));
                 }
             }
         }
@@ -1181,19 +1181,23 @@ impl<'a> Proof<'a> {
             execution.presentation.resource_body_clauses.push(clause);
         }
         // The names this step binds enter the path's proof scope: the
-        // instance it folds or unfolds, and on unfold each named child.
+        // instance it folds or unfolds, and on unfold each child: a named
+        // child by its name, an unnamed one by its path such as
+        // `r.child.item`, the spelling the opening gives it.
         let scope = &mut execution.presentation.recorded_states;
-        if !binding.name.contains('.') {
-            scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
-        }
+        scope.bind_scope_name(&binding.name, instance.identity(), instance.name());
         if unfold && let Some(children) = binding.child_bindings.as_ref() {
             for (_, name, identity) in children.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(child) = after.resource_instance_at_path(*identity, &[])
-                    && !name.contains('.')
-                {
+                if let Some(child) = after.resource_instance_at_path(*identity, &[]) {
                     scope.bind_scope_name(name, *identity, child.name());
                 }
+            }
+        }
+        for (path, identity) in opened_child_paths {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(child) = after.resource_instance_at_path(identity, &[]) {
+                scope.bind_scope_name(&path, identity, child.name());
             }
         }
         let updated_branch = if let Some(goal) = outcome {
@@ -1201,6 +1205,11 @@ impl<'a> Proof<'a> {
             let mut updated = goal.clone();
             let mut data = (*goal.data).clone();
             data.core.state = after.into();
+            // An outcome records its points in its own presentation, so the
+            // names this step bound take effect there too.
+            data.presentation
+                .recorded_states
+                .restore_scope_names(execution.presentation.recorded_states.scope_names().clone());
             updated.data = Arc::new(data);
             OpenBranch::function_outcome(
                 updated,

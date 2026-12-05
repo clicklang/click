@@ -11717,11 +11717,29 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
             point_scoped: false,
         }))
     };
-    let minted = origin.minted_holder();
-    if let Some(field) = field_at(&origin.current_holder(), state) {
+    if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {
         return Some(field);
     }
-    spell_minted_model_field(&origin, |state| field_at(&minted, state))
+    spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
+}
+
+/// The instance field that holds a model-field value in the state being
+/// read, spelled by the binder that names that instance in the proof's
+/// current scope. Raising outside a proof has no scope and keeps the
+/// holder's own spelling.
+fn current_holder_in_scope(
+    origin: &crate::kernel::model_fields::ModelFieldOrigin,
+) -> crate::kernel::model_fields::ModelFieldHolder {
+    let mut holder = origin.current_holder();
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        if let Some(points) = slot.borrow().as_ref() {
+            holder.owner = points
+                .scope_names()
+                .name_of(holder.identity)
+                .map(std::sync::Arc::from);
+        }
+    });
+    holder
 }
 
 /// The spelling of a model-field value the state being read no longer
@@ -11730,9 +11748,14 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
 /// `at(<point>, o.f)` at the loop head or join it was minted at. One name
 /// lookup, and `field_at` confirms in O(1) that the state there holds this
 /// very value; otherwise the raise is refused with a reason naming why.
+/// Outside a contract entry, the instance is spelled by the binder that named
+/// it in the proof scope recorded at that point.
 fn spell_minted_model_field(
     origin: &crate::kernel::model_fields::ModelFieldOrigin,
-    field_at: impl Fn(&ExecutionState) -> Option<SyntaxTerm>,
+    field_at: impl Fn(
+        &crate::kernel::model_fields::ModelFieldHolder,
+        &ExecutionState,
+    ) -> Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
     use crate::kernel::model_fields::ModelMint;
     let refuse = |reason: &'static str| {
@@ -11742,7 +11765,9 @@ fn spell_minted_model_field(
     match &origin.minted_by {
         // A contract-entry value is read at the entry, as `old`.
         ModelMint::ContractEntry { .. } => {
-            let field = SYNTHESIS_ENTRY_STATE.with(|slot| field_at(slot.borrow().as_ref()?));
+            let minted = origin.minted_holder();
+            let field =
+                SYNTHESIS_ENTRY_STATE.with(|slot| field_at(&minted, slot.borrow().as_ref()?));
             match field {
                 Some(field) => Some(SyntaxTerm::Old(Box::new(field))),
                 None => refuse("model field: the contract entry it was minted at does not hold it"),
@@ -11766,7 +11791,25 @@ fn spell_minted_model_field(
                     });
                     return None;
                 };
-                let Some(field) = field_at(state) else {
+                let Some(owner) = points
+                    .as_ref()
+                    .and_then(|points| points.scope_binder_at(&selector, origin.identity))
+                else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!(
+                            "model field: no proof binder names its instance at `{}`, where its {minted_by:?} mint is named",
+                            crate::surface::diagnostics::describe_program_point_selector(&selector)
+                        )
+                    });
+                    return None;
+                };
+                let holder = crate::kernel::model_fields::ModelFieldHolder {
+                    identity: origin.identity,
+                    field: origin.field.clone(),
+                    field_index: origin.field_index,
+                    owner: Some(std::sync::Arc::from(owner)),
+                };
+                let Some(field) = field_at(&holder, state) else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
                             "model field: the state named `{}` by its {minted_by:?} mint does not hold it",
@@ -12077,11 +12120,10 @@ fn synthesize_surface_algebraic_unaudited(
                     point_scoped: false,
                 }))
             };
-            let minted = origin.minted_holder();
-            if let Some(field) = field_at(&origin.current_holder(), state) {
+            if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {
                 return Some(field);
             }
-            spell_minted_model_field(&origin, |state| field_at(&minted, state))
+            spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
         }
 
         crate::kernel::AlgebraicTermNode::MemoryLoad { point, pointer }
