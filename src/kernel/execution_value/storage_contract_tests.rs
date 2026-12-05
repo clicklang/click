@@ -1091,6 +1091,51 @@ fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
 }
 
 #[test]
+fn indexed_store_version_checks_keep_its_written_read_cold() {
+    use crate::kernel::eval::scalar_read_for_exact_cell_at;
+
+    let _session = VerificationSession::enter();
+    let destination = SymbolicMemory::local_pointer("indexed_store_read");
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(destination.base.clone(), 8))
+        .begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let source = Address::symbolic(Variable(997_091));
+    let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+    let word = scalar_read_for_exact_cell_at(&point, &source, kind, 8);
+    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, word);
+    let memory = state
+        .memory()
+        .clone()
+        .store_retained(destination.clone(), root.into());
+    let after = state.with_memory(memory);
+    let stored = after.memory().cells.concrete().get(&destination).unwrap();
+    let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
+        panic!("stored written read");
+    };
+    assert!(output.get().is_none());
+
+    let point = after.program_point();
+    let loads = crate::kernel::interned_load_contents();
+    let version = point
+        .indexed_integer_version(&destination, kind)
+        .expect("defining integer store");
+    let detached = ProgramPoint::detached(&version.seen_memory());
+    assert!(version.names_detached_store_read(&detached, &destination, kind));
+    assert!(!version.names_detached_store_read(&detached, &destination, LoadKind::UInt32));
+    assert!(
+        point
+            .indexed_integer_version(&destination, LoadKind::UInt32)
+            .is_none()
+    );
+
+    let selected = version.indexed_stored_value_for_cell(&destination).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&stored.0, &selected.0));
+    assert!(output.get().is_none());
+    assert_eq!(crate::kernel::interned_load_contents(), loads);
+}
+
+#[test]
 fn deep_canonicalization_keeps_distinct_written_reads_of_equal_memories() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
