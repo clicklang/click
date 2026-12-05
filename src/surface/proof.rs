@@ -15,6 +15,8 @@ mod attempt;
 #[path = "proof/driver/claims.rs"]
 mod claim_proofs;
 #[cfg(test)]
+pub(in crate::surface) use claim_proofs::bind_contract_scope_names;
+#[cfg(test)]
 pub(in crate::surface) use claim_proofs::count_flat_proof_units;
 pub(in crate::surface) use fixed_state_proofs::{
     FixedStateLoweringOptions, capture_fixed_state_retained_expression_with_guards,

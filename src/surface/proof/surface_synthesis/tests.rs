@@ -4482,8 +4482,6 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
         ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
     );
     let _entry = SynthesisEntryScope(SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry))));
-    // A different binder registered this identity before the current contract.
-    model_fields::register_instance_spelling(identity, "after");
     let mut current = ExecutionState::new();
     current.record_model_field_origins(
         [(model_variable, "model"), (size, "size")]

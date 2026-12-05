@@ -2241,6 +2241,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
         &proposition,
         &ExecutionState::new(),
         false,
+        &crate::surface::ProofScopeNames::default(),
     )
     .unwrap();
     assert!(

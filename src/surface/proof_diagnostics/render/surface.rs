@@ -1957,15 +1957,14 @@ impl Printer<'_> {
                 None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
             };
         }
-        if let Some(count) =
-            crate::kernel::model_fields::registered_population_entry_count(*variable)
+        let entry_count = self.labels.population_entry_count(*variable);
+        if let Some(count) = &entry_count
             && let Some(member) = &count.member
         {
             let member = self.resource_arguments(&count.family, &member.clone().into());
             return Some(atom(format!("old(count({member}))")));
         }
-        if let Some(count) =
-            crate::kernel::model_fields::registered_population_entry_count(*variable)
+        if let Some(count) = entry_count
             && let Some(anchor) = self.pointer(&count.anchor, depth + 1)
         {
             let wildcards = ", _".repeat(count.wildcards);

@@ -219,9 +219,6 @@ impl<'a> Proof<'a> {
                 binding.instance()
             )));
         }
-        if let Some(identity) = identity.instance() {
-            crate::kernel::model_fields::register_instance_spelling(identity, binding.instance());
-        }
         bindings
             .insert(binding.binder_identity(), identity)
             .map_err(|()| {

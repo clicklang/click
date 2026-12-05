@@ -2002,6 +2002,15 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
         if let Some(state) = &self.3 {
             labels.register_current_state(state);
         }
+        if let Some(execution) = self
+            .0
+            .state()
+            .open_branches()
+            .get(self.0.focused_branch())
+            .and_then(|branch| branch.state.execution.as_deref())
+        {
+            labels.register_scope_names(execution.presentation.recorded_states.scope_names());
+        }
         if let Some(result) = &self.9 {
             labels.source_retained_result(result);
         }
@@ -3582,6 +3591,28 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn execution(&self) -> Option<&ExecutionProofState> {
         self.branch_execution().map(Arc::as_ref)
+    }
+
+    /// This path's proof scope: the focused outcome's own, at a function
+    /// outcome, else the frontier's; empty outside an execution proof.
+    pub(in crate::surface::proof) fn scope_names(&self) -> crate::surface::ProofScopeNames {
+        match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => {
+                goal.data.presentation.recorded_states.scope_names().clone()
+            }
+            _ => self
+                .execution()
+                .map(|execution| execution.presentation.recorded_states.scope_names().clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The binder that names `identity` in this path's proof scope.
+    pub(in crate::surface::proof) fn scope_name_of(
+        &self,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<String> {
+        self.scope_names().name_of(identity).map(str::to_owned)
     }
 
     /// This proof's state with its frontier's proof scope names returned to
