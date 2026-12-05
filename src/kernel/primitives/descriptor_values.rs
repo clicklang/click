@@ -1,6 +1,7 @@
 //! Evaluated machine operands in immutable resource descriptors.
 //! Native input and selected native output retain their exact syntax; shared
 //! producers own their common root and reuse its existing compatibility reader.
+use super::kernel_term::ExactWrittenKey;
 use super::*;
 mod condition_facts;
 use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
@@ -169,8 +170,16 @@ impl StoredMachineTerm {
         self.0.root()
     }
 
-    /// Recover an exact retained producer, including an input read whose
-    /// native compatibility result has not been requested.
+    /// Borrow the read identity already held by this producer.
+    pub(in crate::kernel::primitives) fn owned_written_read_key(
+        &self,
+    ) -> Option<ExactWrittenKey<'static>> {
+        let (_, read) = self.0.written_machine_read()?;
+        let (load, kind) = read.identity();
+        Some(ExactWrittenKey::Read(load, kind))
+    }
+
+    /// Recover an exact retained producer, including a cold input read.
     pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
     }
@@ -1867,12 +1876,21 @@ impl std::fmt::Debug for StoredConditionTerm {
 }
 impl StoredConditionTerm {
     /// Compare this borrowed machine query with a stored fact key in index order.
-    pub(in crate::kernel) fn machine_comparison_lookup(
+    pub(in crate::kernel) fn machine_comparison_lookup<'a>(
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
-    ) -> impl Fn(&Self) -> std::cmp::Ordering + '_ {
-        let query = ConditionIdentity::comparison(format, relation, left, right);
+        operands: [impl Into<MachineOperandView<'a>>; 2],
+    ) -> impl Fn(&Self) -> std::cmp::Ordering + 'a {
+        let query = match operands.map(Into::into) {
+            [
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            ] => ConditionIdentity::comparison(format, relation, left, right),
+            operands => ConditionIdentity::retained_machine_predicate(
+                BitvectorComparisonOp::Compare(format, relation),
+                operands,
+            ),
+        };
         move |stored| {
             if stored.connective_key().is_some() {
                 return std::cmp::Ordering::Less;

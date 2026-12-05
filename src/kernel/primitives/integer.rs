@@ -1489,6 +1489,58 @@ impl SharedMachineIntegerTerm {
         }))
     }
 
+    /// Look up the numeric atom used by the native graph for a word-only call
+    /// with an unsized nested call argument. That argument prevents the native
+    /// importer from choosing the typed arithmetic-call representation.
+    pub(in crate::kernel) fn existing_int32_nested_word_call(
+        root: &KernelTerm,
+    ) -> Option<Option<Self>> {
+        let ty = MachineIntegerType::Int32;
+        if root.ty() != &KernelType::Program(ty.program_type()) {
+            return None;
+        }
+        let written = root.node().nested_int32_word_call_key()?;
+        let mut hash = crate::id_hash::FingerprintHasher::default();
+        written.hash(&mut hash);
+        let key = MachineIntegerKey {
+            ty,
+            source: MachineIntegerSourceKey::Compound {
+                arena: super::memory_arena_token(),
+                fingerprint: hash.finish(),
+                value: root.scalar_storage_key(),
+            },
+        };
+        Some(Self::find_existing(&key))
+    }
+
+    pub(in crate::kernel) fn existing_int32_literal(root: &KernelTerm) -> Option<Option<Self>> {
+        let ty = MachineIntegerType::Int32;
+        if root.ty() != &KernelType::Program(ty.program_type())
+            || !matches!(
+                root.node(),
+                KernelTermNode::MachineLiteral(KernelMachineLiteral::Word32(_))
+            )
+        {
+            return None;
+        }
+        let key = MachineIntegerKey {
+            ty,
+            source: MachineIntegerSourceKey::Shared {
+                id: root.id(),
+                fingerprint: root.fingerprint(),
+            },
+        };
+        Some(Self::find_existing(&key))
+    }
+
+    fn find_existing(key: &MachineIntegerKey) -> Option<Self> {
+        MACHINE_INTEGER_INTERNER
+            .get()?
+            .lock()
+            .expect("machine Integer interner lock poisoned")
+            .find(key, key.fingerprint())
+    }
+
     fn intern_numeric(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         if let OldMachineTerm::RetainedLiteral(leaf) = &value {
             let root = leaf.root().with_machine_observation_type(ty);
