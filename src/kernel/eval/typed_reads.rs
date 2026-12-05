@@ -35,7 +35,30 @@ impl ReadType {
 use crate::kernel::program_point::ReadKey;
 
 type Read = (ReadKey, Address, ReadType);
-type Reads = imbl::HashMap<Read, RetainedProgramValue>;
+#[derive(Default)]
+struct Reads {
+    values: imbl::HashMap<Read, RetainedProgramValue>,
+    single_addresses: imbl::HashMap<(ReadKey, ReadType), Option<Address>>,
+}
+
+impl Reads {
+    fn insert(
+        &mut self,
+        point: ReadKey,
+        address: &Address,
+        kind: ReadType,
+        value: RetainedProgramValue,
+    ) {
+        self.values.insert((point, address.clone(), kind), value);
+        let selected = self
+            .single_addresses
+            .entry((point, kind))
+            .or_insert_with(|| Some(address.clone()));
+        if selected.as_ref() != Some(address) {
+            *selected = None;
+        }
+    }
+}
 thread_local! {
     static READS: std::cell::RefCell<Option<Reads>> = const { std::cell::RefCell::new(None) };
 }
@@ -45,7 +68,7 @@ thread_local! {
 pub(crate) struct ReadScope(Option<Reads>);
 impl ReadScope {
     pub(crate) fn enter() -> Self {
-        Self(READS.with(|reads| reads.replace(Some(Reads::new()))))
+        Self(READS.with(|reads| reads.replace(Some(Reads::default()))))
     }
 }
 impl Drop for ReadScope {
@@ -97,9 +120,9 @@ fn record_read(point: ReadKey, address: &Address, value: RetainedProgramValue) {
     READS.with(|reads| {
         let mut slot = reads.borrow_mut();
         let reads = slot.as_mut().expect("active typed read scope");
-        reads.insert((point, address.clone(), kind), value.clone());
+        reads.insert(point, address, kind, value.clone());
         if matches!(kind, ReadType::Pointer(_)) {
-            reads.insert((point, address.clone(), ReadType::IntegerAddress), value);
+            reads.insert(point, address, ReadType::IntegerAddress, value);
         }
     });
 }
@@ -115,12 +138,33 @@ pub(in crate::kernel) fn get_at(
     get_read(point.observation_key(), address, kind)
 }
 
+/// The single address of this kind explicitly read at both endpoints.
+pub(in crate::kernel) fn shared_address(
+    before: &ProgramPoint,
+    after: &ProgramPoint,
+    kind: ReadType,
+) -> Option<Address> {
+    crate::instrumentation::record_deterministic_work(2);
+    READS.with(|reads| {
+        let slot = reads.borrow();
+        let addresses = &slot.as_ref()?.single_addresses;
+        let before = addresses
+            .get(&(before.observation_key(), kind.key()))?
+            .as_ref()?;
+        let after = addresses
+            .get(&(after.observation_key(), kind.key()))?
+            .as_ref()?;
+        (before == after).then(|| before.clone())
+    })
+}
+
 fn get_read(point: ReadKey, address: &Address, kind: ReadType) -> Option<RetainedProgramValue> {
     crate::instrumentation::record_deterministic_work(1);
     READS.with(|reads| {
         reads
             .borrow()
             .as_ref()?
+            .values
             .get(&(point, address.clone(), kind.key()))
             .cloned()
     })

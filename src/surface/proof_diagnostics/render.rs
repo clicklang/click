@@ -238,7 +238,7 @@ impl MemoryStateLabels {
 
     fn name_result_variable(&mut self, variable: Variable) {
         if crate::kernel::registered_load_for_variable(&variable).is_none()
-            && crate::kernel::model_fields::model_field_surface(variable).is_none()
+            && self.model_field_surface(variable).is_none()
         {
             self.source_name(variable, "result".into());
         }
@@ -477,6 +477,19 @@ impl MemoryStateLabels {
         if self.naming.is_none() {
             self.naming = names.naming;
         }
+    }
+
+    /// What a model-field variable the rendered state's path minted stands
+    /// for: one lookup in that state's mint log.
+    pub(crate) fn model_field_origin(
+        &self,
+        variable: Variable,
+    ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
+        self.current_state.as_ref()?.model_field_origin(variable)
+    }
+
+    pub(crate) fn model_field_surface(&self, variable: Variable) -> Option<String> {
+        self.model_field_origin(variable)?.surface()
     }
 
     pub(crate) fn register_current_state(&mut self, state: &ExecutionState) {
@@ -971,14 +984,14 @@ impl MemoryStateLabels {
     }
 
     /// A field name denotes the value currently held by that resource. The
-    /// mint registry alone cannot name a field that was replaced or consumed.
+    /// value's origin alone cannot name a field that was replaced or consumed.
     fn current_algebraic_field_name(
         &self,
         variable: Variable,
         term: &AlgebraicTerm,
     ) -> Option<String> {
         use crate::kernel::{ResourceFieldValue, model_fields};
-        let holder = model_fields::registered_model_field_origin(variable)?.current_holder();
+        let holder = self.model_field_origin(variable)?.current_holder();
         let instance = self
             .current_state
             .as_ref()?
@@ -1599,6 +1612,32 @@ pub(crate) fn enter_ambient_naming(
     });
 }
 
+/// The function last checked, its parameters and entry memory, kept with a
+/// returned error so its report spells reads as `old(...)` and parameters by
+/// name wherever it is rendered.
+#[derive(Clone, Default)]
+pub(in crate::surface) struct CapturedAmbientNaming {
+    naming: Option<std::sync::Arc<NamingTables>>,
+    entry: Option<EntryNaming>,
+}
+
+impl CapturedAmbientNaming {
+    pub(in crate::surface) fn capture() -> Self {
+        Self {
+            naming: AMBIENT_NAMING.with(|slot| slot.borrow().clone()),
+            entry: AMBIENT_ENTRY.with(|slot| slot.borrow().clone()),
+        }
+    }
+
+    /// Makes this the naming in force and returns the one it replaced.
+    pub(in crate::surface) fn install(self) -> Self {
+        Self {
+            naming: AMBIENT_NAMING.replace(self.naming),
+            entry: AMBIENT_ENTRY.replace(self.entry),
+        }
+    }
+}
+
 pub(crate) fn clear_ambient_naming() {
     AMBIENT_NAMING.with(|naming| *naming.borrow_mut() = None);
     AMBIENT_ENTRY.with(|slot| *slot.borrow_mut() = None);
@@ -2043,9 +2082,16 @@ impl Renderer<'_> {
                 self.push(")");
             }
             Proposition::ForAll {
-                var, sort, body, ..
+                var,
+                sort,
+                body,
+                name,
             } => {
-                let name = self.variable_name(**var, "bound");
+                // The binder's written name, where the quantifier kept one.
+                let name = match name.as_str() {
+                    Some(name) => name.to_owned(),
+                    None => self.variable_name(**var, "bound"),
+                };
                 self.fmt(format_args!("∀{name}:"));
                 self.sort(sort);
                 self.push(". ");
@@ -2659,19 +2705,17 @@ impl Renderer<'_> {
             // An Integer model field prints as the field it is; the mint
             // registered it, because the value lives inside the instance fact
             // and the term carries nothing to recover it from.
-            IntegerTerm::Variable(variable) => {
-                match crate::kernel::model_fields::model_field_surface(*variable) {
-                    Some(spelling) if self.trace_facts => {
-                        let name = self.variable_name(*variable, "integer");
-                        self.fmt(format_args!("{name}={spelling}"));
-                    }
-                    Some(spelling) => self.push(&spelling),
-                    None => {
-                        let name = self.variable_name(*variable, "integer");
-                        self.push(&name);
-                    }
+            IntegerTerm::Variable(variable) => match self.labels.model_field_surface(*variable) {
+                Some(spelling) if self.trace_facts => {
+                    let name = self.variable_name(*variable, "integer");
+                    self.fmt(format_args!("{name}={spelling}"));
                 }
-            }
+                Some(spelling) => self.push(&spelling),
+                None => {
+                    let name = self.variable_name(*variable, "integer");
+                    self.push(&name);
+                }
+            },
             IntegerTerm::Machine(value) => self.integer_observation(value),
             IntegerTerm::Negate(value) => {
                 self.push("(-");
@@ -3046,9 +3090,7 @@ impl Renderer<'_> {
                 } else {
                     let name = self.variable_name(variable, "value");
                     self.push(&name);
-                    if let Some(spelling) =
-                        crate::kernel::model_fields::model_field_surface(variable)
-                    {
+                    if let Some(spelling) = self.labels.model_field_surface(variable) {
                         self.push("=");
                         self.push(&spelling);
                     }
@@ -3100,7 +3142,82 @@ impl Renderer<'_> {
             }
         }
     }
+    /// Whether `p` mentions a variable an enclosing quantifier binds. Such a
+    /// pointer has no meaning outside that binder, so it cannot be a label.
+    fn mentions_bound(&self, p: &Address) -> bool {
+        fn offset_variables(
+            offset: &AddressOffset,
+            variables: &mut std::collections::BTreeSet<Variable>,
+        ) {
+            match offset.view() {
+                OffsetView::Constant(_) => {}
+                OffsetView::Variable(variable) => {
+                    variables.insert(variable);
+                }
+                OffsetView::Add(left, right) => {
+                    offset_variables(left, variables);
+                    offset_variables(right, variables);
+                }
+                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                    crate::kernel::collect_bitvector_variables(index.operand_view(), variables);
+                }
+            }
+        }
+        if self.bound_names.is_empty() {
+            return false;
+        }
+        let mut variables = std::collections::BTreeSet::new();
+        offset_variables(&p.offset, &mut variables);
+        if let crate::kernel::AddressBase::Symbolic(variable)
+        | crate::kernel::AddressBase::ExternalObject(variable) = &p.base
+        {
+            variables.insert(*variable);
+        }
+        self.bound_names
+            .iter()
+            .any(|(bound, _)| variables.contains(bound))
+    }
+
     fn pointer(&mut self, p: &Address) {
+        if self.trace_facts && self.mentions_bound(p) {
+            // Spell it in place, where the binder's name is in scope. A
+            // displacement from a named pointer reads as that name plus the
+            // shift, as the legend spells it; otherwise the base's own name.
+            if let OffsetView::Add(left, right) = p.offset.view() {
+                for (stem, shift) in [(left, right), (right, left)] {
+                    let stem = p.with_offset(stem.clone());
+                    if let Some(name) = self
+                        .labels
+                        .pointer_sources
+                        .get(&stem)
+                        .or_else(|| self.labels.recorded_pointers.get(&stem))
+                        .cloned()
+                    {
+                        self.push(&name);
+                        self.push(" + ");
+                        self.offset(shift.shared());
+                        return;
+                    }
+                }
+            }
+            let base = p.with_offset(AddressOffset::constant(0));
+            let name = match &p.base {
+                crate::kernel::AddressBase::Symbolic(variable)
+                | crate::kernel::AddressBase::ExternalObject(variable)
+                    if self.bound_names.iter().any(|(bound, _)| bound == variable) =>
+                {
+                    self.variable_name(*variable, "pointer")
+                }
+                _ => match self.labels.pointer_sources.get(&base) {
+                    Some(name) => name.clone(),
+                    None => self.labels.pointer_value_name(&base),
+                },
+            };
+            self.push(&name);
+            self.push(" + ");
+            self.offset(p.offset.shared());
+            return;
+        }
         if self.trace_facts {
             let name = if p == &Address::null() {
                 "0".into()
@@ -4031,26 +4148,32 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let identity = crate::kernel::InstanceId::from_variable(Variable(988000));
         crate::kernel::model_fields::register_instance_spelling(identity, "c");
-        for variable in [
-            Variable(988001),
-            Variable(988002),
-            Variable(988003),
-            Variable(988004),
-        ] {
-            crate::kernel::model_fields::register_model_field_variable(
-                variable,
-                crate::kernel::model_fields::ModelFieldOrigin {
-                    identity,
-                    field: "value".into(),
-                    field_index: 0,
-                    minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
-                        callee: "increment".into(),
+        // The rendered state's path minted each of them.
+        let mut state = ExecutionState::new();
+        state.record_model_field_origins(
+            [
+                Variable(988001),
+                Variable(988002),
+                Variable(988003),
+                Variable(988004),
+            ]
+            .map(|variable| {
+                (
+                    variable,
+                    crate::kernel::model_fields::ModelFieldOrigin {
+                        identity,
+                        field: "value".into(),
+                        field_index: 0,
+                        minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
+                            callee: "increment".into(),
+                        },
+                        minted_at: None,
+                        mint_id: None,
+                        holder: None,
                     },
-                    minted_at: None,
-                    holder: None,
-                },
-            );
-        }
+                )
+            }),
+        );
         let fact = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
@@ -4075,6 +4198,7 @@ mod tests {
         );
         let _typed = super::TypedNotationScope::enter();
         let mut labels = MemoryStateLabels::default();
+        labels.register_current_state(&state);
         let rendered = super::render_proposition_labeled(&fact, &mut labels);
         assert!(rendered.contains("value A=c.value"), "{rendered}");
         assert!(rendered.contains("value B=c.value"), "{rendered}");

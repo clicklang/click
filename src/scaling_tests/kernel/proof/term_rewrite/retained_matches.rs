@@ -50,7 +50,7 @@ fn common_match_rewrite_shares_arm_bodies_without_machine_exports() {
                 [body.clone(), body],
             );
         }
-        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(
+        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]),
         ));
         let arms = (0..size)
@@ -105,7 +105,7 @@ fn common_match_reduction_retains_shared_machine_body() {
         }
         let matched = KernelMatch::new(
             KernelType::Program(ProgramType::Int32),
-            KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(scrutinee)),
+            KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee)),
             vec![(
                 KernelMatchArm {
                     variant: "Arm".into(),
@@ -166,7 +166,7 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
             [(native.algebraic_type.value_type(), variants)],
         )));
         let ty = KernelType::Algebraic(native.algebraic_type.clone());
-        let leaf = KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(native));
+        let leaf = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(native));
         let mut root = leaf.clone();
         for _ in 0..size {
             let arm = KernelMatchArm {

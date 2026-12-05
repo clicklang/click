@@ -31,7 +31,7 @@ pub(crate) enum IntegerRefutation {
     },
     /// The premises and the negated goal have a rational solution, given as
     /// atom values. The goal does not follow from these premises by linear
-    /// arithmetic. The `solve` diagnostics (stage-1 milestone 5) will report
+    /// arithmetic. The `close()` diagnostics (stage-1 milestone 5) will report
     /// it; until then only the tests read the values.
     #[cfg_attr(not(test), allow(dead_code))]
     Counterexample(Vec<(IntegerAffineAtom, Rational)>),
@@ -607,6 +607,61 @@ mod tests {
         // rationally.
         let goal = lt(x(41), c(4));
         proves(&goal, &[le(IntegerTerm::multiply(c(2), x(41)), c(7))]);
+    }
+
+    /// Two routes prove `x <= y`: through `a` and through `b`, admitted in
+    /// that order. In the second history another session interned the `b`
+    /// route's facts first, so they have the smaller ids and come first by
+    /// `Ord`. Selecting the connected premises and planning costs the same
+    /// work and cites the same route in both histories: the selection is in
+    /// admission order (`docs/internals/verification-efficiency.md`).
+    #[test]
+    fn connected_arithmetic_costs_the_same_whatever_the_process_interned_first() {
+        let plan = |base: u64, intern_second_route_first: bool| {
+            let (xx, a, b, y) = (x(base), x(base + 1), x(base + 2), x(base + 3));
+            let second = || [le(xx.clone(), b.clone()), le(b.clone(), y.clone())];
+            let interned_early = intern_second_route_first.then(second);
+            let first = [le(xx.clone(), a.clone()), le(a.clone(), y.clone())];
+            let second = interned_early.unwrap_or_else(second);
+            if intern_second_route_first {
+                let by_id = first
+                    .iter()
+                    .chain(&second)
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                assert!(
+                    second.contains(by_id.first().expect("four facts")),
+                    "the second route's facts sort first by interned id"
+                );
+            }
+            let context = first
+                .iter()
+                .chain(&second)
+                .fold(crate::kernel::PureFactContext::new(), |context, fact| {
+                    context.assume_proposition(fact.clone())
+                });
+            let goal = le(xx, y);
+            let ((selected, used), work) =
+                crate::instrumentation::measure_deterministic_work(|| {
+                    let selected =
+                        crate::kernel::search::proposition_search::arithmetic_connected_premises(
+                            &context, &goal,
+                        )
+                        .expect("connected premises");
+                    let used = match plan_integer_refutation(&goal, &selected) {
+                        IntegerRefutation::Proved { premises, .. } => premises,
+                        other => panic!("expected a proof, got {other:?}"),
+                    };
+                    (selected, used)
+                });
+            assert_eq!(
+                selected,
+                first.iter().chain(&second).cloned().collect::<Vec<_>>()
+            );
+            assert_eq!(used, first.to_vec());
+            work
+        };
+        assert_eq!(plan(795_000, false), plan(795_100, true));
     }
 
     #[cfg(test)]

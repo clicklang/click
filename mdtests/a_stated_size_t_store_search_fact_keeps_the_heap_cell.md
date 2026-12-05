@@ -2,7 +2,7 @@
 
 The program of
 `mdtests/a_size_t_store_search_miss_names_the_word_fact.md`, with the fact
-its refusal names stated before `statement(3)`. `solve` proves
+its refusal names stated before `statement(3)`. `close()` proves
 `((n - 1u64) as uint64) != 0u64` by cases on `n == 4u64 or n == 8u64`, and
 the store keeps `q[0]`.
 

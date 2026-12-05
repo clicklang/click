@@ -1677,7 +1677,15 @@ impl Printer<'_> {
                 C::Generic => Hint::of_machine(from),
                 C::UInt32From64 => None,
             };
-            let inner = self.bitvector_operand(child, inner_hint, depth)?;
+            // The operand is read as the conversion's source type. A word of
+            // the other signedness, such as the `uint64` address difference
+            // a pointer subtraction reads as `ptrdiff_t`, shows that reading:
+            // `((a - b) as int64) as uint64`, which lowers back to the same
+            // two conversions.
+            let inner = match inner_hint {
+                Some(inner_hint) => self.as_type(child, inner_hint, depth)?,
+                None => self.bitvector_operand(child, inner_hint, depth)?,
+            };
             return Some(cast(machine_type_spelling(to), inner));
         }
         if let Some((to, value)) = view.boolean_conversion() {
@@ -1935,14 +1943,11 @@ impl Printer<'_> {
                 depth,
             );
         }
-        if let Some(field) = crate::kernel::model_fields::entry_model_field_surface(*variable) {
-            return Some(atom(field));
-        }
-        if crate::kernel::model_fields::registered_model_field_origin(*variable).is_some() {
-            return self.placeholder(|printer| printer.unnamed_variable(*variable));
-        }
-        if let Some(field) = crate::kernel::model_fields::model_field_surface(*variable) {
-            return Some(atom(field));
+        if let Some(origin) = self.labels.model_field_origin(*variable) {
+            return match origin.entry_surface() {
+                Some(field) => Some(atom(field)),
+                None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
+            };
         }
         if let Some(count) =
             crate::kernel::model_fields::registered_population_entry_count(*variable)
@@ -2334,14 +2339,27 @@ impl Printer<'_> {
         // A pointer read from memory is the place it was read from.
         if let Some(read) = pointer.as_loaded_value() {
             let place = self.pointer_cell(&read.point, &read.defining_address, depth);
-            return Some(
-                if matches!(read.displacement.view(), OffsetView::Constant(0)) {
-                    place
-                } else {
+            return Some(match read.displacement.view() {
+                OffsetView::Constant(0) => place,
+                // An element index past the read pointer is that pointer
+                // plus the index, `b->content + b->offset`: `byte_offset`
+                // takes only a constant byte count.
+                OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
+                    let index = self.bitvector_operand(
+                        index.operand_view_preserving_casts(),
+                        None,
+                        depth + 1,
+                    )?;
+                    spelled(
+                        format!("{} + {}", operand(place, ADD), operand(index, MULTIPLY)),
+                        ADD,
+                    )
+                }
+                _ => {
                     let offset = self.offset(read.displacement.shared(), depth);
                     atom(format!("byte_offset({}, {offset})", place.text))
-                },
-            );
+                }
+            });
         }
         // The result of a pointer-valued pure call is that call, and an
         // address past it is that call plus an element offset, or a byte
@@ -3383,7 +3401,7 @@ impl Printer<'_> {
                         .then(|| self.labels.current_algebraic_field_name(*variable, value))
                         .flatten()
                 })
-                .or_else(|| crate::kernel::model_fields::entry_model_field_surface(*variable))
+                .or_else(|| self.labels.model_field_origin(*variable)?.entry_surface())
                 .map(atom)
                 .or_else(|| self.placeholder(|printer| printer.unnamed_variable(*variable))),
             AlgebraicTermNode::PureFunctionApplication { name, arguments } => {
@@ -3512,10 +3530,13 @@ impl Printer<'_> {
             }
             IntegerTerm::Variable(variable)
                 if self.variable_name(*variable).is_none()
-                    && crate::kernel::model_fields::registered_model_field_origin(*variable)
-                        .is_some() =>
+                    && self.labels.model_field_origin(*variable).is_some() =>
             {
-                match crate::kernel::model_fields::entry_model_field_surface(*variable) {
+                match self
+                    .labels
+                    .model_field_origin(*variable)
+                    .and_then(crate::kernel::model_fields::ModelFieldOrigin::entry_surface)
+                {
                     Some(field) => Some(atom(field)),
                     None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
                 }
@@ -3528,7 +3549,7 @@ impl Printer<'_> {
                 .map(|(_, name)| name.clone())
                 .or_else(|| self.labels.integer_name_for(*variable).map(str::to_owned))
                 .or_else(|| self.variable_name(*variable))
-                .or_else(|| crate::kernel::model_fields::model_field_surface(*variable))
+                .or_else(|| self.labels.model_field_surface(*variable))
             {
                 Some(name) => Some(atom(name)),
                 None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
@@ -4116,8 +4137,8 @@ mod tests {
         use crate::kernel::model_fields::{ModelFieldOrigin, ModelMint};
         let _session = crate::kernel::VerificationSession::enter();
         let instance = crate::kernel::InstanceId::from_variable(Variable(901_000));
-        let register = |variable, minted_by| {
-            crate::kernel::model_fields::register_model_field_variable(
+        let origin = |variable, minted_by| {
+            (
                 Variable(variable),
                 ModelFieldOrigin {
                     identity: instance,
@@ -4125,18 +4146,23 @@ mod tests {
                     field_index: 0,
                     minted_by,
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
             )
         };
-        register(901_001, ModelMint::ContractEntry { owner: "up".into() });
-        register(
-            901_002,
-            ModelMint::CallReturn {
-                callee: "refill".into(),
-            },
-        );
-        let mut labels = MemoryStateLabels::default();
+        // The rendered state's path minted both.
+        let mut state = ExecutionState::new();
+        state.record_model_field_origins([
+            origin(901_001, ModelMint::ContractEntry { owner: "up".into() }),
+            origin(
+                901_002,
+                ModelMint::CallReturn {
+                    callee: "refill".into(),
+                },
+            ),
+        ]);
+        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);
         let entry = equality(OldMachineTerm::var(Variable(901_001)));
         let replaced = equality(OldMachineTerm::var(Variable(901_002)));
         assert_eq!(source(&entry, &mut labels), "old(up.count) == 0");

@@ -1,7 +1,7 @@
 # Indexed reads in bitwise expressions
 
 A write to `g[0]` leaves the separated read of `a[0]` unchanged. Each
-proof leaves the bitwise comparison to `solve`. Expansion identifies the
+proof leaves the bitwise comparison to `close()`. Expansion identifies the
 indexed read through the bitwise operators and preserves it across the store.
 
 ```c filename=indexed_reads_in_bitwise_expressions.c

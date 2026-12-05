@@ -49,17 +49,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("publish_selected_fact");
 
         let publish = |body: Vec<ProofTactic>| -> Result<Option<Proof<'a>>, ClickError> {
-            let Some(scope) =
-                attempt::candidate_outcome(search_input.driver().open_have(surface.clone()))?
-            else {
-                return Ok(None);
-            };
-            let closed = if matches!(body.as_slice(), [ProofTactic::CloseByFact]) {
-                attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
-            } else {
-                attempt::candidate_outcome(scope.driver().try_authoritative_linear_script(&body))?
-                    .flatten()
-            };
+            // A candidate never nests a solve: neither for the selected
+            // fact's own lowering requirements, which must already be
+            // available facts, nor for its script's leaves, which the
+            // script's own closers check. A `cases` whose disjunction its
+            // lowering does not find is refused rather than searched for,
+            // which would select this source again. A nested solve for a
+            // restated source's requirement runs these strategies again,
+            // anchored publish included, and can spend a whole smart budget.
+            let closed = super::super::without_implicit_solve(|| {
+                let Some(scope) =
+                    attempt::candidate_outcome(search_input.driver().open_have(surface.clone()))?
+                else {
+                    return Ok(None);
+                };
+                if matches!(body.as_slice(), [ProofTactic::CloseByFact]) {
+                    attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))
+                } else {
+                    Ok(attempt::candidate_outcome(
+                        scope.driver().try_authoritative_linear_script(&body),
+                    )?
+                    .flatten())
+                }
+            })?;
             let Some(closed) = closed else {
                 return Ok(None);
             };

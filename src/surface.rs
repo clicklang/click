@@ -1110,6 +1110,9 @@ pub struct AlgebraicTypeDefinition {
     /// `match` and no induction. The kernel reads each instance as a distinct
     /// rigid type, so nothing follows from its having no written variants.
     primitive: bool,
+    /// For a C or Rust struct's value type, its field names, for printing a
+    /// value back (`struct_values`).
+    struct_value: Option<struct_values::StructValue>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1543,11 +1546,6 @@ pub struct CallBinderBinding {
     /// The resource a produced instance is, from the callee's contract;
     /// `None` for an instance the caller supplies.
     family: Option<String>,
-    /// For an instance a `step(callee, { ... })` produces, the proof-local
-    /// names its resource arguments read, `name.parameter` for each of the
-    /// callee's parameters in order: the step binds each to the frontier
-    /// call's argument.
-    call_arguments: Vec<String>,
 }
 
 impl CallBinderBinding {
@@ -1582,10 +1580,6 @@ impl CallBinderBinding {
 
     pub(crate) fn family(&self) -> Option<&str> {
         self.family.as_deref()
-    }
-
-    pub(crate) fn call_arguments(&self) -> &[String] {
-        &self.call_arguments
     }
 }
 
@@ -1983,11 +1977,27 @@ pub struct FunctionSignature {
 pub(crate) struct RustSignatureSpelling(
     Option<Vec<String>>,
     std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
+    /// The Rust type the signature declares for each parameter and
+    /// `result`, which tells whether `==` on it compares what it owns.
+    std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
 );
 
 impl RustSignatureSpelling {
-    pub(crate) fn rust(slice_parameters: Vec<String>) -> Self {
-        Self(Some(slice_parameters), std::sync::Arc::from([]))
+    pub(crate) fn rust(
+        slice_parameters: Vec<String>,
+        declared_values: BTreeMap<String, parser::DeclaredRustType>,
+    ) -> Self {
+        Self(
+            Some(slice_parameters),
+            std::sync::Arc::from([]),
+            std::sync::Arc::new(declared_values),
+        )
+    }
+
+    pub(in crate::surface) fn declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        &self.2
     }
 
     pub(crate) fn slice_parameters(&self) -> Option<&[String]> {
@@ -2456,6 +2466,11 @@ pub struct ResourceInstanceBinding {
     /// Explicit child slot, surface name, and instance identity. Shared to
     /// keep recursive tactic syntax small.
     child_bindings: Option<std::sync::Arc<[(String, String, crate::kernel::InstanceId)]>>,
+    /// The instance a step that names its function produced. Its resource
+    /// arguments are the values that call took, which the held instance
+    /// records; the clause carries none, so it names the instance only by
+    /// its binder.
+    from_call: bool,
 }
 
 impl ResourceInstanceBinding {
@@ -3987,16 +4002,13 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
-    /// The name of the point each mint is spelled at, keyed by the point
-    /// id the mint records and the kind of place it is: a loop head, a
-    /// loop's exit, or a call's exit by the point the call was made from.
-    /// Written where that point is recorded, so a later name that shares the
-    /// id (the body's first entry, the next statement's entry) never
-    /// replaces it.
-    mint_points: imbl::HashMap<
-        (crate::kernel::program_point::ProgramPointId, MintPlace),
-        ProgramPointSelector,
-    >,
+    /// The name each mint is spelled at: the narrowest recorded transition
+    /// that made it. A region's exit or a loop's head or exit is recorded
+    /// with the state its entry was, and the mints the path logged between
+    /// the two are the ones that transition made
+    /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
+    /// points that share an id cannot take each other's mints.
+    mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4077,12 +4089,24 @@ struct RecordedStates {
     scope_at: imbl::OrdMap<ProgramPointSelector, ProofScopeNames>,
 }
 
-/// The kind of recorded point a mint is spelled at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(in crate::surface) enum MintPlace {
-    LoopHead,
-    LoopExit,
-    CallExit,
+/// The recorded transition a mint is named at, with what ranks it against
+/// another transition that also made the mint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MintName {
+    rank: MintNameRank,
+    selector: ProgramPointSelector,
+}
+
+/// Lower ranks name a mint first, whatever the recording order: the
+/// transition that made fewer mints (one inside another makes no more than
+/// it); then a loop's own head or exit over the region of its statement;
+/// then the later region in executable preorder, which for two regions that
+/// made exactly the same mints is the one inside the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct MintNameRank {
+    made: usize,
+    loop_point: std::cmp::Reverse<bool>,
+    region: std::cmp::Reverse<usize>,
 }
 
 /// Resource instance names in a proof scope: each name's instance and the
@@ -4126,7 +4150,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            mint_points: imbl::HashMap::new(),
+            mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -5440,54 +5464,118 @@ impl RecordedStates {
         instance: &crate::kernel::ResourceInstance,
     ) -> Option<ProgramPointSelector> {
         let introduced = instance.introduction()?;
-        let (selector, state) = self.minted_point(introduced.point, &introduced.minted_by)?;
+        let (selector, state) = self.minted_point(introduced.mint_id?)?;
         state
             .resource_instance_at_path(instance.identity(), &[])
             .is_some_and(|held| held.is_same_value(instance))
             .then_some(selector)
     }
 
-    /// The recorded point a mint at `point` is spelled at, with its state:
-    /// the call's exit for a `CallReturn` / `Produced` mint, the loop's head
-    /// or exit for a `LoopHead` / `Join` mint, as `mint_points` names them.
-    /// One lookup; the caller confirms in O(1) that the state holds what was
-    /// minted.
+    /// The recorded transition that made `mint`, with its state at the
+    /// transition's end: one lookup. The caller confirms in O(1) that the
+    /// state holds what was minted.
     pub(in crate::surface) fn minted_point(
         &self,
-        point: crate::kernel::program_point::ProgramPointId,
-        minted_by: &crate::kernel::model_fields::ModelMint,
+        mint: crate::kernel::model_fields::MintId,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
-        use crate::kernel::model_fields::ModelMint;
-        let place = match minted_by {
-            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => MintPlace::CallExit,
-            ModelMint::LoopHead => MintPlace::LoopHead,
-            ModelMint::Join => MintPlace::LoopExit,
-            // A contract-entry mint is spelled at the function's entry, by
-            // its kind of mint; a refinement has no point.
-            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
-        };
-        let selector = self.mint_points.get(&(point, place))?.clone();
+        let selector = self.mint_transitions.get(&mint)?.selector.clone();
         let state = self.get(&selector)?;
         Some((selector, state))
     }
 
-    /// Names the point a mint at `id` of kind `place` is spelled at, where
-    /// that point is recorded. The first name recorded for a mint stays.
-    /// Another point can share the id: a call's exit is the exit of each
-    /// region enclosing the call that ends with it (a statement and its call
-    /// expression), and two loop exits share one when nothing between them
-    /// moves memory. Any name that is kept stands for a state that the
-    /// reader's O(1) guard confirms holds the minted value.
-    fn record_mint_point(
+    /// Names the mints the transition ending at `selector` made: those its
+    /// path logged after the state recorded at the transition's entry. Each
+    /// keeps the name of lowest rank, so nested transitions (a call inside
+    /// its statement, a body inside its loop) name a mint innermost in any
+    /// recording order. Costs the mints the transition made.
+    fn name_mints(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, kind }) = selector else {
+            return;
+        };
+        let (loop_point, region_index) = match (region, kind) {
+            (CodeRegionRef::Region(index), ProgramPointKind::Exit) => (false, *index),
+            (CodeRegionRef::Loop(_), ProgramPointKind::Head | ProgramPointKind::Exit) => (true, 0),
+            _ => return,
+        };
+        let entry = ProgramPointSelector::from(ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        });
+        let Some(entry) = self.get(&entry) else {
+            return;
+        };
+        let entry_log = entry.mint_log().clone();
+        self.name_mints_since(
+            selector,
+            &entry_log,
+            state.mint_log(),
+            loop_point,
+            region_index,
+        );
+    }
+
+    /// A loop's head is recorded before its entry, so that names the entry
+    /// shares with it stay the entry's. Recording the entry names the mints
+    /// the head and exit already recorded on this path made since it.
+    fn name_loop_mints_from_entry(
         &mut self,
-        id: crate::kernel::program_point::ProgramPointId,
-        place: MintPlace,
         selector: &ProgramPointSelector,
+        entry: &ExecutionState,
     ) {
-        crate::instrumentation::record_deterministic_work(1);
-        self.mint_points
-            .entry((id, place))
-            .or_insert_with(|| selector.clone());
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: region @ CodeRegionRef::Loop(_),
+            kind: ProgramPointKind::Entry,
+        }) = selector
+        else {
+            return;
+        };
+        for kind in [ProgramPointKind::Head, ProgramPointKind::Exit] {
+            let point = ProgramPointSelector::from(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            });
+            let Some(log) = self.get(&point).map(|state| state.mint_log().clone()) else {
+                continue;
+            };
+            self.name_mints_since(&point, entry.mint_log(), &log, true, 0);
+        }
+    }
+
+    fn name_mints_since(
+        &mut self,
+        selector: &ProgramPointSelector,
+        entry_log: &crate::kernel::MintLog,
+        log: &crate::kernel::MintLog,
+        loop_point: bool,
+        region_index: usize,
+    ) {
+        let start = entry_log.len();
+        // An entry another path recorded spans nothing of this one.
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let rank = MintNameRank {
+            made: log.len() - start,
+            loop_point: std::cmp::Reverse(loop_point),
+            region: std::cmp::Reverse(region_index),
+        };
+        let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        for mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            if self
+                .mint_transitions
+                .get(&mint)
+                .is_none_or(|named| rank < named.rank)
+            {
+                self.mint_transitions.insert(
+                    mint,
+                    MintName {
+                        rank,
+                        selector: selector.clone(),
+                    },
+                );
+            }
+        }
     }
 
     /// The name of the recorded point a path reached, by that point's
@@ -5816,29 +5904,9 @@ impl RecordedStates {
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
-            let place = match &selector {
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Loop(_),
-                    kind: ProgramPointKind::Head,
-                }) => Some(MintPlace::LoopHead),
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Loop(_),
-                    kind: ProgramPointKind::Exit,
-                }) => Some(MintPlace::LoopExit),
-                _ => None,
-            };
-            if let Some(place) = place {
-                self.record_mint_point(id, place, &selector);
-            }
         }
-        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: CodeRegionRef::Region(_),
-            kind: ProgramPointKind::Exit,
-        }) = &selector
-            && let Some(caller) = state.call_made_from()
-        {
-            self.record_mint_point(caller, MintPlace::CallExit, &selector);
-        }
+        self.name_mints(&selector, &state);
+        self.name_loop_mints_from_entry(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());
@@ -6901,7 +6969,7 @@ pub enum ProofTactic {
         arguments: Vec<SyntaxTerm>,
     },
     Solve,
-    /// The driver schedules ordinary `solve` for every remaining claim.
+    /// The driver schedules ordinary `close()` for every remaining claim.
     /// This has no written spelling; explicit `close()` selects one goal.
     ImplicitSolve,
     Deduce(ProofDeduce),
@@ -6992,7 +7060,7 @@ pub enum SimpleTactic {
 }
 
 /// The smart tactics, each one engine
-/// (`docs/concepts/smart-and-simple-tactics.md`): `solve` closes one goal
+/// (`docs/concepts/smart-and-simple-tactics.md`): `close()` closes one goal
 /// and wraps `arithmetic`; `execute` runs C; `step_until` is a variant
 /// of `execute`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -7012,7 +7080,7 @@ pub enum SmartSite {
     /// `close_invariants() by { ... }` with `close()` on each member.
     CloseInvariants,
     /// What an omitted proof and the end of a script mean: execute the C
-    /// that remains and `solve` each open goal.
+    /// that remains and `close()` each open goal.
     Implicit,
 }
 
@@ -8478,6 +8546,10 @@ pub(crate) struct ParameterBinding<'a> {
     /// binding is the function's own: its requirements are elaborated from
     /// its declarations, as its contract is.
     pub(crate) globals: Option<&'a crate::languages::interface::GlobalDeclarations>,
+    /// The mints of the path whose terms a diagnostic describes, when the
+    /// caller holds its state: a model-field variable that path minted is
+    /// spelled by its origin there (`c.rank`).
+    pub(crate) mints: Option<&'a crate::kernel::MintLog>,
 }
 
 impl<'a> ParameterBinding<'a> {
@@ -8491,6 +8563,15 @@ impl<'a> ParameterBinding<'a> {
             index: None,
             naming: None,
             globals: None,
+            mints: None,
+        }
+    }
+
+    /// This binding describing the terms of `state`'s path.
+    pub(crate) fn with_mints_of(self, state: &'a ExecutionState) -> Self {
+        Self {
+            mints: Some(state.mint_log()),
+            ..self
         }
     }
 
@@ -9818,6 +9899,62 @@ pub enum ProofKind {
 struct ReportScope {
     _model_accessors: Option<diagnostics::ModelAccessorScope>,
     _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+    _context: Option<ReportRenderContextScope>,
+}
+
+/// What an error's lazily rendered report reads from its thread beyond the
+/// error itself: the kernel tables of its session, and the naming of the
+/// function that was checked. Taken once, where the error leaves a
+/// verification entry point, and installed as the only such state while the
+/// report renders, so the report is the same on any thread and after any
+/// later verification.
+#[derive(Clone)]
+pub(crate) struct ReportRenderContext {
+    kernel: crate::kernel::ReportSessionTables,
+    naming: proof_diagnostics::render::CapturedAmbientNaming,
+    objects: diagnostics::CapturedObjectFields,
+    rust: diagnostics::CapturedRustSpelling,
+    struct_values: struct_values::CapturedStructValues,
+}
+
+impl ReportRenderContext {
+    fn capture() -> Self {
+        Self {
+            kernel: crate::kernel::ReportSessionTables::capture(),
+            naming: proof_diagnostics::render::CapturedAmbientNaming::capture(),
+            objects: diagnostics::CapturedObjectFields::capture(),
+            rust: diagnostics::CapturedRustSpelling::capture(),
+            struct_values: struct_values::CapturedStructValues::capture(),
+        }
+    }
+
+    /// Makes this the context in force and returns the one it replaced.
+    fn install(self) -> Self {
+        Self {
+            kernel: self.kernel.install(),
+            naming: self.naming.install(),
+            objects: self.objects.install(),
+            rust: self.rust.install(),
+            struct_values: self.struct_values.install(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ReportRenderContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReportRenderContext")
+    }
+}
+
+/// Restores the context a report's own replaced.
+struct ReportRenderContextScope(Option<ReportRenderContext>);
+
+impl Drop for ReportRenderContextScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            previous.install();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -9946,6 +10083,9 @@ pub struct ClickError {
     /// reports the split so a planner can route the proof at this frontier.
     path_case_split: Option<std::sync::Arc<PathCaseSplit>>,
     timing_tactic: Option<Box<TimingTacticContext>>,
+    /// The thread state this error's lazily rendered report reads, taken
+    /// where the error leaves a verification entry point.
+    report_context: Option<std::sync::Arc<ReportRenderContext>>,
 }
 
 /// How to split the checked successors of an operation that refused a linear step.
@@ -10261,6 +10401,11 @@ impl AlgebraicTypeDefinition {
 
     pub fn is_primitive(&self) -> bool {
         self.primitive
+    }
+
+    /// The field names of a struct's value type, when this is one.
+    pub(in crate::surface) fn struct_value(&self) -> Option<&struct_values::StructValue> {
+        self.struct_value.as_ref()
     }
 }
 
@@ -11075,6 +11220,14 @@ impl FunctionSignature {
         self.rust_spelling.loop_iterators()
     }
 
+    /// The Rust type a signature written in Rust syntax declares for each
+    /// parameter and `result`.
+    pub(in crate::surface) fn rust_declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        self.rust_spelling.declared_values()
+    }
+
     pub(crate) fn with_rust_loop_iterators(
         mut self,
         iterators: &[Option<crate::languages::interface::RustLoopIterator>],
@@ -11885,6 +12038,7 @@ impl ClickError {
             report_detail: ReportDetail::capture(),
             path_case_split: None,
             timing_tactic: current_timing_tactic().map(Box::new),
+            report_context: None,
         }
     }
 
@@ -11915,6 +12069,7 @@ impl ClickError {
             report_detail: ReportDetail::capture(),
             path_case_split: None,
             timing_tactic: current_timing_tactic().map(Box::new),
+            report_context: None,
         }
     }
 
@@ -12752,7 +12907,22 @@ impl ClickError {
             _c_library_pointers: detail
                 .and_then(|detail| detail.c_library_pointers.as_ref())
                 .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+            _context: self
+                .report_context
+                .as_deref()
+                .map(|context| ReportRenderContextScope(Some(context.clone().install()))),
         }
+    }
+
+    /// Keeps the thread state this error's report reads, as the error
+    /// leaves a verification entry point. The report renders lazily, possibly
+    /// on another thread or after a later verification or a reusable
+    /// session's restore, and reads that state from this capture alone.
+    pub(crate) fn with_report_context(mut self) -> Self {
+        if self.report_context.is_none() {
+            self.report_context = Some(std::sync::Arc::new(ReportRenderContext::capture()));
+        }
+        self
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the
@@ -12978,6 +13148,7 @@ impl ClickError {
             report_detail: self.report_detail,
             path_case_split: self.path_case_split,
             timing_tactic: self.timing_tactic,
+            report_context: self.report_context,
         }
     }
 
@@ -13014,6 +13185,7 @@ impl Clone for ClickError {
             report_detail: self.report_detail.clone(),
             path_case_split: self.path_case_split.clone(),
             timing_tactic: self.timing_tactic.clone(),
+            report_context: self.report_context.clone(),
         }
     }
 }

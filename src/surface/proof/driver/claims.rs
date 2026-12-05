@@ -964,6 +964,12 @@ fn prove_claims_by_checked_tactics(
         .map_err(|error| {
             classify_contract_entry_error(error.at_declaration(function_block.signature().name()))
         })?;
+    // The contract's entry models are on every path from the caller state,
+    // spelled `old(c.rank)`.
+    let mut state = state;
+    state.record_model_field_origins(crate::surface::lowering::entry_model_field_origins(
+        function_block,
+    ));
     // A shared context was built for an earlier claim; name this function's
     // parameters for diagnostics as building it would have.
     crate::surface::proof_diagnostics::render::enter_ambient_naming(
@@ -2036,7 +2042,7 @@ fn begin_outcome_claim_proof<'a>(
 /// reach, is a miss; only a deadline is an error.
 /// The implicit closer of a proposition claim: the claim goal is the
 /// kernel's lowering of the contract ensure at the outcome, closed by the
-/// direct logical closure or, when that does not apply, by the smart `solve`
+/// direct logical closure or, when that does not apply, by the smart `close()`
 /// search whose certificate is checked like an explicit one. Either way the
 /// completion retains the contract claim it proves. When neither closes the
 /// claim the reason names what stood in the way: the goal's lowering, a
@@ -2051,7 +2057,7 @@ enum ClaimClosureSearch<'p> {
     None,
     /// `deduce`: only the listed premises.
     Restricted(&'p [SyntaxProposition]),
-    /// The direct logical closure, then `solve`.
+    /// The direct logical closure, then `close()`.
     Solve,
 }
 
@@ -2874,14 +2880,14 @@ fn fold_produced_resources<'a>(
     Ok(())
 }
 
-/// Closes claims after execution with written or implicit `solve`, or
+/// Closes claims after execution with written or implicit `close()`, or
 /// with `deduce`: a claim proof the
 /// earlier tactics opened, a divergent path's claims, the claims of a
 /// grouped proof together, and then each claim on its own. `Ok(())` means
 /// the path's tactics continue after this closer; a closer that leaves a
 /// claim it acts on open is refused.
 #[allow(clippy::too_many_arguments)]
-fn close_post_execution_claims_with_solve<'a, 'e>(
+fn close_post_execution_claims_with_solve<'a, 'e, 'f>(
     post_tactic: &PostExecutionTactic,
     deferred: &DeferredPostExecutionTactic,
     tactic_index: &usize,
@@ -2890,7 +2896,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     require_explicit_closers: bool,
     function_block: &std::sync::Arc<FunctionBlock>,
     parsed_function: &crate::languages::interface::ImportedFunction,
-    function: &ProgramFunction,
+    function: &'f ProgramFunction,
     arguments: &[ProgramExpression],
     claims: &[FunctionClaimRef<'_>],
     spec_definitions: SpecDefinitions<'_>,
@@ -2906,6 +2912,9 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     rewrite_claim_equalities: &[Vec<SyntaxProposition>],
     rewritten_claim_proofs: &[Option<(Proof<'a>, ProofCheckpoint<'a>)>],
     outcome: &mut FunctionOutcome,
+    // The path's shared return views: valid while `outcome` and
+    // `path_requirements` are unchanged, so a transition here clears them.
+    return_claim_context: &mut Option<Option<crate::kernel::FunctionEnsureGoalContext<'f>>>,
     outcome_proof: &mut Option<Proof<'a>>,
     opened_claim: &mut Option<OpenedClaimProof<'a>>,
     closures: &mut Vec<ClaimClosure<'e>>,
@@ -3081,6 +3090,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         match required_outcome(outcome_proof)?.apply_outcome_contract_resources() {
             Ok(transitioned) => {
                 *outcome = transitioned.focused_outcome_state()?;
+                *return_claim_context = None;
                 *resource_transition_applied = true;
                 *outcome_proof = Some(transitioned);
             }
@@ -3096,8 +3106,8 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             let proof = opened
                 .proof
                 .refresh_outcome_from(required_outcome(outcome_proof)?)?;
-            // The tactics before this `solve` opened the
-            // claim's proof; what `solve` itself adds is
+            // The tactics before this `close()` opened the
+            // claim's proof; what `close()` itself adds is
             // only what follows them.
             let before_solve = proof.checkpoint();
             let selected = if let Some(premises) = restricted_premises {
@@ -3129,11 +3139,11 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     if let Some((claim_index, before_solve, completed)) = opened_closure {
         if !completed.is_complete() {
             return Err(ClickError::new(format!(
-                "`{proof_label}` path {path_index}, tactic {tactic_index}: retained claim proof remained incomplete after `solve`"
+                "`{proof_label}` path {path_index}, tactic {tactic_index}: retained claim proof remained incomplete after `close()`"
             )));
         }
         // The steps are checked inside the proof
-        // the earlier tactics opened, so `solve`
+        // the earlier tactics opened, so `close()`
         // stands for what it adds there, in the
         // claim's surface proof and in its own
         // expansion alike.
@@ -3144,7 +3154,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             path_deferred_capture_tactics.extend(added.iter().cloned());
         }
         // A grouped proof's expansion is written
-        // from the path's closers, so what `solve`
+        // from the path's closers, so what `close()`
         // added to the opened claim belongs there
         // too; otherwise the expanded proof stops
         // at the tactic that opened the claim.
@@ -3196,7 +3206,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         }
         return Ok(());
     }
-    // A trailing `solve` after execution may have
+    // A trailing `close()` after execution may have
     // no contract work left (for example, a
     // resource-only release whose `frame` already
     // discharged every obligation).  Treat that as
@@ -3271,7 +3281,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                 ProofCertificate::from_proof_tactics(&tactics)
                     .map_err(|error| {
                         ClickError::new(format!(
-                            "`{proof_label}` path {path_index}, tactic {tactic_index}: resource `solve` produced an invalid surface certificate: {error}"
+                            "`{proof_label}` path {path_index}, tactic {tactic_index}: resource `close()` produced an invalid surface certificate: {error}"
                         ))
                     })?;
             if proof_context.constants.grouped_contract {
@@ -3325,7 +3335,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
         }
         if !direct_claims.is_empty() {
             let direct_certificate = crate::kernel::with_search_attempt_rollback(|| {
-                let attempt = || -> Result<
+                let mut attempt = || -> Result<
                             Option<(
                                 Proof<'_>,
                                 ProofCertificate,
@@ -3500,7 +3510,6 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                     Vec::new(),
                 )
             } else {
-                let mut claim_goal_context = None;
                 let claim_goals = direct_claims
                     .iter()
                     .map(|(claim_index, _, _)| {
@@ -3514,7 +3523,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                             &assumptions_from_propositions(
                                 path_requirements,
                             ),
-                            &mut claim_goal_context, Some(claims[*claim_index]),
+                            return_claim_context, Some(claims[*claim_index]),
                         ).map(|forms| forms.into_iter().flatten().collect())
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -3635,7 +3644,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     // kernel goal, with the facts the kernel
     // lowered it under, as the implicit closer at
     // the end of the proof tries it. A restricted
-    // `solve` still cites only its listed premises.
+    // `close()` still cites only its listed premises.
     if !require_explicit_closers {
         let search = match restricted_premises {
             Some(premises) => ClaimClosureSearch::Restricted(premises),
@@ -3700,7 +3709,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     {
         return Ok(());
     }
-    // The implicit `solve` at the end of a
+    // The implicit closer at the end of a
     // per-claim proof leaves a claim it does not
     // close for the path-end check, which names
     // it. A written closer that leaves a claim it
@@ -4577,7 +4586,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     // until its invariant has been proved.
                     let mut resource_transition_applied = false;
                     // Why the contract's resource transition did not apply at
-                    // the closing `solve`, reported when a claim then stays open.
+                    // the closing `close()`, reported when a claim then stays open.
                     let mut pending_resource_transition_error: Option<String> = None;
                     drop(_path_preparation_timing);
                     let _post_execution_timing = crate::instrumentation::OperationTiming::new(
@@ -4606,8 +4615,8 @@ pub(super) fn finish_ordered_proof<'a>(
                         source_index: usize::MAX,
                         tactic: PostExecutionTactic::ImplicitSolve,
                     };
-                    // Only an ordered drain that has no closing `solve` and no
-                    // further resource operation of its own needs the
+                    // Only an ordered drain that has no closing `close()` and no
+                    // further state-sensitive operation of its own needs the
                     // transition up front. A control node defers the transition
                     // to the reached closer, since earlier tactics can decide
                     // which arm will run. An expanded proof closes its
@@ -4622,7 +4631,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::ImplicitSolve
                                 | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
-                                    ProofTactic::FoldResource(_)
+                                    ProofTactic::Mark(_)
+                                        | ProofTactic::FoldResource(_)
                                         | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
@@ -4643,7 +4653,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         // hands a produced or returned resource to a resource
                         // ensure, so every ordered closer sees the same transitioned
                         // context. A body that still has to fold an open composite
-                        // does not satisfy the guard here; the closing `solve` runs
+                        // does not satisfy the guard here; the closing `close()` runs
                         // the same transition once that fold has happened.
                         if matches!(outcome, FunctionOutcome::Return { .. } | FunctionOutcome::Throw { .. })
                             && crate::kernel::program_function_return_resources_definitionally_established(
@@ -4662,8 +4672,8 @@ pub(super) fn finish_ordered_proof<'a>(
                         }
                     }
                     // A whole-contract script that ends without closing every
-                    // claim ends with `solve`, as an omitted proof does: the
-                    // path's last step is the `solve` closer, which does
+                    // claim ends with `close()`, as an omitted proof does: the
+                    // path's last step is the `close()` closer, which does
                     // nothing when the script's own tactics closed every
                     // claim. Its checked steps join the path's closers, so an
                     // expanded proof writes them out.
@@ -4768,6 +4778,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     | ProofTactic::ArithmeticUsing(_)
                                     | ProofTactic::Preserve(_)
                             ) | PostExecutionTactic::Both(_)
+                                // Solve closers clear the views themselves when
+                                // they transition the outcome.
+                                | PostExecutionTactic::Solve
+                                | PostExecutionTactic::ImplicitSolve
+                                | PostExecutionTactic::Deduce(_)
                         ) {
                             return_claim_context = None;
                         }
@@ -4874,7 +4889,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         {
                             return Err(root.step_error(format!("`{closer}` requires a proposition goal; the current contract-closing goal is {}; use `close()` for this closing operation", kind.description())));
                         }
-                        // Written `close()` and `solve` select the same closing goal.
+                        // A written `close()` and the implicit closer select the same closing goal.
                         // The implicit solver schedules that primitive for every omitted proof.
                         if matches!(
                             post_tactic,
@@ -4930,6 +4945,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                     &rewrite_claim_equalities,
                                     &rewritten_claim_proofs,
                                     &mut outcome,
+                                    &mut return_claim_context,
                                     &mut outcome_proof,
                                     &mut opened_claim,
                                     &mut closures,
@@ -5300,7 +5316,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 }
                                 // A throw outcome is proved like a return: its
                                 // `exceptional ensures` names the thrown value
-                                // `exception`, which smart `solve` already
+                                // `exception`, which smart `close()` already
                                 // scopes with the same checked `have`.
                                 let (FunctionOutcome::Return { .. }
                                 | FunctionOutcome::Throw { .. }) = &outcome
@@ -5532,12 +5548,12 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let mut closed_any = false;
                                 // A contract resource claim is visible only
                                 // through the contract's checked resource
-                                // transition, which `solve` applies before
+                                // transition, which `close()` applies before
                                 // closing claims against the outcome. The
-                                // closure `solve` records for such a claim is
+                                // closure `close()` records for such a claim is
                                 // spelled `close()`, so the same reading of
                                 // the outcome has to be available here: without
-                                // it an expanded `solve` cannot reproduce the
+                                // it an expanded `close()` cannot reproduce the
                                 // claim its own certificate reports closed.
                                 if is_known
                                     && !resource_transition_applied

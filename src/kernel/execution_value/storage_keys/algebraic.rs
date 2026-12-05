@@ -8,6 +8,11 @@ pub(in crate::kernel) struct AlgebraicStorageKey(Arc<Data>);
 struct Data {
     node: Node,
     fingerprint: u64,
+    /// The interner epoch this node is canonical in, or 0. A node is
+    /// canonical when it was interned in that epoch and every child is
+    /// canonical in it too. Two canonical keys of one epoch are equal
+    /// exactly when they are the same allocation.
+    epoch: u64,
 }
 #[derive(Debug, Hash)]
 enum Node {
@@ -27,14 +32,49 @@ enum Atom {
     Address(AddressKey),
 }
 impl AlgebraicStorageKey {
+    /// Hash-conses `node`. Its children were built before it, so a node
+    /// whose children are all canonical in the current epoch is equal to an
+    /// interned node exactly when their atoms are equal or their children are
+    /// the same allocations: one shallow comparison per candidate with the
+    /// same fingerprint, never a walk of the subtrees.
     fn new(node: Node) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         node.hash(&mut hash);
-        Self(Arc::new(Data {
-            node,
-            fingerprint: hash.finish(),
-        }))
+        let fingerprint = hash.finish();
+        INTERNED.with(|interned| {
+            let mut interned = interned.borrow_mut();
+            let epoch = interned.epoch;
+            let canonical = match &node {
+                Node::Atom(_) => true,
+                Node::List(children) => children.iter().all(|child| child.0.epoch == epoch),
+            };
+            if !canonical {
+                return Self(Arc::new(Data {
+                    node,
+                    fingerprint,
+                    epoch: 0,
+                }));
+            }
+            let bucket = interned.nodes.entry(fingerprint).or_default();
+            // The probe is part of building the node, already charged above;
+            // only fingerprint collisions add work.
+            for (index, candidate) in bucket.iter().enumerate() {
+                if index > 0 {
+                    crate::instrumentation::record_deterministic_work(1);
+                }
+                if shallow_equal(&candidate.0.node, &node) {
+                    return candidate.clone();
+                }
+            }
+            let key = Self(Arc::new(Data {
+                node,
+                fingerprint,
+                epoch,
+            }));
+            bucket.push(key.clone());
+            key
+        })
     }
     pub(super) fn matches_native_variable(&self, ty: &AlgebraicType, variable: Variable) -> bool {
         let Node::List(parts) = &self.0.node else {
@@ -162,7 +202,19 @@ impl AlgebraicStorageKey {
         }
         Self::field(&KernelTermImport::for_exact_field_inputs().match_field(value))
     }
+    /// A field's key depends only on its term, so it is memoized by term id
+    /// as [`for_root`] memoizes algebraic nodes: re-keying a constructor whose
+    /// fields are unchanged costs one lookup per field.
     pub(in crate::kernel) fn field(root: &KernelTerm) -> Self {
+        if let Some(key) = FIELD_KEYS.with(|keys| keys.borrow().get(&root.id()).cloned()) {
+            crate::instrumentation::record_deterministic_work(1);
+            return key;
+        }
+        let key = Self::field_uncached(root);
+        FIELD_KEYS.with(|keys| keys.borrow_mut().insert(root.id(), key.clone()));
+        key
+    }
+    fn field_uncached(root: &KernelTerm) -> Self {
         // AlgebraicValue has Program / Integer / Algebraic order; call arguments
         // have an extra SharedMachine arm, whose original carrier is retained.
         let argument = Self::argument(root, None);
@@ -240,6 +292,14 @@ impl AlgebraicStorageKey {
         }
         Self::list(parts)
     }
+    /// The key of an algebraic call argument, built from the root the
+    /// argument imported once.
+    pub(in crate::kernel) fn argument_native(value: &crate::kernel::AlgebraicArgument) -> Self {
+        if let AlgebraicTermNode::Variable(variable) = &value.node {
+            return Self::variable(&value.algebraic_type, *variable);
+        }
+        for_root(value.key_root())
+    }
     pub(in crate::kernel) fn native(value: &AlgebraicTerm) -> Self {
         if let AlgebraicTermNode::Variable(variable) = &value.node {
             return Self::variable(&value.algebraic_type, *variable);
@@ -254,6 +314,9 @@ impl Hash for AlgebraicStorageKey {
 }
 impl PartialEq for AlgebraicStorageKey {
     fn eq(&self, other: &Self) -> bool {
+        if self.0.epoch != 0 && self.0.epoch == other.0.epoch {
+            return Arc::ptr_eq(&self.0, &other.0);
+        }
         self.0.fingerprint == other.0.fingerprint && self.cmp(other).is_eq()
     }
 }
@@ -318,13 +381,51 @@ impl Drop for AlgebraicStorageKey {
         }
     }
 }
+/// One shallow node comparison: equal atoms, or the same child allocations.
+fn shallow_equal(left: &Node, right: &Node) -> bool {
+    match (left, right) {
+        (Node::Atom(left), Node::Atom(right)) => left == right,
+        (Node::List(left), Node::List(right)) => {
+            left.len() == right.len()
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| Arc::ptr_eq(&left.0, &right.0))
+        }
+        _ => false,
+    }
+}
+
+/// The canonical nodes of one epoch, by fingerprint. Epochs come from a
+/// process-wide counter, so keys interned on another thread or before a
+/// clear are never mistaken for canonical keys of this one.
+struct Interner {
+    epoch: u64,
+    nodes: crate::id_hash::U64Map<Vec<AlgebraicStorageKey>>,
+}
+
+impl Default for Interner {
+    fn default() -> Self {
+        static NEXT_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            epoch: NEXT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            nodes: Default::default(),
+        }
+    }
+}
+
 thread_local! {
+    static INTERNED: std::cell::RefCell<Interner> = Default::default();
     static KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default();
+    static FIELD_KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default();
     static VARIABLE_KEYS: std::cell::RefCell<std::collections::HashMap<(AlgebraicType, Variable), AlgebraicStorageKey>> = Default::default();
 }
 pub(super) fn clear_session_key_memos() {
     KEYS.with(|keys| keys.borrow_mut().clear());
+    FIELD_KEYS.with(|keys| keys.borrow_mut().clear());
     VARIABLE_KEYS.with(|keys| keys.borrow_mut().clear());
+    let previous = INTERNED.with(|interned| std::mem::take(&mut *interned.borrow_mut()));
+    drop(previous);
 }
 fn dependencies(root: &KernelTerm) -> Vec<&KernelTerm> {
     let children: Vec<&KernelTerm> = match root.node() {

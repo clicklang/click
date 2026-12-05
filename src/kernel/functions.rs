@@ -4094,6 +4094,9 @@ fn execute_verified_function_applications_with_suspension(
                     post_state.mutex_ledger = successor.mutex_ledger.clone();
                     post_state.opaque_mutex_acquisitions =
                         successor.opaque_mutex_acquisitions.clone();
+                    // The call goes on from the helper's exchange, with the
+                    // mint of any payload it installed.
+                    post_state.mint_log = successor.mint_log.clone();
                     Some((successor, evidence))
                 }
                 Err(error) => {
@@ -4289,9 +4292,12 @@ fn execute_verified_function_applications_with_suspension(
                     callee: std::sync::Arc::from(application.name),
                 },
                 minted_at: caller_state.program_point().id(),
+                mint_id: crate::kernel::model_fields::MintId::next(),
             };
+            let (fields, origins) =
+                fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
             let introduction = site.introduction();
-            let fields = fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
+            post_state.record_mint(Some(site.mint_id), origins);
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
                     Ok(references) => references,
@@ -4352,10 +4358,12 @@ fn execute_verified_function_applications_with_suspension(
                         callee: std::sync::Arc::from(application.name),
                     },
                     minted_at: caller_state.program_point().id(),
+                    mint_id: crate::kernel::model_fields::MintId::next(),
                 };
-                let introduction = site.introduction();
-                let fields =
+                let (fields, origins) =
                     fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
+                let introduction = site.introduction();
+                post_state.record_mint(Some(site.mint_id), origins);
                 let mut after = before.clone().introduced(introduction);
                 after.fields = fields;
                 after
@@ -15155,18 +15163,13 @@ fn lower_selected_resource_body_clauses(
                 limit.describe()
             )),
         })?;
-        let mut path = crate::kernel::api::exactly_selected_spec_proposition_path(&paths, &context)
+        let path = crate::kernel::api::exactly_selected_spec_proposition_path(&paths, &context)
             .ok_or("instance body fact needs an unsupported conditional proof")?
             .clone();
-        if let Proposition::ConditionIs(condition, truth) = &path.proposition
-            && let Some((format, relation, operands)) = condition.producer_view().comparison()
-            && let Some(condition) =
-                crate::kernel::machine_integer::comparison::retained_operand_comparison(
-                    format, relation, operands,
-                )
-        {
-            path.proposition = Proposition::condition_is(condition, *truth);
-        }
+        // The body fact is the written comparison as evaluation builds it,
+        // the same term fold proves: its kind follows the operands' declared
+        // type, so unfold files no other reading of it.
+
         // An undischarged pure undefined-behavior condition (unchecked
         // arithmetic) is exposed alongside the body fact instead of
         // refusing the rewrite: the author asserted the C meaning, which

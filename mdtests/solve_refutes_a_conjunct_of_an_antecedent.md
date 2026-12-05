@@ -2,7 +2,7 @@
 
 `pick` returns `2` when `x > 100`. On that path the third postcondition's
 antecedent `x != 0 and x <= 100` is false, because its conjunct `x <= 100`
-contradicts the path's `x > 100`. `solve` introduces the antecedent, splits
+contradicts the path's `x > 100`. `close()` introduces the antecedent, splits
 it into its conjuncts, and closes the goal from the conjunct whose opposite
 the facts hold, as it does for the curried `x != 0 implies x <= 100
 implies ...`; the path states the opposite as `x > 100`, not as `x <= 100`

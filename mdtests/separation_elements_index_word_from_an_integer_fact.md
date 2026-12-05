@@ -3,7 +3,7 @@
 `separation::separate_elements(q, m - 1, 0)` requires `i != j` of the `int32` index
 words: `((m - 1) as int32) != 0`. The contract states the Integer fact
 `m - 1 != 0`, which `apply ... using { m - 1 != 0; }` refuses as a
-different fact. `solve` proves the word fact from it, by cases on the word
+different fact. `close()` proves the word fact from it, by cases on the word
 equality, because `defined(m - 1)` keeps the word equal to the Integer. The
 explicit preservation below then carries `q[0]` across the store.
 

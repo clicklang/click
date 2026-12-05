@@ -146,8 +146,9 @@ thread_local! {
     static RESERVED_FACT_VARIABLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The variables facts handed to their fact sets' reservations on this
-/// thread so far, beyond those of states already reserved.
+/// The variables facts, and reserved execution states, handed to their fact
+/// sets' reservations on this thread so far, beyond those of states already
+/// reserved.
 #[cfg(test)]
 pub(crate) fn reserved_fact_variable_entries() -> usize {
     RESERVED_FACT_VARIABLES.with(std::cell::Cell::get)
@@ -935,6 +936,32 @@ impl PureFactStore {
             result = result.with_indexed_fact(consequence.clone(), assumptions);
         }
         result
+    }
+
+    /// `self` with `state`'s memory reserved: its variables, and the state
+    /// itself, so a later fact naming a state derived from it reserves only
+    /// the entries the two differ on instead of walking every earlier state.
+    pub(crate) fn with_reserved_state_memory(&self, state: &crate::kernel::ExecutionState) -> Self {
+        let memory = crate::kernel::primitives::intern_memory_ref(state.memory());
+        let mut reserved_states = self.reserved_states.clone();
+        let variables = crate::kernel::reasoning::variable_collection::memory_variables_reserving(
+            &memory,
+            &mut reserved_states,
+        );
+        #[cfg(test)]
+        RESERVED_FACT_VARIABLES.with(|count| count.set(count.get() + variables.len()));
+        let mut highest_reserved_witness = self.highest_reserved_witness;
+        let reserved_variables = commit_reserved_variables(
+            self.reserved_variables.clone(),
+            variables,
+            &mut highest_reserved_witness,
+        );
+        Self {
+            reserved_variables,
+            highest_reserved_witness,
+            reserved_states,
+            ..self.clone()
+        }
     }
 
     pub(crate) fn with_reserved_variables(
@@ -4429,7 +4456,7 @@ mod integer_equality_fact_index_tests {
                     Term::Bitvector32(
                         OldMachineTerm::ClickFunctionApplication {
                             name: "walk".into(),
-                            arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
+                            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
                                 algebraic_type: path_type.clone(),
                                 node: AlgebraicTermNode::Variable(binder),
                             })],

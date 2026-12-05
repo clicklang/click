@@ -1447,7 +1447,7 @@ impl PureFactContext {
     /// chain `left` up to `right`. Each step keeps the proposition the context holds, as
     /// [`Self::exact_signed_order_path_evidence`] does for `int32`. The chain
     /// meets `right` at the same canonical term; a constant connection is
-    /// left to other rules, since `solve` writes no lemma for it.
+    /// left to other rules, since `close()` writes no lemma for it.
     pub(in crate::kernel) fn exact_wide_order_path_evidence(
         &self,
         left: crate::kernel::MachineOperandView<'_>,

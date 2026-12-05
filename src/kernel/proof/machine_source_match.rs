@@ -651,7 +651,7 @@ mod tests {
         let expected = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments: vec![
-                PureFunctionArgument::Algebraic(payload(OldMachineTerm::constant(3))),
+                PureFunctionArgument::algebraic(payload(OldMachineTerm::constant(3))),
                 PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
                 PureFunctionArgument::ArrayRef {
                     point: Some(first.clone()),

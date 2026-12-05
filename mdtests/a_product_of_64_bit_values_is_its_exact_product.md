@@ -4,7 +4,7 @@ A C function returns the product of two 64-bit values under a range
 requirement on the exact product. The omitted proof plans the product's
 in-range identity `to_integer(w * h) == to_integer(w) * to_integer(h)` at
 `uint64` and `int64`, as it does for `+` and `-`. At `uint64` the lower bound
-`0 <= to_integer(w) * to_integer(h)` is no requirement: `solve` derives it
+`0 <= to_integer(w) * to_integer(h)` is no requirement: `close()` derives it
 from the operands' type ranges by `integer_product_bounds`, and `click
 expand` writes those four range bounds, that certificate and the
 `integer_operation_identity` step (`width_uniformity.rs`, the

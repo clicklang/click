@@ -1,7 +1,7 @@
-# `solve` reads a definition's condition and joins constructor equations
+# `close()` reads a definition's condition and joins constructor equations
 
 Reading a condition out of a function's definition, and joining two
-constructor equations of one value, are strategies of `solve` over the facts
+constructor equations of one value, are strategies of `close()` over the facts
 connected to the goal, so `close()` proves what the omitted proof does in
 [`solve_reads_a_condition_out_of_a_definition.md`](solve_reads_a_condition_out_of_a_definition.md)
 and

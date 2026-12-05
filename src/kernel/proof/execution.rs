@@ -3140,6 +3140,12 @@ impl CheckedFunctionEntry {
         assumptions: PureFactContext,
         cases: Option<Arc<crate::kernel::PreparedContractEntryCases>>,
     ) -> Result<Arc<Self>, RuntimeError> {
+        // The body's first step starts a point of its own: entry setup has
+        // ended at the proof entry's binding.
+        assert!(
+            !entry_state.in_function_entry_setup(),
+            "a function body starts after its entry setup"
+        );
         let function = Arc::new(function.clone());
         let boundary_transfer = {
             Some(
@@ -4664,7 +4670,7 @@ fn construct_interface_abstraction(
         else {
             continue;
         };
-        let (expected, next) = crate::kernel::functions::interface_join_instance_fields(
+        let (expected, next, _, _) = crate::kernel::functions::interface_join_instance_fields(
             schema,
             identity,
             next_kernel_variable,
@@ -8980,7 +8986,9 @@ impl ExecutionProofCore {
         {
             return None;
         }
-        facts.forget_indexes();
+        // The case prefix's index, shared by every fork, carries through
+        // publication's filters to the path's membership queries; the
+        // effects' index, built by the check above, is merged into it.
         facts.extend_shared(&self.effect_facts);
         Some(facts)
     }

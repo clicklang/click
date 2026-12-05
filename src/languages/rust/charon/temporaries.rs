@@ -5607,6 +5607,7 @@ mod tests {
                             local: "t1".into(),
                             record: "R".into(),
                             drop_contents: false,
+                            drop_value: None,
                             optional: true,
                             target: 1,
                         },

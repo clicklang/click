@@ -147,6 +147,10 @@ impl OrdinaryTerminationScope {
         );
         let mut atoms = BTreeMap::new();
         let mut spellings = BTreeMap::new();
+        // Every atom's state argument is the same placeholder start state.
+        // A fresh state interns its memory and starts a path, so build it
+        // once per scope rather than once per atom.
+        let start = Term::ExecutionState(Box::new(ExecutionState::new()));
         for name in &names {
             charge_termination_work(1);
             for kind in [
@@ -163,7 +167,7 @@ impl OrdinaryTerminationScope {
                     (kind, name.clone()),
                     Proposition::Predicate {
                         name: key,
-                        arguments: vec![Term::ExecutionState(Box::new(ExecutionState::new()))],
+                        arguments: vec![start.clone()],
                     },
                 );
             }
@@ -174,7 +178,7 @@ impl OrdinaryTerminationScope {
             (TerminationAtomKind::Callbacks, String::new()),
             Proposition::Predicate {
                 name: key,
-                arguments: vec![Term::ExecutionState(Box::new(ExecutionState::new()))],
+                arguments: vec![start],
             },
         );
         // Same-height edges are the recursion dependencies. Group their

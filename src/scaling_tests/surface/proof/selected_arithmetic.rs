@@ -442,7 +442,7 @@ fn connected_rewrite_chain_refutation_ignores_unrelated_equalities() {
 /// Verify `ensures claim;` beside `related` equalities `y == x` connected to
 /// it and `bounds` facts `x != c` that each decision of a rewritten goal
 /// reads. Returns the result, the work, and how many rewritten goals the
-/// connected chain searches decided as `solve` does, per search entered.
+/// connected chain searches decided as `close()` does, per search entered.
 #[cfg(not(feature = "fast-gate"))]
 fn undecided_rewrite_chain(
     related: usize,

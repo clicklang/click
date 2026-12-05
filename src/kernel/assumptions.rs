@@ -1448,7 +1448,7 @@ thread_local! {
         std::collections::HashMap<(u64, SignedIntervalOperandKey), Option<(i64, i64)>>,
     > = RefCell::new(std::collections::HashMap::new());
     /// Keyed by `atomic_derivation_memo_key`: the premises, whether the
-    /// query is for `solve`, and the DAG modes the derivation reads.
+    /// query is for `close()`, and the DAG modes the derivation reads.
     static ATOMIC_DERIVATION_MEMO: RefCell<
         std::collections::HashMap<
             (u64, bool, bool, bool),
@@ -1504,6 +1504,7 @@ fn assumptions_memo_id(assumptions: &PureFactContext) -> u64 {
         let mut key = assumptions.clone();
         key.equality_graph = assumptions.equality_graph.identity_only();
         key.atomic_connection_facts = crate::persistent::PersistentMap::default();
+        key.fact_admission = Default::default();
         key.atomic_ground_facts = crate::kernel::fact_collections::ScanSet::default();
         key.atomic_quantified_facts = crate::kernel::fact_collections::ScanSet::default();
         key.explicit_memory_boundaries = Default::default();
@@ -4867,7 +4868,7 @@ impl PureFactContext {
         let atom = |term: &AlgebraicTerm| {
             SharedPureApplication::intern(
                 "equality:algebraic-edge".into(),
-                vec![PureFunctionArgument::Algebraic(term.clone())],
+                vec![PureFunctionArgument::algebraic(term.clone())],
             )
         };
         let (left_atom, right_atom) = (atom(left), atom(right));
@@ -9418,6 +9419,7 @@ impl PureFactContext {
     }
 
     fn adjust_atomic_connection_fact(&mut self, proposition: &Proposition) {
+        self.fact_admission.admit(proposition);
         // These scalar dependencies already live in the shared syntax index;
         // this fragment has no state, block, or algebraic dependencies.
         if let Proposition::ConditionIs(condition, _) = proposition
@@ -9537,6 +9539,12 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 fact.as_ref()
             })
+    }
+
+    /// The order `fact` was admitted in, when it is one of this context's
+    /// facts. Planning orders its selections by it.
+    pub(in crate::kernel) fn admission_ordinal(&self, fact: &Proposition) -> Option<u64> {
+        self.fact_admission.ordinal(fact)
     }
 
     fn rebuild_atomic_connection_facts(&mut self) {
@@ -9865,6 +9873,7 @@ impl PureFactContext {
         // Only retained typing metadata is consulted by selected load-variable key.
         let mut restricted = Self::new();
         restricted.reasoning_policy = self.reasoning_policy;
+        restricted.fact_admission = self.fact_admission.clone();
         restricted.execution_variable_ceiling = self.execution_variable_ceiling.clone();
         restricted.variable_widths = self.variable_widths.clone();
         restricted
@@ -12193,6 +12202,24 @@ impl ExecutionPureFact {
         }
     }
 
+    /// A C read kept at its written address equals the cell the facts
+    /// selected for it. The written read is the checked producer, so the
+    /// equation carries its evidence, which shares the two values' origin
+    /// and bounds as well as their addresses.
+    pub(in crate::kernel) fn checked_pointer_value_equation(
+        written: Pointer,
+        selected: Pointer,
+    ) -> Self {
+        let evidence = written
+            .address()
+            .as_loaded_value()
+            .map(|read| Box::new((written.address().clone(), read.point, read.defining_address)));
+        Self {
+            checked_pointer_read: evidence,
+            ..Self::logical_pointer_value_equation(written, selected)
+        }
+    }
+
     /// Records the two addresses this address case compared.
     pub(in crate::kernel) fn with_compared_addresses(mut self, addresses: [Address; 2]) -> Self {
         self.compared_addresses = Some(Box::new(addresses));
@@ -13141,6 +13168,49 @@ mod integer_observation_tests {
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    /// A native comparison over a computed operand, `x * y < z`, reads over
+    /// Integers as the comparison of its operands' observations, for either
+    /// truth value: a native goal of computed operands is checked through that
+    /// reading. A comparison of two atoms is its own reading.
+    #[test]
+    fn a_native_comparison_of_computed_operands_reads_as_its_observations() {
+        use crate::kernel::machine_integer::comparison::{
+            integer_readings_with_promotions, observation_reading,
+        };
+        use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView as V};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
+        let product = KernelTerm::machine_binary_shared(
+            ty,
+            MachineBinaryOp::Multiply,
+            [variable(975001), variable(975002)],
+        );
+        let bound = variable(975003);
+        for relation in [CompareRelation::LessThan, CompareRelation::Equal] {
+            let operands = [V::Shared(&product), V::Shared(&bound)];
+            let native = StoredConditionTerm::machine_compare_views(ty, relation, operands);
+            assert!(native.producer_view().comparison().is_some());
+            let reading = observation_reading(ty, relation, operands)
+                .expect("a computed operand has an observation reading");
+            assert!(reading.producer_view().comparison().is_none());
+            for value in [true, false] {
+                let readings = integer_readings_with_promotions(&Proposition::condition_is(
+                    native.clone(),
+                    value,
+                ));
+                assert!(
+                    readings.contains(&Proposition::condition_is(reading.clone(), value)),
+                    "{relation:?} {value}"
+                );
+                assert!(!readings.contains(&Proposition::condition_is(reading.clone(), !value)));
+            }
+        }
+        let atoms = [V::Shared(&bound), V::Shared(&variable(975004))];
+        assert!(observation_reading(ty, CompareRelation::LessThan, atoms).is_none());
     }
 
     fn observe(ty: MachineIntegerType, variable: u64) -> SharedIntegerTerm {

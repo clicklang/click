@@ -2067,7 +2067,10 @@ pub(in crate::surface) fn verify_program_with_context(
         expansion_capture,
         resolved_file,
     )
-    .map_err(ClickError::located_by_ambient_source)
+    // The error leaves the verification here; its report renders later,
+    // perhaps on another thread or after a reusable session's restore, so
+    // it keeps the state it reads now.
+    .map_err(|error| error.located_by_ambient_source().with_report_context())
 }
 
 fn verify_program_in_context(
@@ -2094,6 +2097,25 @@ fn verify_program_in_context(
             "modeled-pthread runtime requires mode `userspace`",
         ));
     }
+    // A source is resolved before verification enters its session, in a
+    // session of its own, as the project entry points resolve theirs:
+    // validating its definitions probes obligations, which numbers program
+    // points, and a session's numbering (and so every hash and order over
+    // its points) must depend only on what it verifies, whichever entry
+    // point reached it.
+    let resolved_file = match resolved_file {
+        None if initial_function_environment.is_none() => {
+            let _resolution = crate::kernel::VerificationSession::enter();
+            let _timing = VerificationTimingPhase::new("source resolution");
+            let layouts = parse_c_layouts_for_target(click_source, c_sources, preselected_target)?;
+            Some(parser::parse_with_interface_catalog(
+                click_source,
+                layouts,
+                c_sources.library_contracts(),
+            )?)
+        }
+        resolved_file => resolved_file,
+    };
     // A verification that continues from an earlier one's environment shares
     // that environment's states and keeps its kernel session; every other
     // verification starts its own, so thread-local kernel state cannot carry
@@ -2123,6 +2145,9 @@ fn verify_program_in_context(
                 c_sources.library_contracts(),
             )?,
         };
+        crate::surface::struct_values::enter_program_struct_values(
+            file.algebraic_type_definitions(),
+        );
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
         let (file, parsed_sources) =

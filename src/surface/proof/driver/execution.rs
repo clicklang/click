@@ -1911,8 +1911,8 @@ fn apply_frontier_source_tactic<'a>(
             check()?
         }
     } else if let ProofTactic::ExecuteUntil(point) = &indexed.tactic {
-        match crate::kernel::search::ProofSearch::try_execute_until(&(proof), point)? {
-            Some(executed) => executed,
+        match crate::surface::proof::smart_execution::execute_until(&proof, point)? {
+            Some((executed, _)) => executed,
             None => {
                 // An arm of `branch` that does not return ends at the C
                 // `if`'s shared continuation; the code after the `if` runs
@@ -3367,7 +3367,7 @@ pub(in crate::surface::proof) fn source_have_error(
         {
             if root_failure && let Some(error) = cause {
                 return error.with_context(format!(
-                    "`{}` tactic {index}: `solve` could not prove `{}`",
+                    "`{}` tactic {index}: `close()` could not prove `{}`",
                     proof.claim_label(),
                     crate::surface::diagnostics::describe_click_proposition(&have.proposition)
                 ));
@@ -3377,7 +3377,7 @@ pub(in crate::surface::proof) fn source_have_error(
             // the environment in which this written goal failed.
             return proof.attach_step_diagnostic(
                 ClickError::new(format!(
-                    "`{}` tactic {index}: `solve` could not prove `{}`",
+                    "`{}` tactic {index}: `close()` could not prove `{}`",
                     proof.claim_label(),
                     crate::surface::diagnostics::describe_click_proposition(&have.proposition)
                 ))
@@ -6908,7 +6908,7 @@ fn advance_linear_open_scope<'a>(
             return decline();
         }
         // After execution reached function exit inside the scope, an ordered
-        // outcome operation (`solve`, `fold`, a `have` naming `result`, ...)
+        // outcome operation (`close()`, `fold`, a `have` naming `result`, ...)
         // is deferred on the scope body and follows the scope's join.
         //
         // A `have` written here is such an operation: only the outcome binds
@@ -7953,20 +7953,11 @@ pub(in crate::surface::proof) fn post_exit_execution_tactic_error(
         ProofTactic::StepBind(name) => format!("let {{ result: {name} }} = step()"),
         ProofTactic::StepCall(transport) => transport.to_string(),
         ProofTactic::SmartExecute => "the implicit tail".to_string(),
-        ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT) => {
-            return crate::surface::proof::implicit_solve_scope::checked_only().then(|| {
-                "checked-only verification forbids step_until; write its execution steps explicitly".to_owned()
-            });
-        }
+        ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT) => return None,
         ProofTactic::ExecuteUntil(point) => format!(
             "step_until({})",
             crate::surface::diagnostics::describe_execution_point(point)
         ),
-        ProofTactic::Mark(name) => {
-            return Some(format!(
-                "`mark {name};` must name a program point before function exit; move it before the `step_until(function.exit)` or last `step()` that reaches the exit"
-            ));
-        }
         _ => return None,
     };
     Some(format!(

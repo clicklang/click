@@ -11259,6 +11259,53 @@ impl ExecutionState {
         self
     }
 
+    /// Start a standalone function proof's path at its entry point before
+    /// its setup: the globals, the by-value input objects, the loadable cells
+    /// and the entry binder's locals each take the entry point's view of the
+    /// memory they produce, and none reaches a point of its own, so every
+    /// read setup makes is named at the entry point
+    /// (`design/point-named-reads.md`, F2). The proof entry's binding ends
+    /// the setup ([`Self::end_function_entry_setup`]).
+    pub(crate) fn begin_function_entry_setup(mut self) -> Self {
+        self.state_at_mut().memory.pending_steps = None;
+        let memory = super::intern_memory_ref(&self.state_at().memory);
+        self.state_at_mut().point = super::program_point::PathLink::function_entry_setup(memory);
+        self
+    }
+
+    /// Record the memory setup has built so far as the entry point's own
+    /// state ([`super::program_point::PathLink::recording_entry_memory`]):
+    /// the globals' and string literals' contents, before the input objects
+    /// and loadable cells, which name their reads at the entry point.
+    pub(crate) fn record_function_entry_memory(mut self) -> Self {
+        assert!(
+            self.state_at().memory.pending_steps.is_none(),
+            "function entry memory is recorded between points"
+        );
+        let memory = super::intern_memory_ref(&self.state_at().memory);
+        let point = std::mem::take(&mut self.state_at_mut().point);
+        self.state_at_mut().point = point.recording_entry_memory(memory);
+        self
+    }
+
+    /// Whether this state stands at a function entry whose setup is open
+    /// ([`Self::begin_function_entry_setup`]).
+    pub(crate) fn in_function_entry_setup(&self) -> bool {
+        self.state_at().point.is_entry_setup()
+    }
+
+    /// End function entry setup: this state's next transition is the
+    /// function's first step, at a point of its own.
+    pub(crate) fn end_function_entry_setup(mut self) -> Self {
+        assert!(
+            self.state_at().memory.pending_steps.is_none(),
+            "function entry setup ends between points"
+        );
+        let point = std::mem::take(&mut self.state_at_mut().point);
+        self.state_at_mut().point = point.closing_entry_setup();
+        self
+    }
+
     /// Install a provisional or finished memory view during function entry
     /// setup. The setup log describes initial contents and does not record
     /// executed statements. Keep the ordinary resource invalidation checks.
@@ -11332,6 +11379,9 @@ impl ExecutionState {
         let base = from.program_point();
         self.replace_memory(memory, false);
         self.record_memory_continuation(&base);
+        // The path goes on from `from`'s, so it carries the mints that path
+        // made.
+        self.mint_log = from.mint_log.clone();
     }
 
     /// Resume the caller with the callee's memory and the checked return
@@ -11360,6 +11410,9 @@ impl ExecutionState {
         let base = from.program_point();
         self.install_memory(memory);
         self.record_memory_continuation(&base);
+        // The path goes on from the producer's, so it carries the mints that
+        // path made (the call's own among them).
+        self.mint_log = from.mint_log.clone();
         self.with_resource_context(resources)
     }
 
@@ -11519,22 +11572,6 @@ impl ExecutionState {
     /// from: this state's resources, at that point's memory, with `entry`'s
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
-    /// The point a contract call was made from, for a state standing at the
-    /// call's exit: the predecessor of the call's effect point. Two node
-    /// lookups; `None` when this state is not a call's exit.
-    pub(crate) fn call_made_from(&self) -> Option<super::program_point::ProgramPointId> {
-        let [effect] = &*self.state_at().point.predecessors() else {
-            return None;
-        };
-        if !effect.is_call_effect() {
-            return None;
-        }
-        let [caller] = &*effect.predecessors() else {
-            return None;
-        };
-        caller.id()
-    }
-
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
         let [effect] = &*self.state_at().point.predecessors() else {
             return None;

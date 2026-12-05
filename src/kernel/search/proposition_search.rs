@@ -2205,7 +2205,7 @@ type AtomicPremiseSelection = (
 );
 
 /// The equality facts connected to `goal` through shared atoms, condition
-/// equalities and algebraic `==` facts alike. `solve` offers them to its
+/// equalities and algebraic `==` facts alike. `close()` offers them to its
 /// rewrite chain.
 pub(crate) fn connected_equalities(
     context: &PureFactContext,
@@ -2279,7 +2279,7 @@ pub(crate) fn connected_equalities(
 
 /// Every fact connected to `goal` through shared atoms, of any shape: a
 /// disjunctive postcondition `result == f(..) or result < 0` among them.
-/// `solve`'s evaluation of a recursive call over constants reads the calls
+/// `close()`'s evaluation of a recursive call over constants reads the calls
 /// these facts name.
 pub(crate) fn connected_facts(
     context: &PureFactContext,
@@ -2369,7 +2369,7 @@ pub(crate) fn shared_signed_value_counterexample(
 /// A wider smart fallback follows recent havoc bounds and general facts;
 /// its result still has to pass the restricted kernel query.
 /// The condition facts connected to `goal` through shared atoms, the same
-/// component `solve` selects. `solve`'s selected-premise arithmetic reads its premises
+/// component `close()` selects. `close()`'s selected-premise arithmetic reads its premises
 /// from this component; it never scans facts unconnected to the goal.
 pub(crate) fn arithmetic_connected_premises(
     context: &PureFactContext,
@@ -2463,6 +2463,19 @@ fn connected_atomic_premises(
             selected.insert(fact);
         }
     }
+    // The selection's order is the order the arithmetic engine and the
+    // planners try premises in, so it decides which certificate they find
+    // and the work it costs. `selected` is ordered by interned ids, which
+    // depend on what other sessions in the process interned first; order by
+    // the explicit sources, then by admission instead
+    // (`docs/internals/verification-efficiency.md`).
+    let mut selected = selected.into_iter().collect::<Vec<_>>();
+    selected.sort_by_cached_key(
+        |fact| match sources.iter().position(|source| source == fact) {
+            Some(index) => (0, index as u64),
+            None => (1, context.admission_ordinal(fact).unwrap_or(u64::MAX)),
+        },
+    );
     let mut conditions = Vec::new();
     let mut propositions = Vec::new();
     for fact in selected {

@@ -499,7 +499,7 @@ fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
     let call = |argument: &AlgebraicTerm| {
         let application = SharedPureApplication::intern(
             "algebraic_equation_guard".into(),
-            vec![PureFunctionArgument::Algebraic(argument.clone())],
+            vec![PureFunctionArgument::algebraic(argument.clone())],
         );
         KernelTermImport::for_exact_field_inputs().boolean_call(&application)
     };

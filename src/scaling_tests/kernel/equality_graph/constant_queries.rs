@@ -105,3 +105,55 @@ fn wide_citation_lookup_visits_only_the_selected_numeric_bucket() {
         "{samples:?}"
     );
 }
+
+/// A decision whose wide-constant query cuts a cycle is answered by the
+/// decision memo when it repeats in the same context: the cut belongs to
+/// that query, so the decision's refusal is recorded. Each repeat costs a
+/// memo lookup, a fraction of the first decision.
+#[test]
+fn repeated_decisions_over_a_cycle_cut_constant_reuse_the_recorded_refusal() {
+    use crate::kernel::{CompareRelation, MachineOperandView, Proposition, StoredConditionTerm};
+    for repeats in [4_usize, 16, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        EqualityGraph::clear_constant_query_memos();
+        let ty = MachineIntegerType::UInt64;
+        let p = OldMachineTerm::var(Variable(998_901));
+        let m = OldMachineTerm::var(Variable(998_902));
+        let one = OldMachineTerm::uint64_constant(1);
+        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            StoredConditionTerm::written_machine_comparison(
+                ty,
+                CompareRelation::Equal,
+                [left, right].map(MachineOperandView::Old),
+            )
+        };
+        // p and m define each other and neither has a literal.
+        let context = [
+            equal(&p, &OldMachineTerm::add_at(ty, m.clone(), one.clone())),
+            equal(&m, &OldMachineTerm::subtract_at(ty, p.clone(), one)),
+        ]
+        .into_iter()
+        .map(|condition| Proposition::condition_is(condition, true))
+        .fold(PureFactContext::new(), PureFactContext::assume_proposition);
+        let query = OldMachineTerm::add_at(
+            ty,
+            p,
+            OldMachineTerm::multiply_at(ty, m, OldMachineTerm::uint64_constant(2)),
+        );
+        let condition = equal(&query, &OldMachineTerm::uint64_constant(7));
+        let (first, first_work) =
+            crate::instrumentation::measure_deterministic_work(|| context.decide(&condition));
+        assert_eq!(first, None);
+        let ((), repeat_work) = crate::instrumentation::measure_deterministic_work(|| {
+            for _ in 1..repeats {
+                assert_eq!(context.decide(&condition), None);
+            }
+        });
+        // Each repeat is a memo lookup, not the decision again: before the
+        // cut stayed local, every repeat cost about as much as the first.
+        assert!(
+            repeat_work * 4 <= (repeats - 1) * first_work,
+            "{repeats} repeats: {repeat_work} work after a first decision of {first_work}"
+        );
+    }
+}

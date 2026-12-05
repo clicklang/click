@@ -202,5 +202,5 @@ int32 caller(struct node* p, struct node* q) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

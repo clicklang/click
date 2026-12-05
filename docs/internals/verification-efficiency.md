@@ -57,10 +57,13 @@ resources that the operation did not name.
 
 Work must also be deterministic. Candidate buckets and index reconstruction
 iterate in admission order (pointer-class fact sources, pointer provenances,
-and opaque-bounds aliases each retain an admission ordinal); allocation
-addresses and state hash order never decide which candidate a
-short-circuit search tries first, because that changes charged work between
-identical runs. Trace source locations are resolved together in one source
+and opaque-bounds aliases each retain an admission ordinal, and a
+`PureFactContext` keeps one per fact, by which the connected premises a
+planner selects are listed); allocation addresses, state hash order and
+interned ids never decide which candidate a short-circuit search tries
+first, because that changes charged work between identical runs. Interned
+ids are process-global: their order depends on what other sessions in the
+process interned first. Trace source locations are resolved together in one source
 walk per claim and shared by every step.
 
 ## Construction, not re-validation
@@ -788,7 +791,10 @@ bound searches (`has_lower_bound_*` and `has_upper_bound_*` in `bounds.rs`)
 read a term's bounds from `signed_order_bounds`. The outermost search judges
 each bound with one nested decision, and a search inside that decision uses
 constants, exact facts, and the graph only, so a search never follows a chain
-of bounds.
+of bounds. A search keyed by a constant reads nothing: a constant's bucket holds
+every bound against it across the program. `left < 4` is found from `left`'s
+bounds; when it needs a recorded `t <= 4` and a derived `left < t`, the proof
+states `have left < t` first.
 
 A term's constant after equality normalization is a lookup in the equality
 graph's scalar classes (`EqualityGraph::scalar_constant_class` in

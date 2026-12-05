@@ -16,7 +16,7 @@ pub(in crate::surface::proof) struct CheckedFixedStateTheoremApplication {
 pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_facts(
     theorem_environment: &TheoremEnvironment,
     application: &TheoremApplication,
-    surface_premises: &[SyntaxProposition],
+    premises: crate::surface::proof::smart_closures::UsingPremises<'_>,
     claim_label: &str,
     tactic_index: usize,
     available: &PureFactStore,
@@ -41,27 +41,37 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
         lowering_assumptions = lowering_assumptions.retaining_argument_obligations();
     }
 
-    let mut explicit_premises = Vec::new();
-    for surface_premise in surface_premises {
-        let freshly_lowered = lower_fixed_state_proposition_with_integer_values(
-            surface_premise,
-            &lowering_assumptions,
-            parameter_binding,
-            fixed_state,
-            integer_values,
-            spec_definitions,
-        );
-        // Prefer the current-state lowering when it is checkable. A retained
-        // surface form can also name an older raw load whose value the
-        // current memory evaluates through (for example after swapping struct
-        // fields); that historical kernel remains the fallback for premises
-        // that cannot be checked under the current form.
-        let recorded = || {
-            surface_propositions
-                .available_kernel_matching(surface_premise, |kernel| available.contains(kernel))
-                .cloned()
-        };
-        let premise = match freshly_lowered {
+    // A cited premise is the held fact itself; only a written one is
+    // lowered here.
+    let resolved = match premises {
+        crate::surface::proof::smart_closures::UsingPremises::Cited(cited) => cited
+            .iter()
+            .map(|premise| (premise.kernel.clone(), &premise.spelling))
+            .collect::<Vec<_>>(),
+        crate::surface::proof::smart_closures::UsingPremises::Written(written) => {
+            let mut resolved = Vec::with_capacity(written.len());
+            for surface_premise in written {
+                let freshly_lowered = lower_fixed_state_proposition_with_integer_values(
+                    surface_premise,
+                    &lowering_assumptions,
+                    parameter_binding,
+                    fixed_state,
+                    integer_values,
+                    spec_definitions,
+                );
+                // Prefer the current-state lowering when it is checkable. A retained
+                // surface form can also name an older raw load whose value the
+                // current memory evaluates through (for example after swapping struct
+                // fields); that historical kernel remains the fallback for premises
+                // that cannot be checked under the current form.
+                let recorded = || {
+                    surface_propositions
+                        .available_kernel_matching(surface_premise, |kernel| {
+                            available.contains(kernel)
+                        })
+                        .cloned()
+                };
+                let premise = match freshly_lowered {
             Ok(fresh) if available.available_across_effects(&fresh, &[]) => fresh,
             Ok(fresh) => recorded().unwrap_or(fresh),
             Err(message) => recorded().ok_or_else(|| {
@@ -70,6 +80,13 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
                 ))
             })?,
         };
+                resolved.push((premise, surface_premise));
+            }
+            resolved
+        }
+    };
+    let mut explicit_premises = Vec::new();
+    for (premise, surface_premise) in resolved {
         // A true ground premise needs no ambient fact. The availability check
         // below evaluates retained literal comparisons by the rule every
         // `using` list shares

@@ -492,16 +492,24 @@ fn range_struct_owners(
         .iter()
         .zip(parameter_binding.arguments)
     {
+        // A parameter's name spells its entry value only while its local
+        // still holds that value; a loop that reassigns it holds another.
+        let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+        if !parameter_names_its_argument(&name, argument, state) {
+            continue;
+        }
         if let (Some(layout), Some(base)) = (
             parameter
                 .pointee_struct_layout()
                 .or_else(|| parameter.struct_layout()),
             argument.pointer_literal(),
+        ) && parameter_names_its_argument(
+            &crate::surface::surface_parameter_binding(parameter.binding_name()),
+            argument,
+            state,
         ) {
             owners.push(StructOwner {
-                base: ProgramExpression::Variable(crate::surface::surface_parameter_binding(
-                    parameter.binding_name(),
-                )),
+                base: ProgramExpression::Variable(name),
                 pointer: base.clone(),
                 layout: layout.clone(),
             });
@@ -2191,6 +2199,55 @@ fn raise_written_word(
     }
 }
 
+/// The range a viewable fact covers, spelled with `state`'s names.
+fn synthesize_viewable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    wide: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    if wide {
+        synthesize_wide_zero_based_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    } else {
+        synthesize_zero_based_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    }
+    .or_else(|| {
+        if wide {
+            return None;
+        }
+        synthesize_named_range_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+    .or_else(|| {
+        synthesize_loaded_base_viewable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+}
+
 /// `loadable(<base>[0..n])`: the whole named region, its byte count a
 /// multiple of the `int32` cell the segment counts in. The start index is
 /// zero, so the pointer's own offset is folded into the printed base.
@@ -2890,6 +2947,10 @@ fn named_pointer_bases<'a>(
         .filter_map(move |(parameter, argument)| {
             let base = argument.pointer_literal()?;
             let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+            // A reassigned parameter's name no longer spells its entry value.
+            if state.is_some_and(|state| !parameter_names_its_argument(&name, argument, state)) {
+                return None;
+            }
             if base.is_wide() {
                 return named(name, base);
             }
@@ -3701,53 +3762,56 @@ fn synthesize_surface_atomic_proposition(
         ..
     } = proposition
     {
-        let loadable = if *wide {
-            synthesize_wide_zero_based_loadable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        } else {
-            synthesize_zero_based_loadable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }
-        .or_else(|| {
-            if *wide {
-                return None;
-            }
-            synthesize_named_range_loadable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })
-        .or_else(|| {
-            synthesize_loaded_base_viewable_segment(
-                base,
-                bytes.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })?;
-        if state.memory() == memory {
-            return Some(loadable);
-        }
-        let at_entry = SYNTHESIS_ENTRY_STATE.with(|slot| {
+        // A range viewable at a recorded point that is neither this state,
+        // the entry, nor the reference state is spelled with that point's
+        // own names, `at(point, viewable(..))`. A memory no point names has
+        // no spelling here: the bare range would read the current memory.
+        let entry_memory = SYNTHESIS_ENTRY_STATE.with(|slot| {
             slot.borrow()
                 .as_ref()
                 .is_some_and(|entry| entry.memory() == memory)
         });
-        if at_entry {
+        let reference_memory = SYNTHESIS_REFERENCE_STATE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|(retained_state, _)| retained_state.memory() == memory)
+        });
+        if state.memory() != memory && !entry_memory && !reference_memory {
+            let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let slot = slot.borrow();
+                let (selector, recorded) = slot
+                    .as_ref()?
+                    .point_reading_memory(&crate::kernel::intern_memory_ref(memory))?;
+                Some((selector.clone(), recorded.clone()))
+            })?;
+            if recorded.memory() != memory {
+                return None;
+            }
+            let loadable = synthesize_viewable_segment(
+                base,
+                bytes.operand_view(),
+                *wide,
+                parameter_binding,
+                &recorded,
+                bound_variables,
+            )?;
+            return Some(SyntaxProposition::At {
+                selector,
+                proposition: Box::new(loadable),
+            });
+        }
+        let loadable = synthesize_viewable_segment(
+            base,
+            bytes.operand_view(),
+            *wide,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
+        if state.memory() == memory {
+            return Some(loadable);
+        }
+        if entry_memory {
             return Some(SyntaxProposition::At {
                 selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Function,
@@ -3756,18 +3820,11 @@ fn synthesize_surface_atomic_proposition(
                 proposition: Box::new(loadable),
             });
         }
-        let program_point_selector = SYNTHESIS_REFERENCE_STATE.with(|slot| {
-            let slot = slot.borrow();
-            let (retained_state, selector) = slot.as_ref()?;
-            (retained_state.memory() == memory).then(|| selector.clone())
-        });
-        return Some(if let Some(selector) = program_point_selector {
-            SyntaxProposition::At {
-                selector,
-                proposition: Box::new(loadable),
-            }
-        } else {
-            loadable
+        let selector = SYNTHESIS_REFERENCE_STATE
+            .with(|slot| slot.borrow().as_ref().map(|(_, selector)| selector.clone()))?;
+        return Some(SyntaxProposition::At {
+            selector,
+            proposition: Box::new(loadable),
         });
     }
     if let Proposition::Not(body) = proposition {
@@ -3870,7 +3927,6 @@ fn synthesize_surface_atomic_proposition(
     if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
         let comparison = synthesize_unsigned_comparison(
             operator,
-            relation,
             operands,
             parameter_binding,
             state,
@@ -4047,14 +4103,12 @@ fn synthesize_surface_atomic_proposition(
             spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
-        // Give the generated uint32 word of `int32` arithmetic an explicit
-        // machine context. Arithmetic at `uint32` itself raises with
-        // observations below.
+        // Give the generated uint32 word expression an explicit machine context.
         if unsigned_word_equality
             && matches!(
                 term,
                 OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::Int32,
+                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                     op: MachineBinaryOp::Add
                         | MachineBinaryOp::Subtract
                         | MachineBinaryOp::Multiply,
@@ -4090,11 +4144,7 @@ fn synthesize_surface_atomic_proposition(
                 relation,
                 CompareRelation::GreaterThan | CompareRelation::GreaterEqual
             )
-            // The `uint32` spelling test serves `int32` orders, where such an
-            // operand is written converted; at `uint32` it is the operand's
-            // own format.
-            && (format == MachineIntegerType::UInt32
-                || !bitvector_spells_uint32(term, parameter_binding, state, bound_variables))
+            && !bitvector_spells_uint32(term, parameter_binding, state, bound_variables)
         {
             observed.set(true);
             Some(SyntaxTerm::Call {
@@ -4192,23 +4242,6 @@ fn comparison_observation_format(
         && compares_unsigned_bits_to_address(operands)
     {
         return Some((MachineIntegerType::UInt64, operator));
-    }
-    // A retained int32 comparison can come from explicit observations of a
-    // conditional. Bare operands can instead lower to an Integer comparison,
-    // for example when the guard compares a selected cell read.
-    if format == MachineIntegerType::Int32
-        && operands
-            .iter()
-            .any(|operand| operand.conditional_view().is_some())
-        && machine_spelling_lowers_to_integer(
-            format,
-            relation,
-            operands.map(|operand| {
-                crate::kernel::KernelTerm::retained_machine_operand(format, operand)
-            }),
-        )
-    {
-        return Some((format, operator));
     }
     let conditional = |term: MachineOperandView<'_>, observed| {
         term.conditional_view().is_some_and(|(_, arms)| {
@@ -4362,34 +4395,6 @@ fn compares_unsigned_bits_to_address(operands: [MachineOperandView<'_>; 2]) -> b
 }
 
 /// Opaque specification applications retain their source boundary.
-/// Whether a comparison written over these machine operands lowers to the
-/// Integer comparison of their observations rather than the native
-/// comparison: logical lowering keeps a comparison over a retained compound
-/// operand Integer (`comparison::condition_for_operand_views`). This is the
-/// lowering's own operand-root test, so the raiser picks the spelling that
-/// lowers back to the term it raises.
-fn machine_spelling_lowers_to_integer(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [crate::kernel::KernelTerm; 2],
-) -> bool {
-    use crate::kernel::machine_integer::comparison;
-    let operands = operands
-        .each_ref()
-        .map(crate::kernel::MachineOperandView::Shared);
-    if operands
-        .iter()
-        .all(|operand| operand.integer_address().is_some())
-    {
-        return false;
-    }
-    if comparison::retains_int32_match(format, operands) {
-        return false;
-    }
-    let condition = comparison::logical_condition_for_operand_views(format, relation, operands);
-    condition.producer_view().constant().is_none()
-        && condition.producer_view().comparison().is_none()
-}
 
 fn raise_integer_comparison(
     operator: crate::kernel::IntegerComparisonOperator,
@@ -4399,70 +4404,6 @@ fn raise_integer_comparison(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
-    // An Integer comparison of observations keeps machine Surface operands
-    // exactly when the machine spelling lowers back to it: lowering keeps a
-    // comparison over a retained compound operand (an operation, a
-    // conditional, a cast) Integer. Over atomic operands the machine
-    // spelling lowers native, so those keep explicit `to_integer`.
-    if let Some(view) =
-        crate::kernel::machine_integer::comparison::structural_integer_comparison_view(
-            operator,
-            operands.each_ref(),
-        )
-        && matches!(
-            view.format,
-            MachineIntegerType::Int32
-                | MachineIntegerType::UInt32
-                | MachineIntegerType::Int64
-                | MachineIntegerType::UInt64
-        )
-        && machine_spelling_lowers_to_integer(
-            view.format,
-            view.relation,
-            view.operands.each_ref().map(|operand| {
-                crate::kernel::KernelTerm::retained_machine_operand(
-                    view.format,
-                    operand.operand_view(),
-                )
-            }),
-        )
-    {
-        let operator = match view.relation {
-            CompareRelation::Equal => ComparisonOperator::Equal,
-            CompareRelation::LessThan => ComparisonOperator::LessThan,
-            CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-            CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-            CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-        };
-        let raise = |operand: &crate::kernel::machine_integer::comparison::ComparisonOperand<
-            '_,
-        >| {
-            let root = crate::kernel::KernelTerm::retained_machine_operand(
-                view.format,
-                operand.operand_view(),
-            );
-            let expression = raise_kernel_term(&root, parameter_binding, state, bound_variables)?;
-            if view.format == MachineIntegerType::UInt64
-                && operand.operand_view().integer_address().is_some()
-            {
-                // address(p) already supplies a UInt64. Recasting the complete
-                // pointer-sized word would change the comparison's lowering.
-                Some(expression)
-            } else {
-                synthesize_observation_operand(expression, view.format.program_type())
-            }
-        };
-        let comparison = SyntaxProposition::Comparison {
-            left: raise(&view.operands[0])?,
-            operator,
-            right: raise(&view.operands[1])?,
-        };
-        return Some(if value != view.negated {
-            comparison
-        } else {
-            SyntaxProposition::Not(Box::new(comparison))
-        });
-    }
     integer_observation_comparison(
         &operands[0],
         operator.into(),
@@ -4575,33 +4516,7 @@ fn raise_machine_comparison_guard(
             bound_variables,
         );
     }
-    let (format @ MachineIntegerType::Int32, relation, operands) = view.comparison()? else {
-        return None;
-    };
-    let operator = match relation {
-        CompareRelation::Equal => ComparisonOperator::Equal,
-        CompareRelation::LessThan => ComparisonOperator::LessThan,
-        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-        _ => return None,
-    };
-    if !machine_spelling_lowers_to_integer(
-        format,
-        relation,
-        operands
-            .map(|operand| crate::kernel::KernelTerm::retained_machine_operand(format, operand)),
-    ) {
-        return None;
-    }
-    let [left, right] = operands;
-    integer_observation_comparison(
-        &left.observe(format)?.into(),
-        operator,
-        &right.observe(format)?.into(),
-        true,
-        parameter_binding,
-        state,
-        bound_variables,
-    )
+    None
 }
 
 // The comparison renderer spells a proposition used as a Bool via
@@ -5646,6 +5561,29 @@ fn raise_kernel_term_dispatch(
         Node::BoolIf { arguments } | Node::MachineIf { arguments } => {
             let arm = |index: usize| {
                 let term = &arguments[index];
+                // Lowering joins the two arms at one format. A literal arm
+                // filed at a format its sibling arm's spelling does not lower
+                // at is spelled at that format, so the arms join again. A
+                // machine operation's spelling lowers at its own format,
+                // whatever format the conditional files it at.
+                let sibling = &arguments[3 - index];
+                let sibling_format = match sibling.node() {
+                    Node::MachineBinary { format, .. } => Some(*format),
+                    _ => match sibling.ty() {
+                        KernelType::Program(sibling_type) => {
+                            MachineIntegerType::from_program_type(*sibling_type)
+                        }
+                        _ => None,
+                    },
+                };
+                if let Node::MachineLiteral(literal) = term.node()
+                    && let Some(format) = sibling_format
+                    && term.ty() != &KernelType::Program(format.program_type())
+                {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        literal.value_at(format),
+                    )));
+                }
                 let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
                 // The signed 64-bit reading of an unsigned variable retains
                 // the word, so its name needs the arm's type on the surface.
@@ -5668,8 +5606,12 @@ fn raise_kernel_term_dispatch(
                     bound_variables,
                 ) {
                 condition
-            } else {
+            } else if matches!(arguments[0].node(), Node::BoolLiteral(_)) {
+                // A literal guard stays a retained comparison, `true == true`:
+                // bare `true` would lower to its selected arm alone.
                 bool_truth(recurse(&arguments[0])?)
+            } else {
+                raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)
             };
             SyntaxTerm::If {
                 condition: Box::new(condition),
@@ -6299,6 +6241,12 @@ fn wide_operand_sign(
             }
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
+        // An operation the source wrote at `uint64` (`word | 1u64`,
+        // `address(p) + tag`): its spelling is that unsigned operation.
+        OldMachineTerm::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => WideOperandSign::Unsigned,
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
@@ -6370,6 +6318,16 @@ fn synthesize_unsigned_wide_operand(
         OldMachineTerm::IntegerAddress(..) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
         }
+        // The operation at its written `uint64` format, as the source wrote it.
+        OldMachineTerm::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => raise_kernel_term(
+            &crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, term),
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
         )),
@@ -6453,27 +6411,21 @@ fn synthesize_observation_operand(
 /// so that it reads as `uint32`: constants and `uint32` locals keep their
 /// direct spellings, and computed operands and signed locals receive an
 /// explicit `uint32` cast; a state-relative operand is spelled in its state.
-/// The comparison lowers back to the same `uint32` order when lowering keeps
-/// its operands' machine comparison, which the caller establishes.
+/// A written comparison of two `uint32` values is the `uint32` comparison,
+/// whatever a named local holds, so the spelling lowers back to this order.
 fn synthesize_unsigned_comparison(
     operator: ComparisonOperator,
-    relation: CompareRelation,
-    words @ [left, right]: [&OldMachineTerm; 2],
+    [left, right]: [&OldMachineTerm; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     // The `uint32` local holding the operand, named directly: a signed local
     // can hold the same bits, and its name would make the comparison signed.
-    // A named local lowers to the value it holds, which is returned beside
-    // its spelling.
     let operand = |term: &OldMachineTerm| match term.as_const() {
-        Some(_) => Some((
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
-                term.clone(),
-            ))),
-            None,
-        )),
+        Some(_) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::UInt32(term.clone()),
+        ))),
         None => state
             .locals()
             .names_holding_integer(term)
@@ -6488,14 +6440,11 @@ fn synthesize_unsigned_comparison(
                     })
             })
             .map(|name| {
-                (
-                    synthesize_call_capture(state, name).unwrap_or_else(|| {
-                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                            surface_local_name(name),
-                        ))
-                    }),
-                    state.locals().get(name),
-                )
+                synthesize_call_capture(state, name).unwrap_or_else(|| {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(
+                        name,
+                    )))
+                })
             })
             .or_else(|| {
                 let expression =
@@ -6503,76 +6452,13 @@ fn synthesize_unsigned_comparison(
                 // A state-relative operand is the uint32 word itself, spelled
                 // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
-                    return Some((expression, None));
+                    return Some(expression);
                 }
-                Some((synthesize_uint32_operand(expression)?, None))
+                synthesize_uint32_operand(expression)
             }),
     };
-    // A `uint32` order over C arithmetic or a conversion at `uint32` lowers
-    // as an Integer comparison of observations, as at every other format, so
-    // it raises as one: `to_integer(x - 1u32) < to_integer(x)`. `>` and `>=`
-    // keep their spelling, whose Integer form lowers with its operands
-    // swapped.
-    if !matches!(
-        relation,
-        CompareRelation::GreaterThan | CompareRelation::GreaterEqual
-    ) && words.iter().any(|word| {
-        matches!(
-            word,
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt32,
-                op: MachineBinaryOp::Add
-                    | MachineBinaryOp::Subtract
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::Divide,
-                ..
-            } | OldMachineTerm::Cast {
-                to: MachineIntegerType::UInt32,
-                ..
-            }
-        )
-    }) {
-        let observe = |term: &OldMachineTerm| -> Option<SyntaxTerm> {
-            let expression = if term.as_const().is_some() {
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
-                    term.clone(),
-                )))
-            } else {
-                synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
-            };
-            Some(if is_integer_observation(&expression) {
-                expression
-            } else {
-                SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![expression],
-                }
-            })
-        };
-        return Some(SyntaxProposition::Comparison {
-            left: observe(left)?,
-            operator,
-            right: observe(right)?,
-        });
-    }
-    let (left, left_held) = operand(left)?;
-    let (right, right_held) = operand(right)?;
-    // A written comparison of a local holding computed arithmetic lowers to
-    // the Integer comparison of that value's observation, so this machine
-    // comparison has no spelling through the local's name.
-    if !crate::kernel::machine_integer::comparison::logical_comparison_keeps_machine_kind(
-        MachineIntegerType::UInt32,
-        relation,
-        [left_held, right_held].map(|held| held.map(|value| &**value)),
-        words,
-    ) {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "uint32 comparison unspelled: a local holding computed arithmetic lowers to an \
-             Integer comparison"
-                .to_string()
-        });
-        return None;
-    }
+    let left = operand(left)?;
+    let right = operand(right)?;
     Some(SyntaxProposition::Comparison {
         left,
         operator,
@@ -7265,6 +7151,15 @@ fn parameter_names_its_argument(
     argument: &ProgramExpression,
     state: &ExecutionState,
 ) -> bool {
+    // A by-value aggregate parameter's name denotes the object its binding
+    // holds in `state`: the input object until the body copies it, and the
+    // copy afterwards. The input object is then read only through `old` or a
+    // recorded point, never through the bare name.
+    if let Some(slot) = state.locals().aggregate_object_pointer(name) {
+        return argument
+            .pointer_literal()
+            .is_none_or(|passed| passed.address() == slot);
+    }
     let ProgramExpression::Value(passed) = argument else {
         return true;
     };
@@ -7542,6 +7437,13 @@ fn synthesize_parameter_field_pointer_value(
         else {
             continue;
         };
+        if !parameter_names_its_argument(
+            &crate::surface::surface_parameter_binding(parameter.binding_name()),
+            argument,
+            state,
+        ) {
+            continue;
+        }
         for (field_name, field) in layout.fields() {
             let value_type = field.interface_type().to_kernel_type();
             if !value_type.is_pointer() {
@@ -10995,6 +10897,25 @@ fn synthesize_pointer_equality_operand(
         }
         _ => {}
     }
+    // A C local that holds exactly this pointer names it. Several locals can
+    // hold pointers at one address, such as `rb` and a `container_of`
+    // result converted to another struct type with other bounds; the
+    // address routes below name a pointer by its address alone, so they
+    // could pick a local whose name lowers to that other pointer.
+    if let Some(local) =
+        state
+            .locals()
+            .pointer_objects_at(value.address())
+            .find_map(|(name, held)| {
+                crate::instrumentation::record_deterministic_work(1);
+                (held == value
+                    && held.program_type() == value.program_type()
+                    && has_surface_iterator_binding(name))
+                .then(|| ProgramExpression::Variable(surface_local_name(name)))
+            })
+    {
+        return Some(SyntaxTerm::ProgramExpression(local));
+    }
     let mut expression = synthesize_pointer_equality_address(
         value.address(),
         value.program_type(),
@@ -11672,7 +11593,7 @@ fn recorded_point_of_pointer_read(
 /// current state's instance holds it at that field, and otherwise the
 /// spelling its mint gives it (`spell_minted_model_field`).
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let origin = crate::kernel::model_fields::registered_model_field_origin(variable)?;
+    let origin = state.model_field_origin(variable)?.clone();
     // The current state holds the value where its last recorded move put it;
     // the earlier states read below hold it where it was minted.
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
@@ -11736,24 +11657,26 @@ fn spell_minted_model_field(
         }
         ModelMint::Refinement => refuse("model field: a refinement mint records no point"),
         minted_by => {
-            let Some(point) = origin.minted_at else {
-                return refuse("model field: its mint recorded no point");
+            let Some(mint) = origin.mint_id else {
+                return refuse("model field: its mint drew no fresh value");
             };
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();
                 let Some((selector, state)) = points
                     .as_ref()
-                    .and_then(|points| points.minted_point(point, minted_by))
+                    .and_then(|points| points.minted_point(mint))
                 else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
-                        format!("model field: no recorded point names its {minted_by:?} mint")
+                        format!(
+                            "model field: no recorded transition of this path made its {minted_by:?} mint"
+                        )
                     });
                     return None;
                 };
                 let Some(field) = field_at(state) else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
-                            "model field: the state named `{}` at its {minted_by:?} mint point does not hold it",
+                            "model field: the state named `{}` by its {minted_by:?} mint does not hold it",
                             crate::surface::diagnostics::describe_program_point_selector(&selector)
                         )
                     });
@@ -11903,8 +11826,8 @@ fn raise_float_read_place(
 }
 
 /// The source spelling of an algebraic value: a held instance's model field
-/// as `instance.field`, from the kernel's model-field registry and the
-/// instance the state holds under that identity, and a constructor as
+/// as `instance.field`, from the origin the state's path recorded for it and
+/// the instance the state holds under that identity, and a constructor as
 /// `Type::Variant(fields)`. Historical fields use their recorded introduction
 /// point; a candidate is admitted only after it re-lowers exactly.
 fn synthesize_surface_algebraic(
@@ -12032,7 +11955,7 @@ fn synthesize_surface_algebraic_unaudited(
             }) {
                 return Some(local);
             }
-            let origin = crate::kernel::model_fields::registered_model_field_origin(*variable)?;
+            let origin = state.model_field_origin(*variable)?.clone();
             // As for a scalar field: the current state holds the value where
             // its last recorded move put it, earlier states where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,

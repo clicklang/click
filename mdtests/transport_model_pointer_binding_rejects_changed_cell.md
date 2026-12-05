@@ -50,5 +50,5 @@ int32 update(int32* p) {
 }
 ```
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

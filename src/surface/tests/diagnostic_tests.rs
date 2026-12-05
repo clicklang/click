@@ -509,7 +509,7 @@ fn implicit_loop_closure_is_smart() {
     );
 }
 
-/// The implicit `solve` proving a bare `fold`'s open body fact is its own
+/// The implicit closer proving a bare `fold`'s open body fact is its own
 /// smart tactic at the fold's site, so its search is charged to a smart
 /// budget and profiled apart from the fold's simple certificate check.
 #[test]
@@ -530,7 +530,7 @@ fn implicit_solve_is_a_smart_tactic_at_the_simple_tactic_site() {
     "#;
     let (result, events) =
         collect(|| verify_c_sources(source, &[("make.c", "void make(int32 x, int32 y) { }\n")]));
-    result.expect("the implicit `solve` proves the fold's open body fact");
+    result.expect("the implicit closer proves the fold's open body fact");
     let started = |name: &str| {
         events
             .iter()
@@ -550,14 +550,14 @@ fn implicit_solve_is_a_smart_tactic_at_the_simple_tactic_site() {
     assert_eq!(fold.class, "simple", "{events:?}");
     assert!(
         !implicit_sites.is_empty(),
-        "missing the implicit `solve`: {events:?}"
+        "missing the implicit closer: {events:?}"
     );
     for event in &implicit_sites {
         assert_eq!(event.class, "smart", "{events:?}");
         assert_eq!(
             (event.claim.as_str(), event.source_index),
             (fold.claim.as_str(), fold.source_index),
-            "the implicit `solve` is profiled at the fold's site: {events:?}"
+            "the implicit closer is profiled at the fold's site: {events:?}"
         );
     }
 }
@@ -591,7 +591,7 @@ fn solve_have_budget_failure_keeps_the_exhaustion_reason() {
     .expect_err("solve must report its exhausted budget");
     assert!(error.message().contains("budget exhausted"), "{error:?}");
     assert!(
-        !error.message().contains("`solve` could not prove"),
+        !error.message().contains("`close()` could not prove"),
         "{error:?}"
     );
 }
@@ -924,7 +924,7 @@ fn click_addition_cancels_a_negated_pointer_base() {
 /// the two bases folded into the index. When the index has no source name —
 /// `cur` has since been reassigned, so its store-time value is a term only the
 /// lowering names — both spellings read `name[…]`, and the shorter text used
-/// to win: a `solve` refusal about `visited[k]` named "the store to `next[…]`".
+/// to win: a `close()` refusal about `visited[k]` named "the store to `next[…]`".
 /// The address belongs to the base its bare index is taken from.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_05")]
@@ -1173,7 +1173,7 @@ fn failed_algebraic_solve_reports_claim_without_internal_schema_dump() {
 
 /// A goal whose shape has no prepared sentence used to fall through to the
 /// kernel proposition's `Debug`, which carries every variant of every
-/// reachable datatype family for each occurrence of a value, and the `solve`
+/// reachable datatype family for each occurrence of a value, and the `close()`
 /// report printed the goal twice.  The bounded printer renders the same claim
 /// in its source vocabulary, once.
 #[test]
@@ -5007,4 +5007,93 @@ fn a_pointer_read_label_is_defined_by_its_click_spelling() {
             "{trace}"
         );
     });
+}
+
+/// A refused proof's report renders lazily, from the error alone: the same
+/// on another thread, which never held the session's path graph or the
+/// checked function's naming, and after a later verification on this one,
+/// which replaced both.
+#[test]
+fn a_returned_error_renders_the_same_anywhere() {
+    let c = "struct arena {\n    int *data;\n    int capacity;\n    int live;\n};\n\n\
+             struct region {\n    struct arena *arena;\n    int start;\n};\n\n\
+             void touch(struct region *region) {\n    struct arena *arena;\n    \
+             arena = region->arena;\n    arena->live = 0;\n}\n";
+    let click = "verifying \"r.c\";\n\nvoid touch(struct region* region) {\n    \
+                 owns *region;\n    owns *region->arena;\n} by {\n    step();\n    step();\n    \
+                 have arena->data == 0 by { close(); }\n}\n";
+    let verify = move || {
+        crate::surface::verify_c_sources(click, &[("r.c", c)])
+            .expect_err("the proof claims a value nothing established")
+    };
+    let here = verify();
+    let message = here.message().to_string();
+    let report = here.report();
+    assert!(
+        message.contains("old(region->arena->data) == 0"),
+        "{message}"
+    );
+
+    let elsewhere = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(verify)
+        .expect("spawn the verifying thread")
+        .join()
+        .expect("the verifying thread returns its error");
+    assert_eq!(elsewhere.message(), message);
+    assert_eq!(elsewhere.report(), report);
+
+    crate::surface::verify_c_sources(
+        "verifying \"g.c\";\n\nint32 g(int32 x) { ensures result == 1; }\n",
+        &[("g.c", "int g(int x) { return x; }\n")],
+    )
+    .expect_err("a later, unrelated failure");
+    assert_eq!(here.report(), report);
+
+    // A reusable session checks a rewrite, then restores its own capture
+    // for the next one; the rewrite's error still renders from its own.
+    let proved = click.replace("    have arena->data == 0 by { close(); }\n", "");
+    let (session, _) = crate::surface::ProgramVerificationSession::new(&proved, &[("r.c", c)])
+        .expect("the proof without the claim holds");
+    let at = crate::surface::expansion::position_at_offset(click, click.find("step();").unwrap());
+    let rewritten = session
+        .verify_at(click, at.line, at.column)
+        .expect_err("the rewrite claims a value nothing established");
+    session
+        .verify_at(&proved, at.line, at.column)
+        .expect("the session checks its own proof again");
+    assert_eq!(rewritten.report(), report);
+}
+
+/// A struct value's report spells the struct with its own program's fields,
+/// whatever another program declared under the same struct name before it.
+#[test]
+fn a_struct_value_spells_its_own_programs_fields() {
+    let verify = |fields: &str, function: &str| {
+        let c = format!(
+            "struct sv_probe_pair {{ {fields} }};\n\n\
+             void {function}(struct sv_probe_pair* dst, const struct sv_probe_pair* src) {{\n}}\n"
+        );
+        let click = format!(
+            "verifying \"p.c\";\n\nvoid {function}(struct sv_probe_pair* dst, const struct sv_probe_pair* src) {{\n    \
+             owns *dst;\n    views *src;\n    requires separate(memory(*dst), memory(*src));\n    \
+             ensures *dst == *src;\n}}\n"
+        );
+        crate::surface::verify_c_sources(&click, &[("p.c", c.as_str())])
+            .expect_err("nothing copies the struct")
+    };
+    // Another program declares a struct of the same name first.
+    let other = verify("int32 lo; int32 hi;", "other");
+    assert!(
+        other.report().contains("ensures *dst == *src"),
+        "{}",
+        other.report()
+    );
+    let own = verify("int32 x; int32 y;", "own");
+    let report = own.report();
+    assert!(report.contains("ensures *dst == *src"), "{report}");
+    assert!(
+        !report.contains(".lo") && !report.contains(".hi"),
+        "{report}"
+    );
 }

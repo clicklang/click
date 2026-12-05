@@ -10,7 +10,7 @@ fn match_payload_construction_reads_arms_without_walking_shared_bodies() {
                     .unwrap();
         }
         let scrutinee = KernelTermImport::default()
-            .argument(&PureFunctionArgument::Algebraic(tests::scrutinee()));
+            .argument(&PureFunctionArgument::algebraic(tests::scrutinee()));
         let arms = (0..size)
             .map(|n| {
                 (
@@ -51,7 +51,7 @@ fn numeric_match_observation_walks_shared_bodies_once() {
         let root = KernelMatch::new(
             KernelType::Program(format.program_type()),
             KernelTermImport::default()
-                .argument(&PureFunctionArgument::Algebraic(tests::scrutinee())),
+                .argument(&PureFunctionArgument::algebraic(tests::scrutinee())),
             vec![(
                 KernelMatchArm {
                     variant: "Box".into(),
@@ -106,7 +106,7 @@ fn numeric_match_opaque_scrutinee_identity_keeps_exact_roots_and_shared_bodies()
         let make = || {
             KernelMatch::new(
                 KernelType::Program(format.program_type()),
-                KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(scrutinee())),
+                KernelTermImport::default().argument(&PureFunctionArgument::algebraic(scrutinee())),
                 vec![(
                     KernelMatchArm {
                         variant: "Box".into(),

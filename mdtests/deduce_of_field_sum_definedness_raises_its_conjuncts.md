@@ -2,7 +2,7 @@
 
 `defined(pool->checked_out + 1)` lowers to two conjuncts: the read of
 `pool->checked_out` is defined, and the sum's Integer bounds hold. Restricted
-`solve` splits them and proves each as a goal of its own, so each needs its
+`close()` splits them and proves each as a goal of its own, so each needs its
 Surface form: `defined` names the whole domain, not its parts. The split
 raises each child canonically. Without that, the bounds child had no Surface
 goal, the search spelled it as `defined(...)` again, and opening that `have`

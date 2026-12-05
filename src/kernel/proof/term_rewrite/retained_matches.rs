@@ -318,7 +318,7 @@ impl TermRewrite<'_> {
             {
                 self.changed = true;
                 let replacement = self.rewrite_algebraic_replacement(to);
-                KernelTermImport::default().argument(&PureFunctionArgument::Algebraic(replacement))
+                KernelTermImport::default().argument(&PureFunctionArgument::algebraic(replacement))
             } else {
                 self.rewrite_retained_match_value_in(matched, false)?
             };
@@ -1013,7 +1013,7 @@ mod tests {
             ));
             assert_eq!(
                 KernelTermExport::default().argument(child),
-                Ok(PureFunctionArgument::Algebraic(replacement.clone()))
+                Ok(PureFunctionArgument::algebraic(replacement.clone()))
             );
         }
         assert_eq!(KernelTermExport::algebraic_export_count(), exports);

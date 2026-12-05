@@ -27,5 +27,5 @@ int id(int x) {
 ```
 
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

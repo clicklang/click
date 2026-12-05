@@ -24,7 +24,7 @@ fn refused_integer_equality_does_not_rebuild_connected_order_facts() {
                 true,
             );
         }
-        // `solve` is slow part, and its condition match reads each fact a
+        // `close()` is slow part, and its condition match reads each fact a
         // bounded number of times; rebuilding the connected order facts per
         // fact would be quadratic.
         let (derivation, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -380,4 +380,55 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
         "{samples:?}"
     );
     eprintln!("registered read candidate work: {samples:?}");
+}
+
+/// Ordering the connected premises by admission reads each selected fact's
+/// ordinal once: the work grows with the chain the goal reaches, and not
+/// with unrelated facts admitted before or after it.
+#[test]
+fn connected_premises_in_admission_order_cost_what_the_chain_costs() {
+    let le = |left: u64, right: u64| {
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(
+                IntegerTerm::var(Variable(left)),
+                IntegerTerm::var(Variable(right)),
+            ),
+            true,
+        )
+    };
+    let selection_work = |chain: u64, unrelated: u64| {
+        let base = 796_000 + chain * 10_000 + unrelated * 3;
+        let mut context = PureFactContext::new();
+        for index in 0..unrelated {
+            context =
+                context.assume_proposition(le(base + 5_000 + 2 * index, base + 5_001 + 2 * index));
+        }
+        let facts = (0..chain)
+            .map(|index| le(base + index, base + index + 1))
+            .collect::<Vec<_>>();
+        // Admit the chain from its far end, so admission order and the
+        // chain's own order differ.
+        for fact in facts.iter().rev() {
+            context = context.assume_proposition(fact.clone());
+        }
+        let goal = le(base, base + chain);
+        let (premises, work) = crate::instrumentation::measure_deterministic_work(|| {
+            arithmetic_connected_premises(&context, &goal).unwrap()
+        });
+        assert_eq!(premises, facts.iter().rev().cloned().collect::<Vec<_>>());
+        work
+    };
+    let by_chain = [8, 16, 32, 64].map(|chain| selection_work(chain, 64));
+    assert!(
+        by_chain.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "work as the chain doubles: {by_chain:?}"
+    );
+    let by_unrelated = [64, 128, 256, 512].map(|unrelated| selection_work(16, unrelated));
+    assert!(
+        by_unrelated
+            .windows(2)
+            .all(|pair| pair[1] <= pair[0] + pair[0] / 4),
+        "work as unrelated facts double: {by_unrelated:?}"
+    );
+    eprintln!("admission-ordered selection work: {by_chain:?} {by_unrelated:?}");
 }

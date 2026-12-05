@@ -576,6 +576,21 @@ pub(in crate::surface) fn check_resource_field_schemas(
 /// starts for the same reason. One insert per field of each declared binder,
 /// over the clause list the verification is about to walk anyway.
 pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) {
+    entry_model_field_origins(function);
+}
+
+/// The origins of one verified function's entry model fields, for the
+/// claim's caller state to record (`ExecutionState::record_model_field_origins`),
+/// so every state on its paths spells them `old(c.rank)`. Registers each
+/// binder's instance spelling as it goes. One entry per field of each
+/// declared binder.
+pub(in crate::surface) fn entry_model_field_origins(
+    function: &FunctionBlock,
+) -> Vec<(
+    crate::kernel::Variable,
+    crate::kernel::model_fields::ModelFieldOrigin,
+)> {
+    let mut origins = Vec::new();
     let bindings = function
         .requires
         .iter()
@@ -625,7 +640,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
             let Some(variable) = crate::kernel::algebraic_value_variable(value) else {
                 continue;
             };
-            crate::kernel::model_fields::register_model_field_variable(
+            origins.push((
                 variable,
                 crate::kernel::model_fields::ModelFieldOrigin {
                     identity: instance,
@@ -636,12 +651,14 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
-            );
+            ));
         }
         crate::kernel::model_fields::register_instance_spelling(instance, &spelling);
     }
+    origins
 }
 
 fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
@@ -1729,6 +1746,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         parsed_function,
         spec_definitions,
         Some(source_layout),
+        Some(loop_index),
     )?;
     let lowered = lowerer.lower_statement(loop_statement, parsed_function.control_targets())?;
     let quantifiers_after = lowerer.next_quantifier_variable;
@@ -2282,6 +2300,7 @@ fn annotate_function(
         parsed_function,
         spec_definitions,
         source_layout,
+        None,
     )?;
     match pointer_element_types {
         Some(types) => Arc::make_mut(&mut lowerer.pointer_element_types)
@@ -3810,15 +3829,23 @@ fn collect_local_pointer_element_types(
 /// Each loop invariant of `clauses`, by loop and item, elaborated where it
 /// is written: at its loop's head, from the function's declarations and the
 /// C names in scope there, with the loop's `iterations` bound
-/// (`design/typed-surface.md`).
+/// (`design/typed-surface.md`). With `only_loop`, just that loop's: a
+/// lowering of one loop statement without nested loops reads no other, and
+/// elaborating every bound clause there made each later loop pay for all the
+/// loops before it.
 fn elaborate_loop_invariants<'a>(
     clauses: &'a StructuralClauses,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
     source_layout: Option<&SourceExecutionLayout>,
+    only_loop: Option<usize>,
 ) -> Result<BTreeMap<(usize, usize), ElaboratedProofClause<'a>>, ClickError> {
     let mut elaborated = BTreeMap::new();
-    if !clauses.any_loop() {
+    let has_clause = match only_loop {
+        Some(loop_index) => clauses.for_loop(loop_index).is_some(),
+        None => clauses.any_loop(),
+    };
+    if !has_clause {
         return Ok(elaborated);
     }
     let built_layout;
@@ -3830,13 +3857,16 @@ fn elaborate_loop_invariants<'a>(
             Some(&built_layout)
         }
     };
-    let loops = clauses
-        .into_iter()
-        .filter_map(|clause| match clause.region() {
-            CodeRegion::Loop(loop_index) => Some(*loop_index),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
+    let loops = match only_loop {
+        Some(loop_index) => BTreeSet::from([loop_index]),
+        None => clauses
+            .into_iter()
+            .filter_map(|clause| match clause.region() {
+                CodeRegion::Loop(loop_index) => Some(*loop_index),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>(),
+    };
     for loop_index in loops {
         let bindings = layout.and_then(|layout| {
             let head = layout

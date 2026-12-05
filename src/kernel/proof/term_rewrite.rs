@@ -2351,7 +2351,7 @@ fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
             PureFunctionArgument::Integer(exhausted_integer(value.as_ref()).into())
         }
         PureFunctionArgument::Algebraic(value) => {
-            PureFunctionArgument::Algebraic(exhausted_algebraic(value))
+            PureFunctionArgument::algebraic(exhausted_algebraic(value))
         }
         PureFunctionArgument::ArrayRef {
             point,
@@ -5143,7 +5143,7 @@ impl<'a> TermRewrite<'a> {
                 PureFunctionArgument::Integer(self.integer_shared(v).into())
             }
             PureFunctionArgument::Algebraic(v) => {
-                PureFunctionArgument::Algebraic(self.algebraic(v))
+                PureFunctionArgument::algebraic(self.algebraic(v))
             }
             PureFunctionArgument::ArrayRef {
                 point,
@@ -9467,7 +9467,7 @@ mod tests {
                 PureFunctionArgument::Value(ProgramValue::Int32(
                     OldMachineTerm::ClickFunctionApplication {
                         name: "observe".into(),
-                        arguments: vec![PureFunctionArgument::Algebraic(value.clone())],
+                        arguments: vec![PureFunctionArgument::algebraic(value.clone())],
                     },
                 ))
             };
@@ -11192,7 +11192,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::var(integer_source).into()),
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(c_source))),
-                PureFunctionArgument::Algebraic(algebraic_from),
+                PureFunctionArgument::algebraic(algebraic_from),
             ],
         ));
         let mut rewrite = TermRewrite::for_typed_variables(
@@ -11214,7 +11214,7 @@ mod tests {
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
                 PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(replacement))),
-                PureFunctionArgument::Algebraic(algebraic_to.clone()),
+                PureFunctionArgument::algebraic(algebraic_to.clone()),
             ]
         );
 

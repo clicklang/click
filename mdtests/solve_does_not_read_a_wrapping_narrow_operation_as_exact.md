@@ -1,4 +1,4 @@
-# `solve` does not read a wrapping narrow operation as exact
+# `close()` does not read a wrapping narrow operation as exact
 
 `let n: uint8 = v + 1;` is the native `uint8` sum, which wraps to `0` at
 `v == 255`. With no bound on `v`, its in-range identity has no bounds, so

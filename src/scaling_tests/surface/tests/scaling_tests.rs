@@ -2012,7 +2012,7 @@ fn explicit_step_scales_near_linearly_with_unrelated_ambient_facts() {
 
 /// A call step whose fast path leaves the callee's precondition open, proved
 /// by a written `by` body of simple tactics and checked with the implicit
-/// `solve` off, as an expanded proof is. Unrelated context facts mention the
+/// `close()` off, as an expanded proof is. Unrelated context facts mention the
 /// same variable, so a search over the context would visit every one.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -4887,7 +4887,7 @@ fn many_clause_bundle_grows_at_most_quadratically() {
     }
 }
 
-/// `solve` closes a chain of equal opaque applications. Function arity stays
+/// `close()` closes a chain of equal opaque applications. Function arity stays
 /// fixed so the unrelated-query axis measures ambient facts independently
 /// of the cost of lowering a contract with more parameters.
 #[test]
@@ -4898,7 +4898,7 @@ fn solve_equality_chain_is_linear_and_unrelated_queries_are_flat() {
         sample
             .named_work
             .iter()
-            .filter(|(name, _)| name.ends_with("tactic `solve`"))
+            .filter(|(name, _)| name.ends_with("tactic `close()`"))
             .map(|(_, work)| *work)
             .sum::<usize>()
     };
@@ -7833,7 +7833,7 @@ fn atomic_retained_evidence_expands_without_unrelated_conditions() {
     }
 }
 
-/// A failing `solve` over a chain `x0 <= x1 <= ... <= xN` does about the same
+/// A failing `close()` over a chain `x0 <= x1 <= ... <= xN` does about the same
 /// work however long the chain is. Its bound selection visits a fixed
 /// number of variables and plans the certificate before spelling a premise,
 /// and its upper-bound split nests a fixed number of times, reads its
@@ -8042,7 +8042,7 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("smart tactic `solve`")
+                    .get("smart tactic `close()`")
                     .unwrap_or_else(|| panic!("the fan-out's paths were not solved: {sample:?}")),
                 named_work: BTreeMap::new(),
             });
@@ -8322,7 +8322,7 @@ fn long_proof_else_spines_parse_on_a_small_stack_and_restore_block_bindings() {
 }
 
 /// A linear goal that one stated fact decides is proved by arithmetic from
-/// selected premises before `solve` searches chains of rewrites through the
+/// selected premises before `close()` searches chains of rewrites through the
 /// equalities connected to the goal's atoms, so each such equality costs a
 /// constant. Measured 2026-11-11: about 3,300 units an equality (27,041 at
 /// 4, 66,431 at 16). With the chain search first the same goals cost 54,008
@@ -10465,6 +10465,7 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
                             crate::kernel::assumptions::materialized_execution_facts();
                         let joined = crate::surface::proof::join_arm_effect_facts();
                         let indexed = crate::kernel::indexed_execution_facts();
+                        let merged = crate::kernel::merged_index_facts();
                         let (verified, sample) = scaling_sample(returns, || {
                             crate::surface::proof::without_implicit_solve(|| {
                                 verify_c_sources(&expanded, &[("mark.c", c.as_str())])
@@ -10479,6 +10480,7 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
                                 - materialized,
                             crate::surface::proof::join_arm_effect_facts() - joined,
                             crate::kernel::indexed_execution_facts() - indexed,
+                            crate::kernel::merged_index_facts() - merged,
                         )
                     })
                     .collect::<Vec<_>>()
@@ -10489,11 +10491,13 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
         .unwrap();
     let counters = samples
         .iter()
-        .map(|(_, materialized, joined, indexed)| (*materialized, *joined, *indexed))
+        .map(|(_, materialized, joined, indexed, merged)| {
+            (*materialized, *joined, *indexed, *merged)
+        })
         .collect::<Vec<_>>();
     let samples = samples
         .into_iter()
-        .map(|(sample, _, _, _)| sample)
+        .map(|(sample, _, _, _, _)| sample)
         .collect::<Vec<_>>();
     let named = |sample: &ScalingSample, name: &str| {
         sample
@@ -10534,19 +10538,25 @@ fn early_return_finishing_curves(sizes: &[usize]) -> Vec<(&'static str, Vec<usiz
             "materialized outcome facts",
             counters
                 .iter()
-                .map(|(materialized, _, _)| *materialized)
+                .map(|(materialized, _, _, _)| *materialized)
                 .collect(),
         ),
         (
             "join arm effects",
-            counters.iter().map(|(_, joined, _)| *joined).collect(),
+            counters.iter().map(|(_, joined, _, _)| *joined).collect(),
         ),
         // Fact streams indexed from scratch when first queried: a path's
         // case facts stay indexed as they grow, and its published streams
         // are not indexed per path.
         (
             "indexed execution facts",
-            counters.iter().map(|(_, _, indexed)| *indexed).collect(),
+            counters.iter().map(|(_, _, indexed, _)| *indexed).collect(),
+        ),
+        // Built indexes merged by appends: a path's published facts keep
+        // the case prefix's shared index and merge in its effects'.
+        (
+            "merged index facts",
+            counters.iter().map(|(_, _, _, merged)| *merged).collect(),
         ),
     ]
 }
@@ -10570,6 +10580,20 @@ fn assert_early_return_finishing_shares_prefixes(sizes: &[usize]) {
                 assert!(
                     *indexed <= premises + 4 * size,
                     "facts indexed from scratch exceed the premises listed: {work:?}; all curves: {curves:?}"
+                );
+            }
+            continue;
+        }
+        // An append merges at most 16 distinct facts into a built index
+        // (`MERGED_APPEND_LIMIT`); a longer indexed stream, such as a path's
+        // effects, is kept as a shared layer. So each path merges a bounded
+        // number of facts, though a run with short effects grows by more
+        // than the doubling ratio below until they reach that limit.
+        if *name == "merged index facts" {
+            for (merged, size) in work.iter().zip(sizes) {
+                assert!(
+                    *merged <= 16 * size,
+                    "appends merged more than a bounded number of facts per path: {work:?}; all curves: {curves:?}"
                 );
             }
             continue;
@@ -10697,7 +10721,6 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 
 #[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
-    use crate::kernel::Variable;
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();
         let value = |index| ProgramValue::bool_variable(Variable(700_000 + index));
@@ -12240,14 +12263,107 @@ fn struct_copy_field_equalities_expand_and_replay() {
 }
 
 #[test]
-fn a_mint_point_is_named_and_found_in_constant_work_as_recorded_states_grow() {
-    use crate::kernel::SymbolicMemory;
-    use crate::kernel::model_fields::ModelMint;
+fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_their_path() {
+    use crate::kernel::Variable;
+    use crate::kernel::model_fields::{MintId, ModelFieldOrigin, ModelMint};
+    let origin = |variable: u64| {
+        (
+            Variable(variable),
+            ModelFieldOrigin {
+                identity: crate::kernel::InstanceId::from_variable(Variable(960_000)),
+                field: "count".into(),
+                field_index: 0,
+                minted_by: ModelMint::LoopHead,
+                minted_at: None,
+                mint_id: None,
+                holder: None,
+            },
+        )
+    };
+    for size in [16usize, 64, 256, 1024] {
+        // A path whose calls each mint one field, and a sibling path from the
+        // same start that mints its own.
+        let mut state = ExecutionState::new();
+        let mut sibling = state.clone();
+        for index in 0..size as u64 {
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                state.record_mint(
+                    Some(MintId::for_test(961_000 + index)),
+                    [origin(970_000 + index)],
+                );
+            });
+            assert!(work <= 2, "{size}: recording one origin {work}");
+            sibling.record_mint(
+                Some(MintId::for_test(981_000 + index)),
+                [origin(990_000 + index)],
+            );
+        }
+        // Each path finds its own origins with logarithmically many
+        // comparisons, and none of the sibling's.
+        let bound = 2 * (usize::BITS - size.leading_zeros()) as usize + 2;
+        for variable in [
+            970_000,
+            970_000 + size as u64 / 2,
+            970_000 + size as u64 - 1,
+        ] {
+            assert!(state.model_field_origin(Variable(variable)).is_some());
+            assert!(sibling.model_field_origin(Variable(variable)).is_none());
+            let comparisons = state
+                .mint_log()
+                .origin_lookup_comparisons(Variable(variable));
+            assert!(
+                comparisons <= bound,
+                "{size}: lookup {comparisons} > {bound}"
+            );
+        }
+        // The preservation pass records the head before the loop's entry;
+        // recording the entry names the head's mint, in constant work.
+        let mint = MintId::for_test(999_000);
+        let entry = state.clone();
+        let mut head = state;
+        head.record_mint(Some(mint), [origin(999_001)]);
+        let head_point = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Loop(0),
+            kind: ProgramPointKind::Head,
+        });
+        let mut recorded_states = RecordedStates::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states.insert(head_point.clone(), head.clone());
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Loop(0),
+                    kind: ProgramPointKind::Entry,
+                },
+                entry.clone(),
+            );
+        });
+        assert!(work <= 8, "{size}: recording {work}");
+        assert_eq!(
+            recorded_states
+                .minted_point(mint)
+                .map(|(selector, _)| selector),
+            Some(head_point)
+        );
+    }
+}
+
+#[test]
+fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow() {
+    use crate::kernel::Variable;
+    use crate::kernel::model_fields::MintId;
     for size in [16usize, 64, 256, 1024] {
         let mut recorded_states = RecordedStates::new();
         let mut state = ExecutionState::new();
+        // Unrelated statements, each with a call that mints.
         for index in 0..size {
-            state = state.with_memory(SymbolicMemory::new());
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index),
+                    kind: ProgramPointKind::Entry,
+                },
+                state.clone(),
+            );
+            state.record_mint(Some(MintId::for_test(940_000 + index as u64)), []);
             recorded_states.insert(
                 ProgramPointRef {
                     region: CodeRegionRef::Region(index),
@@ -12256,27 +12372,28 @@ fn a_mint_point_is_named_and_found_in_constant_work_as_recorded_states_grow() {
                 state.clone(),
             );
         }
-        let head = state.with_memory(SymbolicMemory::new());
-        let minted_at = head.observation_point_id().unwrap();
+        let mint = MintId::for_test(950_000);
+        let entry = state.clone();
+        let mut head = state;
+        head.record_mint(Some(mint), []);
         let head_point = ProgramPointSelector::from(ProgramPointRef {
             region: CodeRegionRef::Loop(0),
             kind: ProgramPointKind::Head,
         });
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            recorded_states.insert(head_point.clone(), head.clone());
-            // The body's first entry shares the head's point id.
             recorded_states.insert(
                 ProgramPointRef {
-                    region: CodeRegionRef::Region(size),
+                    region: CodeRegionRef::Loop(0),
                     kind: ProgramPointKind::Entry,
                 },
-                head.clone(),
+                entry.clone(),
             );
+            recorded_states.insert(head_point.clone(), head.clone());
         });
         assert!(work <= 8, "{size}: recording {work}");
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             recorded_states
-                .minted_point(minted_at, &ModelMint::LoopHead)
+                .minted_point(mint)
                 .map(|(selector, _)| selector)
         });
         assert_eq!(found, Some(head_point));

@@ -8808,6 +8808,27 @@ these for `Box::new` and for each box's drop, at the boxed struct
 
 **Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/boxes/boxed.rs) in `charon_boxes_allocate_read_write_and_free_their_struct`, [`design/charon-trial/recursive-drop`](https://github.com/clicklang/click/blob/master/design/charon-trial/recursive-drop/list.rs) in `charon_recursive_drop_frees_every_node`, [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.rs) in `charon_generic_stack_verifies_once_for_every_type`, [`design/charon-trial/zero-sized-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/zero-sized-boxes/marker.rs) in `charon_zero_sized_boxes_own_a_zero_byte_allocation`, and [`design/charon-trial/generic-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-boxes/boxes.rs) in `charon_generic_boxes_verify_once_for_every_type`, and [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`.
 
+### `mem::drop<T>`
+
+```click
+fn mem::drop<T>(x: T) {
+    consumes T(x);
+}
+```
+
+**Meaning:** `core::mem::drop(x)` drops `x`, consuming what it owns,
+`T(x)`: nothing for a scalar, a `Copy` type parameter, or a crate struct;
+the box's resource for a box. It is the abstract drop
+([Boxes](../rust.md#boxes)): the importer calls it for the compiler's drop
+of a value of a type parameter (`mem::drop<T>`), and for the value in a box
+of a box or of a type parameter before `Box::drop` frees the box
+(`mem::drop<Box<u32>>`, then `Box::drop<Box<u32>>`). At an instance it is
+the type's drop glue, which consumes the same resource.
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`: `drop_nested` and `discard_nested` free both boxes of a `Box<Box<u32>>`, and a `discard_box` that also hands back `T(*b)` after dropping it is refused.
+
 ### `slice::swap<T>`
 
 ```click

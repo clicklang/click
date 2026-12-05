@@ -17,5 +17,5 @@ void write_first(struct Descriptor *owner) {
 }
 ```
 ```expect
-fail: `solve` failed
+fail: `close()` failed
 ```

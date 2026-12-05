@@ -202,7 +202,7 @@ pub(in crate::surface) fn record_terminal_lowering_refusal(error: ClickError) {
 /// Returns `error`, or, while open obligations are being probed, records its
 /// structured requirement and lets the tactic continue past it. A simple
 /// tactic other than `step` refuses a requirement it cannot close exactly
-/// through this, so a probe can collect them all for the implicit `solve`.
+/// through this, so a probe can collect them all for the implicit closer.
 pub(in crate::surface) fn refuse_or_record_open_obligation(
     error: ClickError,
 ) -> Result<(), ClickError> {

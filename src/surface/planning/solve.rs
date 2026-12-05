@@ -1,4 +1,4 @@
-//! Certificate and equality-rewrite planning for `solve`.
+//! Certificate and equality-rewrite planning for `close()`.
 
 #[cfg(test)]
 use crate::kernel::proof::equality_rewrite::rewrite_proposition_by_exact_equality;

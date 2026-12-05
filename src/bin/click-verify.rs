@@ -929,7 +929,7 @@ fn verification_error_report(
 
 /// What refused a proof step, by class, and the `click docs` entry that
 /// documents it. A C statement's open requirement is proved by the implicit
-/// `solve` when no smart tactic reached the statement, so its refusal is a
+/// `close()` when no smart tactic reached the statement, so its refusal is a
 /// smart miss even under a written `step()`. An incomplete proof reports the
 /// open requirement so the proof author can finish the script.
 fn refusal_class_lines(written: Option<&str>, refusal: Option<ProofRefusal>) -> Vec<String> {
