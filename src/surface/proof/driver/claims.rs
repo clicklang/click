@@ -5266,12 +5266,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 }
                             }
                             PostExecutionTactic::Apply(application) => {
-                                let FunctionOutcome::Return { .. } = &outcome else {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: theorem application requires a return outcome"
-                                    )));
-                                };
-
                                 let certificate = if let Some(evolving) = outcome_proof.take() {
                                     // The migrated smart case: selection reads
                                     // the goal-aware view and the accepted
@@ -5892,11 +5886,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let rewrite_step = SourceContext::PostExecution
                                     .leaf_step(tactic)
                                     .expect("a post-execution leaf converts to its checked step");
-                                let FunctionOutcome::Return { .. } = &outcome else {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: `rewrite` requires a return outcome"
-                                    )));
-                                };
                                 let root = required_outcome(&outcome_proof)?;
                                 let (claim_index, surface_goal) =
                                     focused_proposition_claim(root, claims, "rewrite")?;
@@ -5979,22 +5968,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                     continue;
                                 }
 
-                                // A predicate unfold and a theorem application
-                                // read the returned value.
-                                let return_operation = match tactic {
-                                    ProofTactic::UnfoldProposition(_) => {
-                                        Some("predicate unfolding")
-                                    }
-                                    ProofTactic::ApplyTheoremUsing { .. } => {
-                                        Some("theorem application")
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(operation) = return_operation
+                                if matches!(tactic, ProofTactic::UnfoldProposition(_))
                                     && !matches!(outcome, FunctionOutcome::Return { .. })
                                 {
                                     return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: {operation} requires a return outcome"
+                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: predicate unfolding requires a return outcome"
                                     )));
                                 }
                                 let step = SourceContext::PostExecution
