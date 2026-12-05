@@ -4953,13 +4953,13 @@ pub(crate) fn certified_store_loadability_facts(
                 ProgramValue::Void => return None,
                 value => value.byte_width(),
             };
-            Some(Proposition::MemoryLoadable {
-                memory: store.after.clone(),
-                point: store.after_point.path_link().clone(),
-                base: store.pointer.clone(),
-                bytes: (OldMachineTerm::constant(byte_width)).into(),
-                wide: false,
-            })
+            Some(Proposition::memory_loadable(
+                &store.after,
+                store.after_point.path_link().clone(),
+                store.pointer.clone(),
+                OldMachineTerm::constant(byte_width).into(),
+                false,
+            ))
         })
         .collect()
 }

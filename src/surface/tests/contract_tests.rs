@@ -3535,6 +3535,37 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     );
 }
 
+/// Unfolding a resource installs proof-only views: each names more cells of
+/// the same state. A viewability fact quotes its point's own memory, so it
+/// raises from that point, `at(function.entry, viewable(..))`, however many
+/// views the unfold stacked, and lowers back to itself.
+#[test]
+fn an_unfolded_body_viewability_round_trips() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/c_nested_resource_pointer_body_unfold.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("at(function.entry, viewable(")),
+        "an entry viewability fact is audited: {lines:#?}"
+    );
+    let differing = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every record round-trips: {differing:#?}"
+    );
+}
+
 /// A read names its version point, never the value a store left there. An
 /// `if` whose guard reads a cell the program just stored keeps that read when
 /// it is lowered: lowering does not pick the arm from the stored value, so the

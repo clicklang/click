@@ -1478,6 +1478,25 @@ impl PathLink {
         self.node().map(|node| node.memory.clone())
     }
 
+    /// The memory a fact at this point quotes for `memory`: the state this
+    /// point recorded when `memory` is that state or a verified view of it,
+    /// which names more cells of the same state (`docs/internals/memory-dag.md`);
+    /// `memory` itself otherwise. One node lookup and one occurrence lookup.
+    pub(crate) fn state_memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(node) = self.node() else {
+            return memory.clone();
+        };
+        let shared = intern_memory_ref(memory);
+        if shared == node.memory {
+            return memory.clone();
+        }
+        match shared.occurrence() {
+            Some(occurrence) if occurrence.id == node.id => node.memory.memory().clone(),
+            _ => memory.clone(),
+        }
+    }
+
     /// The points this one was reached from.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn predecessors(&self) -> Box<[Self]> {
