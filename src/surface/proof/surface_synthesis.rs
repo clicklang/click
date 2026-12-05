@@ -11593,7 +11593,7 @@ fn recorded_point_of_pointer_read(
 /// current state's instance holds it at that field, and otherwise the
 /// spelling its mint gives it (`spell_minted_model_field`).
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let origin = crate::kernel::model_fields::registered_model_field_origin(variable)?;
+    let origin = state.model_field_origin(variable)?.clone();
     // The current state holds the value where its last recorded move put it;
     // the earlier states read below hold it where it was minted.
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
@@ -11657,24 +11657,26 @@ fn spell_minted_model_field(
         }
         ModelMint::Refinement => refuse("model field: a refinement mint records no point"),
         minted_by => {
-            let Some(point) = origin.minted_at else {
-                return refuse("model field: its mint recorded no point");
+            let Some(mint) = origin.mint_id else {
+                return refuse("model field: its mint drew no fresh value");
             };
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();
                 let Some((selector, state)) = points
                     .as_ref()
-                    .and_then(|points| points.minted_point(point, minted_by))
+                    .and_then(|points| points.minted_point(mint))
                 else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
-                        format!("model field: no recorded point names its {minted_by:?} mint")
+                        format!(
+                            "model field: no recorded transition of this path made its {minted_by:?} mint"
+                        )
                     });
                     return None;
                 };
                 let Some(field) = field_at(state) else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
-                            "model field: the state named `{}` at its {minted_by:?} mint point does not hold it",
+                            "model field: the state named `{}` by its {minted_by:?} mint does not hold it",
                             crate::surface::diagnostics::describe_program_point_selector(&selector)
                         )
                     });
@@ -11824,8 +11826,8 @@ fn raise_float_read_place(
 }
 
 /// The source spelling of an algebraic value: a held instance's model field
-/// as `instance.field`, from the kernel's model-field registry and the
-/// instance the state holds under that identity, and a constructor as
+/// as `instance.field`, from the origin the state's path recorded for it and
+/// the instance the state holds under that identity, and a constructor as
 /// `Type::Variant(fields)`. Historical fields use their recorded introduction
 /// point; a candidate is admitted only after it re-lowers exactly.
 fn synthesize_surface_algebraic(
@@ -11953,7 +11955,7 @@ fn synthesize_surface_algebraic_unaudited(
             }) {
                 return Some(local);
             }
-            let origin = crate::kernel::model_fields::registered_model_field_origin(*variable)?;
+            let origin = state.model_field_origin(*variable)?.clone();
             // As for a scalar field: the current state holds the value where
             // its last recorded move put it, earlier states where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,

@@ -1169,6 +1169,9 @@ fn bind_program_function_arguments_impl(
     // participant), and returning its ledger must not erase their rights or
     // the population changes they defer to join.
     callee_state.thread_ledger = caller_state.thread_ledger.clone();
+    // The frame goes on from the caller's path, with the mints it made and
+    // the origins of the model fields they drew.
+    callee_state.mint_log = caller_state.mint_log.clone();
     callee_state.preserves_mutex_protocols = caller_state.preserves_mutex_protocols
         || preserves_mutex_protocols(function.contract_interface());
     callee_state.population_access = caller_state.population_access.clone();
@@ -1399,6 +1402,9 @@ pub(super) fn bind_contract_arguments(
     // participant), and returning its ledger must not erase their rights or
     // the population changes they defer to join.
     callee_state.thread_ledger = caller_state.thread_ledger.clone();
+    // The frame goes on from the caller's path, with the mints it made and
+    // the origins of the model fields they drew.
+    callee_state.mint_log = caller_state.mint_log.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
     callee_state.population_access = caller_state.population_access.clone();

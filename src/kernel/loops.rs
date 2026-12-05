@@ -3355,37 +3355,35 @@ fn abstract_loop_exit_binders(
         // The join mints the exit's model: the instance is held from the
         // loop's exit point on.
         let joined_at = successor.program_point().id();
+        let mint_id = Some(crate::kernel::model_fields::MintId::next());
         let joined = joined.introduced(crate::kernel::InstanceIntroduction::at(
             joined_at,
             &crate::kernel::model_fields::ModelMint::Join,
+            mint_id,
         ));
         // Joined fields are fresh values just as call-return fields are.
         // Retain their declared names at the mint so explicit branch proofs
         // can cite the exported disjunction through this binder.
-        for (field_index, ((name, _), value)) in joined
-            .schema()
-            .fields()
-            .iter()
-            .zip(joined.fields())
-            .enumerate()
-        {
-            if base.fields().get(field_index) == Some(value) {
-                continue;
-            }
-            if let Some(variable) = crate::kernel::model_fields::algebraic_value_variable(value) {
-                crate::kernel::model_fields::register_model_field_variable(
-                    variable,
-                    crate::kernel::model_fields::ModelFieldOrigin {
-                        identity: binder.identity,
-                        field: std::sync::Arc::from(name.as_str()),
-                        field_index,
-                        minted_by: crate::kernel::model_fields::ModelMint::Join,
-                        minted_at: joined_at,
-                        holder: None,
-                    },
-                );
-            }
-        }
+        let origins = crate::kernel::model_fields::minted_field_origins(
+            binder.identity,
+            joined
+                .schema()
+                .fields()
+                .iter()
+                .map(|(name, _)| name.as_str()),
+            joined
+                .fields()
+                .iter()
+                .enumerate()
+                .map(|(field_index, value)| {
+                    (base.fields().get(field_index) != Some(value))
+                        .then(|| crate::kernel::model_fields::algebraic_value_variable(value))
+                        .flatten()
+                }),
+            &crate::kernel::model_fields::ModelMint::Join,
+            joined_at,
+            mint_id,
+        );
         let Some(resources) = successor.resources().clone().without_fact_incrementally(
             &ResourceFact::own(Resource::Instance(base)),
             &PureFactContext::new(),
@@ -3395,6 +3393,7 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        successor.record_mint(mint_id, origins);
         *successor = successor.clone().with_resource_context(
             resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(joined))),
         );
@@ -4414,6 +4413,8 @@ fn loop_exit_state_difference(
         // memory is compared above.
         at: _,
         resources: _,
+        // Which mints a path made is provenance, not something it holds.
+        mint_log: _,
     } = left;
     let mut differences = Vec::new();
     macro_rules! component {
@@ -6588,7 +6589,9 @@ pub(super) fn prepare_loop_top_state(
                     variables,
                     budget,
                 )?;
-                let top_state = top_state.with_resource_context(head_state.resources().clone());
+                let mut top_state = top_state.with_resource_context(head_state.resources().clone());
+                // The frame goes on from the head, with the mints it made.
+                top_state.mint_log = head_state.mint_log().clone();
                 (rebound, head_state, top_state, Vec::new())
             }
             Err(failure) => (
@@ -7779,14 +7782,16 @@ fn havoc_loop_binder_instance_fields(
             identity,
             minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
             minted_at: state.program_point().id(),
+            mint_id: crate::kernel::model_fields::MintId::next(),
         };
-        let introduction = site.introduction();
-        let fields = crate::kernel::functions::fresh_resource_instance_fields(
+        let (fields, origins) = crate::kernel::functions::fresh_resource_instance_fields(
             &instance.schema,
             site,
             variables,
             budget,
         )?;
+        let introduction = site.introduction();
+        let mint_id = Some(site.mint_id);
         let Some(havoced) = ResourceInstance::new_with_resource_arguments(
             identity,
             instance.name.clone(),
@@ -7805,6 +7810,7 @@ fn havoc_loop_binder_instance_fields(
         else {
             continue;
         };
+        state.record_mint(mint_id, origins);
         state = state.with_resource_context(resources.unchecked_with_fact(ResourceFact::own(
             Resource::Instance(havoced.introduced(introduction)),
         )));

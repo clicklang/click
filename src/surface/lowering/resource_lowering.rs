@@ -2158,6 +2158,7 @@ impl<'a> ClauseParameters<'a> {
                 index: self.index,
                 naming: None,
                 globals: None,
+                mints: None,
             };
             array_refs_for_values(binding, self.values, &self.state.program_point())
         })
@@ -2280,6 +2281,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                     &crate::kernel::model_fields::ModelMint::ContractEntry {
                         owner: std::sync::Arc::from(binding.name.as_str()),
                     },
+                    None,
                 )
             } else {
                 crate::kernel::InstanceIntroduction::default()
