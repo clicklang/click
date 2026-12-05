@@ -3421,25 +3421,40 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     term: &OldMachineTerm,
     key: Option<&CanonicalWordKey>,
 ) -> OldMachineTerm {
-    if let Some(key) = key
-        && let Some(hit) = ATOMIC_LOADS_CACHE
-            .with(|cache| cache.borrow().get(key).map(|word| word.written().clone()))
-    {
-        return hit;
-    }
-    let result = crate::instrumentation::measure_operation(
-        "kernel",
-        "canonical form",
-        "canonicalize atomic loads: miss",
-        || canonicalize_atomic_loads_deep(term),
-    );
-    if let Some(key) = key {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    let compute = || {
+        crate::instrumentation::measure_operation(
+            "kernel",
+            "canonical form",
+            "canonicalize atomic loads: miss",
+            || canonicalize_atomic_loads_deep(term),
+        )
+    };
+    let Some(key) = key else {
+        return compute();
+    };
+    // The memo outlives a function's verification, so a lookup charges as
+    // if cold: its probe's key comparisons charge nothing, and a hit charges
+    // the entry's computation once per function (see `MemoCharge`).
+    if let Some((hit, charge)) = without_charging(|| {
         ATOMIC_LOADS_CACHE.with(|cache| {
             cache
-                .borrow_mut()
-                .insert(key.clone(), result.clone().into());
-        });
+                .borrow()
+                .get(key)
+                .map(|(word, charge)| (word.written().clone(), charge.clone()))
+        })
+    }) {
+        MemoCharge::hit(&charge);
+        return hit;
     }
+    let ((result, slot), charge) = MemoCharge::compute([], || {
+        let result = compute();
+        let slot = crate::kernel::WrittenWordSlot::from(result.clone());
+        (result, slot)
+    });
+    without_charging(|| {
+        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), (slot, charge)));
+    });
     result
 }
 
@@ -3448,7 +3463,10 @@ thread_local! {
         std::collections::HashMap<crate::kernel::SharedMemory, SymbolicMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static ATOMIC_LOADS_CACHE: std::cell::RefCell<
-        std::collections::HashMap<CanonicalWordKey, crate::kernel::WrittenWordSlot>,
+        std::collections::HashMap<
+            CanonicalWordKey,
+            (crate::kernel::WrittenWordSlot, std::rc::Rc<crate::instrumentation::MemoCharge>),
+        >,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)]
     static ATOMIC_CANONICALIZATION_TERM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
