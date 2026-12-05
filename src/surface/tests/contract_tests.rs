@@ -3535,6 +3535,37 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     );
 }
 
+/// A 64-bit equality between an `unsigned long` read and a value whose
+/// spelling names a `uint64` declaration (a resource field, a parameter, or a
+/// local kept in memory) raises unsigned on both sides. The other side used
+/// to count as signed, so the read was spelled `load<int64>(..)`, which
+/// lowers to `.. as int64 as uint64`.
+#[test]
+fn an_unsigned_long_equality_with_a_named_value_raises_unsigned() {
+    for path in [
+        "mdtests/an_unsigned_long_field_equality_raises_unsigned.md",
+        "mdtests/ordinary_wide_integer_read_at_a_local_store.md",
+    ] {
+        let (source, programs) = super::expansion_tests::mdtest_sources(path);
+        let programs = programs
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            verify_c_sources(&source, &programs).unwrap();
+        });
+        assert!(!lines.is_empty(), "{path} records its facts");
+        let differing = lines
+            .iter()
+            .filter(|line| !line.starts_with("same\t"))
+            .collect::<Vec<_>>();
+        assert!(
+            differing.is_empty(),
+            "{path}: every fact and goal round-trips: {differing:#?}"
+        );
+    }
+}
+
 /// A read names its version point, never the value a store left there. An
 /// `if` whose guard reads a cell the program just stored keeps that read when
 /// it is lowered: lowering does not pick the arm from the stored value, so the
