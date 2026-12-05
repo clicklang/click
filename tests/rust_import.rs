@@ -5349,6 +5349,8 @@ const OWNED_GENERICS_SIDECAR: &str =
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
 // from its caller and the box it returns holds it, and `unboxed` moves it
 // back out of a box it owns. At `u32` it is nothing.
+// Dropping a value of `T`, or the value in a box, is the abstract drop
+// `mem::drop<T>`, which consumes `T(x)`: a box of a box frees both.
 // A contract that also keeps `T(x)` for the caller is refused, and so is a
 // sidecar that bounds `T` by `Copy` in one function and not another.
 #[test]
@@ -5411,24 +5413,18 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("owned_generics::wrap"),
         "a box of a box keeps the inner `u32`: {output}"
     );
-    // Smart search lowers candidates naming the `Box<u32>` local `b` of
-    // `drop_nested` where `b` is not yet assigned. Such a candidate is
-    // refused where its base is lowered, before its width is compared, and
-    // a call's result inside `at(..)` is typed at that call's point, so the
-    // result's equality proves and what remains unproved is an ordinary
-    // proof failure, not a panic: the program frees only the outer box.
-    let (verified, output) = verify(&format!(
-        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::drop_nested(x: u32) -> u32 {{\n    \
-         ensures result == x;\n}} by {{\n    step_until(statement(0).call(1).entry);\n    \
-         fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));\n    \
-         step_until(function.exit);\n}}\n"
+    // A drop consumes what the value owns: `discard_box` drops `*b` by the
+    // abstract drop, `mem::drop<T>`, so it cannot also hand `T(*b)` back.
+    let dropped = "    consumes Box<T>(b);\n}\n\nfn owned_generics::discard_nested";
+    assert!(OWNED_GENERICS_SIDECAR.contains(dropped));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
+        dropped,
+        "    consumes Box<T>(b);\n    produces T(old(*b));\n}\n\nfn owned_generics::discard_nested",
+        1,
     ));
     assert!(
-        !verified
-            && output.contains("owned_generics::drop_nested")
-            && output.contains("live allocation obligation was neither returned nor freed")
-            && !output.contains("panicked"),
-        "{output}"
+        !verified && output.contains("owned_generics::discard_box") && !output.contains("panicked"),
+        "the abstract drop consumes `T(*b)`: {output}"
     );
 }
 
