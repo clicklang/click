@@ -632,6 +632,28 @@ pub(super) fn describe_pure_facts_for_diagnostic(
     format!("{text}{}", labels.trace_legend())
 }
 
+/// [`describe_pure_facts_for_diagnostic`] with the proof's own spelling for
+/// a fact the renderer cannot spell exactly, such as one that reads a local
+/// the parameter binding does not name.
+pub(super) fn describe_pure_facts_for_diagnostic_spelled(
+    pure_facts: &[Proposition],
+    parameter_binding: ParameterBinding<'_>,
+    spelling: FactSpelling<'_>,
+) -> String {
+    if pure_facts.is_empty() {
+        return "[]".to_string();
+    }
+    use crate::surface::proof_diagnostics::render;
+    let mut labels = render::MemoryStateLabels::naming(parameter_binding);
+    let text = describe_bounded_list(pure_facts, |fact| {
+        (!render::renders_exactly(fact, &mut labels))
+            .then(|| spelling(fact))
+            .flatten()
+            .unwrap_or_else(|| render::render_proposition_labeled(fact, &mut labels))
+    });
+    format!("{text}{}", labels.trace_legend())
+}
+
 pub(super) fn describe_pure_facts(pure_facts: &[Proposition]) -> String {
     if pure_facts.is_empty() {
         return "[]".to_string();

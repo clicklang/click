@@ -3916,6 +3916,7 @@ fn a_local_indexes_only_addresses_formed_from_it() {
         synthesize_local_indexed_load(
             &unrelated_cell,
             crate::kernel::LoadKind::Int32,
+            None,
             ParameterBinding::default(),
             &state,
             &BTreeMap::new()
@@ -3931,6 +3932,7 @@ fn a_local_indexes_only_addresses_formed_from_it() {
     let Some(SyntaxTerm::Index(base, _)) = synthesize_local_indexed_load(
         &own_cell,
         crate::kernel::LoadKind::Int32,
+        None,
         ParameterBinding::default(),
         &state,
         &bound,
