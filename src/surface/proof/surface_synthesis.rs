@@ -121,9 +121,6 @@ pub(in crate::surface) struct SynthesisStructOwners {
     storage_fields: BTreeMap<Address, StorageField>,
     /// Declaration spellings for kernel identifiers in retained C arguments.
     storage_source_names: BTreeMap<String, SyntaxTerm>,
-    /// The contract's named resource binders by the instance each names:
-    /// `b` for `owns b: box(child)`.
-    instance_binders: BTreeMap<crate::kernel::InstanceId, String>,
 }
 
 /// A scalar field of a global or static struct object.
@@ -294,7 +291,6 @@ impl LocalStructLayoutScope {
             })
             .collect();
         let owners = SynthesisStructOwners {
-            instance_binders: contract_instance_binders(block),
             storage_source_names,
             storage_scalars,
             storage_fields,
@@ -306,44 +302,6 @@ impl LocalStructLayoutScope {
         };
         Self(SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))))
     }
-}
-
-/// The written binders of the contract's named resource clauses, by the
-/// instance identity each binder names. An unnamed instance has no binder to
-/// spell it, so it is left out.
-fn contract_instance_binders(block: &FunctionBlock) -> BTreeMap<crate::kernel::InstanceId, String> {
-    fn collect(
-        clause: &crate::surface::ResourceClause,
-        binders: &mut BTreeMap<crate::kernel::InstanceId, String>,
-    ) {
-        use crate::surface::ResourceClause;
-        match clause {
-            ResourceClause::Named { binding, resource } => {
-                if !binding.unnamed
-                    && let Some(instance) = binding.identity.instance()
-                {
-                    binders
-                        .entry(instance)
-                        .or_insert_with(|| binding.name.clone());
-                }
-                collect(resource, binders);
-            }
-            ResourceClause::Conditional { resource, .. } => collect(resource, binders),
-            _ => {}
-        }
-    }
-    let mut binders = BTreeMap::new();
-    for requirement in &block.requires {
-        if let crate::surface::Requirement::Resource(clause) = requirement {
-            collect(clause, &mut binders);
-        }
-    }
-    for ensure in &block.ensures {
-        if let crate::surface::Ensure::Resource(clause) = &ensure.ensure {
-            collect(clause, &mut binders);
-        }
-    }
-    binders
 }
 
 /// Restore declaration names in one retained call argument. This traverses
@@ -6881,24 +6839,26 @@ pub(super) fn synthesize_surface_resource_subject(
             parameter_types: Vec::new(),
         });
     }
-    // A contract-bound instance is its binder, `b` for `owns b: box(child)`.
-    // A bare binder names the instance the state holds under that identity,
+    // A bound instance is its binder: `b` for `owns b: box(child)`, `r` for
+    // `let { rest: r } = unfold(t)`, as the path's proof scope binds it (the
+    // newest binding of a name; a rebound name no longer names its earlier
+    // instance). A bare binder names the instance the state holds under that identity,
     // so it spells this instance only while the state holds this one: a
     // consumed, produced or remade instance is another value of the binder.
     // Such an instance is spelled `at(P, b)`, with `P` the point its mint
     // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
-        let name = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        let name = SYNTHESIS_RECORDED_POINTS.with(|slot| {
             slot.borrow()
                 .as_ref()?
-                .instance_binders
-                .get(&identity)
-                .cloned()
+                .scope_names()
+                .name_of(identity)
+                .map(str::to_owned)
         });
         let Some(name) = name else {
             crate::surface::proof::raise_lower_audit::note_reason(|| {
-                "resource instance: no contract binder names it".to_string()
+                "resource instance: no binder in the proof scope names it".to_string()
             });
             return None;
         };
