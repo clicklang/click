@@ -2426,45 +2426,36 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // term, never a partial result. Re-interning through `from_machine` folds a
     // rewritten constant to the ordinary mathematical constant while
     // retaining the carrier when it remains symbolic.
-    /// The arithmetic `term` with its operands' observations rewritten, or
-    /// `None` when it is no arithmetic node or no operand changes.
+    /// The arithmetic `term` with each operand rewritten, or `None` when
+    /// `term` is no arithmetic node. The choice is the node's shape alone.
     fn rewrite_integer_operands(
         term: &SharedIntegerTerm,
         [from, to]: [MachineOperandView<'_>; 2],
     ) -> Option<SharedIntegerTerm> {
-        let pair = |left: &SharedIntegerTerm, right: &SharedIntegerTerm| {
-            let rewritten =
-                [left, right].map(|operand| rewrite_integer_observation(operand, [from, to]));
-            (rewritten[0] != *left || rewritten[1] != *right).then_some(rewritten)
-        };
+        let operand =
+            |operand: &SharedIntegerTerm| rewrite_integer_observation(operand, [from, to]);
         let rewritten = match term.as_ref() {
-            IntegerTerm::Negate(value) => {
-                let rewritten = rewrite_integer_observation(value, [from, to]);
-                (rewritten != *value).then(|| IntegerTerm::Negate(rewritten))?
-            }
-            IntegerTerm::Add(left, right) => {
-                let [left, right] = pair(left, right)?;
-                IntegerTerm::Add(left, right)
-            }
+            IntegerTerm::Negate(value) => IntegerTerm::Negate(operand(value)),
+            IntegerTerm::Add(left, right) => IntegerTerm::Add(operand(left), operand(right)),
             IntegerTerm::Subtract(left, right) => {
-                let [left, right] = pair(left, right)?;
-                IntegerTerm::Subtract(left, right)
+                IntegerTerm::Subtract(operand(left), operand(right))
             }
             IntegerTerm::Multiply(left, right) => {
-                let [left, right] = pair(left, right)?;
-                IntegerTerm::Multiply(left, right)
+                IntegerTerm::Multiply(operand(left), operand(right))
             }
             IntegerTerm::TruncatingQuotient(left, right) => {
-                let [left, right] = pair(left, right)?;
-                IntegerTerm::TruncatingQuotient(left, right)
+                IntegerTerm::TruncatingQuotient(operand(left), operand(right))
             }
             IntegerTerm::TruncatingRemainder(left, right) => {
-                let [left, right] = pair(left, right)?;
-                IntegerTerm::TruncatingRemainder(left, right)
+                IntegerTerm::TruncatingRemainder(operand(left), operand(right))
             }
             _ => return None,
         };
-        Some(rewritten.into())
+        Some(if rewritten == *term.as_ref() {
+            term.clone()
+        } else {
+            rewritten.into()
+        })
     }
 
     fn rewrite_integer_observation(
@@ -2588,10 +2579,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
             _ => {
                 // An Integer claim over observations, such as
                 // `to_integer(a) + 65536 * to_integer(s)`, holds each observed
-                // word below its arithmetic. Visit the operands first, so each
-                // observation is rewritten as a root by the arm above: a
-                // native word equality filed by its declared type names the
-                // same carrier there, read loads included.
+                // word below its arithmetic. Arithmetic is visited operand by
+                // operand, so each observation is rewritten as a root by the
+                // arm above: a native word equality filed by its declared type
+                // names the same carrier there, read loads included. Other
+                // nodes are substituted below.
                 if let Some(rewritten) = rewrite_integer_operands(term, [from, to]) {
                     return rewritten;
                 }
