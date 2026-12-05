@@ -145,3 +145,19 @@ fn owned_generics::wrap_nested(x: u32) -> u32 {
     fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
     step_until(function.exit);
 }
+
+// A box of a generic struct owns the struct's resource: `Box<Wrap<T>>(b)` is
+// the library's `Box<T>` clauses at `Wrap<T>`, so it holds `T((*b).value)`.
+// Dropping it drops the struct by `mem::drop<Wrap<T>>` before `Box::drop`
+// frees the box. At `Wrap<Box<u32>>`, `boxed_wrap_nested` frees both boxes.
+
+fn owned_generics::discard_boxed_wrap<T>(w: owned_generics::Wrap<T>) {
+}
+
+fn owned_generics::boxed_wrap_nested(x: u32) -> u32 {
+    ensures result == x;
+} by {
+    step_until(statement(0).call(1).entry);
+    fold(Box<u32>(statement(0).call(Box::new<u32>, 0).result));
+    step_until(function.exit);
+}

@@ -531,7 +531,14 @@ pub(super) fn lower(
                     name: local.clone(),
                 };
                 let boxed = cx.expr(&local)?;
-                let drop = box_drop(cx, &local, boxed.clone(), record, contents)?;
+                let drop = box_drop(
+                    cx,
+                    &local,
+                    boxed.clone(),
+                    record,
+                    contents,
+                    (owner, block, 0),
+                )?;
                 if *optional {
                     // The free ends the capture on the non-null path.
                     // A null box must end it without invoking drop.
@@ -1878,6 +1885,7 @@ fn box_drop(
     boxed: ProgramExpression,
     record: &str,
     contents: &ValueDrop,
+    (owner, block, depth): (&LocalFunctionId, usize, u32),
 ) -> Result<ProgramStatement, String> {
     let free = program_call(
         super::super::standard_library::box_function(
@@ -1909,26 +1917,63 @@ fn box_drop(
         // abstract drop, `mem::drop<T>(*b)`, which consumes what it owns,
         // `T(*b)`.
         ValueDrop::Abstract { value_type } => {
-            // A struct is passed by its address, as a struct local is: the
-            // box's own.
-            let value = if matches!(
-                value_type,
-                crate::languages::rust::schema::Type::Record { .. }
-            ) {
-                observe_operand(boxed.clone())
+            let function = super::super::standard_library::box_function(
+                super::super::standard_library::MEM_DROP,
+                record,
+            );
+            if let Type::Record { name } = value_type {
+                // A struct is passed as any by-value struct argument is: a
+                // parameter object the value in the box is copied into
+                // before the call, which ends after it.
+                let layout = cx
+                    .layouts
+                    .get(name.as_str())
+                    .ok_or("missing boxed record layout")?
+                    .to_kernel_aggregate_layout();
+                // Numbered in the call arguments' range of this block, from
+                // its top by box depth: a drop block has no call arguments.
+                let ordinal = u32::try_from(block)
+                    .ok()
+                    .and_then(|block| block.checked_mul(64))
+                    .and_then(|base| base.checked_add(63u32.checked_sub(depth)?))
+                    .map(|key| u32::MAX - key)
+                    .ok_or("too many Rust call blocks or nested boxes")?;
+                let id = LocalBindingId::prepared_argument(owner.clone(), ordinal);
+                id.initialize_struct_name(name);
+                let object = BindingName::from(id);
+                program_seq(
+                    program_seq(
+                        crate::kernel::program_allocate_aggregate_destination(
+                            object.clone(),
+                            layout.clone(),
+                        ),
+                        crate::kernel::program_copy_aggregate(
+                            crate::kernel::program_expression::variable(object.clone()),
+                            observe_operand(boxed.clone()),
+                            layout,
+                        ),
+                    ),
+                    program_seq(
+                        program_call(
+                            function,
+                            vec![crate::kernel::program_expression::cast(
+                                crate::kernel::program_expression::variable(object.clone()),
+                                ProgramType::UInt8Pointer,
+                            )],
+                        ),
+                        ProgramStatement::EndAutomaticLifetimes {
+                            names: vec![object],
+                            steps: Vec::new(),
+                        },
+                    ),
+                )
             } else {
-                cx.expr(&E::Deref {
+                let value = cx.expr(&E::Deref {
                     reference: Box::new(place.clone()),
                     value_type: value_type.clone(),
-                })?
-            };
-            program_call(
-                super::super::standard_library::box_function(
-                    super::super::standard_library::MEM_DROP,
-                    record,
-                ),
-                vec![value],
-            )
+                })?;
+                program_call(function, vec![value])
+            }
         }
         // A box in the box is dropped by Rust's box drop again.
         ValueDrop::Box {
@@ -1941,7 +1986,14 @@ fn box_drop(
                 value_type: value_type.clone(),
             };
             let value = cx.expr(&inner_place)?;
-            box_drop(cx, &inner_place, value, inner, contents)?
+            box_drop(
+                cx,
+                &inner_place,
+                value,
+                inner,
+                contents,
+                (owner, block, depth + 1),
+            )?
         }
     };
     Ok(program_seq(drop, free))
