@@ -14,6 +14,7 @@ use click::instrumentation::LoweringAudit;
 
 use super::{
     AuditSource, LoweringArguments, audit_targets, canonicalize_location, load_audit_source,
+    mdtest_expectation,
 };
 
 /// The outcome of one lowering audit run.
@@ -473,7 +474,13 @@ fn verify_target(target: &Path) -> Result<(), String> {
         .stack_size(64 * 1024 * 1024)
         .spawn(
             move || -> Result<(Result<(), String>, Option<MdTestExpectation>), String> {
-                let source = load_audit_source(&path)?;
+                // A container that does not load, such as a fixture whose
+                // Click is deliberately a syntax error, is judged by its
+                // expectation like any other failure.
+                let source = match load_audit_source(&path) {
+                    Ok(source) => source,
+                    Err(error) => return Ok((Err(error), mdtest_expectation(&path)?)),
+                };
                 let expectation = source
                     .mdtest
                     .as_ref()
@@ -640,6 +647,25 @@ mod tests {
             fs::write(&path, fixture).unwrap();
             verify_target(&path).unwrap();
         }
+    }
+
+    /// A container that fails to load is judged by its expectation: a
+    /// syntax error a negative fixture expects is not an unexpected outcome,
+    /// and one in a container expected to pass still is.
+    #[test]
+    fn lowering_audits_judge_a_syntax_error_by_the_expectation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ampersands.md");
+        let fixture = |expected: &str| {
+            format!(
+                "```click\ntheorem bound(x: int32) {{\n    requires x <= 5 && x >= 0;\n    ensures x <= 10;\n}}\n```\n\n```expect\n{expected}\n```\n"
+            )
+        };
+        fs::write(&path, fixture("fail: Click writes conjunction as `and`")).unwrap();
+        verify_target(&path).unwrap();
+        fs::write(&path, fixture("pass")).unwrap();
+        let error = verify_target(&path).unwrap_err();
+        assert!(error.contains("syntax error"), "{error}");
     }
 
     /// `--start-at` and `--max-sites` select a run of containers in path
