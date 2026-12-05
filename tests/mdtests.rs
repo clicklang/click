@@ -1080,6 +1080,7 @@ const NIGHTLY: &[&str] = &[
     "population_symbolic_increment_bounded.md",              // 1.3s
     "post_call_constant_equality_proves_a_bound.md",         // 0.9s
     "post_call_constant_equality_refuses_a_false_bound.md",  // 0.6s
+    "preserve_a_scalar_field_beside_a_written_array_cell.md", // 4.1s
     "preserve_apply_names_its_missing_viewable.md",          // 3.6s
     "preserve_empty_arm_reports_frontier.md",                // 0.6s
     "preserve_runs_the_rest_of_the_body.md",                 // 1.4s
