@@ -1007,6 +1007,82 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
 }
 
 #[test]
+fn storing_imported_exact_reads_reuses_the_selected_load_without_export() {
+    use crate::kernel::eval::{
+        capture_load_variable_registry, restore_load_variable_registry,
+        scalar_read_for_exact_cell_at, written_read_observation,
+    };
+
+    let _session = VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let source = Address::symbolic(Variable(998911));
+    let destination = Address::symbolic(Variable(998912));
+    let kind = LoadKind::Bits64;
+    let empty = capture_load_variable_registry();
+    let empty_loads = crate::kernel::interned_load_contents();
+    let first = scalar_read_for_exact_cell_at(&point, &source, kind, 8);
+    let second = scalar_read_for_exact_cell_at(&point, &destination, kind, 8);
+    let registered = capture_load_variable_registry();
+    let registered_loads = crate::kernel::interned_load_contents();
+    assert_ne!(registered_loads, empty_loads);
+
+    let expected_first = StoredMemoryValue::from(ProgramValue::UInt64(first.clone()));
+    let expected_second = StoredMemoryValue::from(ProgramValue::UInt64(second));
+    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, first);
+    let KernelTermNode::ImportedScalar(input) = root.node() else {
+        panic!("exact imported read");
+    };
+    let (_, original) = input.exact_machine_read().expect("written read descriptor");
+    let exports = KernelTermExport::machine_export_count();
+    for (registry, loads, has_observation) in [
+        (&empty, &empty_loads, false),
+        (&registered, &registered_loads, true),
+    ] {
+        restore_load_variable_registry(registry);
+        let memory = state
+            .memory()
+            .clone()
+            .store_retained(destination.clone(), root.clone().into());
+        let stored = memory
+            .cells
+            .concrete()
+            .get(&destination)
+            .expect("stored cell");
+        assert!(stored == &expected_first);
+        assert_eq!(stored.cmp(&expected_first), std::cmp::Ordering::Equal);
+        assert_eq!(
+            stored.cmp(&expected_second),
+            expected_first.cmp(&expected_second)
+        );
+        assert_eq!(hash(stored), hash(&expected_first));
+        let StoredProgramPayload::Machine {
+            carrier,
+            written: WrittenMachineProducer::Read { read, .. },
+            output,
+        } = &stored.0.value
+        else {
+            panic!("stored read descriptor");
+        };
+        assert_eq!(*carrier, MachineIntegerType::UInt64);
+        assert_eq!(read.identity(), original.identity());
+        let (selected, address, actual_kind) = read.written_read_parts();
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!((address, actual_kind), (&source, kind));
+        assert!(output.get().is_none());
+        assert!(!input.has_cached_exact_read_word());
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(&crate::kernel::interned_load_contents(), loads);
+        if has_observation {
+            let observation = written_read_observation(read);
+            assert_eq!(observation.bytes, 8);
+            assert!(observation.origin.is_some());
+        }
+    }
+}
+
+#[test]
 fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
