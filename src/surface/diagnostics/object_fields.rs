@@ -83,7 +83,11 @@ pub(crate) fn enter_ambient_object_fields(
             let mut fields = Vec::new();
             collect_struct_fields(function, layout, "", 0, &mut fields, 0);
             let source = name.source_name().to_owned();
-            declare_local(&mut objects, name.binding().clone(), (source, layout.size_bytes(), fields));
+            declare_local(
+                &mut objects,
+                name.binding().clone(),
+                (source, layout.size_bytes(), fields),
+            );
         }
         let mut expressions = Vec::new();
         crate::languages::c::address_taken::child_statements(
@@ -101,7 +105,11 @@ pub(crate) fn enter_ambient_object_fields(
         let mut fields = Vec::new();
         collect_struct_fields(function, layout, "", 0, &mut fields, 0);
         let source = binding.source_name().to_owned();
-        declare_local(&mut objects, binding.clone(), (source, layout.size_bytes(), fields));
+        declare_local(
+            &mut objects,
+            binding.clone(),
+            (source, layout.size_bytes(), fields),
+        );
     }
     AMBIENT_OBJECT_FIELDS.with(|slot| *slot.borrow_mut() = Some(std::sync::Arc::new(objects)));
 }
@@ -373,10 +381,14 @@ pub(super) fn object_range_spelling(range: &MemoryRange) -> Option<String> {
             return Some(name.clone());
         }
         let mut matching = fields.iter().filter(|field| {
-            u64::from(field.offset) == start && u64::from(field.offset) + u64::from(field.width) == end
+            u64::from(field.offset) == start
+                && u64::from(field.offset) + u64::from(field.width) == end
         });
         let field = matching.next()?;
-        matching.next().is_none().then(|| format!("{name}.{}", field.path))
+        matching
+            .next()
+            .is_none()
+            .then(|| format!("{name}.{}", field.path))
     })
 }
 
