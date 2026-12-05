@@ -18155,10 +18155,9 @@ struct TypeParameterNames {
     // Rigid names of library instances, `Vec<uint32>`: opaque values of a
     // fixed width, not of a size Click does not know.
     library_instances: std::collections::BTreeSet<String>,
-    // Every other type, by name: the few interned types of one name are the
-    // only candidates a lookup compares, so finding a type does not scan
-    // every type the process has interned.
-    structural: std::collections::BTreeMap<String, Vec<TypeParameterName>>,
+    // Every other type, keyed by the type itself: a lookup is one probe,
+    // whatever other types of its name earlier programs interned.
+    structural: std::collections::BTreeMap<&'static AlgebraicType, TypeParameterName>,
     // The value types of symbolic layouts: one per layout, by its term name
     // `Cell<T>@k`, whose key `k` is the layout's content. Each keeps its
     // plain name, `Cell<T>`; only its size and alignment terms carry the
@@ -18169,15 +18168,13 @@ struct TypeParameterNames {
 
 impl TypeParameterNames {
     /// The interned type equal to `algebraic_type`, which is not rigid.
+    ///
+    /// The table lives for the process, so a lookup charges one unit
+    /// whether or not the type is already interned and whatever else is:
+    /// its charge does not depend on what earlier programs verified.
     fn structural(&self, algebraic_type: &AlgebraicType) -> Option<TypeParameterName> {
-        self.structural
-            .get(&algebraic_type.name)?
-            .iter()
-            .copied()
-            .find(|known| {
-                crate::instrumentation::record_deterministic_work(1);
-                *self.types[known.0 as usize] == *algebraic_type
-            })
+        crate::instrumentation::record_deterministic_work(1);
+        self.structural.get(algebraic_type).copied()
     }
 }
 
@@ -18256,17 +18253,12 @@ impl TypeParameterName {
             return known;
         }
         let id = Self(names.types.len() as u32);
-        names
-            .types
-            .push(Box::leak(Box::new(algebraic_type.clone())));
+        let interned: &'static AlgebraicType = Box::leak(Box::new(algebraic_type.clone()));
+        names.types.push(interned);
         if rigid {
             names.rigid.insert(algebraic_type.name.clone(), id);
         } else {
-            names
-                .structural
-                .entry(algebraic_type.name.clone())
-                .or_default()
-                .push(id);
+            names.structural.insert(interned, id);
         }
         id
     }
