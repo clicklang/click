@@ -96,6 +96,7 @@ impl Declared {
                 ),
                 spelled_local_types: Default::default(),
                 aggregate_parameters: Default::default(),
+                statement_declarations: None,
                 parameter_pointer_structs: Default::default(),
                 result_pointer_struct: None,
                 click_parameter_types: Default::default(),

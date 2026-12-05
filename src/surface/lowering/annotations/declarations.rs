@@ -37,6 +37,37 @@ pub(super) struct Declarations<'a> {
     /// The parameters the function takes by value as aggregates: an access
     /// through one projects its entry value rather than reading memory.
     pub(super) aggregate_parameters: Arc<BTreeSet<String>>,
+    /// The declarations in scope at each of the function's statements, where
+    /// a contract clause can name a body local under `at(region(N), ..)`.
+    pub(super) statement_declarations: Option<StatementDeclarations<'a>>,
+}
+
+/// The declarations the front end recorded in scope at each statement of a
+/// function, read through its source layout. The layout is built once, the
+/// first time a clause names a body local at a statement point.
+#[derive(Clone)]
+pub(super) struct StatementDeclarations<'a> {
+    function: &'a crate::languages::interface::ImportedFunction,
+    layout: Arc<std::sync::OnceLock<Option<SourceExecutionLayout>>>,
+}
+
+impl<'a> StatementDeclarations<'a> {
+    pub(super) fn of(function: &'a crate::languages::interface::ImportedFunction) -> Self {
+        Self {
+            function,
+            layout: Arc::default(),
+        }
+    }
+
+    /// The declared object type of the local `name` names at every point of
+    /// statement region `region`.
+    pub(super) fn local_type(&self, region: usize, name: &str) -> Option<ProgramType> {
+        self.layout
+            .get_or_init(|| SourceExecutionLayout::for_function(self.function).ok())
+            .as_ref()?
+            .region_declaration(region, name)?
+            .program_type()
+    }
 }
 
 impl<'a> AnnotationLowerer<'a> {
@@ -57,6 +88,7 @@ impl<'a> AnnotationLowerer<'a> {
             parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
             spelled_local_types: Default::default(),
             aggregate_parameters: self.aggregate_parameters.clone(),
+            statement_declarations: self.statement_declarations.clone(),
         }
     }
 }
@@ -121,6 +153,7 @@ impl Declarations<'static> {
                 .map(|parameter| parameter.name().to_string())
                 .collect::<BTreeSet<_>>()
                 .into(),
+            statement_declarations: None,
         }
     }
 }

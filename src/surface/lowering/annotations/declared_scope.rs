@@ -251,9 +251,27 @@ impl TypeScope for DeclaredScope<'_> {
         })))
     }
     fn point_local_type(&self, name: &str) -> Option<ProgramType> {
-        self.retained_states?
-            .get(self.point.as_ref()?)?
-            .local_object_type(name)
+        let point = self.point.as_ref()?;
+        if let Some(ty) = self
+            .retained_states
+            .and_then(|states| states.get(point))
+            .and_then(|state| state.local_object_type(name))
+        {
+            return Some(ty);
+        }
+        // With no state recorded there, a statement point's locals are the
+        // declarations the front end recorded in scope throughout it.
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: crate::surface::CodeRegionRef::Region(region),
+            ..
+        }) = point
+        else {
+            return None;
+        };
+        self.declarations
+            .statement_declarations
+            .as_ref()?
+            .local_type(*region, name)
     }
     /// Inside `at(selector, ..)` a call result is the one recorded at
     /// `selector`, as the lowering context's point environment reads it.
