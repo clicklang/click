@@ -217,3 +217,37 @@ fn charon_split_at_retained_pair_reads_and_writes_its_halves() {
         );
     }
 }
+
+/// A theorem argument names the binding its spelling resolves to where the
+/// theorem is applied, as a goal does: after `let (bytes, _rest) =
+/// bytes.split_at(2)`, `bytes.len()` is the local's length, 2, never the
+/// parameter's. The obligation `n <= 2` holds only for the local; `n <= 1`
+/// holds for neither and is refused as an unproved obligation stated in
+/// the same spelling.
+#[test]
+fn a_theorem_argument_names_the_local_that_shadows_a_slice_parameter() {
+    let p = gate_fixtures::project(
+        "shadowed-split",
+        "pub fn head(bytes: &[u8]) -> usize {\n    let (bytes, _rest) = bytes.split_at(2);\n    bytes.len()\n}\n",
+    );
+    let claim = |bound: u64| {
+        format!(
+            "verifying \"borrow.rs\";\n\
+             theorem small(n: uint64) {{ requires to_integer(n) <= {bound}; ensures n <= {bound}u64 by close(); }}\n\
+             fn head(bytes: &[u8]) -> usize {{\n    requires 2u64 <= bytes.len();\n    requires bytes.len() <= 9u64;\n    ensures true;\n}} by {{\n    \
+             step_until(statement(1).entry);\n    apply(small(bytes.len()));\n    step_until(function.exit);\n}}\n"
+        )
+    };
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&claim(2), &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let error = ProgramVerificationSession::new_program_prepared(&claim(1), &prepared)
+        .err()
+        .expect("the local's length is 2, which `n <= 1` excludes");
+    let rendered = format!("{error:?} {error}");
+    assert!(
+        rendered.contains("unproved obligation")
+            && rendered.contains("to_integer(program::bytes.len()) <= 1"),
+        "{rendered}"
+    );
+}
