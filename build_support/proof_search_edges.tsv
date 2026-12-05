@@ -426,8 +426,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_introduced_eq
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_introduced_equality_then_function_unfold_closure	try_function_unfold_solve_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_late_arithmetic_with_selected_premises	try_native_goal_by_integer_reading	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_late_arithmetic_with_selected_premises	try_wide_equality_through_integer	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_listed_operation_identities	driver	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_listed_operation_identities	prove_operation_identities	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	prove_operation_identities	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_by_integer_reading	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_by_integer_reading	equality_by_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_by_integer_reading	try_selected_arithmetic	1
@@ -452,7 +452,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_star
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_restated_constant_upper_bound	try_solve_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	driver	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_listed_operation_identities	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_cited_operation_identities	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_deduce_before_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	check_typed_atomic_solve_candidate	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	plan_solve_certificate	1
@@ -710,8 +710,8 @@ src/surface/proof/smart_closures/signed_intervals.rs	search	ProofSearch::prepare
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_closure	driver	3
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_closure	try_signed_definedness_closure	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_bounds	prepare_integer_read_domain	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_single_theorem_using	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_single_theorem_using	driver	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	try_single_theorem_using	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_single_theorem_using	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	driver	10
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	apply_integer_composition	1
 src/surface/proof/smart_closures/integer_composition.rs	search	ProofSearch::apply_integer_composition	try_signed_definedness_closure	1
@@ -1030,3 +1030,7 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_arithmetic	app
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::disequality_by_refutation	apply_cited_arithmetic	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	apply_cited_arithmetic	1
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	apply_cited_arithmetic	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	apply_cited_arithmetic	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theorem	driver	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_theorem_using_step	driver	1

@@ -252,7 +252,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// writes `{ rewrite(p, q); close(); }`.
     fn try_pointer_equality_rewrite_using(
         input: &Proof<'a>,
-        cited: &Option<Vec<CitedPremise>>,
+        cited: Option<&[CitedPremise]>,
         listed: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -12900,11 +12900,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
-        if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(search_input, surfaces)
-        {
+        // The listed spellings are lowered once; every strategy below cites
+        // the facts they name. A spelling that does not lower here cites
+        // nothing, and only a written theorem application can still read it.
+        let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
+        if let Some(closed) = crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(
+            search_input,
+            surfaces,
+            cited.as_deref(),
+        ) {
             return Some(closed);
         }
+        let Some(cited) = cited else {
+            return Self::try_single_theorem_using(search_input, surfaces, None);
+        };
         // What the closers above miss goes to the arithmetic engine, as
         // `arithmetic() using` sends it: a bound from the goal's own terms,
         // a sum or chain over the premises, or a refutation of
@@ -12912,26 +12921,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // so a goal they close keeps its expansion.
         search_input
             .driver()
-            .apply_step(ProofStep::ArithmeticUsing(surfaces.to_vec()))
+            .apply_cited_arithmetic(&cited)
             .ok()
             .filter(|closed| closed.is_complete() || closed.focused_discharged())
             .or_else(|| {
-                crate::kernel::search::ProofSearch::try_listed_operation_identities(
+                crate::kernel::search::ProofSearch::try_cited_operation_identities(
                     search_input,
-                    surfaces,
+                    &cited,
                 )
                 .ok()
                 .flatten()
             })
-            .or_else(|| Self::try_single_theorem_using(search_input, surfaces))
+            .or_else(|| Self::try_single_theorem_using(search_input, surfaces, Some(&cited)))
     }
 
     /// Discover one application, never its premises or a chain of lemmas.
     /// `ApplyTheoremUsing` receives only the written list, including argument
     /// guards, and retains the ordinary checked step for expansion.
+    /// With `cited`, the application cites those held facts; without, it
+    /// lowers the written `surfaces`.
     fn try_single_theorem_using(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
+        cited: Option<&[CitedPremise]>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_single_theorem_using");
@@ -12990,13 +13002,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         return None;
                     }
                 };
-                let step = ProofStep::ApplyPlannedTheorem {
-                    application,
-                    premises: surfaces.to_vec(),
+                let applied = match cited {
+                    Some(cited) => search_input
+                        .driver()
+                        .apply_cited_planned_theorem(application, cited),
+                    None => search_input
+                        .driver()
+                        .apply_step(ProofStep::ApplyPlannedTheorem {
+                            application,
+                            premises: surfaces.to_vec(),
+                        }),
                 };
-                if let Some(proof) =
-                    attempt::candidate_outcome(search_input.driver().apply_step(step)).ok()?
-                {
+                if let Some(proof) = attempt::candidate_outcome(applied).ok()? {
                     if proof.is_complete() || proof.focused_discharged() {
                         scope.succeed();
                         return Some(proof);
@@ -13035,12 +13052,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Establish the goal's machine-operation identities from only the
     /// listed bounds and type ranges, then retry arithmetic with those
     /// explicit identities. Each bound and identity remains in expansion.
-    pub(in crate::surface::proof) fn try_listed_operation_identities(
+    pub(in crate::surface::proof) fn try_cited_operation_identities(
         search_input: &Proof<'a>,
-        surfaces: &[SyntaxProposition],
+        cited: &[CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_listed_operation_identities");
+        crate::kernel::search::record_discovery("try_cited_operation_identities");
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), search_input.surface_goal())
         else {
             return Ok(None);
@@ -13048,7 +13065,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if integer_affine_claim(goal).is_none() {
             return Ok(None);
         }
-        let cited = search_input.cite_premises(surfaces, "operation identity premise")?;
         let premises = cited
             .iter()
             .map(|premise| premise.kernel.clone())
@@ -13057,24 +13073,29 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if identities.is_empty() {
             return Ok(None);
         }
-        let written =
-            written_integer_observations(std::iter::once(surface_goal).chain(surfaces.iter()));
+        let written = written_integer_observations(
+            std::iter::once(surface_goal).chain(cited.iter().map(|premise| &premise.spelling)),
+        );
         let identities = identities.iter().collect::<Vec<_>>();
         let Ok((proof, established)) =
             crate::kernel::search::ProofSearch::prove_operation_identities(
                 search_input,
                 &identities,
                 &written,
-                Some(&cited),
+                Some(cited),
             )?
         else {
             return Ok(None);
         };
-        let mut premises = surfaces.to_vec();
-        premises.extend(established.into_iter().map(|(_, surface)| surface));
+        let mut premises = cited.to_vec();
+        premises.extend(
+            established
+                .into_iter()
+                .map(|(kernel, spelling)| CitedPremise { kernel, spelling }),
+        );
         Ok(proof
             .driver()
-            .apply_step(ProofStep::ArithmeticUsing(premises))
+            .apply_cited_arithmetic(&premises)
             .ok()
             .filter(|closed| closed.is_complete() || closed.focused_discharged()))
     }
@@ -13614,6 +13635,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_deduce_before_arithmetic(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
+        cited: Option<&[CitedPremise]>,
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_deduce_before_arithmetic");
@@ -13622,8 +13644,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // A spelling that does not lower here cites nothing; the strategies
         // below then have no premises to use.
-        let cited = search_input.cite_premises(surfaces, "deduce premise").ok();
-        if let Some(cited) = &cited {
+        if let Some(cited) = cited {
             if let Ok(Some(closed)) = Self::try_widened_unsigned_sum_using(search_input, cited) {
                 return Some(closed);
             }
@@ -13922,7 +13943,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // A read through one side of a cited pointer equality may name a
             // store through the other side. The checked `rewrite` decides.
             if let Ok(Some(closed)) =
-                Self::try_pointer_equality_rewrite_using(&proof, &cited, &restricted)
+                Self::try_pointer_equality_rewrite_using(&proof, cited, &restricted)
             {
                 return Some(closed);
             }
