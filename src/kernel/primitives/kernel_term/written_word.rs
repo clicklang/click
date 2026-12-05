@@ -4,6 +4,7 @@ use crate::kernel::execution_value::{WrittenLeafBinary, WrittenOperandLeaf};
 use std::sync::OnceLock;
 
 mod compound;
+mod exact_key;
 mod predicate;
 use compound::WrittenCompound;
 pub(crate) use compound::WrittenCompoundPart;
