@@ -1196,6 +1196,23 @@ fn collect_integer_shared_carriers(
     }
 }
 
+/// Read the boxed machine leaves whose native replay is the retained scalar
+/// rewrite. Compound values and declared load names keep their native path.
+fn integer_call_machine_operand(
+    application: &SharedPureApplication,
+    index: usize,
+) -> Option<KernelTerm> {
+    let root = application
+        .written_machine_argument(index)?
+        .producer_root()?;
+    let supported = match root.node() {
+        KernelTermNode::MachineLiteral(_) | KernelTermNode::MemoryLoad { .. } => true,
+        KernelTermNode::Variable(variable) => !crate::kernel::is_load_variable(variable),
+        _ => false,
+    };
+    (supported && root.is_shared_machine_operand()).then_some(root)
+}
+
 fn collect_integer_carriers(
     term: &IntegerTerm,
     variables: &mut CarrierVariables,
@@ -1279,8 +1296,17 @@ fn collect_integer_carriers(
             }
         }
         IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
-                collect_argument_carriers(argument, variables, seen);
+            for index in 0..application.arity() {
+                if let Some(root) = integer_call_machine_operand(application, index) {
+                    if variables.visit() && variables.visit() {
+                        collect_machine_operand_carriers(
+                            MachineOperandView::Shared(&root),
+                            variables,
+                        );
+                    }
+                } else {
+                    collect_argument_carriers(application.argument(index), variables, seen);
+                }
                 if variables.exhausted() {
                     return;
                 }
@@ -5153,6 +5179,92 @@ impl<'a> TermRewrite<'a> {
         Some(result)
     }
 
+    fn mixed_integer_call_operands(
+        &self,
+        application: &SharedPureApplication,
+    ) -> Option<Vec<Option<KernelTerm>>> {
+        // An exact compound source has additional native spelling rules.
+        if renaming()
+            || self.bitvector.is_some_and(|(source, _)| {
+                source
+                    .variable()
+                    .is_none_or(crate::kernel::is_load_variable)
+            })
+        {
+            return None;
+        }
+        let mut boxed = false;
+        let mut descriptors = false;
+        let operands = (0..application.arity())
+            .map(|index| {
+                if let Some(root) = integer_call_machine_operand(application, index) {
+                    boxed = true;
+                    Some(Some(root))
+                } else {
+                    match application.descriptor_argument(index)? {
+                        PureFunctionArgument::Integer(_) => {}
+                        PureFunctionArgument::SharedMachine(word)
+                            if word
+                                .shared_operand()
+                                .zip(word.written_root())
+                                .is_some_and(|(shared, written)| shared.id() == written.id()) => {}
+                        _ => return None,
+                    }
+                    descriptors = true;
+                    Some(None)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (boxed && descriptors).then_some(operands)
+    }
+
+    fn replay_mixed_integer_call(
+        &mut self,
+        application: &SharedPureApplication,
+        operands: Vec<Option<KernelTerm>>,
+    ) -> Option<SharedPureApplication> {
+        use crate::kernel::ApplicationSlotRewrite as Rewrite;
+
+        let mut actions = Vec::with_capacity(operands.len());
+        for (index, operand) in operands.into_iter().enumerate() {
+            let action = if let Some(root) = operand {
+                let rewritten = self.shared_machine_operand(&root)?;
+                if rewritten.id() == root.id() {
+                    Rewrite::Keep
+                } else {
+                    Rewrite::BoxedMachine(rewritten)
+                }
+            } else {
+                let original = application.descriptor_argument(index)?;
+                let rewritten = self.argument(original);
+                let same_producer = match (original, &rewritten) {
+                    (
+                        PureFunctionArgument::Integer(before),
+                        PureFunctionArgument::Integer(after),
+                    ) => before.root().id() == after.root().id(),
+                    (
+                        PureFunctionArgument::SharedMachine(before),
+                        PureFunctionArgument::SharedMachine(after),
+                    ) => before
+                        .written_root()
+                        .zip(after.written_root())
+                        .is_some_and(|(before, after)| before.id() == after.id()),
+                    _ => unreachable!("admitted mixed Integer argument"),
+                };
+                if same_producer {
+                    Rewrite::Keep
+                } else {
+                    Rewrite::Descriptor(rewritten)
+                }
+            };
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            actions.push(action);
+        }
+        application.rebuild_slots(actions)
+    }
+
     fn argument(&mut self, a: &PureFunctionArgument) -> PureFunctionArgument {
         if self.checked_work_exhausted() {
             return exhausted_argument(a);
@@ -5493,6 +5605,17 @@ impl<'a> TermRewrite<'a> {
                 input().clone()
             }
             IntegerTerm::Variable(variable) => self.rewrite_integer_variable(*variable),
+            IntegerTerm::PureFunctionApplication(application)
+                if let Some(operands) = self.mixed_integer_call_operands(application) =>
+            {
+                let Some(rewritten) = self.replay_mixed_integer_call(application, operands) else {
+                    if self.refusal_status().is_none() {
+                        self.unsupported_integer_scope = true;
+                    }
+                    return exhausted_integer(input());
+                };
+                IntegerTerm::PureFunctionApplication(rewritten)
+            }
             IntegerTerm::PureFunctionApplication(application) => {
                 let mut arguments = Vec::with_capacity(application.arguments().len());
                 for argument in application.arguments() {

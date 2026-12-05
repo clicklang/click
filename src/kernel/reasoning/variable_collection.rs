@@ -4899,6 +4899,12 @@ impl RetainedIntegerScopeSummaries {
                 {
                     IntegerScopeSummary::integer_variable(*variable)
                 }
+                Node::MemoryLoad { .. }
+                    if let Some((_, address, _)) =
+                        MachineOperandView::Shared(term).written_read_parts() =>
+                {
+                    collect_pointer_scope_summary(address, &mut self.native)
+                }
                 Node::MachineObservation { format, operand } => {
                     if let Some(machine) =
                         SharedMachineIntegerTerm::from_shared(*format, operand.clone())
