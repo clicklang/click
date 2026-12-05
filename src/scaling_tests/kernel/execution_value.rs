@@ -611,22 +611,26 @@ fn algebraic_storage_keys_keep_growing_dags_shared_and_session_scoped() {
     }
 }
 
+/// Two producers of one logical algebraic value build distinct term DAGs.
+/// Their storage keys are hash-consed, so equality and ordering between them
+/// are a pointer comparison at every size, and a value that differs in one
+/// leaf is told apart without a walk proportional to the shared part.
 #[test]
-fn algebraic_storage_comparison_visits_shared_pairs_once() {
+fn algebraic_storage_comparison_is_constant_for_equal_dags() {
     use std::hash::Hash;
-    let mut previous = None;
+    let mut previous_miss = None;
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let native = KernelMatch::test_scrutinee(vec![]);
         // Two producers of one logical pointer: their handles, and so the
-        // two roots, are distinct.
-        let pointer = || {
+        // two roots, are distinct. A third root differs in its leaf.
+        let pointer = |variable| {
             Pointer::new(
-                Address::symbolic(Variable(998740)),
+                Address::symbolic(Variable(variable)),
                 ProgramType::Int32Pointer,
             )
         };
-        let mut roots = [pointer(), pointer()].map(|pointer| {
+        let mut roots = [pointer(998740), pointer(998740), pointer(998741)].map(|pointer| {
             KernelConstructor {
                 algebraic_type: native.algebraic_type.clone(),
                 variant: "Pointer".into(),
@@ -652,15 +656,58 @@ fn algebraic_storage_comparison_visits_shared_pairs_once() {
         for value in &values {
             value.hash(&mut std::collections::hash_map::DefaultHasher::new());
         }
-        let (order, work) =
-            crate::instrumentation::measure_deterministic_work(|| values[0].cmp(&values[1]));
+        let ((equal, order), work) = crate::instrumentation::measure_deterministic_work(|| {
+            (values[0] == values[1], values[0].cmp(&values[1]))
+        });
+        assert!(equal);
         assert!(order.is_eq());
-        assert!(work > 0);
-        if let Some(previous) = previous {
-            assert!(work <= 5 * previous, "{previous} -> {work}");
+        assert_eq!(work, 0, "equal keys compare by identity at size {size}");
+        let ((equal, order, reverse), miss) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                (
+                    values[0] == values[2],
+                    values[0].cmp(&values[2]),
+                    values[2].cmp(&values[0]),
+                )
+            });
+        assert!(!equal);
+        assert!(!order.is_eq());
+        assert_eq!(order, reverse.reverse());
+        // The first differing pair is reached through one spine per level.
+        if let Some(previous) = previous_miss {
+            assert!(miss <= 5 * previous, "{previous} -> {miss}");
         }
-        previous = Some(work);
+        previous_miss = Some(miss);
     }
+}
+
+/// A key interned before the session's key memos were cleared is not
+/// canonical in the new epoch, so it falls back to the structural comparison
+/// and still equals the same value interned afresh.
+#[test]
+fn algebraic_storage_keys_from_an_earlier_epoch_compare_structurally() {
+    use std::hash::Hash;
+    let native = KernelMatch::test_scrutinee(vec![]);
+    let mut root = KernelTermImport::default().algebraic(&native);
+    for _ in 0..16 {
+        root = KernelConstructor {
+            algebraic_type: native.algebraic_type.clone(),
+            variant: "Shared".into(),
+            fields: vec![root.clone(), root],
+        }
+        .into_term();
+    }
+    let earlier = {
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = StoredExecutionValue::from(ExecutionValue::Shared(root.clone()));
+        value.hash(&mut std::collections::hash_map::DefaultHasher::new());
+        value
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let later = StoredExecutionValue::from(ExecutionValue::Shared(root));
+    later.hash(&mut std::collections::hash_map::DefaultHasher::new());
+    assert_eq!(earlier, later);
+    assert!(earlier.cmp(&later).is_eq());
 }
 
 #[test]
