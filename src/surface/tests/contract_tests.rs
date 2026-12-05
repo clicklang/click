@@ -3567,6 +3567,40 @@ fn a_guard_over_a_stored_cell_keeps_its_read() {
     }
 }
 
+/// A resource instance a proof `let` binds raises as that binder: the
+/// fact `separate(r, memory(p->value))` after `let { rest: r } = unfold(t)`
+/// round-trips through Surface.
+#[test]
+fn a_let_bound_resource_instance_raises_as_its_binder() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_let_bound_resource_instance_raises_as_its_binder.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let separations = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(2) == Some("ResourceSeparate"))
+        .collect::<Vec<_>>();
+    assert!(
+        !separations.is_empty(),
+        "the separation fact is audited: {lines:#?}"
+    );
+    let differing = separations
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the let-bound instance round-trips: {differing:#?}"
+    );
+}
+
 /// A step that names its function binds no names for the call's
 /// arguments. The fact `unfold` adds about the produced instance's argument
 /// is spelled by the C local that holds that value, `target`, not by the
