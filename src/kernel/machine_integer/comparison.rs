@@ -1779,6 +1779,14 @@ pub(crate) fn narrow_comparison_as_int32(
             V::Shared(root) if root.is_shared_machine_operand() => {
                 root.checking_machine_cast(format, destination)
             }
+            V::Shared(root)
+                if matches!(root.node(), KernelTermNode::IntegerToMachine { destination, .. }
+                    if *destination == format)
+                    && root.ty() == &crate::kernel::KernelType::Program(format.program_type()) =>
+            {
+                // The conversion already owns its exact Integer producer.
+                root.clone().promote_narrow_to_int32(format)
+            }
             V::Shared(root) => {
                 let value = KernelTermExport::condition_machine_operand(root).ok()?;
                 KernelTerm::retained_machine_operand(destination, V::Old(&widen(&value)))
@@ -1865,6 +1873,57 @@ fn narrow_promotion_preserves_literal_signedness() {
             let promoted = narrow_comparison_as_int32(input).unwrap();
             assert_eq!(promoted.producer_view().constant(), Some(expected));
         }
+    }
+}
+
+#[test]
+fn narrow_promotion_keeps_the_opaque_integer_conversion_producer() {
+    use crate::kernel::{
+        Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory, Variable,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let cell = Address::symbolic(Variable(994_752));
+    let format = MachineIntegerType::Int32;
+    let read = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::Int32).unwrap();
+    let integer = SharedIntegerTerm::from(IntegerTerm::Machine(
+        SharedMachineIntegerTerm::from_shared(format, read.clone()).unwrap(),
+    ));
+    for (source, bits, promoted_bits) in [
+        (MachineIntegerType::Int8, 0xff, u32::MAX),
+        (MachineIntegerType::UInt16, 0xffff, 0xffff),
+    ] {
+        let conversion = KernelTerm::integer_to_machine(source, integer.root().clone()).unwrap();
+        assert!(!conversion.is_shared_machine_operand());
+        let literal = KernelTerm::machine_word(source, bits);
+        let relation = CompareRelation::LessEqual;
+        let comparison = KernelTerm::boolean_comparison_raw(
+            source,
+            relation,
+            [conversion.clone(), literal.clone()],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let widened = narrow_comparison_as_int32(BooleanOperandView::Shared(&comparison)).unwrap();
+        let (carrier, written_relation, [left, bound]) =
+            widened.producer_view().comparison().unwrap();
+        assert_eq!((carrier, written_relation), (format, relation));
+        let (written_source, operand) = left.narrow_widening32_operand().unwrap();
+        assert_eq!(written_source, source);
+        assert!(matches!(operand, MachineOperandView::Shared(root) if root == &conversion));
+        assert_eq!(bound.written_word32(), Some(promoted_bits));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+        assert!(narrow_comparison_as_int32(widened.producer_view()).is_none());
+
+        let [written_conversion, written_literal] =
+            [&conversion, &literal].map(|root| KernelTermExport::machine(root).unwrap());
+        let expected = widen_written_narrow_comparison(
+            source,
+            relation,
+            [&written_conversion, &written_literal],
+        );
+        assert!(widened.matches_written_field(&expected));
     }
 }
 
