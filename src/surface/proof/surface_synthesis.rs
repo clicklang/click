@@ -5646,6 +5646,29 @@ fn raise_kernel_term_dispatch(
         Node::BoolIf { arguments } | Node::MachineIf { arguments } => {
             let arm = |index: usize| {
                 let term = &arguments[index];
+                // Lowering joins the two arms at one format. A literal arm
+                // filed at a format its sibling arm's spelling does not lower
+                // at is spelled at that format, so the arms join again. A
+                // machine operation's spelling lowers at its own format,
+                // whatever format the conditional files it at.
+                let sibling = &arguments[3 - index];
+                let sibling_format = match sibling.node() {
+                    Node::MachineBinary { format, .. } => Some(*format),
+                    _ => match sibling.ty() {
+                        KernelType::Program(sibling_type) => {
+                            MachineIntegerType::from_program_type(*sibling_type)
+                        }
+                        _ => None,
+                    },
+                };
+                if let Node::MachineLiteral(literal) = term.node()
+                    && let Some(format) = sibling_format
+                    && term.ty() != &KernelType::Program(format.program_type())
+                {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        literal.value_at(format),
+                    )));
+                }
                 let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
                 // The signed 64-bit reading of an unsigned variable retains
                 // the word, so its name needs the arm's type on the surface.
@@ -5668,8 +5691,12 @@ fn raise_kernel_term_dispatch(
                     bound_variables,
                 ) {
                 condition
-            } else {
+            } else if matches!(arguments[0].node(), Node::BoolLiteral(_)) {
+                // A literal guard stays a retained comparison, `true == true`:
+                // bare `true` would lower to its selected arm alone.
                 bool_truth(recurse(&arguments[0])?)
+            } else {
+                raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)
             };
             SyntaxTerm::If {
                 condition: Box::new(condition),

@@ -368,6 +368,65 @@ theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
         );
     }
 
+    /// A function returning `(uint8) b` for a Boolean parameter `b` names
+    /// `b` by the parameter, not `result`: `result` is the converted word.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_converted_boolean_parameter_is_not_spelled_as_result() {
+        let c = "#include <stdbool.h>\nunsigned char bool_to_u8(bool b) { return b; }\n";
+        let source = r#"verifying "anchor.c";
+uint8 bool_to_u8(bool b) {
+    ensures b implies result == 1u8;
+    ensures not b implies result == 0u8;
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
+        });
+        assert!(
+            lines
+                .iter()
+                .all(|line| !line.starts_with("unlowered\t") && !line.contains("result == true")),
+            "{lines:#?}"
+        );
+    }
+
+    /// A guarded conditional over 64-bit words raises with its guard and its
+    /// literal arm as written, and lowers back to the same fact: the arm's
+    /// shift is owed only under the guard.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_guarded_64_bit_conditional_round_trips() {
+        let source = r#"function shifted_or_zero(a: uint64, d: uint64) -> uint64 {
+    if d < 64u64 { a << d } else { 0u64 }
+}
+theorem unfolded(a: uint64, d: uint64) {
+    ensures shifted_or_zero(a, d) == shifted_or_zero(a, d) by {
+        unfold(shifted_or_zero(a, d));
+        have shifted_or_zero(a, d) == (if d < 64u64 { a << d } else { 0u64 }) by close();
+        close();
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            lines.iter().any(|line| line.starts_with("same\t")
+                && line
+                    .split('\t')
+                    .nth(6)
+                    .is_some_and(|fact| fact.contains("if "))),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|line| !line.starts_with("unlowered\t")),
+            "{lines:#?}"
+        );
+    }
+
     /// Right after `step(Raw)` runs the callback to its return, before any
     /// tactic focuses that outcome, the step's fact about the returned value
     /// raises as `result` and lowers back to it in the step's own context.
