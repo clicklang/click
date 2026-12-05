@@ -4408,23 +4408,26 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
     let _entry = SynthesisEntryScope(SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry))));
     // A different binder registered this identity before the current contract.
     model_fields::register_instance_spelling(identity, "after");
-    for (field_index, (variable, field)) in [(model_variable, "model"), (size, "size")]
-        .into_iter()
-        .enumerate()
-    {
-        model_fields::register_model_field_variable(
-            variable,
-            ModelFieldOrigin {
-                identity,
-                field: field.into(),
-                field_index,
-                minted_by: ModelMint::ContractEntry { owner: "t".into() },
-                minted_at: None,
-                holder: None,
-            },
-        );
-    }
-    let current = ExecutionState::new();
+    let mut current = ExecutionState::new();
+    current.record_model_field_origins(
+        [(model_variable, "model"), (size, "size")]
+            .into_iter()
+            .enumerate()
+            .map(|(field_index, (variable, field))| {
+                (
+                    variable,
+                    ModelFieldOrigin {
+                        identity,
+                        field: field.into(),
+                        field_index,
+                        minted_by: ModelMint::ContractEntry { owner: "t".into() },
+                        minted_at: None,
+                        mint_id: None,
+                        holder: None,
+                    },
+                )
+            }),
+    );
     let model = synthesize_surface_algebraic(
         &model,
         ParameterBinding::default(),
@@ -4443,6 +4446,97 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
             "{inner:?}"
         );
     }
+}
+
+#[test]
+fn a_mint_is_named_at_the_innermost_transition_that_made_it_in_any_recording_order() {
+    // A statement (region 2) whose call (region 3) mints `call`; a loop
+    // whose head mints `head`, whose body (region 4) mints `body`, and whose
+    // exit joins `join`. Each mint is named by the narrowest recorded
+    // transition whose span of the path's log holds it, so the recording
+    // order does not matter.
+    use crate::kernel::model_fields::MintId;
+    let mint = |index: u64| MintId::for_test(931_000 + index);
+    let (call, head, body, join) = (mint(1), mint(2), mint(3), mint(4));
+    let after = |state: &ExecutionState, minted: MintId| {
+        let mut state = state.clone();
+        state.record_mint(Some(minted), []);
+        state
+    };
+    let at = |region, kind| ProgramPointSelector::from(ProgramPointRef { region, kind });
+    let entry = ExecutionState::new();
+    let called = after(&entry, call);
+    let headed = after(&called, head);
+    let bodied = after(&headed, body);
+    let exited = after(&headed, join);
+    let points = [
+        (
+            at(CodeRegionRef::Region(2), ProgramPointKind::Entry),
+            &entry,
+        ),
+        (
+            at(CodeRegionRef::Region(3), ProgramPointKind::Entry),
+            &entry,
+        ),
+        (
+            at(CodeRegionRef::Region(3), ProgramPointKind::Exit),
+            &called,
+        ),
+        (
+            at(CodeRegionRef::Region(2), ProgramPointKind::Exit),
+            &called,
+        ),
+        (at(CodeRegionRef::Loop(0), ProgramPointKind::Entry), &called),
+        (at(CodeRegionRef::Loop(0), ProgramPointKind::Head), &headed),
+        (
+            at(CodeRegionRef::Region(4), ProgramPointKind::Entry),
+            &headed,
+        ),
+        (
+            at(CodeRegionRef::Region(4), ProgramPointKind::Exit),
+            &bodied,
+        ),
+        (at(CodeRegionRef::Loop(0), ProgramPointKind::Exit), &exited),
+    ];
+    let expected = [
+        (call, at(CodeRegionRef::Region(3), ProgramPointKind::Exit)),
+        (head, at(CodeRegionRef::Loop(0), ProgramPointKind::Head)),
+        (body, at(CodeRegionRef::Region(4), ProgramPointKind::Exit)),
+        (join, at(CodeRegionRef::Loop(0), ProgramPointKind::Exit)),
+    ];
+    // Entries first, then the exits forwards and backwards.
+    let (entries, exits): (Vec<_>, Vec<_>) = points.iter().partition(|(selector, _)| {
+        matches!(
+            selector,
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                kind: ProgramPointKind::Entry,
+                ..
+            })
+        )
+    });
+    for exits in [exits.clone(), exits.into_iter().rev().collect()] {
+        let mut recorded_states = RecordedStates::new();
+        for (selector, state) in entries.iter().chain(&exits) {
+            recorded_states.insert(selector.clone(), (*state).clone());
+        }
+        for (minted, selector) in &expected {
+            assert_eq!(
+                recorded_states
+                    .minted_point(*minted)
+                    .map(|(named, _)| named),
+                Some(selector.clone()),
+                "{minted:?}"
+            );
+        }
+    }
+    // A sibling path that made no mint names none of these.
+    let mut sibling = RecordedStates::new();
+    sibling.insert(
+        at(CodeRegionRef::Region(3), ProgramPointKind::Entry),
+        entry.clone(),
+    );
+    sibling.insert(at(CodeRegionRef::Region(3), ProgramPointKind::Exit), entry);
+    assert!(sibling.minted_point(call).is_none());
 }
 
 #[test]
@@ -4478,13 +4572,14 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
         )
     };
-    // The head's state, at its own program point.
-    let head = holding(earlier).with_memory(SymbolicMemory::new());
+    // The loop's entry, and the head's state, which logs the head's mint.
+    let mint = crate::kernel::model_fields::MintId::for_test(930_100);
+    let entry = ExecutionState::new().with_memory(SymbolicMemory::new());
+    let mut head = holding(earlier).with_memory(SymbolicMemory::new());
     let minted_at = head.observation_point_id();
     assert!(minted_at.is_some());
-    crate::kernel::model_fields::register_instance_spelling(identity, "o");
-    for (value, minted_at) in [(earlier, minted_at), (later, None)] {
-        crate::kernel::model_fields::register_model_field_variable(
+    let origin = |value, minted_at, mint_id| {
+        (
             value,
             crate::kernel::model_fields::ModelFieldOrigin {
                 identity,
@@ -4492,22 +4587,37 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
                 minted_at,
+                mint_id,
                 holder: None,
             },
-        );
-    }
+        )
+    };
+    head.record_mint(Some(mint), [origin(earlier, minted_at, Some(mint))]);
+    crate::kernel::model_fields::register_instance_spelling(identity, "o");
     let point = |index| {
         ProgramPointSelector::from(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,
         })
     };
-    let now = holding(later);
+    // The path goes on from the head, and mints `later` after it.
+    let mut now = holding(later);
+    now.record_model_field_origins([
+        origin(earlier, minted_at, Some(mint)),
+        origin(later, None, None),
+    ]);
     let mut recorded_states = RecordedStates::new();
     let head_point = ProgramPointSelector::from(ProgramPointRef {
         region: CodeRegionRef::Loop(0),
         kind: ProgramPointKind::Head,
     });
+    recorded_states.insert(
+        ProgramPointRef {
+            region: CodeRegionRef::Loop(0),
+            kind: ProgramPointKind::Entry,
+        },
+        entry,
+    );
     recorded_states.insert(head_point.clone(), head.clone());
     // The body's first entry shares the head's point id and is recorded
     // after it; the mint stays named at the head.

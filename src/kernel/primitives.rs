@@ -11654,6 +11654,102 @@ pub struct ExecutionState {
     pub(crate) aggregate_step_objects: crate::persistent::PersistentMap<u32, Address>,
     /// Literal values of this frame. Objects themselves have static storage duration.
     pub(crate) literal_values: Arc<PersistentMap<StringLiteralId, StoredExecutionValue>>,
+    /// The mints this path has made, in the order it made them
+    /// (`crate::kernel::model_fields::MintId`). Provenance only.
+    pub(crate) mint_log: MintLog,
+}
+
+/// The mints one path has made, oldest first. A fork shares the log, and each
+/// path then appends only its own mints, so a mint is in the log of exactly
+/// the states descended from the one that made it; nothing ever merges two
+/// logs. The surface names each mint at the narrowest recorded transition
+/// whose span of this log holds it.
+///
+/// The log also carries what each model-field variable this path minted
+/// stands for (`crate::kernel::model_fields::ModelFieldOrigin`), written by
+/// the step that minted it and by a later step that moved it, so a reader of
+/// a state finds the origin of a value it holds in one lookup and a sibling
+/// path's mints are not in it. Provenance only: two states compare, hash and
+/// order alike whatever their logs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MintLog {
+    mints: imbl::Vector<crate::kernel::model_fields::MintId>,
+    origins: PersistentMap<Variable, Arc<crate::kernel::model_fields::ModelFieldOrigin>>,
+}
+
+impl MintLog {
+    pub(crate) fn len(&self) -> usize {
+        self.mints.len()
+    }
+
+    /// What a model-field variable this path minted stands for: one lookup.
+    pub(crate) fn origin(
+        &self,
+        variable: Variable,
+    ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
+        self.origins.get(&variable).map(Arc::as_ref)
+    }
+
+    /// The comparisons one origin lookup makes, for scaling regressions.
+    #[cfg(test)]
+    pub(crate) fn origin_lookup_comparisons(&self, variable: Variable) -> usize {
+        self.origins.lookup_comparisons(&variable)
+    }
+
+    /// Records the origins of the variables a mint drew. A variable keeps the
+    /// origin of the mint that first drew it on this path.
+    fn record_origins(
+        &mut self,
+        origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+    ) {
+        for (variable, origin) in origins {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.origins.get(&variable).is_none() {
+                self.origins.insert(variable, Arc::new(origin));
+            }
+        }
+    }
+
+    /// The mints made at positions `range` of this log.
+    pub(crate) fn made_in(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = &crate::kernel::model_fields::MintId> {
+        self.mints.focus().narrow(range).into_iter()
+    }
+
+    /// Whether this log continues `earlier`: it has at least its entries and
+    /// agrees on its last one. A constant-cost check of the shared prefix.
+    pub(crate) fn continues(&self, earlier: &Self) -> bool {
+        let Some(last) = earlier.len().checked_sub(1) else {
+            return true;
+        };
+        self.mints.get(last).is_some() && self.mints.get(last) == earlier.mints.get(last)
+    }
+}
+
+impl PartialEq for MintLog {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for MintLog {}
+
+impl std::hash::Hash for MintLog {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl PartialOrd for MintLog {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MintLog {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 /// A reference at a written call.
@@ -11971,6 +12067,87 @@ impl ProgramExpression {
 }
 
 impl ExecutionState {
+    /// Logs a mint this path just made, with the origins of the field
+    /// variables it drew: the only way a log's mints grow.
+    pub(crate) fn record_mint(
+        &mut self,
+        mint: Option<crate::kernel::model_fields::MintId>,
+        origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+    ) {
+        if let Some(mint) = mint {
+            self.mint_log.mints.push_back(mint);
+        }
+        self.mint_log.record_origins(origins);
+    }
+
+    /// Stand for a path that went on to `path`: a function-exit frontier
+    /// keeps its entry frame as its state, but the returned path made the
+    /// mints the returning statement's facts are stated over.
+    pub(crate) fn carry_mints_of(&mut self, path: &ExecutionState) {
+        self.mint_log = path.mint_log.clone();
+    }
+
+    /// [`Self::carry_mints_of`] for several returned paths of one statement:
+    /// only when every path made the same mints, so their facts are stated
+    /// over one log. Work is one comparison per path's mints.
+    pub(crate) fn carry_mints_shared_by(&mut self, paths: &[&ExecutionState]) {
+        let Some((first, rest)) = paths.split_first() else {
+            return;
+        };
+        if rest
+            .iter()
+            .all(|path| path.mint_log.mints == first.mint_log.mints)
+        {
+            self.carry_mints_of(first);
+        }
+    }
+
+    /// Records the origins of field variables a mint outside execution drew
+    /// for this path: a contract's entry model, or a join interface's.
+    pub(crate) fn record_model_field_origins(
+        &mut self,
+        origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
+    ) {
+        self.mint_log.record_origins(origins);
+    }
+
+    /// What a model-field variable this path minted stands for.
+    pub(crate) fn model_field_origin(
+        &self,
+        variable: Variable,
+    ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
+        self.mint_log.origin(variable)
+    }
+
+    /// Records that a fold placed a minted field variable in another
+    /// instance's field. The value keeps its mint's reason; its spelling now
+    /// names the instance that holds it. One lookup and one insert.
+    pub(crate) fn record_folded_model_field(
+        &mut self,
+        variable: Variable,
+        holder: crate::kernel::model_fields::ModelFieldHolder,
+    ) {
+        let Some(origin) = self.mint_log.origin(variable) else {
+            return;
+        };
+        // A contract's entry model is always `old(owner.field)`, wherever it
+        // is held; nothing new names it.
+        if matches!(
+            origin.minted_by,
+            crate::kernel::model_fields::ModelMint::ContractEntry { .. }
+        ) || origin.current_holder() == holder
+        {
+            return;
+        }
+        let mut moved = origin.clone();
+        moved.holder = Some(holder);
+        self.mint_log.origins.insert(variable, Arc::new(moved));
+    }
+
+    pub(crate) fn mint_log(&self) -> &MintLog {
+        &self.mint_log
+    }
+
     /// Records the term call `call` of the running statement returned.
     pub(super) fn set_step_result(&mut self, call: u32, value: ProgramValue) {
         self.set_retained_step_result(call, value.into());
@@ -13354,17 +13531,21 @@ pub(crate) struct IntroducedAt {
     /// spelling depends on `minted_by`.
     pub(crate) point: crate::kernel::program_point::ProgramPointId,
     pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+    /// The mint itself, which the path that made it logs.
+    pub(crate) mint_id: Option<crate::kernel::model_fields::MintId>,
 }
 
 impl InstanceIntroduction {
     pub(crate) fn at(
         point: Option<crate::kernel::program_point::ProgramPointId>,
         minted_by: &crate::kernel::model_fields::ModelMint,
+        mint_id: Option<crate::kernel::model_fields::MintId>,
     ) -> Self {
         Self(point.map(|point| {
             Arc::new(IntroducedAt {
                 point,
                 minted_by: minted_by.clone(),
+                mint_id,
             })
         }))
     }

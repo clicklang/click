@@ -238,7 +238,7 @@ impl MemoryStateLabels {
 
     fn name_result_variable(&mut self, variable: Variable) {
         if crate::kernel::registered_load_for_variable(&variable).is_none()
-            && crate::kernel::model_fields::model_field_surface(variable).is_none()
+            && self.model_field_surface(variable).is_none()
         {
             self.source_name(variable, "result".into());
         }
@@ -477,6 +477,19 @@ impl MemoryStateLabels {
         if self.naming.is_none() {
             self.naming = names.naming;
         }
+    }
+
+    /// What a model-field variable the rendered state's path minted stands
+    /// for: one lookup in that state's mint log.
+    pub(crate) fn model_field_origin(
+        &self,
+        variable: Variable,
+    ) -> Option<&crate::kernel::model_fields::ModelFieldOrigin> {
+        self.current_state.as_ref()?.model_field_origin(variable)
+    }
+
+    pub(crate) fn model_field_surface(&self, variable: Variable) -> Option<String> {
+        self.model_field_origin(variable)?.surface()
     }
 
     pub(crate) fn register_current_state(&mut self, state: &ExecutionState) {
@@ -971,14 +984,14 @@ impl MemoryStateLabels {
     }
 
     /// A field name denotes the value currently held by that resource. The
-    /// mint registry alone cannot name a field that was replaced or consumed.
+    /// value's origin alone cannot name a field that was replaced or consumed.
     fn current_algebraic_field_name(
         &self,
         variable: Variable,
         term: &AlgebraicTerm,
     ) -> Option<String> {
         use crate::kernel::{ResourceFieldValue, model_fields};
-        let holder = model_fields::registered_model_field_origin(variable)?.current_holder();
+        let holder = self.model_field_origin(variable)?.current_holder();
         let instance = self
             .current_state
             .as_ref()?
@@ -2692,19 +2705,17 @@ impl Renderer<'_> {
             // An Integer model field prints as the field it is; the mint
             // registered it, because the value lives inside the instance fact
             // and the term carries nothing to recover it from.
-            IntegerTerm::Variable(variable) => {
-                match crate::kernel::model_fields::model_field_surface(*variable) {
-                    Some(spelling) if self.trace_facts => {
-                        let name = self.variable_name(*variable, "integer");
-                        self.fmt(format_args!("{name}={spelling}"));
-                    }
-                    Some(spelling) => self.push(&spelling),
-                    None => {
-                        let name = self.variable_name(*variable, "integer");
-                        self.push(&name);
-                    }
+            IntegerTerm::Variable(variable) => match self.labels.model_field_surface(*variable) {
+                Some(spelling) if self.trace_facts => {
+                    let name = self.variable_name(*variable, "integer");
+                    self.fmt(format_args!("{name}={spelling}"));
                 }
-            }
+                Some(spelling) => self.push(&spelling),
+                None => {
+                    let name = self.variable_name(*variable, "integer");
+                    self.push(&name);
+                }
+            },
             IntegerTerm::Machine(value) => self.integer_observation(value),
             IntegerTerm::Negate(value) => {
                 self.push("(-");
@@ -3079,9 +3090,7 @@ impl Renderer<'_> {
                 } else {
                     let name = self.variable_name(variable, "value");
                     self.push(&name);
-                    if let Some(spelling) =
-                        crate::kernel::model_fields::model_field_surface(variable)
-                    {
+                    if let Some(spelling) = self.labels.model_field_surface(variable) {
                         self.push("=");
                         self.push(&spelling);
                     }
@@ -4139,26 +4148,32 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let identity = crate::kernel::InstanceId::from_variable(Variable(988000));
         crate::kernel::model_fields::register_instance_spelling(identity, "c");
-        for variable in [
-            Variable(988001),
-            Variable(988002),
-            Variable(988003),
-            Variable(988004),
-        ] {
-            crate::kernel::model_fields::register_model_field_variable(
-                variable,
-                crate::kernel::model_fields::ModelFieldOrigin {
-                    identity,
-                    field: "value".into(),
-                    field_index: 0,
-                    minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
-                        callee: "increment".into(),
+        // The rendered state's path minted each of them.
+        let mut state = ExecutionState::new();
+        state.record_model_field_origins(
+            [
+                Variable(988001),
+                Variable(988002),
+                Variable(988003),
+                Variable(988004),
+            ]
+            .map(|variable| {
+                (
+                    variable,
+                    crate::kernel::model_fields::ModelFieldOrigin {
+                        identity,
+                        field: "value".into(),
+                        field_index: 0,
+                        minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
+                            callee: "increment".into(),
+                        },
+                        minted_at: None,
+                        mint_id: None,
+                        holder: None,
                     },
-                    minted_at: None,
-                    holder: None,
-                },
-            );
-        }
+                )
+            }),
+        );
         let fact = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
@@ -4183,6 +4198,7 @@ mod tests {
         );
         let _typed = super::TypedNotationScope::enter();
         let mut labels = MemoryStateLabels::default();
+        labels.register_current_state(&state);
         let rendered = super::render_proposition_labeled(&fact, &mut labels);
         assert!(rendered.contains("value A=c.value"), "{rendered}");
         assert!(rendered.contains("value B=c.value"), "{rendered}");

@@ -814,7 +814,7 @@ pub(crate) fn same_at_states(
     Sameness::Unknown {
         at: None,
         why: Stop {
-            change: replacing_change(left_version, right_version),
+            change: replacing_change((left_version, left), (right_version, right)),
             reason: StopReason::DifferentVersion,
         },
     }
@@ -826,14 +826,21 @@ pub(crate) fn same_at_states(
 /// other side's mint is the step that replaced it. Where neither side was
 /// minted as an arbitrary model — a folded constant, a value an `ensures`
 /// relates — nothing is claimed.
-fn replacing_change(left: &Version, right: &Version) -> Change {
+/// Each value's origin is read from the state that holds it, whose path
+/// minted it: one lookup per side.
+fn replacing_change(
+    (left, left_state): (&Version, StatePoint<'_>),
+    (right, right_state): (&Version, StatePoint<'_>),
+) -> Change {
     let (Version::Field(left), Version::Field(right)) = (left, right);
-    let mint = |value: &AlgebraicValue| {
-        crate::kernel::model_fields::algebraic_value_variable(value)
-            .and_then(crate::kernel::model_fields::registered_model_field_origin)
-            .map(|origin| origin.minted_by)
+    let mint = |value: &AlgebraicValue, point: StatePoint<'_>| {
+        let variable = crate::kernel::model_fields::algebraic_value_variable(value)?;
+        point
+            .state()
+            .model_field_origin(variable)
+            .map(|origin| origin.minted_by.clone())
     };
-    let replaced = [mint(left), mint(right)]
+    let replaced = [mint(left, left_state), mint(right, right_state)]
         .into_iter()
         .flatten()
         .find(|mint| {

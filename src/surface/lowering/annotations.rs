@@ -576,6 +576,21 @@ pub(in crate::surface) fn check_resource_field_schemas(
 /// starts for the same reason. One insert per field of each declared binder,
 /// over the clause list the verification is about to walk anyway.
 pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) {
+    entry_model_field_origins(function);
+}
+
+/// The origins of one verified function's entry model fields, for the
+/// claim's caller state to record (`ExecutionState::record_model_field_origins`),
+/// so every state on its paths spells them `old(c.rank)`. Registers each
+/// binder's instance spelling as it goes. One entry per field of each
+/// declared binder.
+pub(in crate::surface) fn entry_model_field_origins(
+    function: &FunctionBlock,
+) -> Vec<(
+    crate::kernel::Variable,
+    crate::kernel::model_fields::ModelFieldOrigin,
+)> {
+    let mut origins = Vec::new();
     let bindings = function
         .requires
         .iter()
@@ -625,7 +640,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
             let Some(variable) = crate::kernel::algebraic_value_variable(value) else {
                 continue;
             };
-            crate::kernel::model_fields::register_model_field_variable(
+            origins.push((
                 variable,
                 crate::kernel::model_fields::ModelFieldOrigin {
                     identity: instance,
@@ -636,12 +651,14 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
-            );
+            ));
         }
         crate::kernel::model_fields::register_instance_spelling(instance, &spelling);
     }
+    origins
 }
 
 fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {

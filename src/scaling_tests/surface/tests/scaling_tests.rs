@@ -10721,7 +10721,6 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 
 #[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
-    use crate::kernel::Variable;
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();
         let value = |index| ProgramValue::bool_variable(Variable(700_000 + index));
@@ -12264,14 +12263,107 @@ fn struct_copy_field_equalities_expand_and_replay() {
 }
 
 #[test]
-fn a_mint_point_is_named_and_found_in_constant_work_as_recorded_states_grow() {
-    use crate::kernel::SymbolicMemory;
-    use crate::kernel::model_fields::ModelMint;
+fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_their_path() {
+    use crate::kernel::Variable;
+    use crate::kernel::model_fields::{MintId, ModelFieldOrigin, ModelMint};
+    let origin = |variable: u64| {
+        (
+            Variable(variable),
+            ModelFieldOrigin {
+                identity: crate::kernel::InstanceId::from_variable(Variable(960_000)),
+                field: "count".into(),
+                field_index: 0,
+                minted_by: ModelMint::LoopHead,
+                minted_at: None,
+                mint_id: None,
+                holder: None,
+            },
+        )
+    };
+    for size in [16usize, 64, 256, 1024] {
+        // A path whose calls each mint one field, and a sibling path from the
+        // same start that mints its own.
+        let mut state = ExecutionState::new();
+        let mut sibling = state.clone();
+        for index in 0..size as u64 {
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                state.record_mint(
+                    Some(MintId::for_test(961_000 + index)),
+                    [origin(970_000 + index)],
+                );
+            });
+            assert!(work <= 2, "{size}: recording one origin {work}");
+            sibling.record_mint(
+                Some(MintId::for_test(981_000 + index)),
+                [origin(990_000 + index)],
+            );
+        }
+        // Each path finds its own origins with logarithmically many
+        // comparisons, and none of the sibling's.
+        let bound = 2 * (usize::BITS - size.leading_zeros()) as usize + 2;
+        for variable in [
+            970_000,
+            970_000 + size as u64 / 2,
+            970_000 + size as u64 - 1,
+        ] {
+            assert!(state.model_field_origin(Variable(variable)).is_some());
+            assert!(sibling.model_field_origin(Variable(variable)).is_none());
+            let comparisons = state
+                .mint_log()
+                .origin_lookup_comparisons(Variable(variable));
+            assert!(
+                comparisons <= bound,
+                "{size}: lookup {comparisons} > {bound}"
+            );
+        }
+        // The preservation pass records the head before the loop's entry;
+        // recording the entry names the head's mint, in constant work.
+        let mint = MintId::for_test(999_000);
+        let entry = state.clone();
+        let mut head = state;
+        head.record_mint(Some(mint), [origin(999_001)]);
+        let head_point = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Loop(0),
+            kind: ProgramPointKind::Head,
+        });
+        let mut recorded_states = RecordedStates::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states.insert(head_point.clone(), head.clone());
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Loop(0),
+                    kind: ProgramPointKind::Entry,
+                },
+                entry.clone(),
+            );
+        });
+        assert!(work <= 8, "{size}: recording {work}");
+        assert_eq!(
+            recorded_states
+                .minted_point(mint)
+                .map(|(selector, _)| selector),
+            Some(head_point)
+        );
+    }
+}
+
+#[test]
+fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow() {
+    use crate::kernel::Variable;
+    use crate::kernel::model_fields::MintId;
     for size in [16usize, 64, 256, 1024] {
         let mut recorded_states = RecordedStates::new();
         let mut state = ExecutionState::new();
+        // Unrelated statements, each with a call that mints.
         for index in 0..size {
-            state = state.with_memory(SymbolicMemory::new());
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index),
+                    kind: ProgramPointKind::Entry,
+                },
+                state.clone(),
+            );
+            state.record_mint(Some(MintId::for_test(940_000 + index as u64)), []);
             recorded_states.insert(
                 ProgramPointRef {
                     region: CodeRegionRef::Region(index),
@@ -12280,27 +12372,28 @@ fn a_mint_point_is_named_and_found_in_constant_work_as_recorded_states_grow() {
                 state.clone(),
             );
         }
-        let head = state.with_memory(SymbolicMemory::new());
-        let minted_at = head.observation_point_id().unwrap();
+        let mint = MintId::for_test(950_000);
+        let entry = state.clone();
+        let mut head = state;
+        head.record_mint(Some(mint), []);
         let head_point = ProgramPointSelector::from(ProgramPointRef {
             region: CodeRegionRef::Loop(0),
             kind: ProgramPointKind::Head,
         });
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            recorded_states.insert(head_point.clone(), head.clone());
-            // The body's first entry shares the head's point id.
             recorded_states.insert(
                 ProgramPointRef {
-                    region: CodeRegionRef::Region(size),
+                    region: CodeRegionRef::Loop(0),
                     kind: ProgramPointKind::Entry,
                 },
-                head.clone(),
+                entry.clone(),
             );
+            recorded_states.insert(head_point.clone(), head.clone());
         });
         assert!(work <= 8, "{size}: recording {work}");
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             recorded_states
-                .minted_point(minted_at, &ModelMint::LoopHead)
+                .minted_point(mint)
                 .map(|(selector, _)| selector)
         });
         assert_eq!(found, Some(head_point));

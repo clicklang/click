@@ -964,6 +964,12 @@ fn prove_claims_by_checked_tactics(
         .map_err(|error| {
             classify_contract_entry_error(error.at_declaration(function_block.signature().name()))
         })?;
+    // The contract's entry models are on every path from the caller state,
+    // spelled `old(c.rank)`.
+    let mut state = state;
+    state.record_model_field_origins(crate::surface::lowering::entry_model_field_origins(
+        function_block,
+    ));
     // A shared context was built for an earlier claim; name this function's
     // parameters for diagnostics as building it would have.
     crate::surface::proof_diagnostics::render::enter_ambient_naming(

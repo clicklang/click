@@ -200,7 +200,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     resource: declared,
                 } if binding.schema.is_some() => {
                     let schema = binding.schema.as_ref().expect("checked just above");
-                    let (fields, next) = crate::kernel::interface_join_instance_fields(
+                    let (fields, next, mint, origins) = crate::kernel::interface_join_instance_fields(
                         schema,
                         binding.instance()?,
                         join_kernel_variable_mark,
@@ -212,6 +212,8 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                         ))
                     })?;
                     join_kernel_variable_mark = next;
+                    // The rejoined path made this mint.
+                    abstract_state.record_mint(Some(mint), origins);
                     with_fresh_model = ResourceClause::Named {
                         binding: ResourceInstanceBinding {
                             fields: Some(fields),
@@ -2542,6 +2544,19 @@ fn execute_step_from_frontier_position_selecting_path(
                     _ => None,
                 })
         });
+        // The function-exit frontier keeps its entry frame as its state; it
+        // stands for the returned paths when they made the same mints.
+        let mut execution_state = execution_start_state.clone();
+        execution_state.carry_mints_shared_by(
+            &transitions
+                .iter()
+                .filter_map(|transition| match &transition.outcome {
+                    StatementOutcome::Return { state, .. }
+                    | StatementOutcome::Throw { state, .. } => Some(&**state),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        );
         let mut completed_outcomes = Vec::new();
         let mut terminal_cases = Vec::new();
         let retain_terminal_cases = matches!(step_statement, ProgramStatement::Return(_));
@@ -2619,7 +2634,6 @@ fn execute_step_from_frontier_position_selecting_path(
                 kind: ProgramPointKind::Exit,
             });
         }
-        let execution_state = execution_start_state.clone();
         set_function_exit_execution(
             &mut execution.core.frontier,
             claim_label.printed(),
@@ -3573,7 +3587,12 @@ fn apply_certified_statement_successor(
                         kind: ProgramPointKind::Exit,
                     });
                 }
-                let execution_state = execution_start_state.clone();
+                let mut execution_state = execution_start_state.clone();
+                if let StatementOutcome::Return { state, .. }
+                | StatementOutcome::Throw { state, .. } = &outcome
+                {
+                    execution_state.carry_mints_of(state);
+                }
                 set_function_exit_execution(
                     &mut execution.core.frontier,
                     claim_label.printed(),

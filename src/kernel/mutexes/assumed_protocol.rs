@@ -172,6 +172,14 @@ impl AssumedMutexProtocol {
             })?;
         let evidence = self.evidence(borrows, transition, &next)?;
         let mut state = state.clone();
+        if let Some(payload) = &payload {
+            state.record_mint(
+                payload
+                    .introduction()
+                    .and_then(|introduced| introduced.mint_id),
+                crate::kernel::model_fields::minted_instance_origins(payload),
+            );
+        }
         state.resources = if let Some(payload) = &payload {
             resources
                 .try_compose_with_facts_delaying_normalization(
@@ -663,14 +671,17 @@ pub(super) fn mint_protected_instance(
             callee: Arc::from("pthread_mutex_lock"),
         },
         minted_at: acquired_from,
+        mint_id: crate::kernel::model_fields::MintId::next(),
     };
-    let introduction = site.introduction();
-    let fields = crate::kernel::functions::arbitrary_resource_instance_fields(
+    // The path that installs the instance records these origins from the
+    // introduction it carries (`minted_instance_origins`).
+    let (fields, _) = crate::kernel::functions::arbitrary_resource_instance_fields(
         description.schema(),
         site,
         budget,
     )
     .map_err(|_| "protected resource model allocation exceeded its budget")?;
+    let introduction = site.introduction();
     Ok(ResourceInstance::new(
         identity,
         description.family().into(),
@@ -775,7 +786,7 @@ pub(super) fn fresh_protected_payload(
             .allocate_kernel_variable()
             .map_err(|_| "protected footprint checking exceeded its budget")?,
     );
-    let other_fields = crate::kernel::functions::arbitrary_resource_instance_fields(
+    let (other_fields, _) = crate::kernel::functions::arbitrary_resource_instance_fields(
         description.schema(),
         // A probe of the footprint, never held: no point names it.
         ModelFieldMintSite {
@@ -784,6 +795,7 @@ pub(super) fn fresh_protected_payload(
                 callee: Arc::from("pthread_mutex_lock"),
             },
             minted_at: None,
+            mint_id: crate::kernel::model_fields::MintId::next(),
         },
         budget,
     )
