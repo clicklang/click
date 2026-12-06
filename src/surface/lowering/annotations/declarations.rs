@@ -581,9 +581,10 @@ impl Declarations<'_> {
                 .into_iter()
                 .flatten()
                 .any(|state| state.locals().binds(name.clone()))
-            || self.global_declarations.as_ref().is_some_and(|globals| {
-                globals.object_type(&name).is_some() || globals.array_element_type(&name).is_some()
-            })
+            || self
+                .global_declarations
+                .as_ref()
+                .is_some_and(|globals| globals.declares(&name))
     }
 
     pub(super) fn global_object_type(
