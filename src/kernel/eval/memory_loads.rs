@@ -662,7 +662,7 @@ pub(in crate::kernel) fn evaluate_indexed_read(
         value_type,
         facts,
         obligations,
-        value_type == ProgramType::UInt64 && !crate::kernel::fact_stability::shadowing(),
+        IndexedReadOutput::PublicValue,
     )
     .into_native()
 }
@@ -682,8 +682,35 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
         value_type,
         facts,
         obligations,
-        false,
+        IndexedReadOutput::Descriptor,
     )
+}
+
+/// A program read may be promoted before crossing its public value boundary.
+/// The producer keeps the registered load alongside the selected word.
+pub(in crate::kernel) fn evaluate_program_indexed_read(
+    version: ProgramPoint,
+    origin: &ProgramPoint,
+    pointer: Address,
+    value_type: ProgramType,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+) -> ExpressionPath<ExecutionValue> {
+    evaluate_indexed_read_with_output(
+        version,
+        origin,
+        pointer,
+        value_type,
+        facts,
+        obligations,
+        IndexedReadOutput::Program,
+    )
+}
+
+enum IndexedReadOutput {
+    Descriptor,
+    Program,
+    PublicValue,
 }
 
 fn evaluate_indexed_read_with_output(
@@ -693,7 +720,7 @@ fn evaluate_indexed_read_with_output(
     value_type: ProgramType,
     mut facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
-    commit_uint64_output: bool,
+    output: IndexedReadOutput,
 ) -> ExpressionPath<ExecutionValue> {
     if let ProgramType::Parameter(parameter) = value_type {
         if let Some(stored) = version.indexed_stored_value() {
@@ -842,7 +869,10 @@ fn evaluate_indexed_read_with_output(
                 stored: None,
             }),
         }
-    } else if commit_uint64_output {
+    } else if matches!(output, IndexedReadOutput::PublicValue)
+        && value_type == ProgramType::UInt64
+        && !crate::kernel::fact_stability::shadowing()
+    {
         // The public output names this exact read after recording the
         // observation and store equation. Retained callers keep the descriptor.
         let admitted =
@@ -857,6 +887,18 @@ fn evaluate_indexed_read_with_output(
                 stored: None,
             }),
         }
+    } else if matches!(output, IndexedReadOutput::Program)
+        && matches!(
+            format,
+            MachineIntegerType::UInt8 | MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+        )
+        && cell.parts().0.read_version_id().is_some()
+        && !crate::kernel::fact_stability::shadowing()
+    {
+        ExpressionOutcome::Value(ExecutionValue::Shared(KernelTerm::from_owned_machine_read(
+            format,
+            cell.written_read(kind),
+        )))
     } else {
         ExpressionOutcome::Value(ExecutionValue::Shared(read))
     };
@@ -2316,7 +2358,12 @@ fn evaluate_retained_memory_load_case(
         if let Some(origin) = origin
             && let Some(version) = origin.entry_cell_version(&pointer, value_type)
         {
-            let path = evaluate_retained_indexed_read(
+            let evaluate = if purpose == LoadPurpose::Program {
+                evaluate_program_indexed_read
+            } else {
+                evaluate_retained_indexed_read
+            };
+            let path = evaluate(
                 version,
                 origin,
                 pointer.clone(),
@@ -2461,7 +2508,12 @@ fn evaluate_retained_memory_load_case(
         if let Some(origin) = origin
             && let Some(version) = origin.entry_cell_version(&pointer, value_type)
         {
-            let path = evaluate_retained_indexed_read(
+            let evaluate = if purpose == LoadPurpose::Program {
+                evaluate_program_indexed_read
+            } else {
+                evaluate_retained_indexed_read
+            };
+            let path = evaluate(
                 version,
                 origin,
                 pointer.clone(),
@@ -2905,7 +2957,7 @@ fn finish_unresolved_load(
                 origin.call_output_integer_version(pointer, LoadKind::of_type(value_type)?)
             })
     {
-        return vec![evaluate_retained_indexed_read(
+        return vec![evaluate_program_indexed_read(
             version,
             origin,
             pointer.clone(),

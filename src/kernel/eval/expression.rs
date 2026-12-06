@@ -4021,7 +4021,12 @@ fn read_retained_lvalue_paths_without_ranges(
                     Some((entry, point))
                 });
                 let mut paths = if let Some((entry, point)) = entry_read {
-                    vec![super::memory_loads::evaluate_retained_indexed_read(
+                    let evaluate = if SpecificationAccessScope::is_active() {
+                        super::memory_loads::evaluate_retained_indexed_read
+                    } else {
+                        super::memory_loads::evaluate_program_indexed_read
+                    };
+                    vec![evaluate(
                         entry,
                         point,
                         pointer.clone(),

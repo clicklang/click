@@ -483,6 +483,8 @@ mod tests {
 
     #[test]
     fn indexed_read_retains_its_observation_point() {
+        use crate::kernel::KernelTermExport;
+
         let _session = VerificationSession::enter();
         let entry = ExecutionState::new().begin_function_entry_memory();
         let local = SymbolicMemory::local_pointer("unrelated");
@@ -518,6 +520,34 @@ mod tests {
         assert!(!read.has_cached_machine_leaf());
         assert_eq!(observed.point.read_version_id(), entry.program_point_id());
         assert_eq!(observed.origin.and_then(|point| point.id()), origin.id());
+
+        let version = origin
+            .entry_integer_version(&pointer, LoadKind::UInt32)
+            .expect("the unsigned read also selects the entry cell");
+        let exports = KernelTermExport::machine_export_count();
+        let path = super::evaluate_program_indexed_read(
+            version.clone(),
+            &origin,
+            pointer.clone(),
+            ProgramType::UInt32,
+            ExecutionFacts::new(),
+            vec![],
+        );
+        let ExpressionOutcome::Value(ExecutionValue::Shared(read)) = path.outcome else {
+            panic!("expected the program's retained read");
+        };
+        let Some(crate::kernel::primitives::WrittenWordSlot::Read(read, _)) =
+            read.node().written_word_slot()
+        else {
+            panic!("the program read must hold its selected load");
+        };
+        let (point, address, kind) = read.written_read_parts();
+        assert!(point.written_read_key() == version.written_read_key());
+        assert_eq!(address, &pointer);
+        assert_eq!(kind, LoadKind::UInt32);
+        assert!(read.is_registered());
+        assert_eq!(for_read_parts(point, address, kind, None).unwrap().bytes, 4);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
