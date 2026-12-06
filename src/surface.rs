@@ -10987,6 +10987,10 @@ impl ContractDefinition {
         &self.function_block
     }
 
+    pub(in crate::surface) fn function_block_mut(&mut self) -> &mut FunctionBlock {
+        &mut self.function_block
+    }
+
     /// The value parameters, `let amount: int32;`, in declaration order.
     pub fn value_parameters(&self) -> &[String] {
         &self.value_parameters
