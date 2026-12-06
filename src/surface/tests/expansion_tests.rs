@@ -29953,7 +29953,29 @@ test_batches! {
     ],
     expansion_batch_88: [
         known_step_and_fold_requirements_still_have_explicit_obligation_proofs,
+        a_sum_reading_entry_memory_is_retyped_at_its_base,
     ],
+}
+
+/// A pointer sum whose base is read at entry and whose index is current,
+/// `old(s->p) + i`, raises at its value's type with the cast on the base
+/// inside its point, which the parser reads, not around the whole sum.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_88")]
+fn a_sum_reading_entry_memory_is_retyped_at_its_base() {
+    let (source, sources) = mdtest_sources("mdtests/a_frame_holds_across_a_write_at_a_64_bit_index.md");
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let verified = verify_c_sources(&source, &sources).unwrap();
+    let expanded = expand_checked_grouped_claim(&source, &verified, "set_at").unwrap();
+    assert!(
+        expanded.contains("old((s->p as (int32 *))) + i"),
+        "{expanded}"
+    );
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 #[test]

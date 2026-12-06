@@ -11511,10 +11511,73 @@ fn synthesize_pointer_equality_address(
             | SyntaxTerm::Add(..)
             | SyntaxTerm::Subtract(..)
     ) {
-        synthesize_observation_operand(expression, program_type)
+        retype_pointer_arithmetic(
+            expression,
+            program_type,
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     } else {
         spelled_at_character_view(expression, program_type)
     }
+}
+
+/// `expression`, pointer arithmetic raised for `pointer`, written at
+/// `program_type`. A sum that reads no other point is cast whole,
+/// `(p + i) as (int32 *)`. The parser refuses a pointer cast of an operand
+/// that reads another point, so a sum that does is written from `pointer`'s
+/// undisplaced base, cast inside its own point, and the element index at
+/// `program_type`'s width: `old(p as (int32 *)) + i`. That index is the one
+/// whose scaled width reaches `pointer` from that base.
+fn retype_pointer_arithmetic(
+    expression: SyntaxTerm,
+    program_type: ProgramType,
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::surface::parser::cast_operand_reads_another_point;
+    use crate::surface::proof::raise_lower_audit::note_reason;
+    if !cast_operand_reads_another_point(&expression)
+        || matches!(expression, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    {
+        // `old(p + i)` and `at(x, p + i)` cast inside their point.
+        return synthesize_observation_operand(expression, program_type);
+    }
+    let width = program_type.pointee_type()?.byte_width();
+    let origin = pointer.with_offset(AddressOffset::constant(0));
+    let Some(index) = synthesis_element_index(pointer, &origin, width) else {
+        note_reason(|| {
+            format!(
+                "pointer arithmetic reading another point: no index of width {width} reaches it \
+                 from its base"
+            )
+        });
+        return None;
+    };
+    let base =
+        synthesize_surface_pointer_expression(&origin, parameter_binding, state, bound_variables)?;
+    if cast_operand_reads_another_point(&base)
+        && !matches!(base, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    {
+        note_reason(|| {
+            "pointer arithmetic reading another point: its base reads more than one point".into()
+        });
+        return None;
+    }
+    let index = pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    Some(SyntaxTerm::Add(
+        Box::new(synthesize_observation_operand(base, program_type)?),
+        Box::new(index),
+    ))
 }
 
 fn is_materialized_address(pointer: &Address) -> bool {
