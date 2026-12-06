@@ -292,21 +292,11 @@ impl ShiftOperands {
             .map(|(format, count)| (*format, count))
             .unwrap_or((self.count_format, &self.checked_count));
         let check = |relation, bits| {
-            // Match the written upper-bound operand used by the native wide
-            // shift path. The comparison itself still reads the count as signed.
-            let bound_format = if self.format == MachineIntegerType::UInt64
-                && count_format == MachineIntegerType::Int64
-                && relation == CompareRelation::GreaterEqual
-            {
-                MachineIntegerType::UInt64
-            } else {
-                count_format
-            };
             let condition = self.program_compare(
                 count_format,
                 relation,
                 count,
-                KernelTerm::machine_word(bound_format, bits),
+                KernelTerm::machine_word(count_format, bits),
             );
             if self.format == MachineIntegerType::UInt64
                 && count_format.format().is_signed()

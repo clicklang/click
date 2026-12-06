@@ -5371,10 +5371,10 @@ fn retained_uint64_shift_count(
     // The count is widened for the shift operation. Check its bounds before
     // widening so the proof sees the range of the promoted count expression.
     let check = |relation, bound: u32| {
-        let bound = if wide {
-            OldMachineTerm::uint64_constant(bound.into())
-        } else {
-            OldMachineTerm::uint32_constant(bound)
+        let bound = match check_format {
+            MachineIntegerType::Int64 => OldMachineTerm::int64_constant(i64::from(bound)),
+            MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(u64::from(bound)),
+            _ => OldMachineTerm::uint32_constant(bound),
         };
         let condition =
             StoredConditionTerm::machine_compare(check_format, relation, word.clone(), bound);
