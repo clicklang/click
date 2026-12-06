@@ -3196,6 +3196,31 @@ pub(in crate::kernel) fn pointer_index_term(
     }
 }
 
+/// The address offset still uses the written compatibility form. A selected
+/// unsigned word can supply it directly without a public scalar conversion.
+pub(super) fn pointer_add_unsigned_word_paths(
+    state: &ExecutionState,
+    pointer: Pointer,
+    offset: OldMachineTerm,
+    byte_width: u32,
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let offset = canonicalized_offset_index_term(offset, &mut facts);
+    pointer_offset_by_elements_paths(
+        state,
+        gnu_void_arithmetic_operand(pointer),
+        MachineOperandView::Old(&offset),
+        byte_width,
+        true,
+        true,
+        facts,
+        obligations,
+        assumptions,
+    )
+}
+
 fn pointer_offset_by_elements_paths(
     state: &ExecutionState,
     pointer: Pointer,

@@ -7715,9 +7715,12 @@ impl SymbolicMemory {
                             | KernelTermNode::IntegerAddress { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::Fold(_)
-                    ) && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
+                    ) || (value.program_type() == ProgramType::UInt64
+                        && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
                     {
-                        return Some(fingerprint);
+                        if let Some(fingerprint) = held_kernel_term_fingerprint(producer) {
+                            return Some(fingerprint);
+                        }
                     }
                 }
                 recorded_integer_operand(value.native()).and_then(recorded_operand_fingerprint)

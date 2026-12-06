@@ -905,6 +905,45 @@ fn evaluate_binary_paths(
             } else {
                 None
             };
+            if op == Op::Add
+                && let Some((width, operands)) = &pointer_arithmetic
+                && let Some((pointer, offset)) =
+                    [(&left_value, &right_value), (&right_value, &left_value)]
+                        .into_iter()
+                        .find_map(|(pointer, index)| {
+                            let (MachineIntegerType::UInt64, MachineOperandView::Shared(root)) =
+                                index.machine()?
+                            else {
+                                return None;
+                            };
+                            // A complete pointer word must use its provenance-aware path.
+                            if index.is_pointer_integer() || !root.has_machine_reads() {
+                                return None;
+                            }
+                            Some((
+                                pointer.pointer()?.clone(),
+                                MachineOperandView::Shared(root)
+                                    .try_written_predicate_operand()
+                                    .ok()?
+                                    .into_owned(),
+                            ))
+                        })
+            {
+                paths.extend(
+                    super::operators::pointer_add_unsigned_word_paths(
+                        state,
+                        pointer,
+                        offset,
+                        *width,
+                        facts,
+                        obligations,
+                        assumptions,
+                    )
+                    .into_iter()
+                    .map(|path| retain_pointer_arithmetic_path(path, op, *width, operands)),
+                );
+                continue;
+            }
             // Full ProgramValue payloads cross this boundary, including pointer
             // provenance and qualifications. No numeric projection is used.
             let left_value = left_value.clone().into_native();
