@@ -7830,15 +7830,22 @@ pub enum LoopSemantics {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExecutionSemantics {
     pub loops: LoopSemantics,
+    /// The call being executed is a tactic application, which runs no C
+    /// statement: its rule leaves the state at the point it stood at unless
+    /// it staged steps, instead of reaching a C call's effect and exit
+    /// points.
+    pub statement_free_application: bool,
 }
 
 impl ExecutionSemantics {
     pub const APPLY_VERIFIED_RULES: Self = Self {
         loops: LoopSemantics::ApplyVerifiedRules,
+        statement_free_application: false,
     };
 
     pub const APPLY_CALL_RULES_AND_VERIFY_LOOPS: Self = Self {
         loops: LoopSemantics::Verify,
+        statement_free_application: false,
     };
 }
 
@@ -7874,6 +7881,17 @@ impl<'a> ExecutionContext<'a> {
     /// Applies verified call and loop rules.
     pub(crate) fn apply_verified_rules(environment: &'a ExecutionEnvironment) -> Self {
         Self::new(environment, ExecutionSemantics::APPLY_VERIFIED_RULES)
+    }
+
+    /// Applies a verified tactic rule: a statement-free application.
+    pub(crate) fn apply_tactic_rule(environment: &'a ExecutionEnvironment) -> Self {
+        Self::new(
+            environment,
+            ExecutionSemantics {
+                statement_free_application: true,
+                ..ExecutionSemantics::APPLY_VERIFIED_RULES
+            },
+        )
     }
 }
 
