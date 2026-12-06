@@ -178,20 +178,6 @@ impl SharedAddressOffset {
     }
 
     pub(crate) fn syntax_equal(&self, other: &Self) -> bool {
-        self.syntax_equal_with_retained_unsigned_indices(other, false)
-    }
-
-    /// Replay an admitted numeric offset equality across alternate retained
-    /// producers for the same written unsigned index.
-    pub(in crate::kernel) fn rewrite_syntax_equal(&self, other: &Self) -> bool {
-        self.syntax_equal_with_retained_unsigned_indices(other, true)
-    }
-
-    fn syntax_equal_with_retained_unsigned_indices(
-        &self,
-        other: &Self,
-        retained_unsigned: bool,
-    ) -> bool {
         let mut pending = vec![(self, other)];
         let mut seen = std::collections::HashSet::new();
         while let Some((a, b)) = pending.pop() {
@@ -215,26 +201,17 @@ impl SharedAddressOffset {
                 }
                 (
                     KernelAddressOffset::Int64Scaled {
-                        value: av,
                         byte_width: aw,
                         unsigned: au,
+                        ..
                     },
                     KernelAddressOffset::Int64Scaled {
-                        value: bv,
                         byte_width: bw,
                         unsigned: bu,
+                        ..
                     },
                 ) if aw == bw && au == bu => {
-                    let same_index =
-                        matches!((a.numeric_index(), b.numeric_index()), (Ok(a), Ok(b)) if a == b);
-                    if !same_index
-                        && !(retained_unsigned
-                            && *au
-                            && av.ty() == bv.ty()
-                            && (av.has_opaque_observation_boundary()
-                                || bv.has_opaque_observation_boundary())
-                            && crate::kernel::shared_machine_syntax_equal(av, bv))
-                    {
+                    if !matches!((a.numeric_index(), b.numeric_index()), (Ok(a), Ok(b)) if a == b) {
                         return false;
                     }
                 }

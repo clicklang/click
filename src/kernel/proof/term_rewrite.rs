@@ -7113,9 +7113,7 @@ impl<'a> TermRewrite<'a> {
 
     fn offset(&mut self, v: &AddressOffset) -> AddressOffset {
         if let Some(exact) = &self.pointer_offset_exact
-            && (v == exact.from
-                || (self.pointer_value_exact.is_none()
-                    && v.shared().rewrite_syntax_equal(exact.from.shared())))
+            && v == exact.from
             && (self.pointer_value_exact.is_none() || !self.source_disabled)
         {
             self.changed = true;

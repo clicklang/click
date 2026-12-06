@@ -56,10 +56,8 @@ fn typed_uint64_literal_matches_written_word_without_opening_output() {
                 u128::from(bits)
             ))
         );
-        assert!(matches!(
-            retained.operand_root().node().written_word_slot(),
-            Some(WrittenWordSlot::Leaf(_, output)) if output.get().is_none()
-        ));
+        assert_eq!(retained.operand_root(), written.operand_root());
+        assert!(!retained.operand_root().has_cached_native_argument());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
@@ -89,10 +87,10 @@ fn typed_uint64_declaration_preserves_the_written_name_and_numeric_observation()
             PureFunctionArgument::Value(value).machine_identity(),
             Some(SharedMachineIntegerTerm::intern(format, written))
         );
-        assert!(matches!(
-            retained.operand_root().node().written_word_slot(),
-            Some(WrittenWordSlot::Leaf(_, output)) if output.get().is_none()
-        ));
+        let declared = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
+        assert_eq!(retained.operand_root(), &declared);
+        assert_eq!(legacy.operand_root(), &declared);
+        assert!(!retained.operand_root().has_cached_native_argument());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
@@ -108,9 +106,8 @@ enum UInt64Producer {
 impl RetainedUInt64 {
     pub(in crate::kernel) fn literal(bits: u64) -> Self {
         let format = MachineIntegerType::UInt64;
-        let literal = KernelTerm::written_machine_literal(format, u128::from(bits));
-        let leaf = WrittenOperandLeaf::Literal(SharedMachineLeaf(literal));
-        let root = KernelTerm::from_owned_machine_leaf(format, leaf.clone());
+        let root = KernelTerm::written_machine_literal(format, u128::from(bits));
+        let leaf = WrittenOperandLeaf::Literal(SharedMachineLeaf(root.clone()));
         Self(UInt64Producer::Atom(root, ExactWrittenKey::Word(leaf)))
     }
 
@@ -120,10 +117,8 @@ impl RetainedUInt64 {
         if crate::kernel::is_load_variable(&variable) {
             return None;
         }
-        let format = MachineIntegerType::UInt64;
-        let declaration = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
-        let leaf = WrittenOperandLeaf::Variable(RetainedMachineVariable(declaration));
-        let root = KernelTerm::from_owned_machine_leaf(format, leaf.clone());
+        let root = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
+        let leaf = WrittenOperandLeaf::Variable(RetainedMachineVariable(root.clone()));
         Some(Self(UInt64Producer::Atom(
             root,
             ExactWrittenKey::Word(leaf),
@@ -431,7 +426,20 @@ impl RetainedUInt64 {
             if !Self::accepts_exact_leaf(&leaf) {
                 return None;
             }
-            let root = KernelTerm::from_owned_machine_leaf(format, leaf.clone());
+            // Plain leaves have one typed term identity at this carrier. Only
+            // SharedLeaf needs its distinct written constructor on the term.
+            let root = match &leaf {
+                WrittenOperandLeaf::Literal(literal) => {
+                    literal.root().with_machine_observation_type(format)
+                }
+                WrittenOperandLeaf::Variable(variable) => KernelTerm::variable(
+                    KernelType::Program(ProgramType::UInt64),
+                    *variable.variable(),
+                ),
+                WrittenOperandLeaf::Shared(_) => {
+                    KernelTerm::from_owned_machine_leaf(format, leaf.clone())
+                }
+            };
             return Some(Self(UInt64Producer::Atom(
                 root,
                 ExactWrittenKey::Word(leaf),

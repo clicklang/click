@@ -1890,7 +1890,6 @@ fn rewrite_atomic_proposition_by_exact_equality(
             right: &AddressOffset,
         ) -> AddressOffset {
             if offset == left
-                || offset.shared().rewrite_syntax_equal(left.shared())
                 // Load variables and load terms of one atom are
                 // the same occurrence.
                 || crate::kernel::offsets_have_same_canonical_form(offset, left)
