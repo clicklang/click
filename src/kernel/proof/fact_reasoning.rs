@@ -1155,29 +1155,27 @@ impl OrderFamilies {
     }
 }
 
-fn algebraic_polarity_forms(
-    source: StoredConditionTerm,
-    sides: [KernelTerm; 2],
-    truth: bool,
-) -> Vec<Proposition> {
+/// An algebraic equation and its mirror, at one polarity, each also as the
+/// negation of the opposite polarity: the forms `condition_is` states.
+fn algebraic_polarity_forms(sides: [StoredAlgebraicTerm; 2], truth: bool) -> Vec<Proposition> {
     let [left, right] = sides;
-    let reversed = [right.clone(), left.clone()];
-    let mirror = StoredConditionTerm::from_root(KernelTerm::algebraic_equal_raw(reversed.clone()))
-        .expect("algebraic equality");
-    let mut forms = Vec::new();
-    for (field, pair) in [(source, [left, right]), (mirror, reversed)] {
-        let [a, b] = pair.map(|root| {
-            Term::Algebraic(StoredAlgebraicTerm::from_root(root).expect("algebraic operand"))
-        });
-        let equation = Proposition::Equal(a, b);
-        forms.push(if truth {
+    let at = |[a, b]: [&StoredAlgebraicTerm; 2], truth: bool| {
+        let equation = Proposition::Equal(Term::Algebraic(a.clone()), Term::Algebraic(b.clone()));
+        if truth {
             equation
         } else {
             Proposition::Not(Box::new(equation))
-        });
-        let explicit = explicit_polarity_forms(field, truth);
-        if !forms.contains(&explicit[0]) {
-            forms.extend(explicit);
+        }
+    };
+    let mut forms = Vec::new();
+    for pair in [[&left, &right], [&right, &left]] {
+        for form in [
+            at(pair, truth),
+            Proposition::Not(Box::new(at(pair, !truth))),
+        ] {
+            if !forms.contains(&form) {
+                forms.push(form);
+            }
         }
     }
     forms
@@ -1193,9 +1191,6 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
         {
             return Vec::from(explicit_polarity_forms(source.clone(), value));
         }
-        if let Some(sides) = source.operand_view().algebraic_equality() {
-            return algebraic_polarity_forms(source.clone(), sides, value);
-        }
         if let Some(mirrored) = source.mirrored_shared_equality() {
             let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
             if &mirrored != source {
@@ -1207,13 +1202,8 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     let Some((leaf, value)) = crate::kernel::spec::single_condition(proposition) else {
         return Vec::new();
     };
-    if let crate::kernel::spec::SingleCondition::AlgebraicEqual(..) = &leaf {
-        let source = leaf.into_stored();
-        let sides = source
-            .operand_view()
-            .algebraic_equality()
-            .expect("algebraic equation");
-        return algebraic_polarity_forms(source, sides, value);
+    if let crate::kernel::spec::SingleCondition::AlgebraicEqual(left, right) = &leaf {
+        return algebraic_polarity_forms([left.clone(), right.clone()], value);
     }
     if let crate::kernel::spec::SingleCondition::Stored(source) = &leaf {
         if let Some(forms) = integer_polarity_forms(source, value, families) {

@@ -35,6 +35,48 @@ fn algebraic_closure_nested_constructor_registration_scales_with_selected_model(
 }
 
 #[test]
+fn algebraic_disequality_lookup_through_an_alias_skips_unrelated_and_aliased_facts() {
+    // `a != b` is filed in the truth index; `c == a` reaches it through the
+    // shared graph, in either orientation. Neither unrelated disequalities
+    // nor a longer alias chain to `c` is walked.
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
+    let not = |a: &AlgebraicTerm, b: &AlgebraicTerm| Proposition::Not(Box::new(eq(a, b)));
+    for related in [false, true] {
+        let costs = [8, 32, 128, 512].map(|size| {
+            let (a, b) = (variable(&ty, 60_000), variable(&ty, 60_001));
+            let mut context = PureFactContext::new().assume_proposition(not(&a, &b));
+            let mut alias = a.clone();
+            for id in 0..size {
+                if related {
+                    let next = variable(&ty, 70_000 + id);
+                    context = context.assume_proposition(eq(&alias, &next));
+                    alias = next;
+                } else {
+                    context = context.assume_proposition(not(
+                        &variable(&ty, 80_000 + 2 * id),
+                        &variable(&ty, 80_001 + 2 * id),
+                    ));
+                }
+            }
+            let c = variable(&ty, 90_000);
+            context = context.assume_proposition(eq(&c, &alias));
+            let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    assert!(context.contains_known(&not(&c, &b)));
+                    assert!(context.contains_known(&not(&b, &c)));
+                })
+            });
+            (work, maps)
+        });
+        for pair in costs.windows(2) {
+            assert!(pair[1].0 <= pair[0].0 * 2, "related={related}: {costs:?}");
+            assert!(pair[1].1 <= pair[0].1 * 2, "related={related}: {costs:?}");
+        }
+    }
+}
+
+#[test]
 fn algebraic_closure_lookup_does_not_scan_unrelated_models() {
     let ty = model_type("Model", AlgebraicValueType::Program(ProgramType::Int32));
     let costs = [8, 32, 128, 512].map(|size| {

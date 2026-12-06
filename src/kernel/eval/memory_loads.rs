@@ -9128,11 +9128,12 @@ mod tests {
         assert_eq!(path.facts.len(), 1);
         let fact = &path.facts[0];
         assert!(fact.is_logical_read_equation());
-        let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = fact.proposition()
+        else {
             panic!("expected a positive read equation");
         };
         assert_eq!(
-            condition.root(),
+            StoredConditionTerm::algebraic_equation(left, right).root(),
             Some(&KernelTerm::algebraic_equal_raw([read, stored]))
         );
     }
@@ -12990,9 +12991,25 @@ mod structural_read_connective_tests {
                 });
                 assert_eq!(violations, 0);
                 let fact = Proposition::condition_is(condition.clone(), truth);
-                let Proposition::ConditionIs(result, polarity) = canonical_condition_fact(&fact)
-                else {
-                    unreachable!()
+                // An algebraic equality is stated as its equation, over the
+                // same retained operand roots.
+                let (result, polarity) = match canonical_condition_fact(&fact) {
+                    Proposition::ConditionIs(result, polarity) => (result, polarity),
+                    equation => {
+                        let (equation, polarity) = match &equation {
+                            Proposition::Not(body) => (body.as_ref(), false),
+                            equation => (equation, true),
+                        };
+                        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) =
+                            equation
+                        else {
+                            unreachable!()
+                        };
+                        (
+                            StoredConditionTerm::algebraic_equation(left, right),
+                            polarity,
+                        )
+                    }
                 };
                 assert_eq!(result.root(), Some(&root));
                 assert_eq!(polarity, truth);

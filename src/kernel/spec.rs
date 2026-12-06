@@ -11385,13 +11385,7 @@ impl SingleCondition {
     pub(super) fn algebraic_operands(&self) -> Option<[StoredAlgebraicTerm; 2]> {
         match self {
             Self::AlgebraicEqual(a, b) => Some([a.clone(), b.clone()]),
-            Self::Stored(field) => {
-                let [a, b] = field.operand_view().algebraic_equality()?;
-                Some([
-                    StoredAlgebraicTerm::from_root(a)?,
-                    StoredAlgebraicTerm::from_root(b)?,
-                ])
-            }
+            Self::Stored(_) => None,
         }
     }
 
