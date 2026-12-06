@@ -3598,6 +3598,41 @@ fn an_unfolded_body_viewability_round_trips() {
     );
 }
 
+/// A call publishes a named predicate ensure that reads resource counts at
+/// the population state the caller continues from. It was lowered at the
+/// callee's ledger, a state no caller point holds, so its raise lowered to a
+/// different predicate state.
+#[test]
+fn a_call_ensured_count_predicate_round_trips() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/resource_pattern_counts_cross_contracts.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // The calls' facts are audited at the caller's `step` (tactic column).
+    let predicate_records = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(4) == Some("step") && line.contains("valid_pool(pool)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !predicate_records.is_empty(),
+        "the ensured predicate is audited at the calls: {lines:#?}"
+    );
+    let differing = predicate_records
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every ensured predicate record at a call round-trips: {differing:#?}"
+    );
+}
+
 /// A 64-bit equality between an `unsigned long` read and a value whose
 /// spelling names a `uint64` declaration (a resource field, a parameter, or a
 /// local kept in memory) raises unsigned on both sides. The other side used

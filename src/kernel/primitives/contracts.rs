@@ -890,6 +890,7 @@ impl FunctionContractInterface {
             contract_requirement_sources: ContractRequirementSources::default(),
             contract_ensures: Vec::new(),
             exceptional_ensures: Vec::new(),
+            population_ensures: PopulationEnsureMarks::default(),
             contract_mutable: Vec::new(),
             contract_effect_claim_required: false,
             resource_derived_mutable_frame: false,
@@ -1134,6 +1135,85 @@ impl FunctionContractInterface {
 
     pub(crate) fn exceptional_ensures(&self) -> &[SpecProposition] {
         &self.exceptional_ensures
+    }
+
+    /// Replace the normal postconditions, marking which quote the
+    /// population state.
+    pub(crate) fn set_contract_ensures(&mut self, ensures: Vec<SpecProposition>) {
+        self.contract_ensures = ensures;
+        self.refresh_population_ensure_marks();
+    }
+
+    /// Replace the exceptional postconditions, marking which quote the
+    /// population state.
+    pub(crate) fn set_exceptional_ensures(&mut self, ensures: Vec<SpecProposition>) {
+        self.exceptional_ensures = ensures;
+        self.refresh_population_ensure_marks();
+    }
+
+    /// Mark, for each postcondition, whether lowering it quotes the
+    /// population state, and the registered predicate identity published
+    /// beside it that does. Called whenever the postconditions or the
+    /// predicate unfoldings are set, so a call only reads the marks.
+    fn refresh_population_ensure_marks(&mut self) {
+        self.population_ensures = PopulationEnsureMarks {
+            normal: PopulationEnsureMarks::mark(&self.contract_ensures, &self.predicate_unfoldings),
+            exceptional: PopulationEnsureMarks::mark(
+                &self.exceptional_ensures,
+                &self.predicate_unfoldings,
+            ),
+        };
+    }
+
+    /// The normal postconditions that quote (`quotes == true`) or do not
+    /// quote the population state they are lowered at. A call lowers the
+    /// others first, since its population checks may read them, and these
+    /// at the population state the caller continues from.
+    pub(crate) fn contract_ensures_quoting_population(
+        &self,
+        quotes: bool,
+    ) -> impl Iterator<Item = &SpecProposition> {
+        PopulationEnsureMarks::select(
+            &self.contract_ensures,
+            &self.population_ensures.normal,
+            quotes,
+        )
+    }
+
+    /// The normal postconditions that do not quote the population state but
+    /// whose registered predicate identity does: a call publishes that
+    /// identity at the population state the caller continues from.
+    pub(crate) fn contract_ensures_with_population_identity(
+        &self,
+    ) -> impl Iterator<Item = &SpecProposition> {
+        PopulationEnsureMarks::with_identity(
+            &self.contract_ensures,
+            &self.population_ensures.normal,
+        )
+    }
+
+    /// [`Self::contract_ensures_quoting_population`] for the exceptional
+    /// postconditions.
+    pub(crate) fn exceptional_ensures_quoting_population(
+        &self,
+        quotes: bool,
+    ) -> impl Iterator<Item = &SpecProposition> {
+        PopulationEnsureMarks::select(
+            &self.exceptional_ensures,
+            &self.population_ensures.exceptional,
+            quotes,
+        )
+    }
+
+    /// [`Self::contract_ensures_with_population_identity`] for the
+    /// exceptional postconditions.
+    pub(crate) fn exceptional_ensures_with_population_identity(
+        &self,
+    ) -> impl Iterator<Item = &SpecProposition> {
+        PopulationEnsureMarks::with_identity(
+            &self.exceptional_ensures,
+            &self.population_ensures.exceptional,
+        )
     }
 
     pub fn contract_mutable(&self) -> &[MemorySegment] {
@@ -1696,7 +1776,7 @@ impl ProgramFunction {
     /// payload is available to these propositions through the kernel's
     /// exceptional-result binding.
     pub(crate) fn with_exceptional_ensures(mut self, ensures: Vec<SpecProposition>) -> Self {
-        Arc::make_mut(&mut self.contract_interface).exceptional_ensures = ensures;
+        Arc::make_mut(&mut self.contract_interface).set_exceptional_ensures(ensures);
         Arc::make_mut(&mut self.contract_interface).refresh_object_types();
         self
     }
@@ -1712,7 +1792,7 @@ impl ProgramFunction {
         Arc::make_mut(&mut self.contract_interface).contract_requires = requires;
         Arc::make_mut(&mut self.contract_interface).contract_requirement_sources =
             ContractRequirementSources(vec![None; self.contract_interface.contract_requires.len()]);
-        Arc::make_mut(&mut self.contract_interface).contract_ensures = ensures;
+        Arc::make_mut(&mut self.contract_interface).set_contract_ensures(ensures);
         Arc::make_mut(&mut self.contract_interface).contract_mutable = mutable;
         Arc::make_mut(&mut self.contract_interface).resource_derived_frame_mixed = false;
         Arc::make_mut(&mut self.contract_interface).contract_effect_claim_required =
@@ -1847,7 +1927,9 @@ impl ProgramFunction {
     }
 
     pub fn with_predicate_unfoldings(mut self, unfoldings: Vec<PredicateUnfolding>) -> Self {
-        Arc::make_mut(&mut self.contract_interface).predicate_unfoldings = unfoldings;
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        interface.predicate_unfoldings = unfoldings;
+        interface.refresh_population_ensure_marks();
         self
     }
 
@@ -5438,5 +5520,85 @@ impl Proposition {
             bytes,
             wide,
         }
+    }
+}
+
+/// Which of a contract's postconditions, or the predicate identities a call
+/// publishes beside them, quote the population state they are lowered at
+/// ([`FunctionContractInterface::set_contract_ensures`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) struct PopulationEnsureMarks {
+    normal: Vec<PopulationEnsureMark>,
+    exceptional: Vec<PopulationEnsureMark>,
+}
+
+/// One postcondition's dependence on the population state it is lowered at.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+struct PopulationEnsureMark {
+    /// Lowering the postcondition builds a predicate that quotes the
+    /// population state.
+    quotes: bool,
+    /// The postcondition does not, but the registered predicate identity a
+    /// call publishes beside it (the first unfolding whose body it is) does.
+    identity_quotes: bool,
+}
+
+impl PopulationEnsureMarks {
+    fn mark(
+        ensures: &[SpecProposition],
+        unfoldings: &[PredicateUnfolding],
+    ) -> Vec<PopulationEnsureMark> {
+        use super::super::spec::predicate_dependencies::{
+            identity_quotes_population_state, quotes_population_state,
+        };
+        ensures
+            .iter()
+            .map(|ensure| {
+                let quotes = quotes_population_state(ensure);
+                let identity_quotes = !quotes
+                    && unfoldings
+                        .iter()
+                        .find(|unfolding| unfolding.body() == ensure)
+                        .is_some_and(|unfolding| {
+                            identity_quotes_population_state(unfolding.predicate())
+                        });
+                PopulationEnsureMark {
+                    quotes,
+                    identity_quotes,
+                }
+            })
+            .collect()
+    }
+
+    fn select<'a>(
+        ensures: &'a [SpecProposition],
+        marks: &'a [PopulationEnsureMark],
+        quotes: bool,
+    ) -> impl Iterator<Item = &'a SpecProposition> {
+        Self::marked(ensures, marks, move |mark| mark.quotes == quotes)
+    }
+
+    fn with_identity<'a>(
+        ensures: &'a [SpecProposition],
+        marks: &'a [PopulationEnsureMark],
+    ) -> impl Iterator<Item = &'a SpecProposition> {
+        Self::marked(ensures, marks, |mark| mark.identity_quotes)
+    }
+
+    fn marked<'a>(
+        ensures: &'a [SpecProposition],
+        marks: &'a [PopulationEnsureMark],
+        keep: impl Fn(&PopulationEnsureMark) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a SpecProposition> {
+        debug_assert_eq!(
+            ensures.len(),
+            marks.len(),
+            "postconditions are set through their marking setter"
+        );
+        ensures
+            .iter()
+            .zip(marks)
+            .filter(move |(_, mark)| keep(mark))
+            .map(|(ensure, _)| ensure)
     }
 }
