@@ -834,6 +834,7 @@ impl AnnotationLowerer<'_> {
             }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
+            SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
             SurfaceTerm::Old { operand } => {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
@@ -1483,6 +1484,7 @@ impl AnnotationLowerer<'_> {
             }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
+            SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
             // As the Syntax lowering reaches a state reference: one unit of
             // integer work, then the operand in that point's context.
             // As the Syntax lowering reaches `to_integer`: one unit of
@@ -1853,6 +1855,9 @@ impl AnnotationLowerer<'_> {
         // Elaboration refused the term: report its reason.
         if let SurfaceTerm::Refused { message } = term {
             return Err(message.clone());
+        }
+        if let SurfaceTerm::Unbound { name } = term {
+            return Err(format!("unbound variable `{name}`"));
         }
         // As the Syntax lowering reads an enum program value.
         if let SurfaceTerm::EnumValue { enum_type, value } = term {
@@ -2432,6 +2437,7 @@ impl AnnotationLowerer<'_> {
             }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
+            SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
             _ => unreachable!("a sequence operand elaborates to a sequence form: {term:?}"),
         }
     }
@@ -3506,9 +3512,7 @@ impl Elaborator<'_> {
                     ty: LeafType::Program(ty),
                 },
                 None if typing.binding_click_type(name.as_str()).is_none() => {
-                    SurfaceTerm::Refused {
-                        message: format!("unbound variable `{name}`"),
-                    }
+                    SurfaceTerm::Unbound { name }
                 }
                 None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
