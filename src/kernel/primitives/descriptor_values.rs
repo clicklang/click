@@ -34,7 +34,10 @@ impl std::fmt::Debug for RetainedUInt64 {
                 .field("argument_count", &arguments.len())
                 .finish();
         }
-        formatter.debug_tuple("RetainedUInt64").field(&self.0).finish()
+        formatter
+            .debug_tuple("RetainedUInt64")
+            .field(&self.0)
+            .finish()
     }
 }
 
@@ -401,7 +404,11 @@ impl RetainedUInt64 {
                 && (LoadKind::of_type(source.program_type()) == Some(*kind)
                     || kind.written_integer_format() == Some(source));
         }
-        if matches!(child, OldMachineTerm::ClickFunctionApplication { .. }) {
+        if matches!(
+            child,
+            OldMachineTerm::PureFunctionApplication { .. }
+                | OldMachineTerm::ClickFunctionApplication { .. }
+        ) {
             let root = KernelTerm::owned_written_machine_operand(source, child.clone());
             return retained_arithmetic_word::has_written_arithmetic_children(&root);
         }

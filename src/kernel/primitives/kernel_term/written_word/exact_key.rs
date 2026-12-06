@@ -182,6 +182,7 @@ pub(in crate::kernel::primitives) struct ExactCastKey {
 enum ExactLeaf {
     Word(WrittenOperandLeaf),
     Read(Load, LoadKind),
+    Call(ExactCallKey),
     MixedCall(ExactMixedCallKey),
     Arithmetic(RetainedArithmeticWord),
 }
@@ -191,6 +192,7 @@ impl ExactLeaf {
         match self {
             Self::Word(leaf) => written_leaf_rank(leaf),
             Self::Read(..) => READ_RANK,
+            Self::Call(key) => key.rank(),
             Self::MixedCall(_) => MIXED_CALL_RANK,
             Self::Arithmetic(word) => word.rank(),
         }
@@ -200,6 +202,7 @@ impl ExactLeaf {
         match (self, other) {
             (Self::Word(left), Self::Word(right)) => left.cmp(right),
             (Self::Read(left, a), Self::Read(right, b)) => (left, a).cmp(&(right, b)),
+            (Self::Call(left), Self::Call(right)) => left.compare(right),
             (Self::MixedCall(left), Self::MixedCall(right)) => left.cmp(right),
             (Self::Arithmetic(left), Self::Arithmetic(right)) => left.cmp(right),
             _ => self.rank().cmp(&other.rank()),
@@ -210,6 +213,7 @@ impl ExactLeaf {
         match self {
             Self::Word(leaf) => leaf.hash(state),
             Self::Read(load, kind) => hash_read(load, kind, state),
+            Self::Call(call) => call.hash(state),
             Self::MixedCall(call) => call.hash(state),
             Self::Arithmetic(word) => word.hash(state),
         }
@@ -219,6 +223,9 @@ impl ExactLeaf {
         match word {
             OldMachineTerm::MemoryLoad(_, cell, kind) => {
                 Some(Self::Read(cell.load().clone(), *kind))
+            }
+            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+                ExactCallKey::from_native(name, arguments).map(Self::Call)
             }
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall)
@@ -262,6 +269,9 @@ impl ExactCastKey {
             WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, _)) => {
                 let (load, kind) = read.identity();
                 ExactLeaf::Read(load, kind)
+            }
+            WrittenCompoundPart::Leaf(WrittenWordSlot::Call(call)) => {
+                ExactLeaf::Call(call.exact_key()?.clone())
             }
             WrittenCompoundPart::Leaf(WrittenWordSlot::MixedCall(call)) => {
                 ExactLeaf::MixedCall(ExactMixedCallKey::for_slots(call)?)
@@ -435,8 +445,12 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
         KernelTermNode::Call { name, arguments } => {
             ExactWrittenKey::MixedCall(ExactMixedCallKey::for_roots(name, arguments)?)
         }
-        KernelTermNode::WrittenMachine(_) => {
-            owned_atom_from_slot(root.node().written_word_slot()?)?
+        node @ KernelTermNode::WrittenMachine(_) => {
+            if let Some(ExactWrittenKey::Call(key)) = node.exact_written_call_key() {
+                ExactWrittenKey::Call(Cow::Owned(key.into_owned()))
+            } else {
+                owned_atom_from_slot(node.written_word_slot()?)?
+            }
         }
         _ => return None,
     };
@@ -446,6 +460,7 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
     let leaf = match atom {
         ExactWrittenKey::Word(leaf) => ExactLeaf::Word(leaf),
         ExactWrittenKey::Read(load, kind) => ExactLeaf::Read(load, kind),
+        ExactWrittenKey::Call(key) => ExactLeaf::Call(key.into_owned()),
         ExactWrittenKey::MixedCall(call) => ExactLeaf::MixedCall(call),
         ExactWrittenKey::Cast(key) => {
             casts.extend_from_slice(&key.casts);

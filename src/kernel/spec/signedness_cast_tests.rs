@@ -21,7 +21,8 @@ pub(super) fn check_native_parity(root: KernelTerm, destination: MachineIntegerT
     };
     let native = export(&root);
     let expected =
-        crate::kernel::machine_integer::conversion::convert_value(native, destination).unwrap();
+        crate::kernel::machine_integer::conversion::convert_value(native.clone(), destination)
+            .unwrap_or_else(|| panic!("could not convert {native:?} to {destination:?}"));
     for count in [1, 3] {
         let exports = KernelTermExport::machine_export_count();
         let (path, _) =
