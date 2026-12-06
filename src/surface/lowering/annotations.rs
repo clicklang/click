@@ -4387,11 +4387,22 @@ fn loop_resource_declarations(
                 resource,
             } = resource
             {
+                // The guard names the C locals in scope at the loop head, as
+                // the loop's invariants do.
+                let context = SpecElaborationContext::for_loop_invariant(*loop_index);
+                let elaborated = elaborate_proof_clause(
+                    condition,
+                    parsed_function,
+                    bindings,
+                    &context.integer_values,
+                    &Default::default(),
+                    false,
+                    None,
+                    None,
+                    lowerer.spec_definitions,
+                );
                 let guard = lowerer
-                    .click_proposition_to_spec_proposition(
-                        condition,
-                        &SpecElaborationContext::for_loop_invariant(*loop_index),
-                    )
+                    .lower_elaborated_proof_clause(&elaborated, &context)
                     .map_err(ClickError::new)?;
                 let start = declaration.specs.len();
                 append_entry_resource_specs_with_pointer_types(
