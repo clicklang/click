@@ -9747,6 +9747,34 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             paths.push(path);
             continue;
         }
+        if let Some(target) = retained_type
+            && target.is_pointer()
+            && !target.is_slice_pointer()
+            && !matches!(target, ProgramType::FunctionPointer(_))
+            && path.value.shared().is_some()
+            && !path.value.is_pointer_integer()
+            && let Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, word)) =
+                path.value.machine()
+        {
+            let outcome = crate::kernel::eval::cast_plain_lp64_operand_to_pointer(
+                word,
+                target,
+                &mut path.obligations,
+                assumptions,
+                None,
+            )
+            .map(ExpressionOutcome::Value)
+            .unwrap_or_else(ExpressionOutcome::RuntimeError);
+            paths.extend(spec_value_paths_in(
+                [ExpressionPath {
+                    outcome,
+                    facts: path.facts,
+                    obligations: path.obligations,
+                }],
+                budget,
+            ));
+            continue;
+        }
         // An explicit pointer cast can change bounds metadata even when its
         // type is unchanged. Let the existing cast producer select that payload,
         // then retain its producer and unchanged address children.

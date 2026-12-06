@@ -480,6 +480,13 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
     expect(value_site(value), expected, &term).err()
 }
 
+/// Audit the written word of a retained UInt64 store, including its children.
+pub(in crate::kernel) fn uint64_word_width_mismatch(
+    word: &OldMachineTerm,
+) -> Option<WidthMismatch> {
+    expect("ProgramValue::UInt64", CarrierWidth::Bits64, word).err()
+}
+
 /// A `_Bool` constant outside `0..=1`: a `Bool` rides zero-extended in a
 /// 32-bit carrier. An 8- or 16-bit value is a value of its own format, whose
 /// constant is in range by construction.

@@ -897,6 +897,13 @@ impl StoredMemoryValue {
         {
             return None;
         }
+        if self.program_type() == ProgramType::UInt64
+            && let StoredProgramPayload::Value(ExecutionValue::Shared(root)) = &self.0.value
+            && let Ok(word) = MachineOperandView::Shared(root).try_written_predicate_operand()
+        {
+            return crate::kernel::uint64_word_width_mismatch(&word)
+                .map(|mismatch| mismatch.to_string());
+        }
         crate::kernel::value_mismatch(self.native())
     }
 
@@ -2790,7 +2797,8 @@ impl RetainedProgramValue {
                     StoredProgramPayload::Value(ExecutionValue::Shared(root))
                         if !self.value().is_pointer_integer() =>
                     {
-                        KernelTermExport::condition_machine_operand(root).ok()
+                        root.written_operator()
+                            .or_else(|| KernelTermExport::condition_machine_operand(root).ok())
                     }
                     _ => None,
                 };

@@ -1032,6 +1032,44 @@ fn lp64_cast_is_null(
     }
 }
 
+/// Cast a plain LP64 word without treating its numeric facts as provenance.
+/// Logical casts can use their exact borrowed operand without building a
+/// public machine value or inventing a fresh pointer identity.
+pub(in crate::kernel) fn cast_plain_lp64_operand_to_pointer(
+    term: MachineOperandView<'_>,
+    target_type: ProgramType,
+    obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    integer_pointer_origin: Option<Address>,
+) -> Result<ProgramValue, RuntimeError> {
+    if lp64_cast_is_null(
+        term,
+        assumptions,
+        "null pointer from a fact that the word is zero",
+    ) {
+        return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
+    }
+    // Numeric tag equations recover coordinates and source object class,
+    // never the original provenance or bounds.
+    match super::pointer_tags::cast_tagged_address_to_pointer_view(
+        term, assumptions, obligations, target_type,
+    ) {
+        Ok(Some(pointer)) if pointer.address() == &Address::null() => Ok(ProgramValue::Pointer(pointer)),
+        Ok(Some(pointer)) => {
+            let origin = integer_pointer_origin.ok_or_else(|| RuntimeError::PointerConversion(
+                "integer-to-pointer cast requires a complete representation or a fresh cast identity".into(),
+            ))?;
+            Ok(ProgramValue::Pointer(Pointer::new(origin, target_type)
+                .with_address(pointer.address().clone())
+                .with_declared_object_class(pointer.object_class())))
+        }
+        Ok(None) => Err(RuntimeError::PointerConversion(
+            "integer-to-pointer cast requires an unchanged pointer representation, a recorded address, or zero".to_string(),
+        )),
+        Err(message) => Err(RuntimeError::PointerConversion(message)),
+    }
+}
+
 fn cast_program_value_to_type_with_integer_origin(
     value: ProgramValue,
     target_type: ProgramType,
@@ -1135,32 +1173,13 @@ fn cast_program_value_to_type_with_integer_origin(
                 if !matches!(target_type, ProgramType::FunctionPointer(_)) =>
             {
                 let (_, term) = value.written_integer_operand().expect("plain LP64 operand");
-                if lp64_cast_is_null(
+                return cast_plain_lp64_operand_to_pointer(
                     term,
+                    target_type,
+                    obligations,
                     assumptions,
-                    "null pointer from a fact that the word is zero",
-                ) {
-                    return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
-                }
-                // Numeric tag equations recover coordinates and source object class,
-                // never the original provenance or bounds.
-                return match super::pointer_tags::cast_tagged_address_to_pointer_view(
-                    term, assumptions, obligations, target_type,
-                ) {
-                    Ok(Some(pointer)) if pointer.address() == &Address::null() => Ok(ProgramValue::Pointer(pointer)),
-                    Ok(Some(pointer)) => {
-                        let origin = integer_pointer_origin.ok_or_else(|| RuntimeError::PointerConversion(
-                            "integer-to-pointer cast requires a complete representation or a fresh cast identity".into(),
-                        ))?;
-                        Ok(ProgramValue::Pointer(Pointer::new(origin, target_type)
-                            .with_address(pointer.address().clone())
-                            .with_declared_object_class(pointer.object_class())))
-                    }
-                    Ok(None) => Err(RuntimeError::PointerConversion(
-                        "integer-to-pointer cast requires an unchanged pointer representation, a recorded address, or zero".to_string(),
-                    )),
-                    Err(message) => Err(RuntimeError::PointerConversion(message)),
-                };
+                    integer_pointer_origin,
+                );
             }
             value => {
                 return coerce_program_value_to_type_as(
@@ -4003,8 +4022,6 @@ fn read_retained_lvalue_paths_without_ranges(
                             .is_some()));
                 let entry_read = uses_recorded_point.then_some(&point).and_then(|point| {
                     let entry = match lvalue.value_type {
-                        ProgramType::UInt32 if !SpecificationAccessScope::is_active() => point
-                            .entry_integer_version(pointer, LoadKind::of_type(lvalue.value_type)?),
                         ProgramType::Int8
                         | ProgramType::UInt8
                         | ProgramType::Int16
