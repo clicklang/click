@@ -7882,7 +7882,14 @@ fn prepare_verified_function_call<'a>(
 #[derive(Clone, Debug)]
 pub(super) struct EstablishedFunctionContract {
     contract: FunctionContract,
-    _premise: Proposition,
+    premise: Proposition,
+}
+
+impl EstablishedFunctionContract {
+    /// The fact that attaches this contract to the function value.
+    pub(super) fn premise(&self) -> &Proposition {
+        &self.premise
+    }
 }
 
 impl std::ops::Deref for EstablishedFunctionContract {
@@ -7932,7 +7939,7 @@ pub(super) fn contracts_for_pointer(
                 .collect::<Option<Vec<_>>>()?;
             Some(EstablishedFunctionContract {
                 contract: contract.instantiated(&values)?,
-                _premise: fact,
+                premise: fact,
             })
         })
         .filter(|contract| &contract.function_pointer_type() == function_type)
@@ -8399,11 +8406,12 @@ fn separation_requirement_parts_are_established(
 }
 
 /// Whether a named-contract requirement holds by the refinement check.
-/// With `consult_facts` false, only an argument that is itself the address
-/// of a function is decided: the judgment then reads the two declarations
-/// the call names and no path fact, so a step that must make every consulted
-/// fact explicit can still take it. A pointer known to be a function only
-/// through facts is left to those facts' explicit route.
+/// With `consult_facts` false, the argument is read as written: the address
+/// of a function is decided from the two declarations the call names, and a
+/// function value known only by the contract facts attached to it, such as
+/// a closure, by those facts, looked up by its pointer, the refining one
+/// recorded as a consulted premise. No equality fact is consulted to find
+/// another spelling of the pointer.
 fn function_contract_requirement_is_proven(
     proposition: &Proposition,
     assumptions: &PureFactContext,
@@ -8493,10 +8501,11 @@ fn function_contract_requirement_is_proven(
             // A function value known only by the contracts its facts attach
             // has those contracts as its implementations: a closure instance
             // carries its own contract, fixed to its captured values.
+            // The contracts are read from the facts attached to this value,
+            // by its pointer; where every consulted fact must be explicit,
+            // the one that refines is recorded as a consulted premise, so
+            // expansion cites it.
             let Some(target) = target else {
-                if !consult_facts {
-                    return Ok(false);
-                }
                 for source in contracts_for_pointer(
                     pointer.address(),
                     assumptions,
@@ -8504,6 +8513,12 @@ fn function_contract_requirement_is_proven(
                     &pointer.program_type(),
                 ) {
                     if contract_refines_contract(contract, &source, assumptions, budget)? {
+                        if !consult_facts {
+                            super::assumptions::record_consulted_premises(
+                                assumptions,
+                                source.premise(),
+                            );
+                        }
                         return Ok(true);
                     }
                 }

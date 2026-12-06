@@ -2141,7 +2141,7 @@ fn established_named_contract_frames_opaque_outputs_but_a_declaration_does_not()
         &contract.function_pointer_type(),
     );
     assert_eq!(established.len(), 1);
-    assert_eq!(established[0]._premise, premise);
+    assert_eq!(established[0].premise, premise);
     assert!(
         contracts_for_pointer(
             &callback,
