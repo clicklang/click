@@ -1848,3 +1848,30 @@ fn sidecar_fixtures_propagate_verification_errors() {
         "a failed input summary still fails"
     );
 }
+
+/// Each fixture's proof names a value elaboration once left untyped, and now
+/// types from where it is read. A proof's binder is cited only in its scope.
+/// A local is typed from the frontier's state: `&result` inside its own
+/// initializer, `&saved`, and a C++ reference whose carrier only that state
+/// holds. A call's by-value parameter is typed from its recorded object and
+/// layout, as is the pointer field read through it.
+#[test]
+fn proof_clauses_naming_frontier_locals_and_call_parameters_are_typed() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for name in [
+        "loop_otherwise_proof_steps.md",
+        "fold_instance_found_through_proven_pointer_equality.md",
+        "cstr_plain_char_kernel_requirement_reaches_callee.md",
+        "a_pointer_variables_addressed_cell_is_its_own_storage.md",
+        "cpp_a_reference_lifetime_end_keeps_a_parameter_field_read_version.md",
+        "uint32_pointer_fields_survive_by_value_copies.md",
+        "saved_copied_parameter_pointers_retain_their_element_width.md",
+        "copied_parameter_pointer_definedness_round_trips.md",
+    ] {
+        let path = manifest_dir.join("mdtests").join(name);
+        let (outcome, untyped) =
+            instrumentation::collect_untyped_proof_clauses(|| run_mdtest(&path));
+        outcome.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(untyped.is_empty(), "{name}: {untyped:#?}");
+    }
+}

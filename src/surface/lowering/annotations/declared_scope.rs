@@ -25,6 +25,9 @@ pub(super) struct DeclaredScope<'a> {
     /// The program point an enclosing `at` reads, whose recorded state
     /// declares its locals.
     pub(super) point: Option<ProgramPointSelector>,
+    /// The state the clause's current names are read in, where the proof
+    /// that states it has one: an execution proof's frontier state.
+    pub(super) current_state: Option<&'a ExecutionState>,
 }
 
 impl<'a> DeclaredScope<'a> {
@@ -44,14 +47,20 @@ impl<'a> DeclaredScope<'a> {
             contract_exception_type: TypeScope::contract_exception_type(context),
             retained_states,
             point: None,
+            current_state: None,
         }
     }
 }
 
 impl DeclaredScope<'_> {
-    /// The state its proof recorded at the point this scope reads.
+    /// The state the names this scope reads are declared in: the state its
+    /// proof recorded at the point an enclosing `at` reads, or outside any
+    /// `at` the proof's current state.
     fn point_state(&self) -> Option<&ExecutionState> {
-        self.retained_states?.get(self.point.as_ref()?)
+        match self.point.as_ref() {
+            Some(point) => self.retained_states?.get(point),
+            None => self.current_state,
+        }
     }
 
     /// The statement region the point this scope reads stands at.
@@ -284,6 +293,12 @@ impl TypeScope for DeclaredScope<'_> {
             .statement_declarations
             .as_ref()?
             .local_type(self.point_region()?, name)
+    }
+    fn point_reference_pointee(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
+        self.point_state()?
+            .locals()
+            .get(carrier)
+            .and_then(|value| value.program_type().pointee_type())
     }
     fn point_local_array_element_type(&self, name: &str) -> Option<ProgramType> {
         if let Some(ty) = self
