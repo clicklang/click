@@ -416,14 +416,7 @@ impl<'a> Proof<'a> {
                 let lowered = self.lower_proposition_spelling(&surface);
                 match lowered {
                     Err(error) => {
-                        // The lowering error's first line, the step and its
-                        // cause, says which part of the raised form does not
-                        // lower; the lines after it place the step.
-                        audit::note_reason(|| {
-                            let message = error.message();
-                            let cause = message.lines().next().unwrap_or(message);
-                            format!("lowering: {cause}")
-                        });
+                        audit::note_reason(|| audit::lowering_reason(error.message()));
                         (RoundTrip::Unlowered, raised, String::new())
                     }
                     Ok(lowered) => match audit::classify(original, &lowered) {

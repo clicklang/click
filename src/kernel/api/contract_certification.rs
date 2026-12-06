@@ -468,13 +468,13 @@ pub fn execution_state_justifies_loadability_obligation(
             if assumptions.proves_exact(obligation) {
                 return true;
             }
-            let loadable = Proposition::MemoryLoadable {
-                memory: memory.clone(),
-                point: point.clone(),
-                base: pointer.clone(),
-                bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
-                wide: false,
-            };
+            let loadable = Proposition::memory_loadable(
+                memory,
+                point.clone(),
+                pointer.clone(),
+                OldMachineTerm::constant(value_type.byte_width()).into(),
+                false,
+            );
             execution_state_justifies_loadability_obligation(state, &loadable, assumptions)
                 && assumptions
                     .clone()
@@ -1570,11 +1570,18 @@ fn program_function_contract_entry_facts(
         return Err(ContractEntryRefusal::InvalidResource(message.to_owned()));
     }
     let mut budget = ExecutionBudget::beside_live_state();
-    let Some(argument_state) = program_function_entry_state(caller_state, function, arguments)
-    else {
-        return Err(ContractEntryRefusal::Internal(
-            "could not build the contract entry state from the call arguments".into(),
-        ));
+    let argument_state = match crate::kernel::program_function_entry_state_or_refusal(
+        caller_state,
+        function,
+        arguments,
+    ) {
+        Ok(state) => state,
+        Err(Some(message)) => return Err(ContractEntryRefusal::InvalidResource(message)),
+        Err(None) => {
+            return Err(ContractEntryRefusal::Internal(
+                "could not build the contract entry state from the call arguments".into(),
+            ));
+        }
     };
     let mut entry_state = argument_state.clone();
     if function
@@ -1885,19 +1892,19 @@ fn program_function_contract_entry_facts(
         assumptions = entry_facts.assume(
             assumptions,
             ContractEntryFactOrigin::ClauseLoadable,
-            Proposition::MemoryLoadable {
-                point: entry_state.memory_point(),
-                memory: entry_state.memory().clone(),
-                base: range
+            Proposition::memory_loadable(
+                entry_state.memory(),
+                entry_state.memory_point(),
+                range
                     .base()
                     .offset_by_elements(range.start().clone(), width),
-                bytes: (OldMachineTerm::multiply(
+                OldMachineTerm::multiply(
                     OldMachineTerm::subtract(range.end().clone(), range.start().clone()),
                     OldMachineTerm::constant(width),
-                ))
+                )
                 .into(),
-                wide: false,
-            },
+                false,
+            ),
         );
     }
     for fact in required_resources.facts() {

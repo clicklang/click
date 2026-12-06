@@ -5692,7 +5692,6 @@ impl RecordedStates {
 
     /// The name of the recorded point a path reached, by that point's
     /// identity.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn point_name(
         &self,
         id: crate::kernel::program_point::ProgramPointId,

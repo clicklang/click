@@ -170,6 +170,28 @@ impl StoredMachineTerm {
         self.0.root()
     }
 
+    /// Borrow a registered read only when the selected producer actually
+    /// carries its original Load. A descriptor or cached output is not a
+    /// registration source, and a cast is a different written producer.
+    pub(in crate::kernel) fn exact_written_read(
+        &self,
+    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
+        let (carrier, read) = if let Some(read) = self.0.written_machine_read() {
+            read
+        } else {
+            let root = self.root()?;
+            let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+                return None;
+            };
+            (self.format(), read)
+        };
+        let (point, _, kind) = read.written_read_parts();
+        (point.read_version_id().is_some()
+            && (LoadKind::of_type(carrier.program_type()) == Some(kind)
+                || kind.written_integer_format() == Some(carrier)))
+        .then_some((carrier, read))
+    }
+
     /// Borrow the read identity already held by this producer.
     pub(in crate::kernel::primitives) fn owned_written_read_key(
         &self,

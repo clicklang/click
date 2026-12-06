@@ -2746,13 +2746,13 @@ fn finish_unresolved_load(
 
     if purpose != LoadPurpose::Logical && !has_external_read_resource {
         let point = read_point.clone();
-        let proposition = Proposition::MemoryLoadable {
-            memory: memory.clone(),
+        let proposition = Proposition::memory_loadable(
+            memory,
             point,
-            base: pointer.clone(),
-            bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
-            wide: false,
-        };
+            pointer.clone(),
+            OldMachineTerm::constant(value_type.byte_width()).into(),
+            false,
+        );
         if purpose == LoadPurpose::Validity {
             if add_proof_obligation(&mut obligations, assumptions, proposition).is_none() {
                 return Vec::new();

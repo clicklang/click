@@ -299,6 +299,9 @@ pub(crate) struct PopulationEntryCount {
     /// An exact member's arguments, anchor first, for the entry count of
     /// one member, `old(count(R(a, k)))`; `None` for a population's total.
     pub(crate) member: Option<Arc<[crate::kernel::AlgebraicValue]>>,
+    /// Whether a lock acquired the import this count belongs to, so the
+    /// count is the one the lock returned rather than the entry value.
+    pub(crate) acquired: bool,
 }
 
 /// How many mints this session has drawn, which a reusable session captures

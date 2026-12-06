@@ -1478,6 +1478,25 @@ impl PathLink {
         self.node().map(|node| node.memory.clone())
     }
 
+    /// The memory a fact at this point quotes for `memory`: the state this
+    /// point recorded when `memory` is that state or a verified view of it,
+    /// which names more cells of the same state (`docs/internals/memory-dag.md`);
+    /// `memory` itself otherwise. One node lookup and one occurrence lookup.
+    pub(crate) fn state_memory(&self, memory: &SymbolicMemory) -> SymbolicMemory {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(node) = self.node() else {
+            return memory.clone();
+        };
+        let shared = intern_memory_ref(memory);
+        if shared == node.memory {
+            return memory.clone();
+        }
+        match shared.occurrence() {
+            Some(occurrence) if occurrence.id == node.id => node.memory.memory().clone(),
+            _ => memory.clone(),
+        }
+    }
+
     /// The points this one was reached from.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn predecessors(&self) -> Box<[Self]> {
@@ -1968,6 +1987,17 @@ fn integer_store_bits(step: &MemoryDerivation) -> Option<(LoadKind, &OldMachineT
         ProgramValue::UInt128(bits) => Some((LoadKind::UInt128, bits)),
         _ => None,
     }
+}
+
+fn integer_store_kind(step: &MemoryDerivation) -> Option<LoadKind> {
+    if let MemoryDerivation::Store { value, .. } = step
+        && value.written_machine_read().is_some()
+    {
+        // This checks the kind written to the destination cell. The source
+        // read keeps its own descriptor, including a slice count's kind.
+        return LoadKind::of_type(value.program_type());
+    }
+    integer_store_bits(step).map(|(kind, _)| kind)
 }
 
 impl PartialEq for PathLink {
@@ -3048,7 +3078,7 @@ impl ProgramPoint {
         kind: LoadKind,
     ) -> Option<Self> {
         self.indexed_version(pointer, kind.byte_width(), |store| {
-            integer_store_bits(store).is_some_and(|(stored_kind, _)| stored_kind == kind)
+            integer_store_kind(store) == Some(kind)
         })
     }
 
@@ -3228,7 +3258,7 @@ impl ProgramPoint {
             && detached.seen_memory_arena_id() == self.seen_memory_arena_id()
             && self.indexed_write().is_some_and(|write| {
                 matches!(write.as_ref(), MemoryDerivation::Store { pointer, .. } if pointer == address)
-                    && integer_store_bits(&write).is_some_and(|(stored, _)| stored == kind)
+                    && integer_store_kind(&write) == Some(kind)
             })
     }
 

@@ -7720,6 +7720,13 @@ pub struct ExecutionEnvironment {
     /// anchor emitted no descent obligation, and certification must not take
     /// it for one that did.
     pub(super) recursion_anchor: Option<std::sync::Arc<RecursionAnchor>>,
+    /// The instance binders of the function whose body is stepped, by role,
+    /// installed beside its recursion anchor. A call that consumes one of
+    /// the function's instances and produces one of the same shape binds
+    /// the produced instance by these; see
+    /// [`FunctionInstanceBinders`]. It is part of this environment's
+    /// identity, since it decides the identity a produced instance takes.
+    pub(super) function_binders: Option<std::sync::Arc<FunctionInstanceBinders>>,
     /// Exact contract certification may split an undecided conditional
     /// resource effect at a verified call boundary. Ordinary proof execution
     /// leaves this off, so an undecided guard remains an actionable call
@@ -7757,6 +7764,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
             .field("byte_order", &self.byte_order)
             .field("verified_loop_rules", &self.verified_loop_rules)
             .field("recursion_anchor", &self.recursion_anchor)
+            .field("function_binders", &self.function_binders)
             .field(
                 "allow_conditional_resource_cases",
                 &self.allow_conditional_resource_cases,
@@ -7783,11 +7791,24 @@ impl PartialEq for ExecutionEnvironment {
             && self.byte_order == other.byte_order
             && self.verified_loop_rules == other.verified_loop_rules
             && self.recursion_anchor == other.recursion_anchor
+            && self.function_binders == other.function_binders
             && self.allow_conditional_resource_cases == other.allow_conditional_resource_cases
     }
 }
 
 impl Eq for ExecutionEnvironment {}
+
+/// The instance binders a function declares, by role: what a call inside
+/// its body reads to give a produced instance the name the written
+/// `let { after: name } = step(f, { before: name })` would.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct FunctionInstanceBinders {
+    /// The `consumes` binders: required at entry and not returned.
+    pub(crate) consumed: BTreeSet<InstanceId>,
+    /// The `produces` binders, returned and not required, each with the
+    /// resource family and arity it is declared at.
+    pub(crate) produced: Vec<(String, usize, InstanceId)>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoopSemantics {
@@ -13907,6 +13928,17 @@ impl ResourceInstance {
         }
     }
 
+    /// This instance holding `fields` instead: the same identity, resource,
+    /// introduction and source name. `None` when `fields` do not match its
+    /// schema.
+    pub(crate) fn with_fields(mut self, fields: ResourceFieldValues) -> Option<Self> {
+        if self.schema.fields().len() != fields.len() || !fields.matches_schema(&self.schema) {
+            return None;
+        }
+        self.fields = fields;
+        Some(self)
+    }
+
     pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
         self.introduction.get()
     }
@@ -18163,10 +18195,9 @@ struct TypeParameterNames {
     // Rigid names of library instances, `Vec<uint32>`: opaque values of a
     // fixed width, not of a size Click does not know.
     library_instances: std::collections::BTreeSet<String>,
-    // Every other type, by name: the few interned types of one name are the
-    // only candidates a lookup compares, so finding a type does not scan
-    // every type the process has interned.
-    structural: std::collections::BTreeMap<String, Vec<TypeParameterName>>,
+    // Every other type, keyed by the type itself: a lookup is one probe,
+    // whatever other types of its name earlier programs interned.
+    structural: std::collections::BTreeMap<&'static AlgebraicType, TypeParameterName>,
     // The value types of symbolic layouts: one per layout, by its term name
     // `Cell<T>@k`, whose key `k` is the layout's content. Each keeps its
     // plain name, `Cell<T>`; only its size and alignment terms carry the
@@ -18177,15 +18208,13 @@ struct TypeParameterNames {
 
 impl TypeParameterNames {
     /// The interned type equal to `algebraic_type`, which is not rigid.
+    ///
+    /// The table lives for the process, so a lookup charges one unit
+    /// whether or not the type is already interned and whatever else is:
+    /// its charge does not depend on what earlier programs verified.
     fn structural(&self, algebraic_type: &AlgebraicType) -> Option<TypeParameterName> {
-        self.structural
-            .get(&algebraic_type.name)?
-            .iter()
-            .copied()
-            .find(|known| {
-                crate::instrumentation::record_deterministic_work(1);
-                *self.types[known.0 as usize] == *algebraic_type
-            })
+        crate::instrumentation::record_deterministic_work(1);
+        self.structural.get(algebraic_type).copied()
     }
 }
 
@@ -18264,17 +18293,12 @@ impl TypeParameterName {
             return known;
         }
         let id = Self(names.types.len() as u32);
-        names
-            .types
-            .push(Box::leak(Box::new(algebraic_type.clone())));
+        let interned: &'static AlgebraicType = Box::leak(Box::new(algebraic_type.clone()));
+        names.types.push(interned);
         if rigid {
             names.rigid.insert(algebraic_type.name.clone(), id);
         } else {
-            names
-                .structural
-                .entry(algebraic_type.name.clone())
-                .or_default()
-                .push(id);
+            names.structural.insert(interned, id);
         }
         id
     }

@@ -3495,6 +3495,69 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
     );
 }
 
+/// An existential's body carries the span guard its range owes, and the
+/// raised body writes it as its first conjunct. Lowering that text again
+/// owes the span once more under the written guard; an obligation that is
+/// its own guard is discharged, so the body does not gain
+/// `guard implies guard` and the fact lowers back to itself.
+#[test]
+fn an_existential_range_guard_is_owed_once_when_lowered_again() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/cstr_dynamic_choose_extract.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let existentials = lines
+        .iter()
+        .filter(|line| line.contains("\thave\t") && line.contains("exists (len: uint64)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !existentials.is_empty(),
+        "the witnessed existential is audited: {lines:#?}"
+    );
+    for line in &existentials {
+        assert!(
+            line.starts_with("same\t"),
+            "the existential round-trips: {line}"
+        );
+    }
+}
+
+/// One exact member's function-entry count raises with every argument of the
+/// member: after `population_member_count_zero`, the fact
+/// `old(count(item(pool, object))) == 0` round-trips. The raiser used to
+/// spell only a population total, `old(count(item(pool, _)))`.
+#[test]
+fn a_member_entry_count_raises_with_its_arguments() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/an_empty_population_counts_no_member.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let counts = lines
+        .iter()
+        .filter(|line| line.contains("old(count(item(pool, object))) == 0"))
+        .collect::<Vec<_>>();
+    assert!(
+        !counts.is_empty(),
+        "the member count fact is audited: {lines:#?}"
+    );
+    for line in &counts {
+        assert!(
+            line.starts_with("same\t"),
+            "the member count round-trips: {line}"
+        );
+    }
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
@@ -3533,6 +3596,68 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
         differing.is_empty(),
         "the call result round-trips: {differing:#?}"
     );
+}
+
+/// Unfolding a resource installs proof-only views: each names more cells of
+/// the same state. A viewability fact quotes its point's own memory, so it
+/// raises from that point, `at(function.entry, viewable(..))`, however many
+/// views the unfold stacked, and lowers back to itself.
+#[test]
+fn an_unfolded_body_viewability_round_trips() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/c_nested_resource_pointer_body_unfold.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("at(function.entry, viewable(")),
+        "an entry viewability fact is audited: {lines:#?}"
+    );
+    let differing = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every record round-trips: {differing:#?}"
+    );
+}
+
+/// A 64-bit equality between an `unsigned long` read and a value whose
+/// spelling names a `uint64` declaration (a resource field, a parameter, or a
+/// local kept in memory) raises unsigned on both sides. The other side used
+/// to count as signed, so the read was spelled `load<int64>(..)`, which
+/// lowers to `.. as int64 as uint64`.
+#[test]
+fn an_unsigned_long_equality_with_a_named_value_raises_unsigned() {
+    for path in [
+        "mdtests/an_unsigned_long_field_equality_raises_unsigned.md",
+        "mdtests/ordinary_wide_integer_read_at_a_local_store.md",
+    ] {
+        let (source, programs) = super::expansion_tests::mdtest_sources(path);
+        let programs = programs
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            verify_c_sources(&source, &programs).unwrap();
+        });
+        assert!(!lines.is_empty(), "{path} records its facts");
+        let differing = lines
+            .iter()
+            .filter(|line| !line.starts_with("same\t"))
+            .collect::<Vec<_>>();
+        assert!(
+            differing.is_empty(),
+            "{path}: every fact and goal round-trips: {differing:#?}"
+        );
+    }
 }
 
 /// A read names its version point, never the value a store left there. An
@@ -3598,6 +3723,91 @@ fn a_let_bound_resource_instance_raises_as_its_binder() {
     assert!(
         differing.is_empty(),
         "the let-bound instance round-trips: {differing:#?}"
+    );
+}
+
+/// `main` owns the hosted stdout stream. Its entry instance starts with an
+/// empty write history, and is still the contract's entry instance: once
+/// `keep_stream` takes the stream, the call's footprint holds the entry
+/// instance, spelled `old(out)`.
+#[test]
+fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/hosted_stdout_stream_follows_file_pointer_alias.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let footprints = lines
+        .iter()
+        .filter(|line| {
+            line.split('\t').nth(2) == Some("ResourceContains")
+                && line
+                    .split('\t')
+                    .nth(6)
+                    .is_some_and(|fact| fact.contains(".footprint"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !footprints.is_empty(),
+        "the stream footprint facts are audited: {lines:#?}"
+    );
+    let differing = footprints
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "the entry stream round-trips: {differing:#?}"
+    );
+}
+
+/// The recursive call owns `r`'s instance and changes it in place, so after
+/// the step `r` names the new value. The call's footprint fact holds the
+/// instance from before the call, which no mint introduced: it raises as
+/// `at(<call region>.entry, r)`, where the binder named that instance.
+#[test]
+fn a_consumed_unminted_instance_in_a_footprint_raises_at_its_region_entry() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/c_decreases_binder_avoids_recursive_loop.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let footprints = lines
+        .iter()
+        .filter(|line| {
+            line.split('\t').nth(2) == Some("ResourceContains")
+                && line
+                    .split('\t')
+                    .nth(6)
+                    .is_some_and(|fact| fact.contains(".footprint"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        footprints.iter().any(|line| line
+            .split('\t')
+            .nth(7)
+            .is_some_and(|raised| raised.contains(".entry, r)"))),
+        "the consumed instance is spelled at its region entry: {footprints:#?}"
+    );
+    let differing = footprints
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every footprint fact round-trips: {differing:#?}"
     );
 }
 

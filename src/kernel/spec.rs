@@ -1287,13 +1287,17 @@ fn guard_right_facts(
 }
 
 /// The obligations of a right operand read only where `left` holds, owed
-/// as `left implies obligation`.
+/// as `left implies obligation`. One that is `left` itself is discharged by
+/// its guard, as in [`obligations_owed_under`]: a raised existential writes
+/// its range guard as a conjunct, and the span the body's range owes again
+/// must not come back as `guard implies guard`.
 fn guard_right_obligations(
     left: &Proposition,
     right_obligations: Vec<ProofObligation>,
 ) -> Vec<ProofObligation> {
     right_obligations
         .into_iter()
+        .filter(|obligation| obligation.proposition() != left)
         .map(|obligation| {
             let antecedent = left.clone();
             obligation.map_proposition(|proposition| {
@@ -6079,13 +6083,13 @@ fn lower_spec_memory_loadable_at_state_in(
         Some(SpecPropositionPath {
             conjuncts: None,
             introductions: Vec::new(),
-            proposition: Proposition::MemoryLoadable {
-                memory: memory.clone(),
-                point: memory_point.clone(),
+            proposition: Proposition::memory_loadable(
+                memory,
+                memory_point.clone(),
                 base,
-                bytes: range.loadable_byte_count(),
-                wide: false,
-            },
+                range.loadable_byte_count(),
+                false,
+            ),
             facts: path.facts,
             obligations,
         })

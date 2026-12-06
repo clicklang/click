@@ -603,35 +603,40 @@ fn outcome_if_keeps_its_obtain_scopes_in_expansion() {
         "int reuse_name(int n) { if (n < 0) { return n; } else { return n; } }".to_string(),
     )];
     let opposite_arms = branched_source
-        .replace("if result == n {", "if n < 0 {")
+        .replace("if result == n ensuring {} then {", "if n < 0 ensuring {} then {")
         .replace(
             "    } else {\n    }",
             "    } else {\n        let k = obtain(exists (k: int32) { k < n });\n        have k < n by close();\n    }",
         );
-    let claim = "step_until(function.exit);";
-    for (source, program, condition, arm_count) in [
-        (source, program, "result == n", 1),
-        (branched_source, branched_program.clone(), "result == n", 1),
-        (opposite_arms, branched_program, "n < 0", 2),
+    // `step_until` occurs once per arm in the branched sources.
+    let claim = "ensures exists (k: int32) { k < result };";
+    for (source, program, condition) in [
+        (source, program, "result == n"),
+        (branched_source, branched_program.clone(), "result == n"),
+        (opposite_arms, branched_program, "n < 0"),
     ] {
         let program = crate::cli::source_refs(&program);
         let selected_claim = crate::surface::claim_labels::claim(&source, &program, claim);
         let expanded = expand_c_claim_source_by_label(&source, &program, &selected_claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
+        // Each arm's obtain stays in its arm. After the explicit `branch`, the
+        // expansion copies the proof suffix into each arm; it must still pass
+        // the audit and reverify.
         assert!(
-            expanded.contains(&format!("\n    if {condition} {{")),
+            expanded.contains(&format!("if {condition} ensuring {{")),
             "{expanded}"
         );
-        assert_eq!(
-            expanded.matches("\n        let k = obtain(").count(),
-            arm_count,
-            "{expanded}"
-        );
-        assert_eq!(
-            expanded.matches("\n    let k = obtain(").count(),
-            1,
-            "{expanded}"
-        );
+        crate::surface::check_audit_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &program,
+                &selected_claim,
+            ),
+            true,
+            || verify_c_sources(&expanded, &program).map_err(|error| error.report()),
+        )
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
                 &source,
@@ -666,12 +671,13 @@ fn outcome_if_guard_reads_a_preceding_obtain() {
     )
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
-    let undecided = source.replace("if k < n {", "if k == 0 {");
+    // With a guard the obtained facts do not decide, the else arm cannot
+    // refute its case.
+    let guard = "if k < n ensuring { fact k < n; } then {";
+    let undecided = source.replace(guard, "if k == 0 ensuring { fact k < n; } then {");
+    assert_ne!(undecided, source);
     let error = verify_c_sources(&undecided, &program).unwrap_err().report();
-    assert!(
-        error.contains("does not decide the post-execution `if` condition"),
-        "{error}"
-    );
+    assert!(error.contains("could not establish `false`"), "{error}");
 }
 
 #[test]
@@ -2195,6 +2201,66 @@ fn entry_requirement_provenance_survives_repeated_span_guards() {
     let bad_sources = [("entry.c", "int32 entry(int32 a[], int32 n) { return 1; }")];
     let error = verify_c_sources(source, &bad_sources).unwrap_err();
     assert!(error.message().contains("close()"), "{}", error.report());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: implication invariant maintain expansion and cold replay"]
+fn an_implication_invariant_keeps_its_antecedent_in_an_expanded_maintain() {
+    let (source, sources) = mdtest_sources(
+        "mdtests/an_implication_invariant_keeps_its_antecedent_in_an_expanded_maintain.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by {");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("have i == 2 implies (to_integer(x) * 1000000) < 1000000000 by {"),
+        "the member is written as its clause:\n{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: machine equality over arithmetic expansion and cold replay"]
+fn a_machine_equality_over_arithmetic_expands_with_its_operand_cast() {
+    let (source, sources) = mdtest_sources(
+        "mdtests/a_machine_equality_over_arithmetic_expands_with_its_operand_cast.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by {");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("{ 1u64 })) as uint64)"),
+        "the sum is written at its own type:\n{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 #[test]

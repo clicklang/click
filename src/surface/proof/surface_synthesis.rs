@@ -45,6 +45,10 @@ thread_local! {
     /// point whose memory reads it, found by
     /// [`RecordedStates::point_reading_memory`].
     static SYNTHESIS_RECORDED_POINTS: std::cell::RefCell<Option<RecordedStates>> = const { std::cell::RefCell::new(None) };
+    /// The entry of the region whose footprint the proposition being raised
+    /// places a resource in (`contains(X, R.footprint)`): an instance in `X`
+    /// that region consumed or changed is spelled `at(R.entry, b)`.
+    static SYNTHESIS_FOOTPRINT_ENTRY: std::cell::RefCell<Option<ProgramPointSelector>> = const { std::cell::RefCell::new(None) };
     static SURFACE_SYNTHESIS_BUDGET: std::cell::RefCell<Option<SurfaceSynthesisBudget>> =
         const { std::cell::RefCell::new(None) };
     static LAST_SURFACE_SYNTHESIS_EXHAUSTION: std::cell::Cell<Option<&'static str>> =
@@ -3678,19 +3682,40 @@ fn synthesize_surface_atomic_proposition(
         });
     }
     if let Proposition::ResourceContains { parent, child } = proposition {
+        // The other side of a region's footprint is spelled against that
+        // region's entry, which the footprint term names.
+        let footprint_entry = |side: &Resource| {
+            let Resource::Footprint(footprint) = side else {
+                return None;
+            };
+            let region = SYNTHESIS_RECORDED_POINTS
+                .with(|slot| slot.borrow().as_ref()?.footprint_region(footprint))?;
+            Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Entry,
+            }))
+        };
+        let parent_entry = footprint_entry(child);
+        let child_entry = footprint_entry(parent);
         return Some(SyntaxProposition::Contains {
-            parent: synthesize_surface_resource_subject(
-                parent,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            child: synthesize_surface_resource_subject(
-                child,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
+            parent: {
+                let _entry = SynthesisFootprintEntryScope::enter(parent_entry);
+                synthesize_surface_resource_subject(
+                    parent,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            },
+            child: {
+                let _entry = SynthesisFootprintEntryScope::enter(child_entry);
+                synthesize_surface_resource_subject(
+                    child,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            },
         });
     }
     if let Proposition::ResourceSeparate { left, right } = proposition {
@@ -3775,16 +3800,18 @@ fn synthesize_surface_atomic_proposition(
     }
     if let Proposition::MemoryLoadable {
         memory,
+        point,
         base,
         bytes,
         wide,
-        ..
     } = proposition
     {
-        // A range viewable at a recorded point that is neither this state,
-        // the entry, nor the reference state is spelled with that point's
-        // own names, `at(point, viewable(..))`. A memory no point names has
-        // no spelling here: the bare range would read the current memory.
+        // A loadability fact names the point whose state it reads; its
+        // memory is that point's own (`Proposition::memory_loadable`). A
+        // fact at this state's point is the bare range; one at another
+        // recorded point is spelled there, `at(point, viewable(..))`. A
+        // point with no recorded name has no spelling here.
+        let current_point = point.id().is_some() && point.id() == state.memory_point().id();
         let entry_memory = SYNTHESIS_ENTRY_STATE.with(|slot| {
             slot.borrow()
                 .as_ref()
@@ -3795,17 +3822,12 @@ fn synthesize_surface_atomic_proposition(
                 .as_ref()
                 .is_some_and(|(retained_state, _)| retained_state.memory() == memory)
         });
-        if state.memory() != memory && !entry_memory && !reference_memory {
+        if !current_point && state.memory() != memory && !entry_memory && !reference_memory {
             let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let slot = slot.borrow();
-                let (selector, recorded) = slot
-                    .as_ref()?
-                    .point_reading_memory(&crate::kernel::intern_memory_ref(memory))?;
+                let (selector, recorded) = slot.as_ref()?.recorded_point_holding(point.id()?)?;
                 Some((selector.clone(), recorded.clone()))
             })?;
-            if recorded.memory() != memory {
-                return None;
-            }
             let loadable = synthesize_viewable_segment(
                 base,
                 bytes.operand_view(),
@@ -3827,7 +3849,7 @@ fn synthesize_surface_atomic_proposition(
             state,
             bound_variables,
         )?;
-        if state.memory() == memory {
+        if current_point || state.memory() == memory {
             return Some(loadable);
         }
         if entry_memory {
@@ -4047,12 +4069,23 @@ fn synthesize_surface_atomic_proposition(
         .flatten();
     // A 64-bit equality the source wrote between `unsigned long` reads is
     // spelled unsigned throughout; see [`wide_equality_is_unsigned`].
-    let unsigned_equality = format == MachineIntegerType::Int64
+    let wide_equality = format == MachineIntegerType::Int64
         && relation == CompareRelation::Equal
-        && narrow_operand.is_none()
-        && wide_equality_is_unsigned(
-            [left, right].map(|term| wide_operand_sign(term, parameter_binding, state)),
-        );
+        && narrow_operand.is_none();
+    // A variable is classified by the spelling that names it, and that same
+    // spelling is the operand an unsigned equality writes.
+    let named = [left, right].map(|term| {
+        wide_equality
+            .then(|| named_wide_variable(term, parameter_binding, state, bound_variables))
+            .flatten()
+    });
+    let unsigned_equality = wide_equality
+        && wide_equality_is_unsigned([0, 1].map(|index| {
+            named[index].as_ref().map_or_else(
+                || wide_operand_sign([left, right][index], parameter_binding, state),
+                |(_, sign)| *sign,
+            )
+        }));
     let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
         if let Some((widening, (narrow, unsigned))) = narrow_operand
@@ -4194,10 +4227,14 @@ fn synthesize_surface_atomic_proposition(
     // Both operands are synthesized before either refusal is read, as
     // they were before the conversion: synthesis charges work.
     let (surface_left, surface_right) = if unsigned_equality {
-        let unsigned = |term| {
-            synthesize_unsigned_wide_operand(term, parameter_binding, state, bound_variables)
+        let [named_left, named_right] = named;
+        let unsigned = |term, named: Option<(SyntaxTerm, WideOperandSign)>| match named {
+            Some((spelled, _)) => Some(spelled),
+            None => {
+                synthesize_unsigned_wide_operand(term, parameter_binding, state, bound_variables)
+            }
         };
-        (unsigned(left), unsigned(right))
+        (unsigned(left, named_left), unsigned(right, named_right))
     } else {
         (operand(left), operand(right))
     };
@@ -4209,6 +4246,30 @@ fn synthesize_surface_atomic_proposition(
                     name: "to_integer".into(),
                     arguments: vec![expression.clone()],
                 };
+            }
+        }
+    }
+    // A comparison with an arithmetic operand reads as exact Integer
+    // arithmetic of its observations (`docs/reference/language/index.md`). A 64-bit
+    // comparison raised without observation keeps its C meaning written with
+    // each arithmetic operand converted to its own type: the conversion is
+    // the identity, so it lowers to the same word, and its text reparses as
+    // a machine comparison.
+    if !observed.get()
+        && narrow_operand.is_none()
+        && matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
+    {
+        let own = if unsigned_equality || format == MachineIntegerType::UInt64 {
+            ProgramType::UInt64
+        } else {
+            ProgramType::Int64
+        };
+        for expression in [&mut surface_left, &mut surface_right] {
+            if crate::surface::parser::has_arithmetic_spine(expression) {
+                *expression = synthesize_observation_operand(expression.clone(), own)?;
             }
         }
     }
@@ -6242,6 +6303,15 @@ fn declared_cell_type(
     }) {
         return Some(ty);
     }
+    // A scalar local's read retains its declaration on the address.
+    if let AddressBase::AutomaticLocal { binding, .. } = &pointer.base
+        && pointer.offset == crate::kernel::AddressOffset::constant(0)
+        && binding.array_shape().is_none()
+        && binding.struct_name().is_none()
+        && let Some(ty) = binding.program_type()
+    {
+        return Some(ty);
+    }
     let owned_name: Option<crate::kernel::BindingName> = match &pointer.base {
         AddressBase::AutomaticLocal { binding, .. } => Some(binding.clone().into()),
         AddressBase::Concrete(block) => block
@@ -6382,6 +6452,70 @@ fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<Pro
             .as_ref()?
             .call_result_type_naming_integer(crate::kernel::MachineOperandView::Old(term))
     })
+}
+
+/// A variable that `wide_operand_sign` cannot classify, spelled by the
+/// ordinary routes, with the sign of the declared type that spelling names:
+/// a resource field's declared type, or the local or parameter a name
+/// resolves to, as lowering resolves it. A logical binder or an unnamed
+/// variable is left to `wide_operand_sign`.
+fn named_wide_variable(
+    term: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<(SyntaxTerm, WideOperandSign)> {
+    let variable = term.written_variable()?;
+    if folds::binder_name(false, *variable).is_some()
+        || bound_variables.contains_key(variable)
+        || wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
+    {
+        return None;
+    }
+    let spelled = synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?;
+    let sign = match spelled_declared_type(&spelled, parameter_binding, state)? {
+        ProgramType::UInt64 => WideOperandSign::Unsigned,
+        _ => WideOperandSign::Signed,
+    };
+    Some((spelled, sign))
+}
+
+/// The declared type of the value a raised scalar spelling names.
+fn spelled_declared_type(
+    spelled: &SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ProgramType> {
+    let named = |name: crate::kernel::BindingName| {
+        let locals = state.locals();
+        locals
+            .scalar_object_type(name.clone())
+            // A local kept in memory holds its one value in an object.
+            .or_else(|| locals.held_value_local(name.clone()).map(|(ty, _)| ty))
+            .or_else(|| {
+                let name = name.source_spelling()?;
+                let parameter = match parameter_binding.index {
+                    Some(index) => parameter_binding.parameters.get(index.position(name)?),
+                    None => parameter_binding
+                        .parameters
+                        .iter()
+                        .find(|parameter| parameter.name() == name),
+                }?;
+                Some(parameter.interface_type().to_kernel_type())
+            })
+    };
+    match spelled {
+        SyntaxTerm::ResourceField(access) => match &access.click_type {
+            Some(ClickType::Program(interface_type)) => Some(interface_type.to_kernel_type()),
+            _ => None,
+        },
+        SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
+            spelled_declared_type(expression, parameter_binding, state)
+        }
+        SyntaxTerm::ProgramBinding(name) => named(name.as_str().into()),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => named(name.clone()),
+        _ => None,
+    }
 }
 
 /// Whether a 64-bit equality is the unsigned comparison the source wrote:
@@ -6775,6 +6909,65 @@ fn synthesize_resource_argument(
     raised
 }
 
+/// Sets the footprint entry an instance of one side of a `contains` is
+/// spelled at, and restores the outer one on drop.
+struct SynthesisFootprintEntryScope(Option<ProgramPointSelector>);
+
+impl SynthesisFootprintEntryScope {
+    fn enter(entry: Option<ProgramPointSelector>) -> Self {
+        Self(SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.replace(entry)))
+    }
+}
+
+impl Drop for SynthesisFootprintEntryScope {
+    fn drop(&mut self) {
+        let outer = self.0.take();
+        SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| *slot.borrow_mut() = outer);
+    }
+}
+
+/// `at(R.entry, b)` for an instance in region `R`'s footprint: one state
+/// lookup confirms the entry holds this very instance, and one scope lookup
+/// reads the binder that named it there. Otherwise refused with the reason.
+fn spell_instance_at_footprint_entry(
+    instance: &crate::kernel::ResourceInstance,
+    selector: ProgramPointSelector,
+) -> Option<ResourceSubject> {
+    let identity = instance.identity();
+    let name = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        let points = points.as_ref()?;
+        let held = points.get(&selector).is_some_and(|entry| {
+            entry
+                .resource_instance_at_path(identity, &[])
+                .is_some_and(|held| held.is_same_value(instance))
+        });
+        if !held {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: the entry of the region whose footprint holds it does not hold it"
+                    .to_string()
+            });
+            return None;
+        }
+        let name = points.scope_binder_at(&selector, identity).map(str::to_owned);
+        if name.is_none() {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "resource instance: no binder names it at the entry of the region whose footprint holds it"
+                    .to_string()
+            });
+        }
+        name
+    })?;
+    Some(ResourceSubject::At {
+        selector,
+        resource: Box::new(ResourceSubject::Instance {
+            name,
+            identity,
+            at: None,
+        }),
+    })
+}
+
 pub(super) fn synthesize_surface_resource_subject(
     resource: &Resource,
     parameter_binding: ParameterBinding<'_>,
@@ -6957,6 +7150,12 @@ pub(super) fn synthesize_surface_resource_subject(
             });
         }
         if instance.introduction().is_none() {
+            // An instance the region whose footprint holds it consumed or
+            // changed is spelled at that region's entry, by the binder that
+            // named it there, when the entry state holds this very instance.
+            if let Some(selector) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone()) {
+                return spell_instance_at_footprint_entry(instance, selector);
+            }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
             });
@@ -8266,13 +8465,46 @@ fn bitvector_spells_uint32(
 /// opaque symbol, is spelled `old(count(R(anchor, _, ...)))`; one a lock
 /// acquired is spelled `at(<the lock's region>.exit, count(...))`. A fact the
 /// kernel records about it, such as the bound a consumed member places on
-/// it, then has a source spelling and can be cited.
+/// it, then has a source spelling and can be cited. One exact member's entry
+/// count is spelled with every argument of the member in order,
+/// `old(count(R(a, k)))`.
 fn synthesize_population_entry_count(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
     let variable = term.written_variable()?;
+    if let Some(entry) = state.population_entry_count(*variable)
+        && let Some(member) = &entry.member
+    {
+        // A member count a lock acquired is not its entry value.
+        if entry.acquired {
+            return None;
+        }
+        let arguments = member
+            .iter()
+            .map(|value| {
+                synthesize_surface_resource_argument(
+                    value.into(),
+                    parameter_binding,
+                    state,
+                    &BTreeMap::new(),
+                )
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return Some(SyntaxTerm::Old(Box::new(SyntaxTerm::ResourceCount(
+            Box::new(ResourceClause::Declared {
+                type_schema: None,
+                resource_type_arguments: Vec::new(),
+                resource_arguments: Vec::new(),
+                access: ResourceAccessMode::Own,
+                kind: ResourceKind::Token,
+                name: entry.family.to_string(),
+                arguments,
+                parameter_types: Vec::new(),
+            }),
+        ))));
+    }
     let population = state.population_with_entry_count(*variable)?;
     let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))]) =
         (population.arguments()).fixed_values::<1>()

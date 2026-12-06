@@ -1513,6 +1513,7 @@ impl CreationEvents {
                         anchor: anchor_of(description)?,
                         wildcards: description.population_arity().map_or(0, |arity| arity - 1),
                         member: None,
+                        acquired: import.acquired_at.is_some(),
                     });
                 }
                 let members = import
@@ -1525,6 +1526,7 @@ impl CreationEvents {
                     anchor: anchor_of(member)?,
                     wildcards: 0,
                     member: Some(member.arguments().to_vec().into()),
+                    acquired: import.acquired_at.is_some(),
                 })
             })
     }

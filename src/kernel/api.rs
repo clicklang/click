@@ -1557,6 +1557,9 @@ pub(crate) fn program_execution_environment_with_recursion_anchor_reporting(
     caller_state: &ExecutionState,
     arguments: &[ProgramExpression],
 ) -> Result<ExecutionEnvironment, TerminationError> {
+    // The body's calls name what they produce by the function's own
+    // binders; see `ExecutionEnvironment::with_function_instance_binders`.
+    let environment = environment.with_function_instance_binders(function);
     if !function.contract_interface().has_call_ranked_recursion() {
         return Ok(environment);
     }
@@ -3762,7 +3765,7 @@ fn lower_checked_proof_proposition(
     };
     let lowered_proposition = crate::kernel::clone_proposition_iteratively(&path.proposition);
     if crate::kernel::fact_stability::enabled() {
-        let fact_free = crate::kernel::fact_stability::shadow(|| {
+        let lower_fact_free = || {
             let empty = lowering_assumptions.without_facts();
             let mut budget = ExecutionBudget::beside_live_state();
             match lower(state, proposition, entry_state, &empty, &mut budget) {
@@ -3775,17 +3778,25 @@ fn lower_checked_proof_proposition(
                 },
                 Err(_) => crate::kernel::fact_stability::FactFree::Refused,
             }
-        });
+        };
+        let fact_free = crate::kernel::fact_stability::shadow(&lower_fact_free);
+        let site = if assumed_interface {
+            "assumed interface proposition"
+        } else {
+            "checked proof proposition"
+        };
         crate::kernel::fact_stability::compare_with_choices(
-            if assumed_interface {
-                "assumed interface proposition"
-            } else {
-                "checked proof proposition"
-            },
+            site,
             &lowered_proposition,
             &fact_free,
             &choices.routes(),
         );
+        // The same fact-free lowering with each read kept as written: a
+        // difference is a lowering that resolved a read to a stored value.
+        let reads_as_written = crate::kernel::fact_stability::shadow(|| {
+            crate::kernel::assumptions::with_reads_as_written(&lower_fact_free)
+        });
+        crate::kernel::fact_stability::compare_read_resolution(site, &fact_free, &reads_as_written);
     }
     let facts = path
         .facts
@@ -3961,7 +3972,20 @@ pub fn program_function_entry_state(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Option<ExecutionState> {
+    program_function_entry_state_with(caller_state, function, arguments, false).ok()
+}
+
+/// [`program_function_entry_state`], with the message to report when the
+/// entry cannot be built for a reason the function's contract can fix, such
+/// as a constructor's contract that does not own a field of its object.
+/// `None` as the message means the caller's own description applies.
+pub fn program_function_entry_state_or_refusal(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+) -> Result<ExecutionState, Option<String>> {
     program_function_entry_state_with(caller_state, function, arguments, false)
+        .map_err(|refusal| refusal.message(function.name()))
 }
 
 /// The state that declares a function proof's by-value aggregate inputs:
@@ -3973,7 +3997,7 @@ pub fn program_function_input_objects_state(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Option<ExecutionState> {
-    program_function_entry_state_with(caller_state, function, arguments, true)
+    program_function_entry_state_with(caller_state, function, arguments, true).ok()
 }
 
 /// Keeps the identity of each aggregate proof input explicitly named by a
@@ -4025,14 +4049,15 @@ fn program_function_entry_state_with(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     input_aggregates: bool,
-) -> Option<ExecutionState> {
+) -> Result<ExecutionState, crate::kernel::functions::EntryBindingRefusal> {
     let values = arguments
         .iter()
         .map(|argument| match argument {
             ProgramExpression::Value(value) => Some(value.clone()),
             _ => None,
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Option<Vec<_>>>()
+        .ok_or(crate::kernel::functions::EntryBindingRefusal::Unbound)?;
     // Setup ends at the proof entry's binding: copying each by-value
     // argument into its parameter object is the call's first step, whose
     // stores later reads are named by. Declaring the input objects is setup.
@@ -4060,7 +4085,7 @@ fn program_function_entry_state_with(
     // This API rebinds a proof frontier, including an explicitly unfolded
     // entry representation. It is not the modular call ownership transfer.
     entry.instance_field_scope = caller_state.instance_field_scope.clone();
-    Some(entry)
+    Ok(entry)
 }
 
 /// Install the caller-supplied shared borrows assumed by one modular contract

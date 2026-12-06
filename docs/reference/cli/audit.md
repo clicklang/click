@@ -63,9 +63,12 @@ defined), `version-alias` (facts selected the cell or version it reads),
 `value-fold` (facts replaced it by another value) and `id-only` (equal but for
 shared-term allocation ids; a shared term prints its content fingerprint). The causes are defined in
 [fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable).
+Each proposition is also lowered without facts a second time with every read
+kept as written; a different result is a `read-resolved` line, a lowering that
+decided something by the value a store left in a cell. These are tracked.
 
 ```text
-fact-stability audit: 418 failing of 570416 lowerings and reads checked (0.1%); 516 refused without facts (tracked); 0 refused but fact-chosen; program reads: 212 prune, 0 definedness, 161 version-alias, 41 value-fold, 0 id-only; records: target/click-audit/fact-stability.tsv
+fact-stability audit: 418 failing of 570416 lowerings and reads checked (0.1%); 516 refused without facts (tracked); 0 refused but fact-chosen; 0 read-resolved (tracked); program reads: 212 prune, 0 definedness, 161 version-alias, 41 value-fold, 0 id-only; records: target/click-audit/fact-stability.tsv
 ```
 
 ### Reading and reproducing failures
@@ -106,7 +109,7 @@ bare `PATH:LINE:COLUMN` that `--claim` takes):
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
-| `lowering: ...` | on an `unlowered` record, the first line of the error lowering the raised form reported: the step and its cause |
+| `lowering: ...` | on an `unlowered` record, the error lowering the raised form reported, every line joined by ` / `: the step, its cause, and any condition left unestablished. Reasons are recorded whole; the rendered fact, raised and lowered fields are cut at 300 characters |
 | `unspelled: <sort> <constructor>` | on an `unraised` record no other reason explains, the innermost term the raiser failed to spell on the chain that failed: its sort (`proposition`, `term`, `machine`, `integer`, `bool`, `algebraic`, `pointer`) and kernel constructor, such as `unspelled: machine IntegerAddress`; a proposition names its census kind, such as `unspelled: proposition condition:Compare(int32 <=)`, when no term in it failed |
 
 Count them over a run with, for example,
