@@ -1290,6 +1290,15 @@ impl Elaborator<'_> {
                 expression: inner, ..
             } => self.infer_unconstrained_call_argument_type(inner, typing),
             SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
+            // A typed load, `load<int32>(p)`, has the type it states.
+            SyntaxTerm::MemoryLoad { value_type, .. }
+            | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
+            | SyntaxTerm::CUnary {
+                lowered: ProgramExpression::TypedLoad { value_type, .. },
+                ..
+            } => Ok(Some(ClickType::Program(
+                generics::interface_type_from_program_type(*value_type),
+            ))),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
             | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 Ok(Some(ClickType::Algebraic(algebraic_type.clone())))
