@@ -4367,6 +4367,14 @@ impl<'a> TermRewrite<'a> {
                     value_type: event.value_type,
                 }))
             }
+            // An algebraic equation is its equality condition, decided by
+            // the cited conditions as that condition is.
+            Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
+                self.proposition(&Proposition::ConditionIs(
+                    StoredConditionTerm::algebraic_equation(left, right),
+                    true,
+                ))
+            }
             Proposition::Equal(a, b) => {
                 self.reserve_terms_variables_once(&[a, b]);
                 if self.checked_work_exhausted() {

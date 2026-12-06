@@ -101,6 +101,9 @@ fn preserve_viewability(
 // supplies its endpoints.
 fn read_type(result: &Proposition) -> Option<ReadType> {
     use crate::kernel::{IntegerComparisonOperator, KernelTermNode};
+    if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = result {
+        return (left.algebraic_type() == right.algebraic_type()).then_some(ReadType::Abstract);
+    }
     let Proposition::ConditionIs(condition, true) = result else {
         return None;
     };
@@ -1161,13 +1164,13 @@ mod tests {
         let (mut preservation, goal) = abstract_fixture(8);
         assert_eq!(preservation.apply(|_| true).unwrap(), goal);
         let result = &mut preservation.result;
-        let Proposition::ConditionIs(field, true) = result else {
+        let Proposition::Equal(Term::Algebraic(new), Term::Algebraic(old)) = result else {
             unreachable!()
         };
-        let [new, old] = field.operand_view().written_algebraic_equality().unwrap();
-        let mut old = old.clone();
+        let new = new.old_form().clone();
+        let mut old = old.old_form().clone();
         old.algebraic_type = TypeParameterName::intern("WrongTransportValue").algebraic_type();
-        *result = Proposition::condition_is(StoredConditionTerm::algebraic_equal(new, &old), true);
+        *result = Proposition::condition_is(StoredConditionTerm::algebraic_equal(&new, &old), true);
         assert!(
             preservation.apply(|_| true).is_err(),
             "abstract types must agree"

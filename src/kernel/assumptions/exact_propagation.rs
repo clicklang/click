@@ -221,6 +221,19 @@ fn literal(proposition: &Proposition, mut positive: bool) -> Literal {
     }
 }
 
+/// Whether `proposition` is, under negations, an algebraic equality
+/// condition record, whose literal states it as `Equal`.
+fn is_algebraic_condition_source(mut proposition: &Proposition) -> bool {
+    while let Proposition::Not(inner) = proposition {
+        proposition = inner;
+    }
+    matches!(
+        proposition,
+        Proposition::ConditionIs(condition, _)
+            if condition.operand_view().algebraic_equality().is_some()
+    )
+}
+
 fn constant(proposition: &Proposition) -> Option<bool> {
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
@@ -271,7 +284,9 @@ impl Index {
         if self.known.contains(&literal(&fact.proposition, false)) {
             derived.push(falsehood());
         }
-        if fact.proposition != *proposition {
+        // A raw algebraic equality condition's literal is its `Equal` form:
+        // the same fact, already filed as that condition, not a consequence.
+        if fact.proposition != *proposition && !is_algebraic_condition_source(proposition) {
             derived.push(fact.proposition.clone());
         }
         // This bucket is consumed, not rescanned on subsequent admissions.

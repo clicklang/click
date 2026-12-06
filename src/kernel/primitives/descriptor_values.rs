@@ -1260,6 +1260,18 @@ impl StoredConditionTerm {
         Self::pointer_equal(left, right)
     }
 
+    /// The algebraic equality condition `left == right` of an equation's
+    /// stored sides, sharing each side's retained root.
+    pub(in crate::kernel) fn algebraic_equation(
+        left: &StoredAlgebraicTerm,
+        right: &StoredAlgebraicTerm,
+    ) -> Self {
+        Self(KernelTerm::algebraic_equal_raw([
+            left.kernel_operand(),
+            right.kernel_operand(),
+        ]))
+    }
+
     pub(crate) fn algebraic_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> Self {
         let mut import = KernelTermImport::for_exact_field_inputs();
         Self(KernelTerm::algebraic_equal_raw([

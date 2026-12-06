@@ -620,9 +620,12 @@ fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot()
     };
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     let mut comparisons = sequence_member_comparisons(&element, &sequence);
-    let Some(Proposition::ConditionIs(condition, true)) = comparisons.next() else {
+    let Some(Proposition::Equal(Term::Algebraic(member), Term::Algebraic(candidate))) =
+        comparisons.next()
+    else {
         panic!("an algebraic equality");
     };
+    let condition = crate::kernel::StoredConditionTerm::algebraic_equation(&member, &candidate);
     assert_eq!(
         condition.operand_view().algebraic_equality(),
         Some([left.clone(), right.clone()])
@@ -644,9 +647,15 @@ fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot()
         written.old_form(),
     )
     .expect("written algebraic equality");
-    let Proposition::ConditionIs(expected, true) = expected else {
+    let Proposition::Equal(Term::Algebraic(expected_member), Term::Algebraic(expected_candidate)) =
+        expected
+    else {
         panic!("written algebraic equality");
     };
+    let expected = crate::kernel::StoredConditionTerm::algebraic_equation(
+        &expected_member,
+        &expected_candidate,
+    );
     assert!(
         condition
             .operand_view()

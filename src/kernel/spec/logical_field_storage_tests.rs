@@ -88,11 +88,16 @@ fn parameter_comparisons_preserve_each_operands_constructor_schema() {
             &ProgramValue::Parameter(Box::new(right.clone())),
         )
         .unwrap();
-        let Proposition::ConditionIs(condition, truth) = proposition else {
+        // A parameter comparison is stated as its equation or its negation.
+        let (equation, truth) = match &proposition {
+            Proposition::Not(body) => (body.as_ref(), false),
+            equation => (equation, true),
+        };
+        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = equation else {
             panic!("expected parameter comparison");
         };
         assert_eq!(truth, operator == ComparisonOperator::Equal);
-        condition
+        crate::kernel::StoredConditionTerm::algebraic_equation(left, right)
     };
     let forward = compare(&defined, &missing, ComparisonOperator::Equal);
     let reverse = compare(&missing, &defined, ComparisonOperator::NotEqual);
