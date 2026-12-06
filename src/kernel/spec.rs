@@ -12302,9 +12302,12 @@ mod shared_fold_operand_tests {
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let tagged = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(dependent_name),
-        ))
+        let tagged = ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_numeric_address_word(OldMachineTerm::var(
+                dependent_name,
+            ))
+            .expect("written numeric address name"),
+        )
         .complete_word(plain);
         assert!(proposition_mentions_integer_variable(
             &goal(tagged.into()),

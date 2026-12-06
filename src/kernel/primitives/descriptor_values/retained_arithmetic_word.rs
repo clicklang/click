@@ -442,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_operator_admission_refuses_unowned_reads_and_pointer_addresses() {
+    fn retained_operator_admission_refuses_unowned_reads_and_preserves_numeric_addresses() {
         let _session = VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point().for_indexed_cell_read();
@@ -454,7 +454,12 @@ mod tests {
             |root| KernelTerm::machine_unary_shared(FORMAT, MachineUnaryOp::BitwiseNot, root);
         let exports = KernelTermExport::machine_export_count();
         assert!(RetainedUInt64::from_written_operator(operation(unowned.clone())).is_err());
-        assert!(RetainedUInt64::from_written_operator(operation(address)).is_err());
+        let numeric = RetainedUInt64::from_written_operator(operation(address))
+            .expect("a written numeric address has no complete pointer metadata");
+        let (_, _, operand) = MachineOperandView::Shared(numeric.operand_root())
+            .unary()
+            .expect("written complement");
+        assert_eq!(operand.integer_address(), Some(cell.shared()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let _ = KernelTermExport::machine(&unowned).unwrap();

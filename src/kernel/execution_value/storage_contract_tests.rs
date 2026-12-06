@@ -209,18 +209,14 @@ fn retained(value: &ProgramValue) -> StoredExecutionValue {
 fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
     let _session = VerificationSession::enter();
     let operand = KernelTerm::variable(KernelType::Integer, Variable(997549));
-    let make = |destination| {
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::IntegerToMachine {
-                value: SharedIntegerTerm::from_root(operand.clone()),
-                destination,
-            },
-        ))
-    };
     let destinations = [MachineIntegerType::Int32, MachineIntegerType::UInt32];
     let [signed, unsigned] = destinations.map(|destination| {
-        let original = make(destination);
-        let stored = RetainedProgramValue::from(original.clone());
+        let word = OldMachineTerm::IntegerToMachine {
+            value: SharedIntegerTerm::from_root(operand.clone()),
+            destination,
+        };
+        let stored =
+            RetainedProgramValue::from_machine_word(MachineIntegerType::UInt64, word.clone());
         let root = stored.producer_root().expect("stored typed conversion");
         let KernelTermNode::IntegerToMachine {
             operand: selected,
@@ -232,9 +228,16 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
         assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt64));
         assert_eq!(selected.id(), operand.id());
         assert_eq!(*written, destination);
-        assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+        assert_eq!(
+            stored.storage_key(),
+            &ProgramStorageKey::Scalar(
+                ProgramType::UInt64,
+                storage_keys::ScalarStorageKey::native(&word)
+            )
+        );
         assert!(stored.0.word_output.get().is_none());
-        assert_eq!(stored.old_form(), &original);
+        assert_eq!(stored.legacy_uint64_word(), Some(&word));
+        assert!(crate::kernel::RetainedUInt64::from_exact_word(word).is_none());
         stored
     });
     assert_ne!(signed.storage_key(), unsigned.storage_key());
@@ -647,7 +650,6 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         OldMachineTerm::uint32_constant(7),
         OldMachineTerm::int64_constant(-1),
         OldMachineTerm::uint64_constant(u64::MAX),
-        OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1 << 100),
         OldMachineTerm::uint64_constant(7),
         OldMachineTerm::uint64_constant(8),
         OldMachineTerm::var(Variable(998801)),
@@ -666,12 +668,18 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         )),
     ];
     let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
-    for kind in [LoadKind::Int32, LoadKind::Bits64] {
+    for variable in [998803, 998804] {
         words.push(OldMachineTerm::read_named(
             point.clone(),
-            Box::new(Address::symbolic(Variable(998803))),
-            kind,
+            Box::new(Address::symbolic(Variable(variable))),
+            LoadKind::Bits64,
         ));
+    }
+    for mismatched in [
+        OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1 << 100),
+        OldMachineTerm::read_named(point, Address::symbolic(Variable(998803)), LoadKind::Int32),
+    ] {
+        assert!(crate::kernel::RetainedUInt64::from_exact_word(mismatched).is_none());
     }
     let native = words
         .iter()

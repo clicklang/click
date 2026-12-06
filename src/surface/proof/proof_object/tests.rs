@@ -196,7 +196,7 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         ExecutionState::new()
             .begin_function_entry_memory()
             .program_point()
-            .entry_integer_version(&address, LoadKind::Int32)
+            .entry_integer_version(&address, LoadKind::Bits64)
             .unwrap()
     });
     assert_ne!(points[0].read_version_id(), points[1].read_version_id());
@@ -204,7 +204,7 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         let read = ExecutionValue::Native(complete(OldMachineTerm::read_named(
             point.clone(),
             address.clone(),
-            LoadKind::Int32,
+            LoadKind::Bits64,
         )));
         let Some(DiagnosticSourceValue::Read((actual, kind))) = DiagnosticSourceValue::of(&read)
         else {
@@ -212,7 +212,7 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         };
         assert_eq!(actual.parts().0.read_version_id(), point.read_version_id());
         assert_eq!(actual.parts().1, address.shared());
-        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(kind, LoadKind::Bits64);
         assert_eq!(diagnostic_result_variable(&read), None);
     }
 }
