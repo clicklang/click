@@ -2018,6 +2018,12 @@ impl LocalEnvironment {
         self.bindings.get(&name)
     }
 
+    /// Whether `name` is bound here at all: a scalar, an array, an aggregate
+    /// or a global object, whatever its type.
+    pub(crate) fn binds(&self, name: impl Into<BindingName>) -> bool {
+        self.binding(name).is_some()
+    }
+
     pub(in crate::kernel) fn slot(&self, name: impl Into<BindingName>) -> Option<&Address> {
         let name = self.resolve_binding(&name.into());
         self.binding(&name).map(LocalBinding::slot)
