@@ -2349,6 +2349,22 @@ impl KernelTerm {
         }
     }
 
+    pub(in crate::kernel::primitives) fn captured_machine_argument(
+        &self,
+    ) -> Option<&SharedMachineIntegerTerm> {
+        if !matches!(
+            self.node(),
+            KernelTermNode::CallArgument(_) | KernelTermNode::ObservedArgument(_)
+        ) || self.written_scalar_slot().is_some()
+        {
+            return None;
+        }
+        let PureFunctionArgument::SharedMachine(operand) = self.written_argument()? else {
+            return None;
+        };
+        (self.ty() == &KernelType::Program(operand.ty().program_type())).then_some(operand)
+    }
+
     fn native_descriptor(descriptor: PureFunctionArgument) -> Self {
         Self::intern(
             Self::native_argument_type(&descriptor),

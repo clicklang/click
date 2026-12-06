@@ -609,6 +609,13 @@ impl RetainedUInt64 {
         if root.ty() != &KernelType::Program(ProgramType::UInt64) {
             return None;
         }
+        let mut root = root;
+        while let Some(argument) = root.captured_machine_argument() {
+            let Some(producer) = argument.written_root() else {
+                return Self::from_exact_word(argument.retained_written_operand()?.clone());
+            };
+            root = producer;
+        }
         if let Some(slot) = root.written_scalar_slot() {
             if slot.is_pointer_integer() {
                 return None;
