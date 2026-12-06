@@ -1877,8 +1877,9 @@ result, claims that value's operation, so `defined(read(1))` for
 operand's own type claims the operand's operation; any other conversion is the
 operation. `if c { x } else { y }` claims
 `(c implies defined(x)) and (not c implies defined(y))`, and a `match`
-claims each arm's body where its pattern matches, with the scrutinee as an
-operand (`mdtests/defined_of_a_match_claims_its_taken_arm.md`,
+with the scrutinee `s` as an operand claims, for each arm `V(b) => e`,
+`forall b. s == V(b) implies defined(e)`, with no quantifier for an arm
+without bindings: the guard its evaluation puts on that arm's obligations (`mdtests/defined_of_a_match_claims_its_taken_arm.md`,
 `mdtests/defined_of_a_match_owes_its_arms_operands_domains.md`). Every other
 form is its own root: a call's arguments, a conversion's Integer operand, a
 `count(...)`'s arguments and a fold's bounds and initial value are operands,
