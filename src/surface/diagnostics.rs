@@ -8,7 +8,7 @@ use crate::kernel::{
 };
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::surface::proof_diagnostics::render::{
-    render_resource_diagnostic, render_resource_fact_diagnostic, render_resource_facts_diagnostic,
+    render_resource_diagnostic, render_resource_fact_diagnostic,
 };
 
 pub(in crate::surface) fn describe_proof_obligation_context(
@@ -942,15 +942,37 @@ pub(super) fn describe_available_facts(
     parameter_binding: ParameterBinding<'_>,
     execution_pure_facts: &(impl ExecutionFactSource + ?Sized),
 ) -> String {
-    format!(
-        "available pure facts: {}\n  available resource facts: {}",
-        describe_context_pure_and_execution_facts(
-            pure_facts,
-            execution_pure_facts,
-            parameter_binding
-        ),
-        render_resource_facts_diagnostic(resource_facts, parameter_binding)
-    )
+    let mut labels =
+        crate::surface::proof_diagnostics::render::MemoryStateLabels::naming(parameter_binding);
+    let text = describe_available_facts_labeled(
+        pure_facts,
+        resource_facts,
+        execution_pure_facts,
+        &mut labels,
+    );
+    format!("{text}{}", labels.trace_legend())
+}
+
+/// The available facts spelled with the report's own label set and no
+/// legend: a `<state A>` or `<unnamed A>` in the resource list is the one the
+/// pure facts name, and the caller appends the one legend that defines each.
+fn describe_available_facts_labeled(
+    pure_facts: &(impl crate::kernel::proof::PropositionSource + ?Sized),
+    resource_facts: &[ResourceFact],
+    execution_pure_facts: &(impl ExecutionFactSource + ?Sized),
+    labels: &mut crate::surface::proof_diagnostics::render::MemoryStateLabels,
+) -> String {
+    let pure = describe_context_facts_labeled(
+        pure_facts,
+        execution_pure_facts,
+        labels,
+        &rendered_facts_only,
+    );
+    let resources = crate::surface::proof_diagnostics::render::render_resource_facts_labeled(
+        resource_facts,
+        labels,
+    );
+    format!("available pure facts: {pure}\n  available resource facts: {resources}")
 }
 
 /// Describes a fact a proof needs and does not have.
@@ -1051,15 +1073,23 @@ pub(super) fn describe_missing_resource_fact(
                 .join(", ")
         );
     }
+    // One label set for the whole report, so each `<state A>` names one
+    // memory wherever it appears and the legend defines it once.
+    let mut labels =
+        crate::surface::proof_diagnostics::render::MemoryStateLabels::naming(parameter_binding);
+    let required = crate::surface::proof_diagnostics::render::render_resource_fact_spelled(
+        required,
+        &mut labels,
+    );
+    let available = describe_available_facts_labeled(
+        pure_facts,
+        resource_facts,
+        execution_pure_facts,
+        &mut labels,
+    );
     format!(
-        "missing resource fact `{}`{note}\n  {}",
-        render_resource_fact_diagnostic(required, parameter_binding),
-        describe_available_facts(
-            pure_facts,
-            resource_facts,
-            parameter_binding,
-            execution_pure_facts
-        )
+        "missing resource fact `{required}`{note}\n  {available}{}",
+        labels.trace_legend()
     )
 }
 
