@@ -42,11 +42,12 @@ pub(in crate::kernel::primitives) struct ExactMixedCallKey {
 
 impl ExactMixedCallKey {
     fn accepts_argument(argument: &PureFunctionArgument) -> bool {
-        match argument {
-            PureFunctionArgument::Algebraic(_) | PureFunctionArgument::Integer(_) => true,
-            PureFunctionArgument::Value(value) => value.written_integer_operand().is_some(),
-            _ => false,
-        }
+        // The captured argument keeps its own declared sort and envelope.
+        // A complete pointer word still needs its separate checked carrier.
+        !matches!(
+            argument,
+            PureFunctionArgument::Value(ProgramValue::PointerInteger(_))
+        )
     }
 
     fn for_written_arguments(name: &str, arguments: &[PureFunctionArgument]) -> Option<Self> {
@@ -145,16 +146,39 @@ impl ExactMixedCallKey {
                 RetainedUInt64::from_exact_root(root)?,
             )));
         }
-        if matches!(
-            root.node(),
-            KernelTermNode::MachineLiteral(_)
+        if let Some(value) = root.boolean_value() {
+            return Some(PureFunctionArgument::Value(value));
+        }
+        if root.pointer_payload().is_some() {
+            return root.old_pointer_argument().cloned();
+        }
+        if let KernelTermNode::ProgramParameter { operand } = root.node()
+            && matches!(operand.node(), KernelTermNode::Variable(_))
+        {
+            return Some(PureFunctionArgument::Value(
+                operand.algebraic_native_value()?.clone(),
+            ));
+        }
+        if let Some(view) = FloatOperandView::from_shared(root) {
+            let value = match root.node() {
+                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => view
+                    .format()
+                    .value(OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(root))),
+                KernelTermNode::FloatLiteral { .. }
                 | KernelTermNode::Variable(_)
-                | KernelTermNode::ThreadHandle(_)
-        ) && let KernelType::Program(ty) = root.ty()
+                | KernelTermNode::ImportedScalar(_) => root.float_native_value()?.clone(),
+                _ => return None,
+            };
+            return Some(PureFunctionArgument::Value(value));
+        }
+        if let KernelType::Program(ty) = root.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)
         {
-            // A declared scalar or a literal already supplies its exact word.
-            let word = root.retained_machine_leaf()?;
+            let word = root.retained_machine_leaf().or_else(|| {
+                RetainedArithmeticWord::from_cast_source(root.clone())
+                    .ok()
+                    .and_then(|_| root.written_operator())
+            })?;
             return Some(PureFunctionArgument::Value(
                 crate::kernel::wrap_exact_machine_value(format, word)?,
             ));
