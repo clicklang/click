@@ -2722,7 +2722,7 @@ pass
             "a_loop_condition_s_call_and_test_are_the_loop_s_own.md",
             include_str!("../../../mdtests/a_loop_condition_s_call_and_test_are_the_loop_s_own.md"),
         );
-        let fact = "to_integer(if old(n[0]) == 0 { 0 } else { 1 }) == 1";
+        let fact = "1 == (if old(n[0]) == 0 { 0 } else { 1 })";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
