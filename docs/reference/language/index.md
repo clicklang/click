@@ -2931,6 +2931,13 @@ resource arguments at the cursor it stands on, so a body that reassigns such a
 parameter has to refold the borrowed instance before that assignment; the
 entry position cannot be written inside a `fold`.
 
+A resource argument in a contract's resource clause is a C value. A cast, typed
+load or `byte_offset` of a value with no C form, such as `inc(n) as int32` over
+a pure function, is refused with "a C operation on a value with no C form is
+not a C resource argument"; a cast of a C value, such as `n as int32`, is the
+argument (`mdtests/a_cast_of_a_pure_value_is_not_a_c_resource_argument.md`,
+`mdtests/a_cast_of_a_c_value_is_a_c_resource_argument.md`).
+
 A function whose result sits somewhere the caller cannot name that way says so
 directly. A resource argument may be the C null pointer constant `0` at a
 pointer-typed resource parameter, which is how a walk that ends at the root of

@@ -3027,11 +3027,17 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => Err(ClickError::new(
             "declared resource arguments do not yet accept sequence values",
         )),
-        SyntaxTerm::QualifiedC {
-            lowered: expression,
-            ..
+        // A cast, load or offset of an operand with no C form, such as a
+        // pure function's value, has no C value to pass.
+        SyntaxTerm::CUnary { .. } => {
+            super::contract_substitution::contract_expression_as_program_expression(argument)
+                .ok_or_else(|| {
+                    ClickError::new(
+                        "a C operation on a value with no C form is not a C resource argument",
+                    )
+                })
         }
-        | SyntaxTerm::CUnary {
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }
