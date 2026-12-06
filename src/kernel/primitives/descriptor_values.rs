@@ -390,22 +390,20 @@ impl RetainedUInt64 {
             let root = KernelTerm::owned_written_machine_operand(source, child.clone());
             return retained_arithmetic_word::has_written_arithmetic_children(&root);
         }
-        // Pointer differences and other wide arithmetic can carry unsigned
-        // written bits through a signed 64-bit value and then cast back.
-        if source.format().bits() == 64
-            && matches!(
-                child,
-                OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::UInt64,
-                    ..
-                }
-            )
+        if let OldMachineTerm::RetainedBinary { format, .. } = child
+            && source.format().bits() == format.format().bits()
         {
-            let root = KernelTerm::owned_written_machine_operand(
-                MachineIntegerType::UInt64,
-                child.clone(),
-            );
-            return retained_arithmetic_word::has_written_arithmetic_children(&root);
+            let root = KernelTerm::owned_written_machine_operand(*format, child.clone());
+            return RetainedArithmeticWord::from_cast_source(root).is_ok();
+        }
+        if let OldMachineTerm::RetainedUnary(unary) = child {
+            let root = unary.root();
+            let KernelType::Program(ty) = root.ty() else {
+                return false;
+            };
+            return MachineIntegerType::from_program_type(*ty)
+                .is_some_and(|format| format.format().bits() == source.format().bits())
+                && RetainedArithmeticWord::from_cast_source(root).is_ok();
         }
         WrittenOperandLeaf::from_word(child).is_some_and(|leaf| Self::accepts_exact_leaf(&leaf))
     }

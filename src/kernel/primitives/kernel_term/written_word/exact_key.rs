@@ -223,16 +223,14 @@ impl ExactLeaf {
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall)
             }
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                ..
+            OldMachineTerm::RetainedBinary { format, .. } => {
+                let root = KernelTerm::owned_written_machine_operand(*format, word.clone());
+                RetainedArithmeticWord::from_cast_source(root)
+                    .ok()
+                    .map(Self::Arithmetic)
             }
-            | OldMachineTerm::RetainedUnary(_) => {
-                let root = KernelTerm::owned_written_machine_operand(
-                    MachineIntegerType::UInt64,
-                    word.clone(),
-                );
-                RetainedArithmeticWord::from_root(root)
+            OldMachineTerm::RetainedUnary(unary) => {
+                RetainedArithmeticWord::from_cast_source(unary.root().clone())
                     .ok()
                     .map(Self::Arithmetic)
             }
@@ -268,9 +266,14 @@ impl ExactCastKey {
             WrittenCompoundPart::Leaf(WrittenWordSlot::MixedCall(call)) => {
                 ExactLeaf::MixedCall(ExactMixedCallKey::for_slots(call)?)
             }
+            WrittenCompoundPart::Leaf(WrittenWordSlot::Binary(operation, _)) => {
+                ExactLeaf::Arithmetic(
+                    RetainedArithmeticWord::from_cast_source(operation.operator_root()).ok()?,
+                )
+            }
             WrittenCompoundPart::Leaf(WrittenWordSlot::Produced(producer)) => {
                 ExactLeaf::Arithmetic(
-                    RetainedArithmeticWord::from_root(producer.root()?.clone()).ok()?,
+                    RetainedArithmeticWord::from_cast_source(producer.root()?.clone()).ok()?,
                 )
             }
             _ => return None,
@@ -412,7 +415,8 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
             KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
         )
     {
-        let leaf = ExactLeaf::Arithmetic(RetainedArithmeticWord::from_root(root.clone()).ok()?);
+        let leaf =
+            ExactLeaf::Arithmetic(RetainedArithmeticWord::from_cast_source(root.clone()).ok()?);
         return Some(ExactWrittenKey::Cast(Cow::Owned(ExactCastKey {
             casts: casts.into_boxed_slice(),
             leaf,

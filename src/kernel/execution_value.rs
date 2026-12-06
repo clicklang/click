@@ -2022,6 +2022,20 @@ impl WrittenLeafBinary {
         })
     }
 
+    /// The captured machine leaves already own the written operands.
+    pub(in crate::kernel) fn operator_root(&self) -> KernelTerm {
+        KernelTerm::machine_binary_shared(
+            self.format,
+            self.op,
+            self.operands.each_ref().map(|operand| match operand {
+                WrittenOperandLeaf::Variable(variable) => variable.root().clone(),
+                WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf) => {
+                    leaf.root().clone()
+                }
+            }),
+        )
+    }
+
     pub(in crate::kernel) fn key(&self) -> storage_keys::ScalarStorageKey {
         storage_keys::ScalarStorageKey::word_binary_leaves(
             self.op,

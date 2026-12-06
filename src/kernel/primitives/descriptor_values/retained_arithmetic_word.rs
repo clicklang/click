@@ -29,10 +29,22 @@ impl RetainedArithmeticWord {
         if root.ty() != &KernelType::Program(ProgramType::UInt64)
             || !matches!(
                 root.node(),
-                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                KernelTermNode::MachineBinary { format, .. }
+                | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
             )
-            || !has_written_arithmetic_children(&root)
         {
+            return Err(root);
+        }
+        Self::from_cast_source(root)
+    }
+
+    /// The exact operator spelling of a cast source is independent of the
+    /// destination format. The written child keys still use the source
+    /// operator's original format, operand order, and selected reads.
+    pub(in crate::kernel::primitives) fn from_cast_source(
+        root: KernelTerm,
+    ) -> Result<Self, KernelTerm> {
+        if !has_written_arithmetic_children(&root) {
             return Err(root);
         }
         let key = match root.node() {
@@ -40,14 +52,12 @@ impl RetainedArithmeticWord {
                 format,
                 operator,
                 arguments,
-            } if format.format().bits() == 64 => Key::Binary(
+            } => Key::Binary(
                 *operator,
                 *format,
                 arguments.clone().map(StoredBinaryOperand::new),
             ),
-            KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64 => {
-                Key::Unary(root.scalar_storage_key())
-            }
+            KernelTermNode::MachineUnary { .. } => Key::Unary(root.scalar_storage_key()),
             _ => return Err(root),
         };
         Ok(Self { root, key })
