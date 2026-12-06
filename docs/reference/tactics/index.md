@@ -3884,7 +3884,9 @@ callback targets. Each needed classification may be positive or negative.
 In a C++ termination proof, a function reference uses its path. For an
 overload, include its parameter types and member qualifiers, as in
 `check_termination_local(Cell<int>::get() const)`. The same signature
-selects an overload in an ordinary function-pointer reference, as in `&echo(long long)`.
+selects an overload's address, as in `&echo(long long)`, but only as an
+argument to a named contract, as in `ensures Echo9(&echo(long long))`; see
+[callback contracts](../language/limitations.md#callback-contracts-have-known-gaps).
 Captures need exact parameter types to expand an overloaded signature.
 For a capture that lacks this information, refresh it with `click capture`.
 
