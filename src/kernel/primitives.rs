@@ -2233,27 +2233,6 @@ macro_rules! integer_c_value {
 }
 pub(crate) use integer_c_value;
 
-/// Matches every arithmetic [`ProgramValue`]: `_Bool`, the integers and the floating types, binding its
-/// operand to `$term`.
-macro_rules! arithmetic_c_value {
-    ($term:pat) => {
-        $crate::kernel::ProgramValue::Bool($term)
-            | $crate::kernel::ProgramValue::Int8($term)
-            | $crate::kernel::ProgramValue::Int16($term)
-            | $crate::kernel::ProgramValue::Int32($term)
-            | $crate::kernel::ProgramValue::UInt8($term)
-            | $crate::kernel::ProgramValue::UInt16($term)
-            | $crate::kernel::ProgramValue::UInt32($term)
-            | $crate::kernel::ProgramValue::Int64($term)
-            | $crate::kernel::ProgramValue::UInt64($term)
-            | $crate::kernel::ProgramValue::Int128($term)
-            | $crate::kernel::ProgramValue::UInt128($term)
-            | $crate::kernel::ProgramValue::Float32($term)
-            | $crate::kernel::ProgramValue::Float64($term)
-    };
-}
-pub(crate) use arithmetic_c_value;
-
 /// The constructor that spelled a [`OldMachineTerm::Cast`] (and a kernel
 /// `MachineCast`): the generic conversion, or one of the six legacy
 /// per-pair conversions, each with fixed formats. Part of a conversion's
