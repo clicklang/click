@@ -472,7 +472,8 @@ impl RetainedUInt64 {
                 ..
             }
         ) {
-            let root = KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, &word);
+            let root =
+                KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, &word);
             if let Some(address) = RetainedArithmeticWord::from_numeric_address_addition(root) {
                 return Some(Self(UInt64Producer::Arithmetic(address)));
             }
