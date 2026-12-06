@@ -2575,7 +2575,7 @@ impl Elaborator<'_> {
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
                     None => self
-                        .refused_scrutinee(&scrutinee, typing)
+                        .refused_algebraic(&scrutinee, typing)
                         .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
                             scrutinee,
                             arms,
@@ -3384,7 +3384,7 @@ impl Elaborator<'_> {
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
                     None => {
-                        self.refused_scrutinee(&scrutinee, typing)
+                        self.refused_algebraic(&scrutinee, typing)
                             .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
                                 scrutinee,
                                 arms,
@@ -5419,7 +5419,22 @@ impl Elaborator<'_> {
             };
         }
         if let SyntaxTerm::AlgebraicMatch { scrutinee, .. } = &term
-            && let Some(refused) = self.refused_scrutinee(scrutinee, typing)
+            && let Some(refused) = self.refused_algebraic(scrutinee, typing)
+        {
+            return refused;
+        }
+        // An application elaboration cannot type because an algebraic
+        // argument is refused, such as an arm binding outside its arm, is
+        // refused with that argument, as lowering refuses it when it infers
+        // the application's type arguments.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(definition) = self.definitions.functions.get(name)
+            && let Some(refused) = definition
+                .parameters()
+                .iter()
+                .zip(arguments)
+                .filter(|(parameter, _)| matches!(parameter.click_type(), ClickType::Algebraic(_)))
+                .find_map(|(_, argument)| self.refused_algebraic(argument, typing))
         {
             return refused;
         }
@@ -5554,10 +5569,11 @@ impl Elaborator<'_> {
             && !self.declarations.declares_c_object(name)
     }
 
-    /// A `match` whose scrutinee is refused, such as a name with no
-    /// algebraic binding here, is refused as lowering refuses the
-    /// scrutinee it lowers first.
-    fn refused_scrutinee(
+    /// The refusal of `term` as an algebraic value, such as a name with no
+    /// algebraic binding here: a `match` over it or an application that
+    /// takes it is refused with it, as lowering refuses the operand it
+    /// lowers first.
+    fn refused_algebraic(
         &self,
         scrutinee: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,

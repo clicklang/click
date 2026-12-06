@@ -1870,7 +1870,8 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// nothing binds is unbound in an Integer position as in a native one, and a
 /// `match` over an arm binding outside its arm is refused with its
 /// scrutinee. A rewrite that substitutes `to_integer(..)` into a C index is
-/// refused, as lowering refuses the call there.
+/// refused, as lowering refuses the call there. An application over an arm
+/// binding outside its arm is refused with that argument.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1900,6 +1901,7 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "unfold_function_integer_unbound.md",
         "loop_decreases_model_function_must_decrease.md",
         "unmarked_count_lemmas.click",
+        "stdlib_list_length_rejects_successor.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
