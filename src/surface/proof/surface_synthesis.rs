@@ -3652,8 +3652,12 @@ fn synthesize_surface_atomic_proposition(
                 _ => return None,
             }
         }
+        // A generic predicate's instance is spelled by its source name, as a
+        // generic function call is: Surface has no explicit type arguments,
+        // and the arguments infer them again.
         return Some(SyntaxProposition::PredicateCall {
-            name: crate::kernel::predicate_source_name(name)?.to_string(),
+            name: generic_instance_source_name(crate::kernel::predicate_source_name(name)?)
+                .to_string(),
             arguments: call_arguments,
         });
     }
