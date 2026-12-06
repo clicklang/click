@@ -6865,7 +6865,7 @@ fn is_place_spelling(rendered: &str) -> bool {
     !quoted && delimiters.is_empty()
 }
 
-pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
+pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -> String {
     let base = describe_program_expression(&segment.base);
     let current = match &segment.surface {
         // A place written alone is recorded as one element at its address.

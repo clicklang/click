@@ -6501,7 +6501,6 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             (!ensure.borrowed()).then(|| parsed_function.return_type().to_kernel_type()),
             role,
             retained_state,
-            None,
         )?;
         let guard = ensure
             .condition()
@@ -6624,7 +6623,6 @@ pub(in crate::surface) fn function_resource_constructors(
                 None,
                 ResourceTransferRole::Produce,
                 ResourceStateSource::Current,
-                None,
             )
         })
         .collect()
@@ -6939,7 +6937,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                             None,
                             ResourceTransferRole::Borrow,
                             ResourceStateSource::Current,
-                            None,
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?
@@ -6984,24 +6981,6 @@ pub(in crate::surface) fn append_entry_resource_specs(
         None,
         ResourceTransferRole::Borrow,
         ResourceStateSource::Entry,
-        None,
-    )?);
-    Ok(())
-}
-
-pub(in crate::surface) fn append_entry_resource_specs_with_pointer_types(
-    resource: &ResourceClause,
-    parameters: &[crate::languages::interface::ImportedParameter],
-    pointer_element_types: &BTreeMap<String, crate::kernel::ProgramType>,
-    specs: &mut Vec<ResourceSpec>,
-) -> Result<(), ClickError> {
-    specs.extend(resource_clause_to_resource_specs_with_metadata(
-        resource,
-        parameters,
-        None,
-        ResourceTransferRole::Borrow,
-        ResourceStateSource::Entry,
-        Some(pointer_element_types),
     )?);
     Ok(())
 }
@@ -7012,7 +6991,6 @@ fn resource_clause_to_resource_specs_with_metadata(
     result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
-    pointer_element_types: Option<&BTreeMap<String, crate::kernel::ProgramType>>,
 ) -> Result<Vec<ResourceSpec>, ClickError> {
     if let ResourceClause::MemoryAggregate { access, segments } = resource {
         return segments
@@ -7028,7 +7006,6 @@ fn resource_clause_to_resource_specs_with_metadata(
                     result_type,
                     role,
                     retained_state,
-                    pointer_element_types,
                 )
             })
             .collect();
@@ -7039,7 +7016,6 @@ fn resource_clause_to_resource_specs_with_metadata(
         result_type,
         role,
         retained_state,
-        pointer_element_types,
     )?;
     fn declared_arguments(resource: &ResourceClause) -> Option<&[SyntaxTerm]> {
         match resource {
@@ -7071,7 +7047,6 @@ fn resource_clause_to_resource_spec_with_parameters(
         result_type,
         crate::kernel::ResourceTransferRole::Borrow,
         crate::kernel::ResourceStateSource::Entry,
-        None,
     )
 }
 
@@ -7084,10 +7059,9 @@ fn compile_resource_body_clause(
     let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, None)?;
     if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = resource {
         let mut layout = crate::surface::lowering::resource_cell_layout(
-            parameters,
             segment,
             body.names_plain_scalar_body_at_entry(),
-        );
+        )?;
         if let ContractSegmentSurface::Object(object) = &segment.surface
             && let Some(record) = environment.struct_layouts().get(&object.name)
             && record.symbolic_layout().is_none()
@@ -7150,7 +7124,6 @@ fn resource_clause_to_resource_spec_for_body(
         result_type,
         role,
         ResourceStateSource::Current,
-        None,
     )
 }
 
@@ -7160,7 +7133,6 @@ fn resource_clause_to_resource_spec_with_metadata(
     result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
-    pointer_element_types: Option<&BTreeMap<String, crate::kernel::ProgramType>>,
 ) -> Result<ResourceSpec, ClickError> {
     match resource {
         ResourceClause::Conditional { .. } => Err(ClickError::new(
@@ -7173,7 +7145,6 @@ fn resource_clause_to_resource_spec_with_metadata(
                 result_type,
                 role,
                 retained_state,
-                pointer_element_types,
             )?;
             let identity = match binding.identity {
                 crate::kernel::ResourceBinder::MutexAuthority(identity) => {
@@ -7202,7 +7173,6 @@ fn resource_clause_to_resource_spec_with_metadata(
                 result_type,
                 role,
                 retained_state,
-                pointer_element_types,
             )?;
             let (quantity, quantity_state_source) =
                 crate::surface::lowering::resource_argument_to_typed_program_expression_with_state(
@@ -7224,14 +7194,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                 segment.start.clone(),
                 segment.end.clone(),
             )
-            .with_element_width(
-                crate::surface::lowering::contract_segment_element_width_with_pointer_types(
-                    parameters,
-                    segment,
-                    result_type,
-                    pointer_element_types,
-                ),
-            )
+            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
             .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
                 parameters, segment,
             )),
@@ -7245,14 +7208,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                 segment.start.clone(),
                 segment.end.clone(),
             )
-            .with_element_width(
-                crate::surface::lowering::contract_segment_element_width_with_pointer_types(
-                    parameters,
-                    segment,
-                    result_type,
-                    pointer_element_types,
-                ),
-            )
+            .with_element_width(crate::surface::lowering::segment_cell_width(segment)?)
             .with_uninitialized(segment.is_uninitialized())
             .with_value_runs(crate::surface::lowering::contract_segment_value_runs(
                 parameters, segment,
@@ -7266,7 +7222,7 @@ fn resource_clause_to_resource_spec_with_metadata(
         )),
         ResourceClause::Iterated(clause) => ResourceSpec::new(
             crate::kernel::ResourceTerm::Iterated(Box::new(
-                crate::surface::lowering::iterated_clause_to_spec(clause, parameters)?,
+                crate::surface::lowering::iterated_clause_to_spec(clause)?,
             )),
             KernelResourceAccessMode::Own,
             crate::kernel::ResourceQuantity::One,
@@ -7349,7 +7305,6 @@ fn resource_clause_to_resource_spec_with_metadata(
                     result_type,
                     role,
                     retained_state,
-                    pointer_element_types,
                 )?
                 .with_source_arguments(
                     protected_arguments
@@ -7432,7 +7387,6 @@ fn resource_clause_to_resource_spec_with_metadata(
                             result_type,
                             role,
                             retained_state,
-                            pointer_element_types,
                         )?
                         .with_source_arguments(
                             payload_arguments
@@ -7466,7 +7420,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                         protected: resource_type_arguments.first().map(|resource| {
                             let ResourceClause::Declared { type_schema: Some(schema), .. } = resource else { return Err(ClickError::new("protected resource type has no checked schema")); };
                             Ok(Box::new(crate::kernel::ResourceTypeSpec {
-                                resource: Box::new(resource_clause_to_resource_spec_with_metadata(resource, parameters, result_type, role, retained_state, pointer_element_types,
+                                resource: Box::new(resource_clause_to_resource_spec_with_metadata(resource, parameters, result_type, role, retained_state,
 )?.with_source_arguments(match resource {
                                     ResourceClause::Declared { arguments, .. } => arguments.iter().map(crate::surface::diagnostics::describe_contract_expression).collect(),
                                     _ => unreachable!(),
@@ -7689,7 +7643,6 @@ pub(in crate::surface) fn resource_clause_to_resource_spec(
         None,
         crate::kernel::ResourceTransferRole::Borrow,
         crate::kernel::ResourceStateSource::Current,
-        None,
     )
 }
 

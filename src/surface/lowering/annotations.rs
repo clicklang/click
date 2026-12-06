@@ -4367,21 +4367,6 @@ fn loop_resource_declarations(
                 .ok()?;
             layout.site(head)?.source_bindings()
         });
-        let mut names = BTreeSet::new();
-        for resource in clause.resources() {
-            collect_current_resource_clause_variables(resource, &mut names);
-        }
-        let pointer_types = names
-            .into_iter()
-            .filter_map(|name| {
-                let element = bindings
-                    .and_then(|bindings| bindings.get(&name))
-                    .and_then(|(_, binding)| binding.program_type())
-                    .and_then(|ty| ty.pointee_type().or_else(|| ty.array_element_type()))
-                    .or_else(|| lowerer.pointer_element_types.get(&name).copied())?;
-                Some((name, element))
-            })
-            .collect();
         let declaration = declarations.entry(*loop_index).or_default();
         for resource in clause.resources() {
             if let ResourceClause::Conditional {
@@ -4407,10 +4392,10 @@ fn loop_resource_declarations(
                     .lower_elaborated_proof_clause(&elaborated, &context)
                     .map_err(ClickError::new)?;
                 let start = declaration.specs.len();
-                append_entry_resource_specs_with_pointer_types(
+                append_entry_resource_specs(
                     resource,
                     parsed_function.parameters(),
-                    &pointer_types,
+                    resource_environment,
                     &mut declaration.specs,
                 )?;
                 for spec in &mut declaration.specs[start..] {
@@ -4419,10 +4404,10 @@ fn loop_resource_declarations(
                 continue;
             }
             let resource = &loop_resource_with_field_schema(resource, resource_environment)?;
-            append_entry_resource_specs_with_pointer_types(
+            append_entry_resource_specs(
                 resource,
                 parsed_function.parameters(),
-                &pointer_types,
+                resource_environment,
                 &mut declaration.specs,
             )?;
         }
@@ -9767,7 +9752,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<u32, String> {
         // Whole-object bounds were prepared in four-byte coordinates, as
-        // in resource_lowering::contract_segment_element_width_for_result_type.
+        // in `ContractSegment::cell_width`.
         // Instantiating a typed declaration must not reinterpret those bounds
         // using the caller's byte-array backing or pointer value type.
         if matches!(
@@ -9782,28 +9767,34 @@ impl AnnotationLowerer<'_> {
         // Whole-object and field syntax has already lowered its storage
         // size to the carrier's coordinates. Only an element range still
         // needs the instantiated generic pointee's physical stride.
+        let untyped = || {
+            format!(
+                "`{}` has no element type: its base does not point to an integer, float or pointer",
+                crate::surface::diagnostics::describe_contract_segment(segment)
+            )
+        };
         if !matches!(segment.surface, ContractSegmentSurface::Range { .. }) {
-            return Ok(self
+            return self
                 .program_expression_array_element_type(
                     &segment.base,
                     &TypingEnvironment::of(environment),
                 )
-                .unwrap_or(ProgramType::Int32)
-                .byte_width());
+                .map(ProgramType::byte_width)
+                .ok_or_else(untyped);
         }
         // A range steps by its base's element, as elaboration reads it: a
         // parameter's declared width, or what the pointer the base names
         // steps by (`PointerElement::of_name`).
-        Ok(self
-            .program_expression_array_element_width(&segment.base, environment)?
-            .unwrap_or_else(|| {
-                self.program_expression_array_element_type(
+        match self.program_expression_array_element_width(&segment.base, environment)? {
+            Some(width) => Ok(width),
+            None => self
+                .program_expression_array_element_type(
                     &segment.base,
                     &TypingEnvironment::of(environment),
                 )
-                .unwrap_or(ProgramType::Int32)
-                .byte_width()
-            }))
+                .map(ProgramType::byte_width)
+                .ok_or_else(untyped),
+        }
     }
 
     pub(super) fn lower_contract_segment_base_to_spec(

@@ -7046,6 +7046,37 @@ impl ContractSegment {
         self.element_type = Some(element_type);
     }
 
+    /// The type of the cells this segment covers: a field's declared type,
+    /// or the type a plain range's elaborated base points to. A whole object
+    /// or struct range is carried as `int32` words, its record layout
+    /// placing its fields. A whole object of a symbolic layout is its bytes.
+    /// `None` for a range elaboration did not type.
+    pub(crate) fn cell_type(&self) -> Option<ProgramType> {
+        if self.spans_symbolic_object() {
+            return Some(ProgramType::UInt8);
+        }
+        match &self.surface {
+            ContractSegmentSurface::Field { element_type, .. } => *element_type,
+            ContractSegmentSurface::Range { .. } => self.element_type,
+            ContractSegmentSurface::StructRange { .. }
+            | ContractSegmentSurface::Object(_)
+            | ContractSegmentSurface::ObjectPlace { .. } => Some(ProgramType::Int32),
+        }
+    }
+
+    /// The width of the cells this segment steps by
+    /// ([`Self::stored_element_width`]); a whole object's `int32` words.
+    pub(crate) fn cell_width(&self) -> Option<u32> {
+        self.stored_element_width().or(match &self.surface {
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => {
+                Some(ProgramType::Int32.byte_width())
+            }
+            ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::Range { .. }
+            | ContractSegmentSurface::StructRange { .. } => None,
+        })
+    }
+
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {
         match &self.surface {
             ContractSegmentSurface::Field { element_type, .. } => *element_type,
