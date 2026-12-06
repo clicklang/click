@@ -2289,8 +2289,13 @@ Explicit callback applications such as
 by the selected contract. `unfold(cell)` exposes an instance's immediate memory
 body and its facts; field names in the body denote that instance's fields.
 For witness-free memory-only bodies, including guarded and matched bodies, unfolding consumes the named
-instance without retaining an open handle. Current field projections require
-owned instances; entry reads such as `old(cell.value)` remain available.
+instance without retaining an open handle. A binder keeps naming the value
+it was bound to after the proof stops holding it: after `unfold(cell)`, after a
+call (a C call included) consumes it, or after a fold takes it as a child,
+`cell.value` still reads that instance's field, until a later step binds
+`cell` again. This grants no ownership and supplies no fact about the field
+(`mdtests/a_binder_names_its_value_after_it_is_no_longer_held.md`). Entry reads
+such as `old(cell.value)` remain available.
 The `fold(cell)` form uses the instance's entry-state fields as its
 target, and checks the complete body ownership and facts. It does not require
 an earlier unfold.
@@ -2396,14 +2401,13 @@ Expansion and audit print
 the pattern as written. See the dotted form in
 `mdtests/resource_unfold_reads_the_opened_field.md`.
 
-A fold can also consume an instance as a child of its result. Reading that
-child's field afterward does not imply that the child was unfolded. If the
-held parent's model contains the child's model as a constructor payload,
-match the parent before a loop and keep the payload in a proof binding for
-the invariant. This keeps a name for the value without opening either
-instance (`mdtests/loop_invariant_binds_model_from_a_folded_parent.md`).
-The refusal distinguishes this fold from an unfold and does not suggest an
-unfold-pattern binding for an algebraic field.
+A fold can also consume an instance as a child of its result. The child's
+binder still names it, so a loop clause can read `old(child.model)`
+(`mdtests/loop_invariant_old_model_of_an_instance_folded_into_a_parent.md`).
+If the held parent's model contains the child's model as a constructor payload,
+a match on the parent before the loop can keep the payload in a proof binding
+instead, without opening either instance
+(`mdtests/loop_invariant_binds_model_from_a_folded_parent.md`).
 
 Guarded and constructor-matched memory-only bodies support explicit construction
 and field updates with the same `let c = fold(...)` syntax. No earlier unfold

@@ -4461,6 +4461,7 @@ fn execute_verified_function_applications_with_suspension(
                 identity: produced,
                 minted_by: &ModelMint::Produced {
                     callee: std::sync::Arc::from(application.name),
+                    by_proof_step: application.statement_free,
                 },
                 minted_at: caller_state.program_point().id(),
                 mint_id: crate::kernel::model_fields::MintId::next(),
@@ -4527,6 +4528,7 @@ fn execute_verified_function_applications_with_suspension(
                     identity: before.identity,
                     minted_by: &ModelMint::CallReturn {
                         callee: std::sync::Arc::from(application.name),
+                        by_proof_step: application.statement_free,
                     },
                     minted_at: caller_state.program_point().id(),
                     mint_id: crate::kernel::model_fields::MintId::next(),

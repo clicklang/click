@@ -2164,36 +2164,29 @@ fn folded_child_loop_fixture() -> crate::cli::MdTest {
     crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 
+/// `c` is folded into `w` before the loop, and the invariant reads
+/// `old(c.model)`: the binder names the value it was bound to after the
+/// proof stops holding it. The neighbouring fixture names the same model
+/// through a match on the held wrapper, over the same C and contract.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
-fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
+fn folded_child_loop_reads_the_childs_entry_model_and_its_matched_form() {
     let fixture = folded_child_loop_fixture();
     let sources = fixture
         .c_sources
         .iter()
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
-    let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources).unwrap_err();
-    assert!(
-        error
-            .message()
-            .contains("consumed as child `inner` when `w` was folded"),
-        "{error:?}"
-    );
-    assert!(
-        error.message().contains("match it before the loop"),
-        "{error:?}"
-    );
-    assert!(!error.message().contains("unfold(c)"), "{error:?}");
-    assert!(!error.message().contains("let { model:"), "{error:?}");
+    verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
+        .unwrap_or_else(|error| panic!("the folded child's model must read: {error:?}"));
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
-    let repaired =
+    let matched =
         crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(fixture.c_sources, repaired.c_sources);
-    verify_c_sources(repaired.click_source.as_deref().unwrap(), &sources)
-        .unwrap_or_else(|error| panic!("the suggested payload binding must verify: {error:?}"));
+    assert_eq!(fixture.c_sources, matched.c_sources);
+    verify_c_sources(matched.click_source.as_deref().unwrap(), &sources)
+        .unwrap_or_else(|error| panic!("the matched payload binding must verify: {error:?}"));
 }
 
 #[test]

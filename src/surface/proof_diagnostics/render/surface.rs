@@ -4230,6 +4230,7 @@ mod tests {
                 901_002,
                 ModelMint::CallReturn {
                     callee: "refill".into(),
+                    by_proof_step: false,
                 },
             ),
         ]);

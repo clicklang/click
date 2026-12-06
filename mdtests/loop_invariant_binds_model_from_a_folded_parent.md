@@ -1,8 +1,10 @@
 # A loop invariant retains a child model through its folded parent
 
 The child `c` is consumed by the fold of `w`. Match the held wrapper's
-model before the loop and keep its payload in a proof binding. This is the
-repair suggested by the neighbouring [refusal fixture](loop_invariant_old_model_of_an_instance_folded_into_a_parent.md); the C and contract are unchanged.
+model before the loop and keep its payload in a proof binding. The
+neighbouring [fixture](loop_invariant_old_model_of_an_instance_folded_into_a_parent.md)
+reads the same model directly as `old(c.model)`; the C and contract are
+unchanged.
 
 ```c filename=count_down.c
 struct node { int32 shade; };

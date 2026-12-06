@@ -4232,6 +4232,7 @@ mod tests {
                         field_index: 0,
                         minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
                             callee: "increment".into(),
+                            by_proof_step: false,
                         },
                         minted_at: None,
                         mint_id: None,

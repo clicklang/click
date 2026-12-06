@@ -7131,31 +7131,16 @@ impl AnnotationLowerer<'_> {
         identity: crate::kernel::InstanceRef,
         name: &str,
     ) -> Result<&'s crate::kernel::ResourceInstance, String> {
-        if let Some(instance) = state.retired_resource_instance(identity) {
-            return Ok(instance);
-        }
-        let Some(current) = self.local_type_state.and_then(|current| {
-            current
-                .resource_instance_fields(identity)
-                .or_else(|| current.retired_resource_instance(identity))
-        }) else {
-            return Err(format!(
-                "resource instance `{name}` is not owned at this state"
-            ));
-        };
-        // A call's mint records the call's entry, but the instance exists
-        // only after the call; every other mint's point is where the
-        // instance exists.
-        if current.introduction().is_some_and(|introduced| {
-            Some(introduced.point) == state.program_point_id()
-                && !matches!(
-                    introduced.minted_by,
-                    crate::kernel::model_fields::ModelMint::CallReturn { .. }
-                        | crate::kernel::model_fields::ModelMint::Produced { .. }
-                )
-        }) {
-            return Ok(current);
-        }
+        let current =
+            match crate::surface::unheld_point_instance(state, self.local_type_state, identity) {
+                Ok(instance) => return Ok(instance),
+                Err(crate::surface::PointInstanceGap::NotOwned) => {
+                    return Err(format!(
+                        "resource instance `{name}` is not owned at this state"
+                    ));
+                }
+                Err(crate::surface::PointInstanceGap::NotYet(current)) => current,
+            };
         let point = point.map_or_else(
             || "this point".to_string(),
             |point| {
@@ -7168,7 +7153,7 @@ impl AnnotationLowerer<'_> {
         Err(
             match self
                 .retained_states
-                .and_then(|states| states.introduced_instance_point(current))
+                .and_then(|states| states.introduced_instance_point(current, self.local_type_state))
             {
                 Some(selector) => format!(
                     "`{name}` did not exist yet at {point}; it was introduced at `{}`",

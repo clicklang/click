@@ -9551,6 +9551,12 @@ impl ExecutionState {
 
     /// Model reads may use an opening's captured fields. Resource operations
     /// use the separate live-instance lookup.
+    ///
+    /// A value is immutable, so a binder keeps naming the instance it was
+    /// bound to after this path stops holding it: an instance no longer held
+    /// or opened is read as it was retired, unfolded, consumed by a call or
+    /// folded into a parent (`ResourceContext::retired_instance`, one
+    /// lookup). This grants no ownership and supplies no fact.
     pub(crate) fn projected_resource_field(
         &self,
         identity: InstanceRef,
@@ -9562,6 +9568,7 @@ impl ExecutionState {
             return self
                 .resource_instance_fields(identity)
                 .or_else(|| self.opened_resource_at_path(identity, &[]))
+                .or_else(|| self.retired_resource_instance(identity))
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
@@ -9581,7 +9588,7 @@ impl ExecutionState {
                     identity = *children.get(slot)?;
                 }
                 _ => {
-                    let instance = held?;
+                    let instance = held.or_else(|| self.resources.retired_instance(identity))?;
                     let field = children[index..]
                         .iter()
                         .map(String::as_str)
@@ -9597,12 +9604,14 @@ impl ExecutionState {
                 }
             }
         }
-        let instance = self.resources.owned_instance(identity).or_else(|| {
-            match self.resources.instance_consumption(identity)? {
+        let instance = self
+            .resources
+            .owned_instance(identity)
+            .or_else(|| match self.resources.instance_consumption(identity)? {
                 InstanceConsumption::Opened { instance, .. } => Some(instance.as_ref()),
                 _ => None,
-            }
-        })?;
+            })
+            .or_else(|| self.resources.retired_instance(identity))?;
         let index = instance
             .schema()
             .fields()
