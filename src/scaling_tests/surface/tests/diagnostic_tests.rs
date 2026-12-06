@@ -120,23 +120,37 @@ fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
         assert!(work > 0);
         samples.push((size, work));
     }
-    // Proof shape changes can make adjacent work non-monotonic, so
-    // compare the retained endpoints rather than subtracting increments.
-    // At 32/64, 10/7 allows 18432*a + 128*k <= 3*B for
-    // B + k*N + a*N^2. The current expansion costs about 831k and 1139k
-    // units at those endpoints. The tighter bound still detects the
-    // quadratic scan in the negative control below.
-    let bounded = |work: &[(usize, usize)]| work[2].1 * 7 <= work[0].1 * 10;
+    // Bound the change in growth between the equally spaced samples, which
+    // depends on neither the fixed cost nor the cost per member. For work
+    // B + k*N + a*N^2 it is 2*a*16^2, so the bound is what an added
+    // 40*N^2 scan contributes on its own: anything worse than 40*N^2 fails.
+    // An endpoint ratio such as work(64) <= 10/7 * work(32) also depends on
+    // B and failed when an expansion became cheaper by a fixed amount.
+    // The work is not strictly linear today: its change in growth is about
+    // 11k units (about 22*N^2), the same before and after the fixed cost fell.
+    let change_in_growth = |work: &[(usize, usize)]| {
+        let [(_, small), (_, middle), (_, large)] = work else {
+            unreachable!("three samples")
+        };
+        (*large as isize - *middle as isize) - (*middle as isize - *small as isize)
+    };
+    let quadratic_term = |size: usize| 40 * size * size;
+    let allowed =
+        (quadratic_term(64) + quadratic_term(32)) as isize - 2 * quadratic_term(48) as isize;
+    let bounded = |work: &[(usize, usize)]| change_in_growth(work) < allowed;
     assert!(
         bounded(&samples),
-        "wide-bundle work grew too quickly: {samples:?}"
+        "wide-bundle work grew too quickly: {samples:?} (change in growth {}, allowed {allowed})",
+        change_in_growth(&samples)
     );
     // The old observed curve was 152088/211960/507978 at 32/64/128.
     // Forty additional units per squared member made its original guard
-    // fail. Keep sensitivity to that same added quadratic scan here.
+    // fail. Keep sensitivity to that same added quadratic scan here. This
+    // check relies on the measured work not growing more slowly than
+    // linear (a change in growth of at least zero).
     let quadratic = samples
         .iter()
-        .map(|&(size, work)| (size, work + 40 * size * size))
+        .map(|&(size, work)| (size, work + quadratic_term(size)))
         .collect::<Vec<_>>();
     assert!(
         !bounded(&quadratic),
