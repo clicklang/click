@@ -377,6 +377,10 @@ impl RetainedUInt64 {
                 && (LoadKind::of_type(source.program_type()) == Some(*kind)
                     || kind.written_integer_format() == Some(source));
         }
+        if matches!(child, OldMachineTerm::ClickFunctionApplication { .. }) {
+            let root = KernelTerm::owned_written_machine_operand(source, child.clone());
+            return retained_arithmetic_word::has_written_arithmetic_children(&root);
+        }
         // Pointer differences and other wide arithmetic can carry unsigned
         // written bits through a signed 64-bit value and then cast back.
         if source.format().bits() == 64

@@ -41,19 +41,19 @@ pub(in crate::kernel::primitives) struct ExactMixedCallKey {
 }
 
 impl ExactMixedCallKey {
+    fn accepts_argument(argument: &PureFunctionArgument) -> bool {
+        match argument {
+            PureFunctionArgument::Algebraic(_) | PureFunctionArgument::Integer(_) => true,
+            PureFunctionArgument::Value(value) => value.written_integer_operand().is_some(),
+            _ => false,
+        }
+    }
+
     fn for_written_arguments(name: &str, arguments: &[PureFunctionArgument]) -> Option<Self> {
-        arguments
-            .iter()
-            .all(|argument| {
-                matches!(
-                    argument,
-                    PureFunctionArgument::Algebraic(_) | PureFunctionArgument::Integer(_)
-                )
-            })
-            .then(|| Self {
-                name: name.into(),
-                arguments: arguments.into(),
-            })
+        arguments.iter().all(Self::accepts_argument).then(|| Self {
+            name: name.into(),
+            arguments: arguments.into(),
+        })
     }
 
     fn for_slots(call: &WrittenMixedCall) -> Option<Self> {
@@ -61,9 +61,9 @@ impl ExactMixedCallKey {
         let arguments = slots
             .iter()
             .map(|slot| match slot {
-                ApplicationSlot::Input(
-                    arg @ (PureFunctionArgument::Algebraic(_) | PureFunctionArgument::Integer(_)),
-                ) => Some(arg.clone()),
+                ApplicationSlot::Input(argument) if Self::accepts_argument(argument) => {
+                    Some(argument.clone())
+                }
                 _ => None,
             })
             .collect::<Option<_>>()?;
@@ -78,11 +78,25 @@ impl ExactMixedCallKey {
         let mut written = Vec::with_capacity(arguments.len());
         for root in arguments {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(
-                argument @ (PureFunctionArgument::Algebraic(_) | PureFunctionArgument::Integer(_)),
-            ) = root.written_argument()
+            if let Some(argument) = root
+                .written_argument()
+                .filter(|arg| Self::accepts_argument(arg))
             {
                 written.push(argument.clone());
+            } else if matches!(
+                root.node(),
+                KernelTermNode::MachineLiteral(_)
+                    | KernelTermNode::Variable(_)
+                    | KernelTermNode::ThreadHandle(_)
+            ) && let KernelType::Program(ty) = root.ty()
+                && let Some(format) = MachineIntegerType::from_program_type(*ty)
+            {
+                // A declared scalar or a literal already supplies its exact
+                // word. This path never opens a compound graph or a read.
+                let word = root.retained_machine_leaf()?;
+                written.push(PureFunctionArgument::Value(
+                    crate::kernel::wrap_exact_machine_value(format, word)?,
+                ));
             } else if root.ty() == &KernelType::Integer
                 || matches!(root.ty(), KernelType::Algebraic(_))
                     && matches!(
