@@ -896,11 +896,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let operand = match expression {
                     SyntaxTerm::CUnary {
                         operand,
-                        lowered:
-                            ProgramExpression::Cast {
+                        op:
+                            CUnaryOp::Cast(CastShape {
                                 target_type: crate::kernel::ProgramType::UInt32,
                                 ..
-                            },
+                            }),
                     } => Some(operand.as_ref().clone()),
                     SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
                         expression,
@@ -1535,10 +1535,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     Some((
                         SyntaxTerm::CUnary {
                             operand: Box::new(values[*operand].term().unwrap()),
-                            lowered: crate::kernel::program_expression::cast(
-                                ProgramExpression::value(crate::kernel::int32(0)),
+                            op: CUnaryOp::Cast(CastShape::new(
                                 destination.program_type(),
-                            ),
+                                crate::kernel::IntegerCastMode::Standard,
+                            )),
                         },
                         result.lower,
                         result.upper,

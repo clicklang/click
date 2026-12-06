@@ -379,10 +379,10 @@ fn int32_widening_spelling(
     let already_cast = matches!(
         &candidate,
         SyntaxTerm::CUnary {
-            lowered: ProgramExpression::Cast {
+            op: CUnaryOp::Cast(CastShape {
                 target_type: crate::kernel::ProgramType::Int32,
                 ..
-            },
+            }),
             ..
         }
     );
@@ -391,16 +391,10 @@ fn int32_widening_spelling(
     }
     SyntaxTerm::CUnary {
         operand: Box::new(candidate),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
-            target_type: crate::kernel::ProgramType::Int32,
-            integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            crate::kernel::ProgramType::Int32,
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
     }
 }
 
@@ -1213,7 +1207,7 @@ fn written_integer_observations_with_entry<'s>(
                     }
                     SyntaxTerm::CUnary {
                         operand,
-                        lowered: ProgramExpression::Cast { .. },
+                        op: CUnaryOp::Cast(CastShape { .. }),
                     } => vec![operand.as_ref().clone()],
                     SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
                         expression, ..
@@ -1574,16 +1568,10 @@ fn native_observation(operand: SyntaxTerm) -> SyntaxTerm {
                 } if name == "to_integer" && arguments.len() == 1 => arguments.remove(0),
                 operand => operand,
             }),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
-                target_type: crate::kernel::ProgramType::Int32,
-                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            op: CUnaryOp::Cast(CastShape::new(
+                crate::kernel::ProgramType::Int32,
+                crate::kernel::IntegerCastMode::CConversion,
+            )),
         },
     }
 }
@@ -1600,16 +1588,10 @@ fn native_machine_operand(
 ) -> SyntaxTerm {
     SyntaxTerm::CUnary {
         operand: Box::new(operand),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::value(int32(0))),
+        op: CUnaryOp::Cast(CastShape::new(
             target_type,
-            integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
     }
 }
 
@@ -2042,16 +2024,10 @@ impl<'a> Proof<'a> {
             // operands are still explicit source terms of this plan.
             let native = |operand| SyntaxTerm::CUnary {
                 operand: Box::new(operand),
-                lowered: ProgramExpression::Cast {
-                    expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
-                    target_type: view.format.program_type(),
-                    integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                    pointee_struct: None,
-                    pointee_struct_size: None,
-                    pointee_volatile: false,
-                    pointee_constant: false,
-                    explicit_qualification: false,
-                },
+                op: CUnaryOp::Cast(CastShape::new(
+                    view.format.program_type(),
+                    crate::kernel::IntegerCastMode::CConversion,
+                )),
             };
             let operands = view
                 .operands

@@ -778,8 +778,19 @@ impl StoredMemoryValue {
         &self,
         producer: &StoredMachineTerm,
     ) -> Option<Self> {
-        let (carrier, read) = producer.exact_written_read()?;
-        (self.program_type() == carrier.program_type()).then(|| {
+        let (source, read) = producer.exact_written_read()?;
+        let carrier = MachineIntegerType::from_program_type(self.program_type())?;
+        // The memo keys a read by its load and kind. Bits64 carries either
+        // signedness, so the destination cell supplies the outer carrier.
+        let same_wide_word = matches!(
+            source,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        ) && matches!(
+            carrier,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        ) && LoadKind::of_type(carrier.program_type())
+            == Some(read.written_read_parts().2);
+        (source == carrier || same_wide_word).then(|| {
             Self(std::sync::Arc::new(StoredMemoryData {
                 word_output: Default::default(),
                 value: StoredProgramPayload::from_written_read(carrier, read.clone()),
@@ -2102,11 +2113,7 @@ impl WrittenMachineProducer {
                 .ok()
                 .map(ProgramValue::UInt64);
         }
-        let (point, _, kind) = read.written_read_parts();
-        if point.read_version_id().is_none()
-            || LoadKind::of_type(carrier.program_type()) != Some(kind)
-            || !read.is_registered()
-        {
+        if !read.is_registered_at_format(carrier) {
             return None;
         }
         wrap_exact_machine_value(carrier, read.clone().into_word())
@@ -2501,17 +2508,6 @@ impl RetainedProgramValue {
             value,
             key: Default::default(),
         }))
-    }
-
-    pub(in crate::kernel) fn from_uint64_read(read: WrittenMachineRead) -> Self {
-        Self::from_payload(StoredProgramPayload::Machine {
-            carrier: MachineIntegerType::UInt64,
-            written: WrittenMachineProducer::Read {
-                read,
-                root: Default::default(),
-            },
-            output: Default::default(),
-        })
     }
 
     pub(in crate::kernel) fn from_machine_word(

@@ -52,7 +52,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
     match expression {
         SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(name))
         | SyntaxTerm::CUnary {
-            lowered: ProgramExpression::FunctionAddress(name),
+            op: CUnaryOp::FunctionAddress(name),
             ..
         } => Some(name),
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(expression)) => {
@@ -65,6 +65,8 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
     }
 }
 
+mod c_unary;
+pub use c_unary::{CUnaryOp, CastShape, MemberSelection, TypedLoadShape};
 mod checking;
 pub(crate) mod claim_labels;
 pub use claim_labels::{ClaimId, strip_printed_owner};
@@ -3655,12 +3657,12 @@ pub enum SyntaxTerm {
         pointee_constant: bool,
     },
     /// A C unary operation whose operand retains source and binding syntax.
-    /// Scalar casts and typed loads may also wrap a pure or historical expression. `operand` is authoritative;
-    /// in that case `lowered` retains the cast metadata with a placeholder, and
-    /// conversion back to a C fragment must rebuild from `operand` or refuse.
+    /// Casts, typed loads and `byte_offset` may also wrap a pure or
+    /// historical expression. Its C form is `op` applied to the operand's C
+    /// form, when the operand has one; see [`CUnaryOp`].
     CUnary {
         operand: Box<SyntaxTerm>,
-        lowered: ProgramExpression,
+        op: CUnaryOp,
     },
     /// A source-level struct field place paired with its lowered C expression.
     ///
@@ -7044,6 +7046,37 @@ impl ContractSegment {
         self.element_type = Some(element_type);
     }
 
+    /// The type of the cells this segment covers: a field's declared type,
+    /// or the type a plain range's elaborated base points to. A whole object
+    /// or struct range is carried as `int32` words, its record layout
+    /// placing its fields. A whole object of a symbolic layout is its bytes.
+    /// `None` for a range elaboration did not type.
+    pub(crate) fn cell_type(&self) -> Option<ProgramType> {
+        if self.spans_symbolic_object() {
+            return Some(ProgramType::UInt8);
+        }
+        match &self.surface {
+            ContractSegmentSurface::Field { element_type, .. } => *element_type,
+            ContractSegmentSurface::Range { .. } => self.element_type,
+            ContractSegmentSurface::StructRange { .. }
+            | ContractSegmentSurface::Object(_)
+            | ContractSegmentSurface::ObjectPlace { .. } => Some(ProgramType::Int32),
+        }
+    }
+
+    /// The width of the cells this segment steps by
+    /// ([`Self::stored_element_width`]); a whole object's `int32` words.
+    pub(crate) fn cell_width(&self) -> Option<u32> {
+        self.stored_element_width().or(match &self.surface {
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => {
+                Some(ProgramType::Int32.byte_width())
+            }
+            ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::Range { .. }
+            | ContractSegmentSurface::StructRange { .. } => None,
+        })
+    }
+
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {
         match &self.surface {
             ContractSegmentSurface::Field { element_type, .. } => *element_type,
@@ -9750,19 +9783,21 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<S
         ) => false,
         // `address(p)` of a name is that pointer value's integer
         // representation: it reads nothing its operand does not.
+        // An operand with no C form is read where it is evaluated.
         SyntaxTerm::CUnary {
             operand,
-            lowered:
-                ProgramExpression::Cast {
-                    expression,
+            op:
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     ..
-                },
-        } if matches!(
-            expression.as_ref(),
-            ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
-                | ProgramExpression::Value(_)
-        ) =>
+                }),
+        } if contract_expression_as_program_expression(operand).is_none_or(|expression| {
+            matches!(
+                expression,
+                ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
+                    | ProgramExpression::Value(_)
+            )
+        }) =>
         {
             contract_expression_reads_memory(operand, callees)
         }

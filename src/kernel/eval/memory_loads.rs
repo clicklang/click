@@ -860,9 +860,21 @@ fn evaluate_indexed_read_with_output(
     // The selected entry supplies the numeric bits. A complete load still
     // carries the pointer representation of the observed cell.
     let outcome = if entry_word {
-        let word = RetainedProgramValue::from_machine_read(format, cell.written_read(kind));
-        match complete_registered_loaded_word(&word, origin, &pointer) {
-            Some(value) => ExpressionOutcome::Value(value.into()),
+        let selected = cell.written_read(kind);
+        let value = if format == MachineIntegerType::Int64
+            && !matches!(output, IndexedReadOutput::PublicValue)
+            && !WordRepresentationScope::keeps_representation()
+            && !crate::kernel::fact_stability::shadowing()
+        {
+            selected.is_registered_at_format(format).then(|| {
+                ExecutionValue::Shared(KernelTerm::from_owned_machine_read(format, selected))
+            })
+        } else {
+            let word = RetainedProgramValue::from_machine_read(format, selected);
+            complete_registered_loaded_word(&word, origin, &pointer).map(ExecutionValue::Native)
+        };
+        match value {
+            Some(value) => ExpressionOutcome::Value(value),
             None => ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
                 pointer,
                 value_type,
@@ -4604,13 +4616,16 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
             && &load == pointer.load()
             && read_kind == kind
     };
-    // Keep the selected UInt64 producer when its exact registered read and
-    // storage kind agree. Inspecting a cold descriptor must not intern a load.
-    if stored.program_type() == ProgramType::UInt64
-        && !stored.is_pointer_integer()
-        && LoadKind::of_type(ProgramType::UInt64) == Some(kind)
-        && let Some((MachineIntegerType::UInt64, value @ MachineOperandView::Shared(root))) =
-            stored.written_machine()
+    // Read the registered word with its stored signed or unsigned carrier.
+    // Inspecting a cold descriptor must not intern a load.
+    if !stored.is_pointer_integer()
+        && let Some((format, value @ MachineOperandView::Shared(root))) = stored.written_machine()
+        && matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
+        && stored.program_type() == format.program_type()
+        && LoadKind::of_type(format.program_type()) == Some(kind)
         && let Some(WrittenWordSlot::Read(held, _)) = root.node().written_word_slot()
         && held.is_registered()
         && held.written_read_parts().2 == kind
@@ -8892,6 +8907,88 @@ mod tests {
     }
 
     #[test]
+    fn signed_entry_read_keeps_its_registration_through_program_evaluation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let origin = state.program_point();
+        let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let ty = ProgramType::Int64;
+        let kind = LoadKind::Bits64;
+        let selected = origin.entry_cell_version(&address, ty).expect("entry word");
+        assert!(selected.indexed_integer_store_value().is_none());
+        let expected =
+            crate::kernel::KernelMemoryRead::at(selected.clone(), &address).written_read(kind);
+        let exports = KernelTermExport::machine_export_count();
+        let _numeric = WordRepresentationScope::enter(false);
+        for evaluate in [
+            evaluate_program_indexed_read,
+            evaluate_retained_indexed_read,
+        ] {
+            let path = evaluate(
+                selected.clone(),
+                &origin,
+                address.clone(),
+                ty,
+                ExecutionFacts::new(),
+                Vec::new(),
+            );
+            assert!(path.facts.is_empty());
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = path.outcome else {
+                panic!("retained signed entry read");
+            };
+            let Some(WrittenWordSlot::Read(read, output)) = root.node().written_word_slot() else {
+                panic!("held read producer");
+            };
+            assert_eq!(root.ty(), &KernelType::Program(ty));
+            let (point, cell, actual_kind) = read.written_read_parts();
+            assert!(point.written_read_key() == selected.written_read_key());
+            assert_eq!((cell, actual_kind), (&address, kind));
+            assert_eq!(read.identity(), expected.identity());
+            assert_eq!(read_access_width(point, cell, kind), Some(8));
+            assert!(output.get().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let native = evaluate_indexed_read(
+            selected.clone(),
+            &origin,
+            address.clone(),
+            ty,
+            ExecutionFacts::new(),
+            Vec::new(),
+        );
+        assert_eq!(
+            native.outcome,
+            ExpressionOutcome::Value(ProgramValue::Int64(expected.clone().into_word()))
+        );
+
+        let _complete = WordRepresentationScope::enter(true);
+        let path = evaluate_program_indexed_read(
+            selected,
+            &origin,
+            address.clone(),
+            ty,
+            ExecutionFacts::new(),
+            Vec::new(),
+        );
+        let ExpressionOutcome::Value(ExecutionValue::Native(ProgramValue::PointerInteger(record))) =
+            path.outcome
+        else {
+            panic!("complete signed entry word");
+        };
+        assert_eq!(*record.numeric, ProgramValue::Int64(expected.into_word()));
+        assert_eq!(record.kind, PointerIntegerKind::unchanged_word());
+        let pointer = Pointer::from_read_at(
+            record.pointer.address().clone(),
+            ProgramType::VoidPointer,
+            &origin,
+            &address,
+        );
+        assert_eq!(*record.pointer, pointer);
+    }
+
+    #[test]
     fn symbolic_program_read_keeps_a_complete_pointer_word_descriptor() {
         let _session = crate::kernel::VerificationSession::enter();
         let _keep_word = WordRepresentationScope::enter(true);
@@ -12848,6 +12945,50 @@ mod pointer_comparison_tests {
             Some(&narrow)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn int64_readback_borrows_the_selected_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let slot = Address::symbolic(Variable(989_564));
+        let source = Address::symbolic(Variable(989_565));
+        let empty = SymbolicMemory::new();
+        let source_point = ProgramPoint::starting_at(&empty).for_exact_read();
+        let held =
+            crate::kernel::KernelMemoryRead::at(source_point.clone(), &source).written_read(kind);
+        let selected = KernelTerm::from_owned_machine_read(format, held);
+        let memory = empty.store_retained(slot.clone(), selected.clone().into());
+        let read = |kind| {
+            OldMachineTerm::read_named(
+                ProgramPoint::starting_at(&memory).for_exact_read(),
+                slot.clone(),
+                kind,
+            )
+        };
+        let requested = read(kind);
+        let wrong_kind = read(LoadKind::UInt32);
+        let was_cached = selected.has_cached_native_argument();
+        let exports = KernelTermExport::machine_export_count();
+
+        assert_eq!(
+            with_read_over_write_operand(&requested, |operand| {
+                let MachineOperandView::Shared(root) = operand else {
+                    panic!("expected the stored signed producer");
+                };
+                assert_eq!(root, &selected);
+                let (point, address, selected_kind) = operand.written_read_point()?;
+                assert!(point.written_read_key() == source_point.written_read_key());
+                assert_eq!(address, source);
+                assert_eq!(selected_kind, kind);
+                Some(())
+            }),
+            Some(())
+        );
+        assert_eq!(selected.has_cached_native_argument(), was_cached);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(with_read_over_write_operand(&wrong_kind, |_| Some(())).is_none());
     }
 
     #[test]

@@ -4807,7 +4807,7 @@ fn constant_integer(expression: &SyntaxTerm) -> Option<(i128, Option<ConstantTyp
         }
         SyntaxTerm::CUnary {
             operand,
-            lowered: ProgramExpression::Cast { target_type, .. },
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
         } => {
             let (value, _) = constant_integer(operand)?;
             in_range(value, Some(ConstantType::of(*target_type)?))

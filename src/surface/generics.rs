@@ -756,17 +756,22 @@ pub(super) fn instantiate_function_for_surface_call_with_variables(
 /// spelling is not evidence that the original object has that class; the
 /// existing kernel argument/constructor check still consumes the value.
 pub(super) fn explicit_cast_click_type(expression: &SyntaxTerm) -> Option<ClickType> {
-    let (SyntaxTerm::ProgramExpression(lowered) | SyntaxTerm::CUnary { lowered, .. }) = expression
-    else {
-        return None;
-    };
-    let ProgramExpression::Cast {
-        target_type,
-        pointee_struct,
-        ..
-    } = lowered
-    else {
-        return None;
+    let (target_type, pointee_struct) = match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
+            target_type,
+            pointee_struct,
+            ..
+        })
+        | SyntaxTerm::CUnary {
+            op:
+                CUnaryOp::Cast(CastShape {
+                    target_type,
+                    pointee_struct,
+                    ..
+                }),
+            ..
+        } => (target_type, pointee_struct),
+        _ => return None,
     };
     let interface_type = interface_type_from_program_type(*target_type);
     Some(match pointee_struct {

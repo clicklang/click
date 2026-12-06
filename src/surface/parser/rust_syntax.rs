@@ -2386,25 +2386,17 @@ impl Parser {
                     | ProgramType::Int128
                     | ProgramType::UInt128
             );
-            let expression = match contract_expression_as_program_expression(&operand) {
-                Some(expression) => expression,
-                None if integer_target => ProgramExpression::value(int32(0)),
-                None => return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value")),
-            };
+            if !integer_target && contract_expression_as_program_expression(&operand).is_none() {
+                return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value"));
+            }
             // Keep the same operand-bearing representation as a C-style
             // scalar cast, including its proof-expression identity.
             operand = SyntaxTerm::CUnary {
                 operand: Box::new(operand),
-                lowered: ProgramExpression::Cast {
-                    expression: Box::new(expression),
+                op: CUnaryOp::Cast(CastShape::new(
                     target_type,
-                    integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                    pointee_struct: None,
-                    pointee_struct_size: None,
-                    pointee_volatile: false,
-                    pointee_constant: false,
-                    explicit_qualification: false,
-                },
+                    crate::kernel::IntegerCastMode::CConversion,
+                )),
             };
         }
     }

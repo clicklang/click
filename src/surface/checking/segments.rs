@@ -71,7 +71,7 @@ pub(in crate::surface) fn evaluate_requirement_segment(
         &PureFactContext::new(),
         ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
         entry_state,
-        contract_segment_element_width(parameter_binding.parameters, segment),
+        segment_cell_width(segment).map_err(|error| error.message)?,
     )
 }
 

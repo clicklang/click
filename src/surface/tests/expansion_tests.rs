@@ -33086,3 +33086,40 @@ fn an_ended_instance_name_at_its_point_replays_after_expansion() {
         }
     }
 }
+
+/// A C local named `iterations` is written `program::iterations` in the
+/// expansion, inside `at(loop(0).head, ...)` as elsewhere, so the expansion
+/// replays: bare, the name is the loop's `Integer` pass count there.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: whole-claim expansion and audit"]
+fn a_c_local_named_iterations_expands_as_program_iterations() {
+    let fixture = "mdtests/a_c_local_named_iterations_is_written_program_iterations.md";
+    let (source, sources) = mdtest_sources(fixture);
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let selected_claim =
+        crate::surface::claim_labels::claim(&source, &sources, "    ensures result == n;\n} ‸by");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
+    assert!(
+        expanded.contains("at(loop(0).head, program::iterations)"),
+        "{expanded}"
+    );
+    assert!(
+        !expanded.contains("at(loop(0).head, iterations)"),
+        "{expanded}"
+    );
+    crate::surface::check_audit_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        true,
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap();
+}

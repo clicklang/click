@@ -2252,7 +2252,10 @@ impl<'a> RecordedInteger<'a> {
             }
             MachineOperandView::Old(term) => Some(Self::Compound(term)),
             MachineOperandView::Shared(root)
-                if root.ty() == &KernelType::Program(ProgramType::UInt64) =>
+                if matches!(
+                    root.ty(),
+                    KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+                ) =>
             {
                 let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
                     return None;
@@ -2683,6 +2686,12 @@ impl LocalEnvironment {
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
         self.names_holding_integer_matching(Some(held_term_fingerprint(term)), move |held| {
             if let Some(root) = held.shared() {
+                if root.ty() == &KernelType::Program(ProgramType::Int64)
+                    && matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(..)))
+                {
+                    return RecordedInteger::from_operand(MachineOperandView::Shared(root))
+                        == Some(RecordedInteger::from(term));
+                }
                 held.machine().is_some_and(|(format, _)| {
                     KernelTermImport::default().machine(format, term) == *root
                 })
@@ -2715,6 +2724,15 @@ impl LocalEnvironment {
                 return false;
             };
             if let Some(root) = held.shared() {
+                if root.ty() == &KernelType::Program(ProgramType::Int64)
+                    && let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot()
+                {
+                    return read.is_registered_at_format(MachineIntegerType::Int64)
+                        && (root.with_machine_observation_type(format) == *term
+                            || read
+                                .producer(format)
+                                .is_some_and(|producer| producer == *term));
+                }
                 root.with_machine_observation_type(format) == *term
             } else {
                 held.native_payload()

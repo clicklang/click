@@ -3017,16 +3017,10 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         operand: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             int32(7),
         ))),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::value(int32(7))),
-            target_type: ProgramType::Int32,
-            integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            ProgramType::Int32,
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
     };
     let goal_surface = SyntaxProposition::Comparison {
         left: converted_argument.clone(),
@@ -14801,7 +14795,7 @@ fn outcome_haves_and_folds_share_facts_and_keep_sibling_resources_isolated() {
 
 #[test]
 fn execution_entry_retains_prepared_symbolic_write_selection() {
-    let click_file = crate::surface::parse(
+    let mut click_file = crate::surface::parse(
         r#"
         void put(int32* p, int32 i, int32 n) {
             requires 1 <= i;
@@ -14813,6 +14807,12 @@ fn execution_entry_retains_prepared_symbolic_write_selection() {
     .unwrap();
     let function =
         syntax::parse_function("void put(int32* p, int32 i, int32 n) { p[i] = 7; }").unwrap();
+    // The contract's ranges carry their elaborated element types, as
+    // verification gives them before building the entry state.
+    crate::surface::lowering::elaborate_contract_range_types(
+        &mut click_file,
+        &BTreeMap::from([("put".to_string(), (String::new(), function.clone()))]),
+    );
     let (state, _, facts, _) = initial_claim_context(
         &click_file.function_blocks()[0],
         &function,

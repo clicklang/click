@@ -422,14 +422,12 @@ pub(in crate::surface) fn substitute_iterated_clause(
 /// The kernel specification of one iterated clause in a resource body.
 pub(in crate::surface) fn iterated_clause_to_spec(
     clause: &IteratedResourceClause,
-    parameters: &[crate::languages::interface::ImportedParameter],
 ) -> Result<crate::kernel::IteratedSpec, ClickError> {
     let shape = iterated_clause_shape(clause).map_err(ClickError::new)?;
     let guard = shape.guard.ok_or_else(|| {
         ClickError::new("an unguarded iterated ownership clause lowers to a plain memory range")
     })?;
-    let element_width =
-        contract_segment_element_width_for_result_type(parameters, &clause.element, None);
+    let element_width = segment_cell_width(&clause.element)?;
     Ok(crate::kernel::IteratedSpec {
         owner: clause.owner.clone(),
         element: MemorySegment::new(shape.element_base, shape.lower, shape.upper)
@@ -456,11 +454,7 @@ pub(in crate::surface) fn lower_iterated_clause_with_values(
     assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
     let shape = iterated_clause_shape(clause).map_err(ClickError::new)?;
-    let element_width = contract_segment_element_width_for_result_type(
-        parameters,
-        &clause.element,
-        result.map(FixedStateResult::program_type),
-    );
+    let element_width = segment_cell_width(&clause.element)?;
     let array_refs = array_refs_for_parameters(parameters, values, &state.program_point());
     let iterated = lower_iterated_shape(
         clause,
@@ -492,11 +486,7 @@ pub(in crate::surface) fn lower_iterated_clause_at_current_locals(
         collect_program_expression_referenced_names(&guard.value, &mut names);
     }
     let (values, array_refs) = contract_environment_for_names(parameter_binding, &names, state)?;
-    let element_width = contract_segment_element_width_with_binding_and_result(
-        parameter_binding,
-        &clause.element,
-        result.map(FixedStateResult::program_type),
-    );
+    let element_width = segment_cell_width(&clause.element)?;
     lower_iterated_shape(
         clause,
         &shape,

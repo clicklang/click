@@ -6865,7 +6865,7 @@ fn is_place_spelling(rendered: &str) -> bool {
     !quoted && delimiters.is_empty()
 }
 
-pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
+pub(in crate::surface) fn describe_contract_segment(segment: &ContractSegment) -> String {
     let base = describe_program_expression(&segment.base);
     let current = match &segment.surface {
         // A place written alone is recorded as one element at its address.
@@ -6898,7 +6898,7 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
             base:
                 SyntaxTerm::CUnary {
                     operand,
-                    lowered: ProgramExpression::AddressOf(_),
+                    op: CUnaryOp::AddressOf { .. },
                 },
             start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(start)),
             end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(end)),
@@ -7259,9 +7259,23 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         {
             "&result".into()
         }
-        ProgramExpression::Variable(name) => {
-            rust_binding_spelling(name).unwrap_or_else(|| name.to_string())
-        }
+        ProgramExpression::Variable(name) => rust_binding_spelling(name).unwrap_or_else(|| {
+            // A declared local or static written by a spelling that is also
+            // a Click value is written `program::name`: bare, the name is
+            // that value wherever it is valid, as `iterations` is inside
+            // `at(loop(i).head, ...)`. One its typed selector spells needs
+            // no qualifier. A binding named by its spelling alone may carry
+            // the contract result, so its raise decides at its origin.
+            let spelled = name.to_string();
+            if (name.local_id().is_some() || name.static_id().is_some())
+                && name.source_spelling() == Some(spelled.as_str())
+                && crate::surface::is_click_value_name(spelled.as_str())
+            {
+                format!("program::{spelled}")
+            } else {
+                spelled
+            }
+        }),
         ProgramExpression::FunctionAddress(name) => format!("&{name}"),
         // A step's result is spelled by its step, as lowering reads it back.
         ProgramExpression::StepResult { step, .. }
@@ -8003,14 +8017,14 @@ fn describe_contract_state(expression: &SyntaxTerm, wrap: &dyn Fn(String) -> Str
         SyntaxTerm::ProgramExpression(expression) => describe_c_state(expression, wrap),
         // `result` and a scalar cast of it read no state.
         SyntaxTerm::Binding(_) => describe_contract_expression(expression),
-        SyntaxTerm::CUnary { operand, lowered }
+        SyntaxTerm::CUnary { operand, op }
             if matches!(operand.as_ref(), SyntaxTerm::Binding(_))
                 && matches!(
-                    lowered,
-                    ProgramExpression::Cast {
+                    op,
+                    CUnaryOp::Cast(CastShape {
                         pointee_struct: None,
                         ..
-                    }
+                    })
                 ) =>
         {
             describe_contract_expression(expression)
@@ -8594,31 +8608,31 @@ fn describe_contract_expression_grouping_casts(
             typed_load_type_argument(*value_type, *volatile, *pointee_constant),
             describe_contract_expression(pointer)
         ),
-        SyntaxTerm::CUnary { operand, lowered } => {
+        SyntaxTerm::CUnary { operand, op } => {
             let operand = describe_contract_expression(operand);
-            match lowered {
-                ProgramExpression::FunctionAddress(_) => format!("&{operand}"),
-                ProgramExpression::Cast {
+            match op {
+                CUnaryOp::FunctionAddress(_) => format!("&{operand}"),
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::VoidPointer,
                     integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
                     ..
-                } => {
+                }) => {
                     // The name is only in scope in the body of the binding.
                     format!("(let pointer: void* = {operand}; pointer)")
                 }
-                ProgramExpression::Cast {
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     integer_mode: crate::kernel::IntegerCastMode::Standard,
                     pointee_struct: None,
                     ..
-                } => format!("address({operand})"),
-                ProgramExpression::Cast {
+                }) => format!("address({operand})"),
+                CUnaryOp::Cast(CastShape {
                     target_type,
                     pointee_struct,
                     pointee_constant,
                     pointee_volatile,
                     ..
-                } => {
+                }) => {
                     let cast = if pointee_struct.is_none()
                         && rust_spelling()
                         && let Some(spelling) = rust_scalar_spelling(target_type)
@@ -8643,23 +8657,25 @@ fn describe_contract_expression_grouping_casts(
                         cast
                     }
                 }
-                ProgramExpression::PointerOffsetBytes { bytes, .. } => {
+                CUnaryOp::PointerOffsetBytes(bytes) => {
                     describe_pointer_offset_bytes(&operand, *bytes)
                 }
-                ProgramExpression::TypedLoad {
+                CUnaryOp::TypedLoad(TypedLoadShape {
                     value_type,
                     volatile,
                     pointee_constant,
                     ..
-                } => format!(
+                }) => format!(
                     "load<{}>({operand})",
                     typed_load_type_argument(*value_type, *volatile, *pointee_constant)
                 ),
-                ProgramExpression::Load(_) => format!("*({operand})"),
-                ProgramExpression::AddressOf(_) | ProgramExpression::Subobject { .. } => {
+                CUnaryOp::Load => format!("*({operand})"),
+                CUnaryOp::AddressOf { .. } | CUnaryOp::Subobject { .. } => {
                     format!("&({operand})")
                 }
-                _ => unreachable!("CUnary stores a unary C operation"),
+                CUnaryOp::CheckedObjectAddress => {
+                    unreachable!("the parser builds no checked object address over Surface syntax")
+                }
             }
         }
         // A pointer address must retain its specification spelling: a scalar
@@ -10962,5 +10978,37 @@ mod reference_place_description_tests {
             end: None,
         };
         assert_eq!(describe_resource_subject(&saved), "memory((&a)[1])");
+    }
+}
+
+#[cfg(test)]
+mod program_binding_spelling_tests {
+    use super::*;
+    use crate::kernel::{BindingName, LocalBindingId, LocalFunctionId};
+
+    fn declared(function: &LocalFunctionId, spelling: &str) -> BindingName {
+        function.record_declaration_spelling(spelling, false);
+        BindingName::Local(LocalBindingId::new(
+            function.clone(),
+            false,
+            0,
+            Some(spelling.into()),
+        ))
+    }
+
+    /// A C local resolved to its declaration and named like a Click value
+    /// is written `program::name` on every route, inside `at(...)` too:
+    /// bare `iterations` there is the loop's pass count
+    /// (`a_c_local_named_iterations_is_written_program_iterations.md`).
+    #[test]
+    fn a_declared_local_named_like_a_click_value_is_written_program_name() {
+        let function = LocalFunctionId::new(None, "count".into());
+        let spell = |name| describe_program_expression(&ProgramExpression::Variable(name));
+        assert_eq!(
+            spell(declared(&function, "iterations")),
+            "program::iterations"
+        );
+        assert_eq!(spell(declared(&function, "count")), "count");
+        assert_eq!(spell(BindingName::ContractResult), "result");
     }
 }

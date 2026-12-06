@@ -597,7 +597,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 .insert((key, *program_type), value);
             continue;
         }
-        if let Some(value) = canonicalize_stored_uint64_read(value) {
+        if let Some(value) = canonicalize_stored_wide_read(value) {
             std::sync::Arc::make_mut(&mut canonical.union_cells)
                 .insert((key, *program_type), value);
             continue;
@@ -3593,10 +3593,11 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
             let slot = crate::kernel::WrittenWordSlot::from(word.clone());
             (word, slot)
         }
-        CanonicalReadValue::UInt64Read(read) => {
+        CanonicalReadValue::RetainedRead(carrier, read) => {
             let result = read.clone().into_word();
-            let slot =
-                crate::kernel::WrittenWordSlot::from(StoredMachineTerm::from_uint64_read(read));
+            let slot = crate::kernel::WrittenWordSlot::from(StoredMachineTerm::from_written_read(
+                carrier, read,
+            ));
             (result, slot)
         }
     });
@@ -3647,16 +3648,21 @@ fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryV
     Some(stored)
 }
 
-/// Canonicalize a union view that already owns an exact UInt64 read. Only
+/// Canonicalize a union view that already owns an exact 64-bit read. Only
 /// checked read results cross back into storage through this entry point.
-fn canonicalize_stored_uint64_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
+fn canonicalize_stored_wide_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
     use crate::instrumentation::{MemoCharge, without_charging};
     use crate::kernel::WrittenWordSlot;
 
-    if value.program_type() != ProgramType::UInt64 {
+    let carrier = MachineIntegerType::from_program_type(value.program_type())?;
+    if !matches!(
+        carrier,
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64
+    ) {
         return None;
     }
-    let input = StoredMachineTerm::from_uint64_read(value.written_machine_read()?.clone());
+    let input =
+        StoredMachineTerm::from_written_read(carrier, value.written_machine_read()?.clone());
     let (_, read) = input.exact_written_read()?;
     let (point, address, kind) = read.written_read_parts();
     let (load, _) = read.identity();
@@ -3678,8 +3684,10 @@ fn canonicalize_stored_uint64_read(value: &StoredMemoryValue) -> Option<StoredMe
                 ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
                 match canonicalize_root_read(point, address, kind, &load) {
                     Some(CanonicalReadValue::Written(word)) => WrittenWordSlot::from(word),
-                    Some(CanonicalReadValue::UInt64Read(read)) => {
-                        WrittenWordSlot::Produced(StoredMachineTerm::from_uint64_read(read))
+                    Some(CanonicalReadValue::RetainedRead(carrier, read)) => {
+                        WrittenWordSlot::Produced(StoredMachineTerm::from_written_read(
+                            carrier, read,
+                        ))
                     }
                     None => WrittenWordSlot::Produced(input.clone()),
                 }
@@ -3724,13 +3732,21 @@ pub(crate) fn atomic_canonicalization_term_visits() -> usize {
 
 #[cfg(test)]
 pub(crate) fn atomic_canonicalization_keeps_owned_uint64(term: &OldMachineTerm) -> bool {
+    atomic_canonicalization_keeps_owned_read(term, MachineIntegerType::UInt64)
+}
+
+#[cfg(test)]
+pub(crate) fn atomic_canonicalization_keeps_owned_read(
+    term: &OldMachineTerm,
+    carrier: MachineIntegerType,
+) -> bool {
     let CanonicalWordInput::Rewrite(Some(key)) = canonical_word_key(term) else {
         return false;
     };
     ATOMIC_LOADS_CACHE.with(|cache| {
         matches!(cache.borrow().get(&key),
             Some((crate::kernel::WrittenWordSlot::Produced(value), _))
-                if value.format() == MachineIntegerType::UInt64 && !value.has_written_output())
+                if value.format() == carrier && !value.has_written_output())
     })
 }
 
@@ -4167,14 +4183,14 @@ enum AtomicCanonicalizationTask<'a> {
 
 enum CanonicalReadValue {
     Written(OldMachineTerm),
-    UInt64Read(WrittenMachineRead),
+    RetainedRead(MachineIntegerType, WrittenMachineRead),
 }
 
 impl CanonicalReadValue {
     fn into_word(self) -> OldMachineTerm {
         match self {
             Self::Written(word) => word,
-            Self::UInt64Read(read) => read.into_word(),
+            Self::RetainedRead(_, read) => read.into_word(),
         }
     }
 
@@ -4183,7 +4199,7 @@ impl CanonicalReadValue {
             Self::Written(OldMachineTerm::MemoryLoad(point, cell, kind)) => {
                 Some((point.point(), cell.address(), *kind, cell.load().clone()))
             }
-            Self::UInt64Read(read) => {
+            Self::RetainedRead(_, read) => {
                 let (point, address, kind) = read.written_read_parts();
                 Some((point, address, kind, read.identity().0))
             }
@@ -4230,7 +4246,7 @@ fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachine
 }
 
 /// Decode the cell at the selected address. A checked read producer can
-/// supply its count or ordinary UInt64 result without exporting the cell.
+/// supply its count or ordinary 64-bit result without exporting the cell.
 fn canonical_read_cell_value(
     memory: &SymbolicMemory,
     pointer: &Address,
@@ -4239,15 +4255,19 @@ fn canonical_read_cell_value(
     if let Some(stored) = memory.cells.concrete().get(pointer) {
         if kind == LoadKind::SliceCount {
             if let Some(read) = exact_stored_slice_count(stored) {
-                return Some(CanonicalReadValue::UInt64Read(read));
+                return Some(CanonicalReadValue::RetainedRead(
+                    MachineIntegerType::UInt64,
+                    read,
+                ));
             }
-        } else if stored.program_type() == ProgramType::UInt64
-            && LoadKind::of_type(ProgramType::UInt64) == Some(kind)
+        } else if let Some(carrier @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64)) =
+            MachineIntegerType::from_program_type(stored.program_type())
+            && LoadKind::of_type(carrier.program_type()) == Some(kind)
             && let Some(read) = stored.written_machine_read()
         {
             let (point, _, read_kind) = read.written_read_parts();
             if read_kind == kind && point.read_version_id().is_some() {
-                return Some(CanonicalReadValue::UInt64Read(read.clone()));
+                return Some(CanonicalReadValue::RetainedRead(carrier, read.clone()));
             }
         }
     }

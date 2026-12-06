@@ -1352,6 +1352,9 @@ struct Parser {
     /// pointer-word arithmetic, such as a tag added to an aligned address,
     /// and keeps its C meaning as a pointer operand does.
     address_casts: std::collections::HashSet<ProgramExpression>,
+    /// The `address(...)` terms whose operand has no C form, such as a saved
+    /// read: their C form is not known, so they are recorded as written.
+    address_terms: std::collections::HashSet<SyntaxTerm>,
     /// The pointer parameters of the theorem being parsed. Arithmetic on one
     /// is pointer arithmetic and keeps its C meaning, as it does on a C
     /// function's pointer parameter.
@@ -2438,6 +2441,7 @@ impl Parser {
             let_operands: Default::default(),
             spec_parameter_types: BinderMap::new(),
             address_casts: std::collections::HashSet::new(),
+            address_terms: std::collections::HashSet::new(),
             theorem_pointer_params: BTreeSet::new(),
             bool_value_context: false,
             algebraic_variant_fields: BTreeMap::new(),
@@ -13977,7 +13981,7 @@ impl Parser {
                 })
                 .cloned(),
             SyntaxTerm::CUnary {
-                lowered: ProgramExpression::Cast { pointee_struct, .. },
+                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
                 ..
             }
             | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
@@ -14516,7 +14520,9 @@ impl Parser {
                 surface: ContractSegmentSurface::Range {
                     base: SyntaxTerm::CUnary {
                         operand: Box::new(surface_base),
-                        lowered: address,
+                        op: CUnaryOp::split(&address)
+                            .expect("an address is a unary C operation")
+                            .0,
                     },
                     start: SyntaxTerm::ProgramExpression(
                         crate::kernel::program_expression::int32_literal(0),
@@ -14772,7 +14778,7 @@ impl Parser {
                         name: name.clone(),
                         lowered: object.expression.clone(),
                     }),
-                    lowered: address,
+                    op: CUnaryOp::AddressOf { member: None },
                 },
                 _ => SyntaxTerm::ProgramExpression(address),
             };
@@ -15792,7 +15798,7 @@ impl Parser {
                 | crate::kernel::BindingName::Static(_)),
             )) => self.binding_struct_name(binding).cloned(),
             SyntaxTerm::CUnary {
-                lowered: ProgramExpression::Cast { pointee_struct, .. },
+                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
                 ..
             }
             | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
@@ -16358,10 +16364,11 @@ impl Parser {
     fn is_recorded_pointer_source(expression: &SyntaxTerm) -> bool {
         match expression {
             SyntaxTerm::RegionAllocation(_) | SyntaxTerm::RegionResult(_) => true,
-            SyntaxTerm::CUnary { operand, lowered }
-                if matches!(lowered, ProgramExpression::PointerOffsetBytes { .. })
-                    || matches!(lowered, ProgramExpression::Cast { target_type, .. }
-                        if target_type.is_pointer()) =>
+            SyntaxTerm::CUnary { operand, op }
+                if matches!(op, CUnaryOp::PointerOffsetBytes(_))
+                    || op
+                        .cast()
+                        .is_some_and(|shape| shape.target_type.is_pointer()) =>
             {
                 Self::is_recorded_pointer_source(operand)
             }
@@ -16497,7 +16504,7 @@ impl Parser {
             let (key, written) = self.parse_cpp_signature_reference(true)?;
             return Ok(SyntaxTerm::CUnary {
                 operand: Box::new(SyntaxTerm::Binding(written)),
-                lowered: crate::kernel::program_expression::function_address(key),
+                op: CUnaryOp::FunctionAddress(key),
             });
         }
         if self.verifies_cpp()
@@ -16530,11 +16537,13 @@ impl Parser {
                 if let ProgramExpression::TypedLoad { value_type, .. } = lowered
                     && value_type.pointer_to().is_some()
                 {
+                    let address =
+                        ProgramExpression::AddressOf(Box::new(contract_member_lvalue(lowered)));
                     return Ok(SyntaxTerm::CUnary {
                         operand: Box::new(expression.clone()),
-                        lowered: ProgramExpression::AddressOf(Box::new(contract_member_lvalue(
-                            lowered,
-                        ))),
+                        op: CUnaryOp::split(&address)
+                            .expect("an address is a unary C operation")
+                            .0,
                     });
                 }
                 // An embedded record is already lowered as its address,
@@ -16546,8 +16555,7 @@ impl Parser {
                 {
                     return Ok(SyntaxTerm::CUnary {
                         operand: Box::new(expression.clone()),
-                        lowered: ProgramExpression::Subobject {
-                            pointer: Box::new(lowered.clone()),
+                        op: CUnaryOp::Subobject {
                             width: layout.size_bytes(),
                         },
                     });
@@ -16691,7 +16699,7 @@ impl Parser {
                 | crate::kernel::BindingName::Static(_)),
             )) => self.binding_struct_name(binding).cloned(),
             SyntaxTerm::CUnary {
-                lowered: ProgramExpression::Cast { pointee_struct, .. },
+                op: CUnaryOp::Cast(CastShape { pointee_struct, .. }),
                 ..
             }
             | SyntaxTerm::ProgramExpression(ProgramExpression::Cast { pointee_struct, .. }) => {
@@ -18263,21 +18271,22 @@ impl Parser {
             self.position += 2;
             let pointer = self.parse_contract_expression()?;
             let source_pointer = pointer;
+            self.expect(Token::RParen)?;
+            let op = CUnaryOp::Cast(CastShape::new(
+                ProgramType::UInt64,
+                crate::kernel::IntegerCastMode::Standard,
+            ));
             // As with numeric casts, the contract operand supplies the value.
             // Saved reads and named call results need not have a current C AST.
-            let pointer = contract_expression_as_program_expression(&source_pointer)
-                .unwrap_or(crate::kernel::program_expression::int32_literal(0));
-            self.expect(Token::RParen)?;
-            let cast = ProgramExpression::Cast {
-                expression: Box::new(pointer),
-                target_type: ProgramType::UInt64,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
+            let Some(pointer) = contract_expression_as_program_expression(&source_pointer) else {
+                let term = SyntaxTerm::CUnary {
+                    operand: Box::new(source_pointer),
+                    op,
+                };
+                self.address_terms.insert(term.clone());
+                return Ok(term);
             };
+            let cast = op.apply(pointer);
             self.address_casts.insert(cast.clone());
             // Preserve the canonical C form for ordinary names (alignment
             // recognition and stored-origin inference use it). Historical and
@@ -18296,7 +18305,7 @@ impl Parser {
             }
             return Ok(SyntaxTerm::CUnary {
                 operand: Box::new(source_pointer),
-                lowered: cast,
+                op,
             });
         }
 
