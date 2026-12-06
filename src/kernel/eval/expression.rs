@@ -4681,6 +4681,19 @@ pub(in crate::kernel) fn retained_program_truthiness_paths(
     if let Some(is_zero) = retained_word_match_zero_test(&value) {
         return truthiness_from_zero(is_zero, facts, obligations, assumptions);
     }
+    if !value.is_pointer_integer()
+        && let Some((MachineIntegerType::Int64, operand @ MachineOperandView::Shared(root))) =
+            value.machine()
+        && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+    {
+        let zero = KernelTerm::machine_word(MachineIntegerType::Int64, 0);
+        let is_zero = StoredConditionTerm::machine_compare_views(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [operand, MachineOperandView::Shared(&zero)],
+        );
+        return truthiness_from_zero(is_zero, facts, obligations, assumptions);
+    }
     program_truthiness_paths(value.into_native(), facts, obligations, assumptions)
 }
 
