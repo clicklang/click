@@ -360,6 +360,7 @@ impl RetainedUInt64 {
     fn accepts_boolean_guard(guard: &KernelTerm) -> bool {
         let mut pending = vec![guard];
         let mut visited = std::collections::HashSet::new();
+        let byte = KernelType::Program(ProgramType::UInt8);
         while let Some(node) = pending.pop() {
             if !visited.insert(node.id()) {
                 continue;
@@ -369,15 +370,41 @@ impl RetainedUInt64 {
                 KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => {}
                 KernelTermNode::BoolIf { arguments } => pending.extend(arguments),
                 KernelTermNode::BoolEqual { arguments } => pending.extend(arguments),
-                _ if node.machine_predicate_roots().is_some_and(|(_, operands)| {
-                    operands.iter().all(|operand| match operand.node() {
-                        KernelTermNode::MachineLiteral(_) => true,
-                        KernelTermNode::Variable(variable) => {
-                            !crate::kernel::is_load_variable(variable)
+                KernelTermNode::IntegerCompare { .. } => {}
+                KernelTermNode::Call { arguments, .. }
+                    if arguments.is_empty() || node.written_boolean_application().is_some() => {}
+                // A raw Boolean match is interpreted through its UInt8
+                // nonzero comparison. Check all arms at their written scope.
+                KernelTermNode::Match(matched) if node.ty() == &byte => {
+                    if RetainedMatchWord::algebraic_leaf(&matched.arguments[0]).is_none()
+                        || matched.arms.iter().any(|arm| {
+                            arm.bindings
+                                .iter()
+                                .any(|binding| RetainedMatchWord::declaration(binding).is_none())
+                        })
+                    {
+                        return false;
+                    }
+                    pending.extend(&matched.arguments[1..]);
+                }
+                KernelTermNode::BoolCast {
+                    destination: MachineIntegerType::UInt8,
+                    operand,
+                } if node.ty() == &byte => pending.push(operand),
+                KernelTermNode::MachineLiteral(_) if node.ty() == &byte => {}
+                _ if let Some((_, operands)) = node.machine_predicate_roots() => {
+                    for operand in operands {
+                        match operand.node() {
+                            KernelTermNode::MachineLiteral(_) => {}
+                            KernelTermNode::Variable(variable)
+                                if !crate::kernel::is_load_variable(variable) => {}
+                            KernelTermNode::Match(_) if operand.ty() == &byte => {
+                                pending.push(operand)
+                            }
+                            _ => return false,
                         }
-                        _ => false,
-                    })
-                }) => {}
+                    }
+                }
                 _ => return false,
             }
         }
@@ -438,14 +465,6 @@ impl RetainedUInt64 {
 
     #[cfg(test)]
     pub(crate) fn from_test_word(word: OldMachineTerm) -> Self {
-        if let OldMachineTerm::IntegerAddress(address, declaration) = &word {
-            let root = KernelTerm::numeric_address_term(
-                MachineIntegerType::UInt64,
-                address,
-                declaration.clone(),
-            );
-            return Self::from_operator_result(root).expect("written test pointer projection");
-        }
         Self::from_exact_word(word).expect("test word has a retained UInt64 producer")
     }
 
@@ -472,11 +491,11 @@ impl RetainedUInt64 {
                 ..
             }
         ) {
-            let root =
-                KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, &word);
-            if let Some(address) = RetainedArithmeticWord::from_numeric_address_addition(root) {
-                return Some(Self(UInt64Producer::Arithmetic(address)));
-            }
+            let root = KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
+            return match RetainedArithmeticWord::from_numeric_address_addition(root) {
+                Ok(address) => Some(Self(UInt64Producer::Arithmetic(address))),
+                Err(root) => Self::from_operator_result(root).ok(),
+            };
         }
         Self::from_exact_word(word)
     }
@@ -521,6 +540,14 @@ impl RetainedUInt64 {
                 root,
                 ExactWrittenKey::ApplicationCount(application),
             )));
+        }
+        if let OldMachineTerm::IntegerAddress(address, declaration) = &word {
+            return Self::from_operator_result(KernelTerm::numeric_address_term(
+                format,
+                address,
+                declaration.clone(),
+            ))
+            .ok();
         }
         if let OldMachineTerm::IntegerToMachine { value, destination } = &word {
             if *destination != format {

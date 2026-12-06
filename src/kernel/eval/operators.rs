@@ -1281,7 +1281,11 @@ fn apply_program_int128_multiply(
         // A widening's value is its operand's (rule W): resolve only the
         // operand's indexed equality component, keeping its signedness;
         // unknown values retain both product-bound obligations.
-        if let IntegerTerm::Machine(machine) = observed.value_read() {
+        let reading = observed.value_read();
+        if matches!(reading, IntegerTerm::Constant(_)) {
+            return Some(reading.clone());
+        }
+        if let IntegerTerm::Machine(machine) = reading {
             let constant = match machine.ty() {
                 MachineIntegerType::Int64 => assumptions
                     .wide_constant_from_equalities_view(machine.operand_view())

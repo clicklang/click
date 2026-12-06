@@ -18,7 +18,7 @@ struct Arm {
 impl RetainedMatchWord {
     pub(in crate::kernel::primitives) const RANK: isize = 8;
 
-    fn algebraic_leaf(term: &KernelTerm) -> Option<AlgebraicTerm> {
+    pub(super) fn algebraic_leaf(term: &KernelTerm) -> Option<AlgebraicTerm> {
         let KernelType::Algebraic(algebraic_type) = term.ty() else {
             return None;
         };
@@ -45,7 +45,7 @@ impl RetainedMatchWord {
         })
     }
 
-    fn declaration(term: &KernelTerm) -> Option<AlgebraicValue> {
+    pub(super) fn declaration(term: &KernelTerm) -> Option<AlgebraicValue> {
         match (term.ty(), term.node()) {
             (KernelType::Algebraic(_), KernelTermNode::Variable(_)) => {
                 Self::algebraic_leaf(term).map(AlgebraicValue::Algebraic)
