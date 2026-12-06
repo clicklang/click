@@ -3527,6 +3527,37 @@ fn an_existential_range_guard_is_owed_once_when_lowered_again() {
     }
 }
 
+/// One exact member's function-entry count raises with every argument of the
+/// member: after `population_member_count_zero`, the fact
+/// `old(count(item(pool, object))) == 0` round-trips. The raiser used to
+/// spell only a population total, `old(count(item(pool, _)))`.
+#[test]
+fn a_member_entry_count_raises_with_its_arguments() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/an_empty_population_counts_no_member.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let counts = lines
+        .iter()
+        .filter(|line| line.contains("old(count(item(pool, object))) == 0"))
+        .collect::<Vec<_>>();
+    assert!(
+        !counts.is_empty(),
+        "the member count fact is audited: {lines:#?}"
+    );
+    for line in &counts {
+        assert!(
+            line.starts_with("same\t"),
+            "the member count round-trips: {line}"
+        );
+    }
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
