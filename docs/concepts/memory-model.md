@@ -585,6 +585,10 @@ base takes: `owns o[0][0..3]` for `uint8 **o` covers three bytes of `*o`
 A loop clause's range, written in the contract or in a proof's `loop { ... }`,
 elaborates in the scope of that loop's head (see
 [`a_proof_loop_byte_range_through_a_pointer_to_pointer_matches_the_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_proof_loop_byte_range_through_a_pointer_to_pointer_matches_the_held_bytes.md)).
+A range in a proof script (`observe`, `release_view`, `unfold`, a branch's
+`ensuring` interface) elaborates where the proof states it, as a `have` goal
+there does (see
+[`a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md)).
 
 Native `uint64` element ranges preserve their full counts.
 A prefix of the suffix at `p + (whole - remaining)` retains read authority

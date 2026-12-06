@@ -3455,6 +3455,49 @@ pub(in crate::surface) fn elaborate_structural_clause_range_types(
     }
 }
 
+/// Elaborate the plain ranges of a proof script's resource clause at its
+/// position in `function`, as `elaborate_proof_clause` elaborates a proof
+/// proposition there: the C names in scope are `scope`, and locals take
+/// their types from `current_state` where the proof has one.
+pub(in crate::surface) fn elaborate_proof_resource_range_types(
+    resource: &mut ResourceClause,
+    function: &crate::languages::interface::ImportedFunction,
+    scope: Option<&syntax::CSourceBindings>,
+    result_in_scope: bool,
+    retained_states: Option<&RecordedStates>,
+    current_state: Option<&ExecutionState>,
+    definitions: SpecDefinitions<'_>,
+) {
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = scope.cloned();
+    declarations.statement_declarations = None;
+    let integer_values = PersistentBinderMap::default();
+    let algebraic_values = PersistentBinderMap::default();
+    let values = PersistentBinderMap::default();
+    let declared = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &integer_values,
+        algebraic_values: &algebraic_values,
+        values: &values,
+        contract_result_in_scope: result_in_scope,
+        contract_exception_type: None,
+        retained_states,
+        point: None,
+        current_state,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&declared);
+    for_each_clause_segment(resource, &mut |segment| {
+        elaborate_range_type(&elaborator, segment, &typing)
+    });
+}
+
 /// Elaborate the plain ranges of each theorem's clauses and each resource
 /// body, from the parameters they declare, as `elaborate_contract_range_types`
 /// does for a function contract. These name no C declaration, so this runs
