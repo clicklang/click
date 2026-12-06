@@ -5456,7 +5456,19 @@ fn retained_uint64_shift_count(
         } else {
             OldMachineTerm::uint32_constant(bound)
         };
-        StoredConditionTerm::machine_compare(check_format, relation, word.clone(), bound)
+        let condition =
+            StoredConditionTerm::machine_compare(check_format, relation, word.clone(), bound);
+        // A fixed right shift of a promoted unsigned count can establish a
+        // bound without a path assumption. Use the same rule as proof search
+        // before creating an invalid execution path.
+        let valid = Proposition::condition_is(condition.clone(), false);
+        if crate::kernel::proof::arithmetic_special::promoted_right_shift_bound(&valid)
+            == Some(true)
+        {
+            StoredConditionTerm::constant(false)
+        } else {
+            condition
+        }
     };
     let negative = (!unsigned).then(|| check(CompareRelation::LessThan, 0));
     let too_large = check(CompareRelation::GreaterEqual, limit);
