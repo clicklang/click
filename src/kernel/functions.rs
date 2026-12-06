@@ -10720,8 +10720,13 @@ fn allocation_continuity(
             AllocationSizeKind::Int32 => MachineIntegerType::Int32,
             AllocationSizeKind::UInt64 => MachineIntegerType::UInt64,
         };
-        if let (Some(input), Some(output)) = (input_size.token_value(), output_size.token_value())
-            && program_values_proven_equal_for_memory_resolution(&input, &output, assumptions)
+        if input_size == output_size
+            || machine_values_equal_for_memory_resolution(
+                format,
+                input_size.byte_operand(),
+                output_size.byte_operand(),
+                assumptions,
+            )
         {
             return AllocationContinuity::Same;
         }
