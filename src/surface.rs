@@ -5317,7 +5317,7 @@ impl RecordedStates {
         let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
         let index = *self.algebraic_call_results.get(&key)?;
         (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
-            .then_some(CodeRegionRef::Region(index))
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
     /// The call that returned the pointer at `pointer`'s address: one index
@@ -5356,11 +5356,25 @@ impl RecordedStates {
     }
 
     fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
-        first_recorded_call(&self.machine_call_results, value.clone(), |index| {
+        let region = first_recorded_call(&self.machine_call_results, value.clone(), |index| {
             self.call_results.get(&index).is_some_and(|result| {
                 same_recorded_machine_value(result, value.retained()) == Some(true)
             })
-        })
+        })?;
+        Some(self.source_call_region(region))
+    }
+
+    /// A recorded call's region as the source wrote it, by the call's
+    /// retained provenance: `statement(0).call(f, 0)`. A body without a
+    /// source path for the region keeps its numbered `region(N)`.
+    fn source_call_region(&self, region: CodeRegionRef) -> CodeRegionRef {
+        let CodeRegionRef::Region(index) = region else {
+            return region;
+        };
+        self.source_layout
+            .as_ref()
+            .and_then(|layout| layout.result_code_region(index))
+            .unwrap_or(region)
     }
 
     /// The declared type of the recorded call result that names `term`:
@@ -5369,13 +5383,21 @@ impl RecordedStates {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<ProgramType> {
-        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+        let CodeRegionRef::Region(index) = self.call_region_naming_integer(term)? else {
             return None;
         };
         Some(self.call_results.get(&index)?.value().program_type())
     }
 
     fn call_result_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<CodeRegionRef> {
+        Some(self.source_call_region(self.call_region_naming_integer(term)?))
+    }
+
+    /// The numbered region of the recorded call that returned `term`.
+    fn call_region_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
@@ -6784,7 +6806,7 @@ impl SpecElaborationContext {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug)]
 pub struct ContractSegment {
     state: ContractSegmentState,
     base: ProgramExpression,
@@ -6795,6 +6817,37 @@ pub struct ContractSegment {
     /// claim that they are initialized. The callee's proof starts with them
     /// unwritten; a produced range reaches the caller unwritten.
     uninitialized: bool,
+    /// The type of the cells a plain range steps through: the pointee of its
+    /// base's type, as the elaborator gives it from the declarations of the
+    /// function whose contract the range belongs to. `None` until that
+    /// elaboration runs, and for ranges whose cells another surface form
+    /// types (a field, a struct range, an object). Derived from the base, so
+    /// equality and hashing ignore it.
+    element_type: Option<ProgramType>,
+}
+
+impl PartialEq for ContractSegment {
+    fn eq(&self, other: &Self) -> bool {
+        self.state == other.state
+            && self.base == other.base
+            && self.start == other.start
+            && self.end == other.end
+            && self.surface == other.surface
+            && self.uninitialized == other.uninitialized
+    }
+}
+
+impl Eq for ContractSegment {}
+
+impl std::hash::Hash for ContractSegment {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.state.hash(state);
+        self.base.hash(state);
+        self.start.hash(state);
+        self.end.hash(state);
+        self.surface.hash(state);
+        self.uninitialized.hash(state);
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -6898,17 +6951,30 @@ impl ContractSegment {
             })
     }
 
-    pub(crate) fn field_element_width(&self) -> Option<u32> {
+    /// The width of the elements this range steps by, where its surface
+    /// form or the elaboration of its base gives one: a field's width, a
+    /// struct range's struct size, or the width of the cell type a plain
+    /// range's elaborated base points to.
+    pub(crate) fn stored_element_width(&self) -> Option<u32> {
         if self.spans_symbolic_object() {
             return Some(1);
         }
         match &self.surface {
             ContractSegmentSurface::Field { element_width, .. } => *element_width,
             ContractSegmentSurface::StructRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. }
-            | ContractSegmentSurface::Object(_)
-            | ContractSegmentSurface::ObjectPlace { .. } => None,
+            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => None,
         }
+    }
+
+    /// The cell type elaboration gave a plain range's base, where it ran.
+    pub(crate) fn elaborated_element_type(&self) -> Option<ProgramType> {
+        self.element_type
+    }
+
+    /// This range with the cell type elaboration gave its base.
+    pub(in crate::surface) fn set_elaborated_element_type(&mut self, element_type: ProgramType) {
+        self.element_type = Some(element_type);
     }
 
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {
@@ -7051,6 +7117,13 @@ pub struct CertifiedFactTransport {
 pub enum ProofTactic {
     CloseInvariantsBy(Vec<ProofTactic>),
     Mark(String),
+    /// `let name = <point>;`: names a program point for later `at(name,
+    /// ...)`. The parser reads each such use as the point itself, so this
+    /// step changes no state; it keeps the written item.
+    PointLet {
+        name: String,
+        point: ProgramPointRef,
+    },
     /// A `step` form followed by proofs of the obligations its fast path
     /// leaves open: `step() by { ... }` or `step() { requires P by ...; }`.
     StepProved {
@@ -7218,6 +7291,8 @@ fn source_proof_sorry_outside_have(proof: &SourceProof, in_have: bool) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SimpleTactic {
     Mark,
+    /// `let name = <point>;`, which names a program point.
+    PointLet,
     StatementTransition,
     /// One application of a user-defined tactic's verified contract.
     UserTactic,
@@ -7317,6 +7392,11 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "mark",
         syntax: "mark name;",
+        class: "simple",
+    },
+    PublicTacticForm {
+        id: "point-let",
+        syntax: "let name = <point>;",
         class: "simple",
     },
     PublicTacticForm {
@@ -7655,6 +7735,37 @@ impl ProofTactic {
             _ => Vec::new(),
         }
     }
+
+    /// The proof names this tactic binds for the tactics after it in its
+    /// script. A `match` arm's field bindings are scoped to that arm and are
+    /// not listed here.
+    pub(crate) fn introduced_names(&self) -> Vec<&str> {
+        match self {
+            Self::StepBind(name) | Self::IntroAs(name) => vec![name],
+            Self::IntroBinder(binder) => binder.written().into_iter().collect(),
+            Self::StepCall(call) | Self::UserTactic(call) => call
+                .result()
+                .into_iter()
+                .chain(call.produced().iter().map(CallBinderBinding::instance))
+                .collect(),
+            Self::StepProved { step, .. } => step.introduced_names(),
+            Self::UnfoldWitnesses { names, .. } => {
+                names.iter().map(|(_, name)| name.as_str()).collect()
+            }
+            Self::LetSatisfy(binding) => binding
+                .bindings
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect(),
+            Self::Choose(choice) => vec![&choice.name],
+            Self::Induct {
+                parameter,
+                hypothesis,
+            } => vec![parameter, hypothesis],
+            Self::Synthetic(inner) => inner.introduced_names(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 impl ProofTactic {
@@ -7662,6 +7773,7 @@ impl ProofTactic {
         match self {
             Self::Synthetic(inner) => inner.class(),
             Self::Mark(_) => TacticClass::Simple(SimpleTactic::Mark),
+            Self::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
             Self::Step | Self::StepBind(_) | Self::StepContract(_) | Self::StepCall(_) => {
                 TacticClass::Simple(SimpleTactic::StatementTransition)
             }

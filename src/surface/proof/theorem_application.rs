@@ -260,10 +260,11 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     // any proof-side proposition is: elaborated with the theorem's
     // parameters bound and lowered by the kernel.
     // The theorem's parameters shadow any C local of the same name: the
-    // application binds them, not the state.
+    // application binds them, not the state. Each is bound as its own name,
+    // never assigned to the program local the spelling resolves to.
     let bind = |state: &ExecutionState| {
         values.iter().fold(state.clone(), |state, (name, value)| {
-            state.with_local(name.clone(), value.clone())
+            state.with_logical_local(name.clone(), value.clone())
         })
     };
     let pre_state = bind(context.pre_state);

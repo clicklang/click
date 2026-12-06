@@ -151,7 +151,6 @@ pub(crate) use memory_loads::load_variable_for_exact_cell;
 pub(crate) use memory_loads::load_variable_for_term;
 pub(crate) use memory_loads::loaded_pointer_predates_block;
 pub(crate) use memory_loads::loaded_pointer_stored_address;
-pub(in crate::kernel) use memory_loads::memory_shown_cell_value;
 pub(in crate::kernel) use memory_loads::mint_load_variable_at;
 #[cfg(test)]
 pub(crate) use memory_loads::mixed_read_names;
@@ -215,6 +214,7 @@ pub(crate) use memory_loads::{
     loaded_pointer_read_heap_identities, loaded_pointer_read_predates_block,
     record_pointer_load_source, typed_pointer_read_variable,
 };
+pub(in crate::kernel) use memory_loads::{memory_shown_cell_value, with_memory_shown_cell};
 pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_load};
 pub(crate) use memory_loads::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,

@@ -241,6 +241,7 @@ impl<'a> Proof<'a> {
             algebraic_values,
             view.fixed_state.result.is_some(),
             Some(view.fixed_state.recorded_states),
+            None,
             view.spec_definitions,
         )
     }
@@ -264,6 +265,7 @@ impl<'a> Proof<'a> {
             algebraic_values,
             context.fixed_state.result.is_some(),
             Some(context.fixed_state.recorded_states),
+            None,
             context.spec_definitions,
         ))
     }
@@ -281,6 +283,7 @@ impl<'a> Proof<'a> {
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
         result_in_scope: bool,
         recorded_states: &RecordedStates,
+        current_state: &ExecutionState,
         spec_definitions: SpecDefinitions<'_>,
     ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
         crate::surface::lowering::elaborate_proof_clause(
@@ -298,6 +301,7 @@ impl<'a> Proof<'a> {
             algebraic_values,
             result_in_scope,
             Some(recorded_states),
+            Some(current_state),
             spec_definitions,
         )
     }
@@ -468,6 +472,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     returned.is_some(),
                     &execution.presentation.recorded_states,
+                    &execution.core.state,
                     context.spec_definitions,
                 );
                 lower_fixed_state_proposition_with_algebraic_values(
@@ -655,6 +660,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     returned.is_some(),
                     &execution.presentation.recorded_states,
+                    &execution.core.state,
                     context.spec_definitions,
                 );
                 lower_fixed_state_proposition_with_proof_locals(

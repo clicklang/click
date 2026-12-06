@@ -219,6 +219,7 @@ pub(in crate::surface) fn unguarded_iterated_clause_as_range(
         ));
     }
     Ok(ContractSegment {
+        element_type: clause.element.element_type,
         uninitialized: clause.element.uninitialized,
         state: clause.element.state,
         base: clause.element.base.clone(),

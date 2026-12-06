@@ -1156,6 +1156,9 @@ struct Parser {
     /// Every user-defined tactic declared so far in this file, so a proof
     /// can tell `name(args)` applying one from other syntax.
     tactic_names: BTreeSet<String>,
+    /// The names `mark name;` has given so far, so `at(name, ...)` keeps
+    /// reading a mark that shares a name with an ended point alias.
+    mark_names: BTreeSet<String>,
     contract_proof_bindings: BTreeMap<String, Vec<ResourceClause>>,
     next_resource_identity: u64,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
@@ -2338,6 +2341,7 @@ impl Parser {
             pending_tactic_signature: false,
             signature_name: None,
             tactic_names: BTreeSet::new(),
+            mark_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
             next_resource_identity: 0,
             at_depth: 0,
@@ -11674,6 +11678,9 @@ impl Parser {
             self.expect(Token::Semicolon)?;
             return self.bind_unfold_outputs(target, bindings);
         }
+        if self.peek_ident() != Some("fold") {
+            return self.parse_point_let(output);
+        }
         let CallOutputPattern::Single(name) = output else {
             return Err(self.error(
                         "resource construction requires one result name: `let name = fold(resource, { ... })`",
@@ -11682,6 +11689,25 @@ impl Parser {
         self.expect_ident_spelling("fold")?;
         self.expect(Token::LParen)?;
         self.parse_fold(Some(name))
+    }
+
+    /// `let name = <point>;` after its `=`: names a program point until the
+    /// end of the block. `at(name, ...)` then reads that point, exactly as
+    /// if it were written there.
+    fn parse_point_let(&mut self, output: CallOutputPattern) -> Result<ProofTactic, ClickError> {
+        let CallOutputPattern::Single(name) = output else {
+            return Err(self
+                .error("a point name is one identifier: write `let name = statement(i).entry;`"));
+        };
+        if self.names.is_program_variable(&name) {
+            return Err(self.error(format!(
+                "`{name}` names a C variable here; choose another name for the point"
+            )));
+        }
+        let point = self.parse_program_point_ref()?;
+        self.expect(Token::Semicolon)?;
+        self.names.bind_point_alias(name.clone(), point.clone());
+        Ok(ProofTactic::PointLet { name, point })
     }
 
     #[inline(never)]
@@ -12181,6 +12207,7 @@ impl Parser {
         if name == "mark" {
             let mark = self.expect_ident("mark name")?;
             self.expect(Token::Semicolon)?;
+            self.mark_names.insert(mark.clone());
             return Ok(ProofTactic::Mark(mark));
         }
         if name == "with" {
@@ -14459,6 +14486,7 @@ impl Parser {
                 source: Default::default(),
             }));
             return Ok(vec![ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -14511,6 +14539,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: (**carrier).clone(),
@@ -14528,6 +14557,7 @@ impl Parser {
                 crate::kernel::program_expression::int32_literal(1),
             );
             return Ok(vec![ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: (**carrier).clone(),
@@ -14565,6 +14595,7 @@ impl Parser {
                 let end_expression = SyntaxTerm::ProgramExpression(end.clone());
                 let start = crate::kernel::program_expression::int32_literal(0);
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14586,6 +14617,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14604,6 +14636,7 @@ impl Parser {
             );
             let Some(struct_name) = struct_name else {
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14696,6 +14729,7 @@ impl Parser {
                         .expect("C segment base"),
                 )));
             return Ok(vec![ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -14749,6 +14783,7 @@ impl Parser {
             end = ProgramExpression::Add(Box::new(offset), Box::new(end));
         }
         Ok(vec![ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -14789,6 +14824,7 @@ impl Parser {
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
             return Ok(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -14808,6 +14844,7 @@ impl Parser {
             )));
         }
         Ok(ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -15016,6 +15053,7 @@ impl Parser {
             // A base whose layout this parse cannot name, such as a loaded
             // pointer, keeps its field name for later lowering to resolve.
             return Ok(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -15061,6 +15099,7 @@ impl Parser {
             let field_base =
                 crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
             return ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::TypedLoad {
@@ -15105,6 +15144,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: field_pointer,
@@ -15120,6 +15160,7 @@ impl Parser {
                 };
             }
             return ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: field_pointer,
@@ -15139,6 +15180,7 @@ impl Parser {
         let start = offset_bytes / element_width;
         let end = field.slot_end_bytes / element_width;
         ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -18966,6 +19008,27 @@ impl Parser {
     fn parse_program_point_selector(&mut self) -> Result<ProgramPointSelector, ClickError> {
         if let (Some(Token::Ident(name)), Some(Token::Comma)) = (self.peek(), self.peek_next()) {
             let name = name.clone();
+            if let Some(point) = self.names.point_aliases.get(&name) {
+                let point = point.clone();
+                self.position += 1;
+                return Ok(ProgramPointSelector::ProgramPoint(point));
+            }
+            if self.names.ended_point_aliases.contains(&name) && !self.mark_names.contains(&name) {
+                let in_scope = self
+                    .names
+                    .point_aliases
+                    .keys()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>();
+                let listed = if in_scope.is_empty() {
+                    "no point names are in scope here".to_string()
+                } else {
+                    format!("point names in scope: {}", in_scope.join(", "))
+                };
+                return Err(self.error(format!(
+                    "unknown point name `{name}`: its `let {name} = ...;` block has ended; {listed}"
+                )));
+            }
             self.position += 1;
             return Ok(ProgramPointSelector::Mark(name));
         }
@@ -20654,6 +20717,7 @@ mod tactic_classification_tests {
     /// declaring one supplied binder `cell`, and a held instance `c`.
     const FORM_INSTANCES: &[(&str, &str)] = &[
         ("mark", "mark name;"),
+        ("point-let", "let name = statement(0).entry;"),
         ("step", "step();"),
         ("step-result", "let { result: value } = step();"),
         ("step-contract", "step(Plain);"),

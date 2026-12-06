@@ -714,15 +714,10 @@ impl CheckedLoopInitialization {
 
 /// The written candidates are the loop's own proof statements. A nested
 /// loop has its own export boundary, and a have body proves its parent goal
-/// in a separate scope.
+/// in a separate scope. A statement that reads a proof name bound inside the
+/// loop's proof, such as a `match` arm's field or a `choose` witness, is
+/// about a value the outer scope does not have, so it is no candidate.
 fn loop_exit_claims(clause: &StructuralClause) -> Vec<&SyntaxProposition> {
-    use crate::surface::TacticChild;
-    let mut pending = [clause.preserve_proof(), clause.otherwise_proof()]
-        .into_iter()
-        .flatten()
-        .filter_map(SourceProof::tactics)
-        .flatten()
-        .collect::<Vec<_>>();
     let mut claims = clause
         .ensuring
         .iter()
@@ -732,23 +727,61 @@ fn loop_exit_claims(clause: &StructuralClause) -> Vec<&SyntaxProposition> {
             ProofAssertion::Resource(_) => None,
         })
         .collect::<Vec<_>>();
-    while let Some(tactic) = pending.pop() {
-        match tactic {
-            ProofTactic::Have(have) => claims.push(&have.proposition),
-            ProofTactic::Loop(_) => {}
-            _ => pending.extend(
-                tactic
-                    .children()
-                    .into_iter()
-                    .filter_map(|child| match child {
-                        TacticChild::Continuing(proof) => proof.tactics(),
-                        TacticChild::Obligation(_) => None,
-                    })
-                    .flatten(),
-            ),
+    for proof in [clause.preserve_proof(), clause.otherwise_proof()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(script) = proof.tactics() {
+            collect_loop_exit_claims(script, &BTreeSet::new(), &mut claims);
         }
     }
     claims
+}
+
+/// The `have` claims of `script` that read none of the names `bound` inside
+/// the loop's proof, in its continuing child proofs as well.
+fn collect_loop_exit_claims<'a>(
+    script: &'a [ProofTactic],
+    bound: &BTreeSet<&'a str>,
+    claims: &mut Vec<&'a SyntaxProposition>,
+) {
+    use crate::surface::TacticChild;
+    let mut bound = std::borrow::Cow::Borrowed(bound);
+    for tactic in script {
+        match tactic {
+            ProofTactic::Have(have) => {
+                let mut read = BTreeSet::new();
+                crate::surface::lowering::collect_click_proposition_referenced_names(
+                    &have.proposition,
+                    &mut read,
+                );
+                if read.iter().all(|name| !bound.contains(name.as_str())) {
+                    claims.push(&have.proposition);
+                }
+            }
+            ProofTactic::Loop(_) => {}
+            ProofTactic::Match(proof_match) => {
+                for arm in &proof_match.arms {
+                    let mut arm_bound = bound.clone().into_owned();
+                    arm_bound.extend(arm.bindings.iter().map(String::as_str));
+                    collect_loop_exit_claims(&arm.tactics, &arm_bound, claims);
+                }
+            }
+            _ => {
+                for child in tactic.children() {
+                    if let TacticChild::Continuing(proof) = child
+                        && let Some(child_script) = proof.tactics()
+                    {
+                        collect_loop_exit_claims(child_script, &bound, claims);
+                    }
+                }
+            }
+        }
+        let introduced = tactic.introduced_names();
+        if !introduced.is_empty() {
+            bound.to_mut().extend(introduced);
+        }
+    }
 }
 
 fn loop_exit_recorded_states(
@@ -2246,5 +2279,66 @@ impl SeenLoopExits {
         }
         bucket.push(recorded.len());
         true
+    }
+}
+
+#[cfg(test)]
+mod loop_exit_claim_tests {
+    use super::*;
+
+    /// A `have` that reads a `match` arm's field names a value the scope
+    /// after the loop does not have, so it is no export candidate; one that
+    /// reads only outer names is.
+    #[test]
+    fn a_claim_reading_a_match_binding_is_no_loop_export_candidate() {
+        let c = "void count_down_model(int *p, int n) {\n    while (n > 0)\n        n--;\n}\n";
+        let click = r#"
+            verifying "exports.c";
+            spec enum Model { Empty, Item(int32) }
+            resource cell(p: int32*) {
+                field model: Model;
+                owns p[0..1];
+            }
+            void count_down_model(int32* p, int32 n) {
+                owns c: cell(p);
+                requires n >= 0;
+                ensures true;
+            } by {
+                loop {
+                    invariant n >= 0;
+                    decreases n;
+                    otherwise {
+                        match old(c.model) {
+                            Model::Empty => { have n == n; }
+                            Model::Item(value) => {
+                                have value == value;
+                                have n >= 0;
+                            }
+                        }
+                    }
+                }
+            }
+        "#;
+        let parsed = crate::surface::verification::parse_click_file_with_c_sources(
+            click,
+            &[("exports.c", c)],
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message()));
+        let block = &parsed.function_blocks()[0];
+        let clause = block
+            .grouped_proof()
+            .and_then(SourceProof::tactics)
+            .into_iter()
+            .flatten()
+            .find_map(|tactic| match tactic {
+                ProofTactic::Loop(clause) => Some(clause),
+                _ => None,
+            })
+            .expect("the proof has its loop");
+        let claims = loop_exit_claims(clause)
+            .into_iter()
+            .map(crate::surface::printing::source_click_proposition)
+            .collect::<Vec<_>>();
+        assert_eq!(claims, ["n == n", "n >= 0"]);
     }
 }

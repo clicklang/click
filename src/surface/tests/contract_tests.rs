@@ -3587,6 +3587,63 @@ fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
     }
 }
 
+/// On a throw outcome the thrown value raises as `exception`, the name an
+/// `exceptional ensures` clause gives it and lowering binds to it. The
+/// caller's exceptional claim used to leave it unnamed, so its fact did not
+/// raise.
+#[test]
+fn a_thrown_value_raises_as_exception() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/exceptional_terminal_call.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let thrown = lines
+        .iter()
+        .filter(|line| line.contains("(in caller)") && line.contains("== 7"))
+        .collect::<Vec<_>>();
+    assert!(
+        !thrown.is_empty(),
+        "the thrown value fact is audited: {lines:#?}"
+    );
+    for line in &thrown {
+        assert!(
+            line.starts_with("same\t") && line.contains("\texception == 7\t"),
+            "the thrown value raises as `exception`: {line}"
+        );
+    }
+}
+
+/// An arm's own binder for the thrown value keeps naming it: `threw(error)`
+/// raises its fact as `error`, not `exception`.
+#[test]
+fn a_thrown_value_keeps_its_arm_binder() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/outcomes_payload_bindings.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let thrown = lines
+        .iter()
+        .filter(|line| line.contains("\terror == 7\t"))
+        .collect::<Vec<_>>();
+    assert!(!thrown.is_empty(), "the arm's fact is audited: {lines:#?}");
+    for line in &thrown {
+        assert!(
+            line.starts_with("same\t") && !line.contains("exception == 7"),
+            "the arm's binder names the thrown value: {line}"
+        );
+    }
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole

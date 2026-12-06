@@ -556,6 +556,7 @@ fn synthesize_struct_loadable_segment(
             }
             return Some(SyntaxProposition::Loadable {
                 segment: ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: owner.base,
@@ -585,6 +586,7 @@ fn synthesize_struct_loadable_segment(
         let end = ProgramExpression::value(int32(end));
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: cast.clone(),
@@ -2134,7 +2136,7 @@ fn synthesize_surface_quantified_proposition(
                 _ => None,
             }
             .filter(|name| {
-                quantifier_name_is_free(name, parameter_binding, state, bound_variables)
+                written_binder_name_is_free(name, parameter_binding, state, bound_variables)
             });
             let name = written
                 .map(|name| SurfaceBinder::Written(name.to_string()))
@@ -2168,16 +2170,18 @@ fn synthesize_surface_quantified_proposition(
     }
 }
 
-/// Whether a quantifier written `name` can keep that name when raised: no
-/// parameter, local, given or proof binder, or enclosing binder is spelled
-/// the same, so the new binder shadows nothing its body names.
-fn quantifier_name_is_free(
+/// Whether a binder written `name`, a quantifier's or a match arm's, can keep
+/// that name when raised: no parameter, local, given or proof binder, or
+/// enclosing binder is spelled the same, so the new binder shadows nothing
+/// its body names.
+pub(super) fn written_binder_name_is_free(
     name: &str,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> bool {
     !name.is_empty()
+        && name != "_"
         && !name.starts_with("__")
         && !parameter_binding
             .parameters
@@ -2374,6 +2378,7 @@ fn synthesize_zero_based_loadable_segment(
     {
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: named.lowered,
@@ -2425,6 +2430,7 @@ fn synthesize_zero_based_loadable_segment(
     let surface_base = SyntaxTerm::ProgramExpression(semantic_base.clone());
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: semantic_base,
@@ -2483,6 +2489,7 @@ fn synthesize_wide_zero_based_loadable_segment(
     ));
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.lowered,
@@ -2594,6 +2601,7 @@ fn synthesize_exact_external_zero_based_byte_range(
     let start = ProgramExpression::value(int32(0));
     Ok(Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.clone(),
@@ -2684,6 +2692,7 @@ fn synthesize_named_range_loadable_segment(
         let end = raise(MachineOperandView::Shared(&end))?;
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: named.lowered,
@@ -2740,6 +2749,7 @@ fn synthesize_named_range_loadable_segment(
     )?)?;
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.lowered,
@@ -2844,6 +2854,7 @@ fn synthesize_external_symbolic_element_range(
         let end = ProgramExpression::value(int32(1));
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: semantic_base,
@@ -2873,6 +2884,7 @@ fn synthesize_external_symbolic_element_range(
     let named = ProgramExpression::Variable(surface_local_name(name));
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.clone(),
@@ -5449,12 +5461,33 @@ fn raise_machine_binary(
         MachineBinaryOp::Multiply => SyntaxTerm::Multiply(left, right),
         MachineBinaryOp::Divide => SyntaxTerm::Divide(left, right),
         MachineBinaryOp::Remainder => SyntaxTerm::Remainder(left, right),
-        MachineBinaryOp::ShiftLeft => SyntaxTerm::ShiftLeft(left, right),
-        MachineBinaryOp::ShiftRight => SyntaxTerm::ShiftRight(left, right),
+        MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
+            raise_machine_shift(format, operator, left, right)
+        }
         MachineBinaryOp::BitwiseAnd => SyntaxTerm::BitwiseAnd(left, right),
         MachineBinaryOp::BitwiseOr => SyntaxTerm::BitwiseOr(left, right),
         MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),
     })
+}
+
+/// Spell a machine shift from its own format. C promotes an operand narrower
+/// than 32 bits before shifting, so only Rust's `<<`/`>>`, which keep the
+/// left operand's width, produce an 8- or 16-bit shift; it raises to the Rust
+/// shift, which lowers back to that node. Wider shifts lower identically from
+/// either spelling and keep the C one.
+fn raise_machine_shift(
+    format: MachineIntegerType,
+    operator: MachineBinaryOp,
+    left: Box<SyntaxTerm>,
+    right: Box<SyntaxTerm>,
+) -> SyntaxTerm {
+    let narrow = format.format().bits() < 32;
+    match (operator, narrow) {
+        (MachineBinaryOp::ShiftLeft, true) => SyntaxTerm::RustShiftLeft(left, right),
+        (MachineBinaryOp::ShiftRight, true) => SyntaxTerm::RustShiftRight(left, right),
+        (MachineBinaryOp::ShiftLeft, false) => SyntaxTerm::ShiftLeft(left, right),
+        _ => SyntaxTerm::ShiftRight(left, right),
+    }
 }
 
 fn raise_integer_operation(
@@ -7359,6 +7392,7 @@ pub(super) fn synthesize_surface_resource_subject(
         });
     };
     Some(ResourceSubject::Memory(ContractSegment {
+        element_type: None,
         uninitialized: false,
         state: ContractSegmentState::Current,
         base: semantic_base,
@@ -7453,6 +7487,7 @@ fn synthesize_member_array_range(
             let end_surface =
                 synthesize_surface_bitvector(end, parameter_binding, state, bound_variables)?;
             return Some(ResourceSubject::Memory(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: member,
@@ -7479,6 +7514,7 @@ fn synthesize_member_array_range(
         let zero = crate::kernel::program_expression::int32_literal(0);
         let one = crate::kernel::program_expression::int32_literal(1);
         return Some(ResourceSubject::Memory(ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: address.clone(),
@@ -9482,7 +9518,10 @@ fn synthesize_surface_bitvector_unaudited(
             },
         }),
         OldMachineTerm::RetainedBinary {
-            op, left, right, ..
+            op,
+            format,
+            left,
+            right,
         } => {
             let (left, right) = binary(left, right)?;
             Some(match op {
@@ -9491,8 +9530,9 @@ fn synthesize_surface_bitvector_unaudited(
                 MachineBinaryOp::Multiply => SyntaxTerm::Multiply(left, right),
                 MachineBinaryOp::Divide => SyntaxTerm::Divide(left, right),
                 MachineBinaryOp::Remainder => SyntaxTerm::Remainder(left, right),
-                MachineBinaryOp::ShiftLeft => SyntaxTerm::ShiftLeft(left, right),
-                MachineBinaryOp::ShiftRight => SyntaxTerm::ShiftRight(left, right),
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
+                    raise_machine_shift(*format, *op, left, right)
+                }
                 MachineBinaryOp::BitwiseAnd => SyntaxTerm::BitwiseAnd(left, right),
                 MachineBinaryOp::BitwiseOr => SyntaxTerm::BitwiseOr(left, right),
                 MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),

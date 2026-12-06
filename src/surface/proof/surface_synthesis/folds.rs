@@ -88,8 +88,21 @@ pub(in crate::surface::proof) fn written_name_in_scope(name: &str) -> bool {
     })
 }
 
-pub(in crate::surface::proof) fn marker(_preferred: Option<&str>) -> SurfaceBinder {
+pub(in crate::surface::proof) fn marker() -> SurfaceBinder {
     SurfaceBinder::fresh()
+}
+
+/// A binder spelled with the name it was written with, retained on the term
+/// that introduces it, when `is_free` says that name shadows nothing its
+/// scope names; otherwise a fresh binder.
+pub(in crate::surface::proof) fn written_or_fresh(
+    written: Option<&str>,
+    is_free: impl FnOnce(&str) -> bool,
+) -> SurfaceBinder {
+    match written {
+        Some(name) if is_free(name) => SurfaceBinder::Written(name.to_owned()),
+        _ => SurfaceBinder::fresh(),
+    }
 }
 
 pub(in crate::surface::proof) fn scope(
@@ -151,8 +164,10 @@ pub(in crate::surface::proof) fn raise_fold(
         fold.result_type() == &KernelType::Integer,
         fold.accumulator,
         fold.item,
+        [fold.names[0].as_str(), fold.names[1].as_str()],
         fold.arguments.each_ref(),
         |term| raise_kernel_term(term, parameter_binding, state, bound_variables),
+        |name| super::written_binder_name_is_free(name, parameter_binding, state, bound_variables),
     )
 }
 
@@ -171,8 +186,10 @@ fn raise_parts<T>(
     integer_result: bool,
     accumulator_id: Variable,
     item_id: Variable,
+    written: [Option<&str>; 2],
     arguments: [&T; 4],
     recurse: impl Fn(&T) -> Option<SyntaxTerm>,
+    name_is_free: impl Fn(&str) -> bool,
 ) -> Option<SyntaxTerm> {
     scope(|| {
         let [start, end, initial, body] = arguments;
@@ -184,8 +201,10 @@ fn raise_parts<T>(
         } else {
             initial
         };
-        let accumulator = marker(None);
-        let item = marker(None);
+        let accumulator = written_or_fresh(written[0], &name_is_free);
+        let item = written_or_fresh(written[1], |name| {
+            name_is_free(name) && accumulator.written() != Some(name)
+        });
         let body = {
             let _acc = Binding::enter(
                 (
@@ -212,8 +231,8 @@ fn raise_parts<T>(
             recurse(body)?
         };
         let (start, end, bounds) = if index == KernelFoldIndex::Integer {
-            let start_name = marker(None);
-            let end_name = marker(None);
+            let start_name = marker();
+            let end_name = marker();
             (
                 start_name.reference(),
                 end_name.reference(),

@@ -17,6 +17,16 @@ impl SurfaceBinder {
             Self::Generated(_) => None,
         }
     }
+    /// The written name a kernel term keeps for raising, or none.
+    pub(crate) fn binder_name(&self) -> crate::kernel::BinderName {
+        self.written()
+            .map(crate::kernel::BinderName::written)
+            .unwrap_or_default()
+    }
+    /// A range fold's accumulator and item names, for the term it lowers to.
+    pub(crate) fn fold_names(accumulator: &Self, item: &Self) -> crate::kernel::FoldBinderNames {
+        [accumulator.binder_name(), item.binder_name()]
+    }
     pub(crate) fn kernel_name(&self) -> crate::kernel::BindingName {
         match self {
             Self::Written(name) => name.into(),

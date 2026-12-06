@@ -145,6 +145,21 @@ pub(in crate::kernel) fn apply_spec_rust_shift(
     let ExpressionOutcome::Value(value) = path.outcome else {
         return None;
     };
+    // A narrow left shift by a 32-bit count is the narrow type's native shift
+    // (decision G4), as in `shared_machine::shifts::rust`; the count's range
+    // obligation above is kept.
+    if op == MachineBinaryOp::ShiftLeft
+        && let Some(native) = crate::kernel::spec::execution_narrow_binary(
+            format,
+            op,
+            &left.clone().into(),
+            &right.clone().into(),
+        )
+    {
+        path.outcome =
+            ExpressionOutcome::Value(crate::kernel::ExecutionValue::Shared(native).into_native());
+        return Some(path);
+    }
     path.outcome = ExpressionOutcome::Value(convert_value(value, format)?);
     Some(path)
 }

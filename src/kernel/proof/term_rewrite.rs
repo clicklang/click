@@ -184,10 +184,12 @@ impl TypedProgramValueReplacement {
     }
 }
 
+/// An algebraic field is carried as its interned term, so each use of the
+/// bound variable inserts the shared handle instead of copying the value.
 type MatchFieldReplacements = (
     BTreeMap<Variable, TypedProgramValueReplacement>,
     BTreeMap<Variable, IntegerTerm>,
-    BTreeMap<Variable, AlgebraicTerm>,
+    BTreeMap<Variable, KernelTerm>,
 );
 
 fn match_field_replacements(
@@ -220,12 +222,14 @@ fn insert_match_field(
         (BindingCarrier::Integer, AlgebraicValue::Integer(value)) => {
             integer.insert(variable, value.clone()).is_some()
         }
-        (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(value)) => {
-            algebraic.insert(variable, value.clone()).is_some()
-        }
+        (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(value)) => algebraic
+            .insert(variable, KernelTermImport::default().algebraic(value))
+            .is_some(),
         // A value of a Rust type parameter is a term of its type.
         (BindingCarrier::Algebraic, AlgebraicValue::Program(ProgramValue::Parameter(value))) => {
-            algebraic.insert(variable, (**value).clone()).is_some()
+            algebraic
+                .insert(variable, KernelTermImport::default().algebraic(value))
+                .is_some()
         }
         _ => return None,
     };
@@ -235,7 +239,7 @@ fn insert_match_field(
 struct TypedVariableReplacements<'a> {
     program_values: &'a BTreeMap<Variable, TypedProgramValueReplacement>,
     integer: &'a BTreeMap<Variable, IntegerTerm>,
-    algebraic: &'a BTreeMap<Variable, AlgebraicTerm>,
+    algebraic: std::borrow::Cow<'a, BTreeMap<Variable, KernelTerm>>,
 }
 
 enum ScopeChange {
@@ -3703,6 +3707,20 @@ impl<'a> TermRewrite<'a> {
         integer: &'a BTreeMap<Variable, IntegerTerm>,
         algebraic: &'a BTreeMap<Variable, AlgebraicTerm>,
     ) -> Self {
+        let mut import = KernelTermImport::default();
+        let algebraic = algebraic
+            .iter()
+            .map(|(variable, value)| (*variable, import.algebraic(value)))
+            .collect();
+        Self::for_typed_variable_roots(program_values, integer, std::borrow::Cow::Owned(algebraic))
+    }
+
+    /// As `for_typed_variables`, with algebraic replacements already interned.
+    pub(super) fn for_typed_variable_roots(
+        program_values: &'a BTreeMap<Variable, TypedProgramValueReplacement>,
+        integer: &'a BTreeMap<Variable, IntegerTerm>,
+        algebraic: std::borrow::Cow<'a, BTreeMap<Variable, KernelTerm>>,
+    ) -> Self {
         Self {
             comparison_arithmetic: false,
             comparison_reads: None,
@@ -4883,11 +4901,20 @@ impl<'a> TermRewrite<'a> {
             return result;
         }
         if let AlgebraicTermNode::Variable(variable) = &term.node
-            && let Some(replacements) = &self.typed_variables
-            && let Some(replacement) = replacements.algebraic.get(variable)
+            && let Some(replacement) = self
+                .typed_variables
+                .as_ref()
+                .and_then(|replacements| replacements.algebraic.get(variable))
+                .cloned()
         {
             self.changed = true;
-            return replacement.clone();
+            return match self.fold_integer_bridge.algebraic(&replacement) {
+                Ok(value) => value,
+                Err(_) => {
+                    self.unsupported_integer_scope = true;
+                    term.clone()
+                }
+            };
         }
         if let Some((from, to)) = self.algebraic
             && !self.source_disabled
@@ -6051,6 +6078,7 @@ impl<'a> TermRewrite<'a> {
             accumulator,
             item,
             arguments: [start, end, initial, body?],
+            names: fold.names.clone(),
         })
     }
 
@@ -6558,11 +6586,14 @@ impl<'a> TermRewrite<'a> {
                 }
                 collect_integer_carriers(replacement, &mut variables, &mut seen);
             }
-            for replacement in replacements.algebraic.values() {
+            let algebraic: Vec<_> = replacements.algebraic.values().cloned().collect();
+            for replacement in algebraic {
                 if variables.exhausted() {
                     break;
                 }
-                collect_algebraic_carriers_seen(replacement, &mut variables, &mut seen);
+                if let Ok(replacement) = self.fold_integer_bridge.algebraic(&replacement) {
+                    collect_algebraic_carriers_seen(&replacement, &mut variables, &mut seen);
+                }
             }
         }
         #[cfg(test)]

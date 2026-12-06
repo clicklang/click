@@ -1228,6 +1228,10 @@ impl AnnotationLowerer<'_> {
                         .region_result_value_at(region, environment.call_result_point.as_ref())?,
                 ))
             }
+            // As the Syntax lowering reads a region's by-value parameter.
+            SurfaceTerm::RegionParameter { region, name, .. } => {
+                self.lower_region_parameter_object(region, name, environment)
+            }
             // As the Syntax lowering reads a region's recorded allocation.
             SurfaceTerm::RegionAllocation { region, .. } => {
                 let retained_states = self
@@ -1440,6 +1444,7 @@ impl AnnotationLowerer<'_> {
             accumulator: accumulator_variable,
             item: item_variable,
             body: Box::new(body),
+            names: SurfaceBinder::fold_names(accumulator, item),
         })
     }
 
@@ -1700,6 +1705,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::ProgramBinding { .. }
             | SurfaceTerm::RegionResult { .. }
+            | SurfaceTerm::RegionParameter { .. }
             | SurfaceTerm::RegionAllocation { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
@@ -3359,6 +3365,21 @@ impl Elaborator<'_> {
                     Err(message) => SurfaceTerm::Refused { message },
                 }
             }
+            // A region's by-value parameter, at the type of the object its
+            // call receives; one the call has no such parameter for is
+            // refused with the reason. With no execution here it stays
+            // `Untyped`.
+            SyntaxTerm::RegionParameter { region, name }
+                if let Some(states) = self.retained_states =>
+            {
+                match states.region_parameter(&region, &name) {
+                    Ok((object, _)) => match self.declarations.c_variable_type(object) {
+                        Some(ty) => SurfaceTerm::RegionParameter { region, name, ty },
+                        None => SurfaceTerm::Untyped(SyntaxTerm::RegionParameter { region, name }),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
+            }
             // A region's allocation, at the type of the value its call
             // recorded; one the execution has no allocation for is refused
             // with the reason. With no execution here it stays `Untyped`.
@@ -3920,6 +3941,27 @@ impl Elaborator<'_> {
         self.refuse_untyped_pointer_access(term, typing)
             .is_ok()
             .then(|| expression.clone())
+    }
+
+    /// The type of the field a read through a call's by-value parameter
+    /// loads, under any `at`, `old` or `exact`, from the parameter's
+    /// recorded layout; `None` for any other operand, or one lowering
+    /// refuses.
+    fn copied_parameter_read_type(&self, operand: &SyntaxTerm) -> Option<ProgramType> {
+        let mut operand = operand;
+        while let SyntaxTerm::At {
+            expression: inner, ..
+        }
+        | SyntaxTerm::Old(inner)
+        | SyntaxTerm::Exact(inner) = operand
+        {
+            operand = inner;
+        }
+        let (region, name, accesses) = region_parameter_read(operand)?;
+        match resolve_region_parameter_read(self.retained_states, region, name, &accesses).ok()? {
+            ProgramExpression::TypedLoad { value_type, .. } => Some(value_type),
+            _ => None,
+        }
     }
 
     /// A read through a region's record result or by-value parameter, as
@@ -4518,7 +4560,16 @@ impl Elaborator<'_> {
                 value: value.clone(),
             },
             ResourceSubject::SavedMemory { base, start, end } => R::SavedMemory {
-                element_width: self.contract_pointer_element_width(base, typing).ok()??,
+                // A copied parameter's unsigned pointer field gives its width
+                // through its recorded field type, as lowering reads it.
+                element_width: match self.contract_pointer_element_width(base, typing).ok()? {
+                    Some(width) => width,
+                    None => match self.copied_parameter_read_type(base)? {
+                        ProgramType::UInt8Pointer => 1,
+                        ProgramType::UInt32Pointer => 4,
+                        _ => return None,
+                    },
+                },
                 base: self.native_operand(base, typing)?,
                 start: self.native_operand(start, typing)?,
                 end: match end {
@@ -4582,7 +4633,7 @@ impl Elaborator<'_> {
         ) {
             return Some(4);
         }
-        if let Some(width) = segment.field_element_width() {
+        if let Some(width) = segment.stored_element_width() {
             return Some(width);
         }
         if !matches!(segment.surface, Surface::Range { .. }) {
@@ -5346,20 +5397,23 @@ impl Elaborator<'_> {
                 backward: false,
             };
         }
-        let copied_parameter_read = |operand: &SyntaxTerm| {
-            let mut operand = operand;
-            while let SyntaxTerm::At {
-                expression: inner, ..
-            }
-            | SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner) = operand
-            {
-                operand = inner;
-            }
-            region_parameter_read(operand).is_some()
+        // A copied parameter's pointer field steps by the pointee of the
+        // field type its recorded layout declares, left operand first, as
+        // lowering reads it.
+        let copied_width = |operand: &SyntaxTerm| {
+            self.copied_parameter_read_type(operand)
+                .and_then(ProgramType::pointee_type)
+                .map(ProgramType::byte_width)
         };
-        if copied_parameter_read(left) || copied_parameter_read(right) {
-            return SurfaceTerm::Untyped(term);
+        for (pointer, elements) in [(left, right), (right, left)] {
+            if let Some(element_width) = copied_width(pointer) {
+                return SurfaceTerm::PointerStep {
+                    pointer: Box::new(self.native_surface_term(*pointer.clone(), typing)),
+                    elements: Box::new(self.native_surface_term(*elements.clone(), typing)),
+                    element_width,
+                    backward: false,
+                };
+            }
         }
         let SyntaxTerm::Add(left, right) = term else {
             unreachable!()

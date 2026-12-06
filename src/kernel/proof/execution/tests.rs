@@ -3128,3 +3128,85 @@ fn observation_names_the_declared_fields_at_the_input_point() {
         )))
     );
 }
+
+#[test]
+fn interface_load_definition_checks_the_selected_read_without_exporting_the_predicate() {
+    use crate::kernel::{KernelMemoryRead, KernelTerm, KernelTermExport, KernelType};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(982_927));
+    let other_cell = Address::symbolic(Variable(982_928));
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let entry = state.program_point().for_exact_read();
+    let later = state
+        .clone()
+        .with_memory(state.memory().clone().store(
+            cell.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(17)),
+        ))
+        .program_point()
+        .for_exact_read();
+    let variable =
+        crate::kernel::eval::mint_load_variable_at(&entry, &cell, LoadKind::Int32, &entry, 4);
+    let check = |format: MachineIntegerType,
+                 point: &crate::kernel::ProgramPoint,
+                 address: &Address,
+                 kind,
+                 name,
+                 reverse,
+                 truth,
+                 expected| {
+        let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);
+        let read = KernelMemoryRead::at(point.clone(), address).scalar_operand(format, kind);
+        let arguments = if reverse { [read, name] } else { [name, read] };
+        let root = KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, arguments);
+        let condition = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let fact = Proposition::condition_is(condition, truth);
+        let before = KernelTermExport::machine_export_count();
+        let checked = CheckedInterfaceLoadDefinition::check(&fact);
+        assert_eq!(checked.is_some(), expected);
+        if let Some(checked) = checked {
+            assert!(checked.matches_goal_exactly(&fact));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert!(root.cached_predicate_operands().is_none());
+    };
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+        check(
+            format,
+            &entry,
+            &cell,
+            LoadKind::Int32,
+            variable,
+            false,
+            true,
+            true,
+        );
+    }
+    for (point, address, kind, name, reverse, truth) in [
+        (&entry, &cell, LoadKind::Int32, variable, true, true),
+        (&entry, &cell, LoadKind::Int32, variable, false, false),
+        (&entry, &cell, LoadKind::UInt32, variable, false, true),
+        (&entry, &other_cell, LoadKind::Int32, variable, false, true),
+        (&later, &cell, LoadKind::Int32, variable, false, true),
+        (
+            &entry,
+            &cell,
+            LoadKind::Int32,
+            Variable(982_929),
+            false,
+            true,
+        ),
+    ] {
+        check(
+            MachineIntegerType::Int32,
+            point,
+            address,
+            kind,
+            name,
+            reverse,
+            truth,
+            false,
+        );
+    }
+}

@@ -5151,6 +5151,17 @@ pub(in crate::kernel) fn memory_shown_cell_value(
     address: &Address,
     bytes: u32,
 ) -> Option<ExecutionValue> {
+    with_memory_shown_cell(point, address, bytes, |_| None, |value| value)
+}
+
+/// Inspect a logged store's exact payload before requesting its output.
+pub(in crate::kernel) fn with_memory_shown_cell<T>(
+    point: &ProgramPoint,
+    address: &Address,
+    bytes: u32,
+    inspect_store: impl FnOnce(&StoredMemoryValue) -> Option<T>,
+    inspect_value: impl FnOnce(ExecutionValue) -> T,
+) -> Option<T> {
     let Some(version) = point.unchanged_since(address, bytes) else {
         // A read with no path point, of a memory nothing derived (the
         // program's initial storage), reads that memory's own cell.
@@ -5163,13 +5174,14 @@ pub(in crate::kernel) fn memory_shown_cell_value(
                         .map(ExecutionValue::from)
                 })
             })
-            .flatten();
+            .flatten()
+            .map(inspect_value);
     };
     match version.seen_memory().derivation().as_deref() {
         Some(MemoryDerivation::Store { pointer, value, .. })
             if pointer == address && value.byte_width() >= bytes =>
         {
-            Some(value.value().clone())
+            inspect_store(value).or_else(|| Some(inspect_value(value.value().clone())))
         }
         // A narrower store to the cell changed some of these bytes whatever
         // a cached cell still says; a havoc kept a cell only where a fact
@@ -5180,11 +5192,14 @@ pub(in crate::kernel) fn memory_shown_cell_value(
         // holds there, as a cell or a union's pointer view, is their value.
         _ => {
             let memory = version.seen_memory();
-            memory.known_retained_value(address).or_else(|| {
-                memory
-                    .known_union_pointer(address)
-                    .map(ExecutionValue::from)
-            })
+            memory
+                .known_retained_value(address)
+                .or_else(|| {
+                    memory
+                        .known_union_pointer(address)
+                        .map(ExecutionValue::from)
+                })
+                .map(inspect_value)
         }
     }
 }

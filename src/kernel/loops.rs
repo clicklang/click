@@ -460,6 +460,7 @@ fn execute_external_transition(
         assumptions,
         environment,
         budget,
+        false,
     )?;
     call_statement_paths(paths, budget)
 }

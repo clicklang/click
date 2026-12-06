@@ -5438,6 +5438,7 @@ fn instantiate_contract_segment(
         surface => surface.clone(),
     };
     Ok(ContractSegment {
+        element_type: segment.element_type,
         uninitialized: segment.uninitialized,
         state: segment.state,
         base: substitute_program_expression(&segment.base, substitutions)?,
@@ -6042,6 +6043,7 @@ mod wide_range_reader_tests {
         );
         let literal = || SyntaxTerm::IntegerLiteral("0".into());
         let segment = ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: ProgramExpression::value(ProgramValue::pointer(base.clone())),
@@ -6067,6 +6069,7 @@ mod wide_range_reader_tests {
         // legacy constant nodes: they must not trigger signed enumeration.
         let tagged = MemoryRange::new_wide(base, 0u32.into(), 8u32.into(), 4);
         let clause = ResourceClause::OwnMemory(ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: crate::kernel::program_expression::int32_literal(0),
@@ -6784,6 +6787,7 @@ mod declared_scalar_field_observation_tests {
 
     fn field(base: ProgramExpression, element_type: ProgramType) -> ContractSegment {
         ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,

@@ -243,6 +243,7 @@ fn collect_spec_integer_carriers(
             accumulator,
             item,
             body,
+            ..
         } => {
             match index {
                 SpecIntegerRangeFoldIndex::Int32 { start, end }
@@ -1437,6 +1438,7 @@ impl<'a> TermRewrite<'a> {
                 accumulator,
                 item,
                 body,
+                names,
             } => {
                 let index = match index {
                     SpecIntegerRangeFoldIndex::Int32 { start, end } => {
@@ -1471,6 +1473,7 @@ impl<'a> TermRewrite<'a> {
                         })
                     })?;
                 SpecIntegerExpression::RangeFold {
+                    names: names.clone(),
                     index,
                     initial: Box::new(initial),
                     accumulator,
@@ -2357,6 +2360,7 @@ mod tests {
         ));
         let proposition = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::RangeFold {
+                names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
                     start: Box::new(SpecExpression::value(ProgramValue::Int32(
                         OldMachineTerm::constant(0),

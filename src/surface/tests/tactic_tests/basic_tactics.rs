@@ -295,6 +295,7 @@ fn parses_composite_resource_definition() {
                 parameter_types: vec![InterfaceType::Int32],
             },
             ResourceClause::OwnMemory(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("flag".to_string()).into()),
@@ -447,6 +448,7 @@ fn parses_resource_verb_function_clauses() {
         function.requires(),
         &[
             Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("flag".to_string()).into()),
@@ -488,6 +490,7 @@ fn parses_resource_verb_function_clauses() {
                 proof_bindings: Vec::new(),
                 name: None,
                 ensure: Ensure::Resource(ResourceClause::OwnMemory(ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Variable(("flag".to_string()).into()),

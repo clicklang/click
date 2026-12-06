@@ -10830,6 +10830,7 @@ mod reference_place_description_tests {
         let zero = ProgramExpression::Value(int32(0).into());
         let one = ProgramExpression::Value(int32(1).into());
         let current = ResourceSubject::Memory(ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: carrier_expression(),

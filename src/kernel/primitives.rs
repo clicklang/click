@@ -4617,6 +4617,8 @@ pub enum SpecIntegerExpression {
         accumulator: Variable,
         item: Variable,
         body: Box<Self>,
+        /// The accumulator's and item's written names, for raising only.
+        names: FoldBinderNames,
     },
 }
 
@@ -7830,15 +7832,22 @@ pub enum LoopSemantics {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExecutionSemantics {
     pub loops: LoopSemantics,
+    /// The call being executed is a tactic application, which runs no C
+    /// statement: its rule leaves the state at the point it stood at unless
+    /// it staged steps, instead of reaching a C call's effect and exit
+    /// points.
+    pub statement_free_application: bool,
 }
 
 impl ExecutionSemantics {
     pub const APPLY_VERIFIED_RULES: Self = Self {
         loops: LoopSemantics::ApplyVerifiedRules,
+        statement_free_application: false,
     };
 
     pub const APPLY_CALL_RULES_AND_VERIFY_LOOPS: Self = Self {
         loops: LoopSemantics::Verify,
+        statement_free_application: false,
     };
 }
 
@@ -7874,6 +7883,17 @@ impl<'a> ExecutionContext<'a> {
     /// Applies verified call and loop rules.
     pub(crate) fn apply_verified_rules(environment: &'a ExecutionEnvironment) -> Self {
         Self::new(environment, ExecutionSemantics::APPLY_VERIFIED_RULES)
+    }
+
+    /// Applies a verified tactic rule: a statement-free application.
+    pub(crate) fn apply_tactic_rule(environment: &'a ExecutionEnvironment) -> Self {
+        Self::new(
+            environment,
+            ExecutionSemantics {
+                statement_free_application: true,
+                ..ExecutionSemantics::APPLY_VERIFIED_RULES
+            },
+        )
     }
 }
 
@@ -8727,6 +8747,13 @@ pub enum ExecutionLimit {
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
     SymbolicPointerConditional,
+    /// A `match` over a value that is not yet a constructor, whose arms
+    /// produce a value the retained match term cannot carry: anything but a
+    /// machine integer, a float, a `Bool` or a type parameter. `pointer`
+    /// says whether that value is a pointer, the case readers meet.
+    UnsupportedMatchArmResult {
+        pointer: bool,
+    },
     /// A conjunction whose right side owes evaluation domains read under
     /// more than [`GUARDED_CONJUNCTION_LIMIT`] earlier conjuncts. Each such
     /// domain carries its whole guard, so a longer chain is refused rather
@@ -8816,6 +8843,12 @@ impl ExecutionLimit {
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
+            }
+            Self::UnsupportedMatchArmResult { pointer: true } => {
+                "a `match` whose arms produce a pointer".to_string()
+            }
+            Self::UnsupportedMatchArmResult { pointer: false } => {
+                "a `match` whose arms produce a value of an unsupported type".to_string()
             }
             Self::GuardedConjunctionTooLong => format!(
                 "a conjunction guarding evaluation domains by more than {GUARDED_CONJUNCTION_LIMIT} conjuncts"
@@ -15453,6 +15486,10 @@ mod term_payload_view_tests {
 /// the same variable are one fact. A binder built by Click carries none.
 #[derive(Clone, Default)]
 pub struct BinderName(Option<std::sync::Arc<str>>);
+
+/// A range fold's accumulator and item names as written, for raising only.
+/// Like [`BinderName`], they never distinguish two terms.
+pub type FoldBinderNames = [BinderName; 2];
 
 impl BinderName {
     pub fn binding(name: &BindingName) -> Self {

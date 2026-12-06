@@ -63,6 +63,7 @@ impl TermRewrite<'_> {
                 accumulator,
                 item,
                 arguments: [start, end, initial, body],
+                names: fold.names.clone(),
             })
         })();
         self.restore_scope(&changes, saved_scope_id, saved_shadowed);

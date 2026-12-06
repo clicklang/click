@@ -940,6 +940,45 @@ int32 short_sum(int32 seed) {
             );
         }
     }
+    /// A match arm raises with the binder names written on it, and a binder
+    /// whose name a parameter already spells takes a fresh one; both forms
+    /// lower back to the fact.
+    #[test]
+    fn a_match_arm_raises_with_its_written_binder_names() {
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new("a_match_arm_raises_with_its_written_binder_names.md"),
+            include_str!("../../../mdtests/a_match_arm_raises_with_its_written_binder_names.md"),
+        )
+        .unwrap();
+        let source = fixture.click_source.as_deref().unwrap();
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        let raised = |owner: &str| {
+            let owner = format!("(in {owner})");
+            lines
+                .iter()
+                .map(|line| line.split('\t').collect::<Vec<_>>())
+                .filter(|fields| fields[11].ends_with(&owner) && fields[7].contains("match shape"))
+                .map(|fields| (fields[0].to_string(), fields[7].to_string()))
+                .collect::<Vec<_>>()
+        };
+        let written = raised("width_from_match");
+        assert!(
+            !written.is_empty()
+                && written.iter().all(|(outcome, raised)| outcome == "same"
+                    && raised.contains("Shape::Pair(left, right) => right")),
+            "{written:#?}"
+        );
+        let shadowed = raised("shadowed");
+        assert!(
+            !shadowed.is_empty()
+                && shadowed.iter().all(|(outcome, raised)| outcome == "same"
+                    && !raised.contains("Pair(left,")
+                    && raised.contains(", right) => right")),
+            "{shadowed:#?}"
+        );
+    }
 
     /// A quantifier raises with the name it was written with, `forall (k:
     /// int32)`, rather than a generated `binder(N)`, when nothing its body
@@ -1749,7 +1788,7 @@ int32 keep(int32* p) {
         let lines = raised_round_trips("pick.md", text);
         assert!(
             lines.iter().any(|(outcome, raised)| outcome == "same"
-                && raised.contains("memory(p[region(1).result])")),
+                && raised.contains("memory(p[statement(1).call(pick, 0).result])")),
             "{lines:#?}"
         );
         assert!(

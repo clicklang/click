@@ -230,6 +230,7 @@ impl CheckedFoldReadSummary {
             accumulator,
             item,
             body,
+            ..
         } = &definition.body
         else {
             return Err(FoldReadDecline::NotATopLevelInt32Fold);

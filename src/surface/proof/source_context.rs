@@ -32,7 +32,7 @@ impl SourceContext {
         ) {
             return true;
         }
-        if matches!(tactic, ProofTactic::Mark(_)) {
+        if matches!(tactic, ProofTactic::Mark(_) | ProofTactic::PointLet { .. }) {
             return self != Self::PureGoal;
         }
         match self {

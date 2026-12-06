@@ -1679,6 +1679,7 @@ fn full_external_guarded_range_surface() -> SyntaxProposition {
     let index = index_binder.reference();
     let quantified_range = SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: ProgramExpression::Variable("bytes".into()),
@@ -6653,6 +6654,43 @@ fn range_fold_surface_preserves_scope_and_alpha_identity() {
             "{expression}: {spelled:?}; restored: {:?}; original: {lowered:?}",
             relower_written_proposition(spelled, &state)
         );
+    }
+}
+
+#[test]
+fn range_fold_surface_keeps_written_binder_names() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new()
+        .with_local(
+            "n",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(710007))),
+        )
+        .with_local(
+            "total",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(710008))),
+        );
+    // The second fold's accumulator name is a local in scope, so it is
+    // spelled fresh; its item keeps its name.
+    for (expression, binders) in [
+        ("(0..n).fold(0, |acc, item| { acc })", "|acc, item|"),
+        ("(0..n).fold(to_integer(0), |sum, k| { sum })", "|sum, k|"),
+        ("(0..n).fold(0, |total, k| { total })", ", k|"),
+    ] {
+        let source = format!(
+            "theorem probe(n: int32, total: int32) {{ requires {expression} == 0; ensures true; }}"
+        );
+        let parsed = parser::parse(&source).unwrap();
+        let Requirement::Proposition(written) = &parsed.theorem_definitions()[0].requires()[0]
+        else {
+            panic!()
+        };
+        let lowered = relower_written_proposition(written, &state)
+            .unwrap_or_else(|error| panic!("{expression}: {error}"));
+        let spelled = synthesize_surface_proposition(&lowered, ParameterBinding::default(), &state)
+            .unwrap_or_else(|| panic!("cannot spell {expression}"));
+        let text = crate::surface::printing::source_click_proposition(&spelled);
+        assert!(text.contains(binders), "{expression}: {text}");
+        assert!(!text.contains("|total"), "{expression}: {text}");
     }
 }
 
@@ -13996,5 +14034,47 @@ fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
     }
     for term in [other_layout.size_term(), other_layout.offset_term(1)] {
         assert!(!lowered.contains(&name(term)), "{lowered}");
+    }
+}
+
+/// Only Rust's `<<`/`>>` keep a narrow operand's width; C promotes it first.
+/// An 8- or 16-bit shift raises to the Rust shift, which lowers back to the
+/// same node, and a wider one keeps the C spelling.
+#[test]
+fn a_narrow_machine_shift_raises_to_the_rust_shift() {
+    let operand = KernelTerm::int32_literal(1);
+    let name = |_: &KernelTerm| {
+        Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            "v".into(),
+        )))
+    };
+    let raise = |format, operator| {
+        raise_machine_binary(format, operator, &[operand.clone(), operand.clone()], name)
+            .expect("both operands raise")
+    };
+    for format in [
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int8,
+        MachineIntegerType::UInt16,
+        MachineIntegerType::Int16,
+    ] {
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftLeft),
+            SyntaxTerm::RustShiftLeft(..)
+        ));
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftRight),
+            SyntaxTerm::RustShiftRight(..)
+        ));
+    }
+    for format in [MachineIntegerType::UInt32, MachineIntegerType::Int64] {
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftLeft),
+            SyntaxTerm::ShiftLeft(..)
+        ));
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftRight),
+            SyntaxTerm::ShiftRight(..)
+        ));
     }
 }

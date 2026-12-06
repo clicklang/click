@@ -795,6 +795,17 @@ fn parses_and_classifies_simple_and_smart_tactics() {
         TacticClass::Simple(SimpleTactic::Mark)
     ));
     assert!(matches!(
+        ProofTactic::PointLet {
+            name: "before".to_string(),
+            point: ProgramPointRef {
+                region: CodeRegionRef::Region(0),
+                kind: ProgramPointKind::Entry,
+            },
+        }
+        .class(),
+        TacticClass::Simple(SimpleTactic::PointLet)
+    ));
+    assert!(matches!(
         ProofTactic::Step.class(),
         TacticClass::Simple(SimpleTactic::StatementTransition)
     ));
@@ -826,6 +837,13 @@ fn canonical_tactic_printer_round_trips_nested_surface_certificate() {
     };
     let tactics = vec![
         ProofTactic::Mark("before_step".to_string()),
+        ProofTactic::PointLet {
+            name: "before".to_string(),
+            point: ProgramPointRef {
+                region: CodeRegionRef::Region(0),
+                kind: ProgramPointKind::Entry,
+            },
+        },
         ProofTactic::Step,
         ProofTactic::If(ProofIf {
             ensuring: None,
@@ -922,6 +940,13 @@ fn proof_certificate_round_trips_nested_surface_steps() {
     };
     let tactics = vec![
         ProofTactic::Mark("entry".to_string()),
+        ProofTactic::PointLet {
+            name: "before".to_string(),
+            point: ProgramPointRef {
+                region: CodeRegionRef::Region(0),
+                kind: ProgramPointKind::Entry,
+            },
+        },
         ProofTactic::Have(ProofHave {
             proposition: reflexive.clone(),
             proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
@@ -941,6 +966,7 @@ fn proof_certificate_round_trips_nested_surface_steps() {
         proof.steps(),
         [
             ProofStep::Mark(_),
+            ProofStep::PointLet { .. },
             ProofStep::Have { .. },
             ProofStep::Branch { .. }
         ]

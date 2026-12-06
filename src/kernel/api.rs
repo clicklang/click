@@ -3479,6 +3479,12 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
         ExecutionLimit::SymbolicPointerConditional => {
             "Click cannot yet represent a symbolic choice between distinct pointers. Put the comparison inside both cases, using `or`".to_string()
         }
+        ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
+            "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()
+        }
+        ExecutionLimit::UnsupportedMatchArmResult { pointer: false } => {
+            "a `match` whose arms produce a value of this type is not supported yet when the matched value is not a known constructor; its arms may produce an integer, a float or a `Bool`".to_string()
+        }
         ExecutionLimit::DisjunctionRightUndefined => {
             "the right side of `or` is undefined wherever its left side is false, the only case in which it is read".to_string()
         }

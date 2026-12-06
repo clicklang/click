@@ -571,6 +571,11 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let union_cells = std::mem::take(&mut canonical.union_cells);
     for ((pointer, program_type), value) in union_cells.iter() {
         let key = canonicalize_pointer_loads(pointer);
+        if let Some(value) = memoized_narrow_union_read(value) {
+            std::sync::Arc::make_mut(&mut canonical.union_cells)
+                .insert((key, *program_type), value);
+            continue;
+        }
         if let Some(value) = canonicalize_stored_uint64_read(value) {
             std::sync::Arc::make_mut(&mut canonical.union_cells)
                 .insert((key, *program_type), value);
@@ -2918,15 +2923,60 @@ pub(in crate::kernel) fn touch_load_equality(
             return Some(AtomicMemoryLoadEqualityEvidence::VersionIsState { swapped });
         }
     }
-    let shown = |point: &ProgramPoint| {
-        let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-        crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
-            .and_then(|value| kind.read_cell(&value.native()))
-    };
+    let shown = |point| shown_cell_value(point, pointer, kind);
     let left_value = shown(left);
     let right_value = shown(right);
     (left_value.is_some() && left_value == right_value)
         .then_some(AtomicMemoryLoadEqualityEvidence::ShownValue)
+}
+
+#[derive(PartialEq, Eq)]
+enum ShownCellValue {
+    NarrowRead(Load, LoadKind),
+    Decoded(ProgramValue),
+}
+
+fn shown_cell_value(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> Option<ShownCellValue> {
+    use crate::kernel::MachineOperandView;
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
+    let narrow = kind
+        .written_integer_format()
+        .filter(|carrier| carrier.format().bits() <= 32);
+    crate::kernel::eval::with_memory_shown_cell(
+        point,
+        pointer,
+        bytes,
+        |stored| {
+            let carrier = narrow?;
+            let read = stored.written_machine_read()?;
+            if stored.byte_width() != bytes || stored.narrow_read_carrier(read) != Some(carrier) {
+                return None;
+            }
+            let (load, kind) = read.identity();
+            Some(Some(ShownCellValue::NarrowRead(load, kind)))
+        },
+        |stored| {
+            let decoded = kind.read_cell(&stored.native())?;
+            // A mixed pair must compare by the same key as two held reads.
+            // MemoryLoad equality compares the load and kind, independent
+            // of which spelling of the selected point the producer kept.
+            if let Some(carrier) = narrow
+                && let Some((
+                    outer,
+                    MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, kind)),
+                )) = decoded.written_integer_operand()
+                && outer == carrier
+            {
+                return Some(ShownCellValue::NarrowRead(cell.load().clone(), *kind));
+            }
+            Some(ShownCellValue::Decoded(decoded))
+        },
+    )
+    .flatten()
 }
 
 pub(crate) fn explicit_atomic_equality_from_memory_derivations(
@@ -2962,17 +3012,74 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
                 return false;
             };
             let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-            matches!(
-                crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
-                    .and_then(|value| kind.read_cell(&value.native())),
-                Some(crate::kernel::integer32_c_value!(resolved))
-                    if crate::kernel::MachineOperandView::Old(&resolved).retain(MachineIntegerType::Int32) == value.retain(MachineIntegerType::Int32)
-            )
+            crate::kernel::eval::with_memory_shown_cell(
+                point,
+                pointer,
+                bytes,
+                |stored| matches_stored_narrow_read(stored, kind, bytes, value).then_some(true),
+                |shown| {
+                    matches!(
+                        kind.read_cell(&shown.native()),
+                        Some(crate::kernel::integer32_c_value!(resolved))
+                            if crate::kernel::MachineOperandView::Old(&resolved).retain(MachineIntegerType::Int32) == value.retain(MachineIntegerType::Int32)
+                    )
+                },
+            ) == Some(true)
         };
         resolves_to(left, right) || resolves_to(right, left)
     });
     EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
     result
+}
+
+fn matches_stored_narrow_read(
+    stored: &StoredMemoryValue,
+    kind: LoadKind,
+    bytes: u32,
+    expected: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    use crate::kernel::{MachineOperandView, WrittenWordSlot};
+
+    if !matches!(
+        kind,
+        LoadKind::Int8
+            | LoadKind::UInt8
+            | LoadKind::Int16
+            | LoadKind::UInt16
+            | LoadKind::Int32
+            | LoadKind::UInt32
+    ) || LoadKind::of_type(stored.program_type()) != Some(kind)
+        || stored.byte_width() != bytes
+    {
+        return false;
+    }
+    let Some(read) = stored.written_machine_read() else {
+        return false;
+    };
+    let (point, address, producer_kind) = read.written_read_parts();
+    let (load, _) = read.identity();
+    if producer_kind != kind
+        || point.read_version_id().is_none()
+        || !load.is_interned()
+        || crate::kernel::load_term_access_width_at(point, address, kind) != bytes
+    {
+        return false;
+    }
+    match expected {
+        MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, expected_kind)) => {
+            *expected_kind == kind && cell.load() == &load && cell.load().is_interned()
+        }
+        MachineOperandView::Shared(root)
+            if root.ty() == &KernelType::Program(stored.program_type()) =>
+        {
+            let Some(WrittenWordSlot::Read(expected, _)) = root.node().written_word_slot() else {
+                return false;
+            };
+            let (expected_load, expected_kind) = expected.identity();
+            expected_kind == kind && expected_load == load && expected_load.is_interned()
+        }
+        _ => false,
+    }
 }
 
 /// The writes the memory history records on every path from one point to a
@@ -3495,6 +3602,30 @@ fn atomic_load_memo_hit<T>(
     })?;
     MemoCharge::hit(&charge);
     Some(result)
+}
+
+/// A bare read in the existing memo can go straight into a narrow union
+/// view. The ordinary decoder remains the only producer on a miss.
+fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    use crate::kernel::WrittenWordSlot;
+
+    let (stored, charge) = without_charging(|| {
+        let input = value.written_machine_read()?;
+        value.narrow_read_carrier(input)?;
+        let (point, address, kind) = input.written_read_parts();
+        let (load, _) = input.identity();
+        let key = canonical_read_key(point, address, kind, &load);
+        ATOMIC_LOADS_CACHE.with(|cache| {
+            let cache = cache.borrow();
+            let (WrittenWordSlot::Read(result, _), charge) = cache.get(&key)? else {
+                return None;
+            };
+            Some((value.with_memoized_narrow_read(result)?, charge.clone()))
+        })
+    })?;
+    MemoCharge::hit(&charge);
+    Some(stored)
 }
 
 /// Canonicalize a union view that already owns an exact UInt64 read. Only

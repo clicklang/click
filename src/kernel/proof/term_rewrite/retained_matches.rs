@@ -77,6 +77,19 @@ fn retained_match_replacements(
             if replacements.0.insert(*variable, replacement).is_some() {
                 return None;
             }
+        } else if let (
+            KernelTermNode::Variable(variable),
+            AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_),
+            KernelType::Algebraic(ty),
+        ) = (binding.node(), expected, binding.ty())
+            && ty.value_type() == *expected
+            && field.ty() == binding.ty()
+        {
+            // The field's interned term is the replacement: no export, and
+            // each use inserts the same handle.
+            if replacements.2.insert(*variable, field.clone()).is_some() {
+                return None;
+            }
         } else {
             let field = constructor.checked_native_field(field, expected, export)?;
             let binding = KernelMatchArm::export_binding(binding, export).ok()?;
@@ -140,7 +153,7 @@ impl TermRewrite<'_> {
         let KernelTermNode::Match(matched) = root.node() else {
             return None;
         };
-        let value = Self::empty().reduce_retained_match(matched).ok()??;
+        let value = Self::reduce_constructor_match(matched)?;
         KernelTermExport::default().integer(&value).ok()
     }
 
@@ -221,7 +234,11 @@ impl TermRewrite<'_> {
         (program, integer, algebraic): MatchFieldReplacements,
         body: impl FnOnce(&mut TermRewrite<'_>) -> Option<T>,
     ) -> Option<T> {
-        let mut rewrite = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
+        let mut rewrite = TermRewrite::for_typed_variable_roots(
+            &program,
+            &integer,
+            std::borrow::Cow::Borrowed(&algebraic),
+        );
         let value = body(&mut rewrite);
         self.changed |= rewrite.changed;
         rewrite.refusal_observed.set(true);
@@ -333,6 +350,9 @@ impl TermRewrite<'_> {
         {
             return self.shared_machine_operand(child);
         }
+        if let Some(value) = self.rewrite_retained_algebraic_child(child) {
+            return value;
+        }
         let argument = self.fold_integer_bridge.argument(child).ok()?;
         let rewritten = self.argument(&argument);
         if self.refusal_status().is_some() {
@@ -349,6 +369,93 @@ impl TermRewrite<'_> {
             return Some(child.clone());
         }
         Some(KernelTermImport::default().argument(&rewritten))
+    }
+
+    /// An algebraic variable or constructor whose rewrite substitutes only
+    /// typed variables stays interned: a replaced variable is its field's
+    /// handle, and a constructor keeps its shared children. None leaves the
+    /// child to the native walk, which also covers every other source.
+    fn rewrite_retained_algebraic_child(
+        &mut self,
+        child: &KernelTerm,
+    ) -> Option<Option<KernelTerm>> {
+        if !matches!(child.ty(), KernelType::Algebraic(_))
+            || self.typed_variables.is_none()
+            || self.algebraic.is_some()
+            || self.comparison_algebraic_reads.is_some()
+        {
+            return None;
+        }
+        match child.node() {
+            KernelTermNode::Variable(variable) => {
+                self.visit();
+                if self.checked_work_exhausted() {
+                    return Some(None);
+                }
+                if let Some(mapped) = self.scope.algebraic.get(variable) {
+                    return Some(Some(KernelTerm::variable(child.ty().clone(), *mapped)));
+                }
+                let replacement = self
+                    .typed_variables
+                    .as_ref()
+                    .and_then(|replacements| replacements.algebraic.get(variable))
+                    .cloned();
+                if replacement.is_some() {
+                    self.changed = true;
+                }
+                Some(Some(replacement.unwrap_or_else(|| child.clone())))
+            }
+            KernelTermNode::Constructor(constructor)
+                if constructor.fields.iter().all(|field| match field.ty() {
+                    KernelType::Algebraic(_) | KernelType::Integer => true,
+                    KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty).is_some(),
+                    _ => false,
+                }) =>
+            {
+                self.visit();
+                if self.checked_work_exhausted() {
+                    return Some(None);
+                }
+                let key = (
+                    child.id(),
+                    self.scope_id,
+                    self.source_disabled,
+                    self.integer_shadowed,
+                    self.resolve_registered_loads,
+                    false,
+                );
+                let memo = self
+                    .shared_machine_cache
+                    .get_or_insert_with(Default::default)
+                    .clone();
+                if let Some(value) = memo.borrow().get(&key).cloned() {
+                    return Some(Some(value));
+                }
+                let mut fields = Vec::with_capacity(constructor.fields.len());
+                for field in &constructor.fields {
+                    let Some(field) = self.rewrite_retained_match_child(field) else {
+                        return Some(None);
+                    };
+                    fields.push(field);
+                }
+                if self.refusal_status().is_some() {
+                    return Some(None);
+                }
+                let value = if fields == constructor.fields {
+                    child.clone()
+                } else {
+                    KernelConstructor {
+                        algebraic_type: constructor.algebraic_type.clone(),
+                        variant: constructor.variant.clone(),
+                        fields,
+                    }
+                    .into_term()
+                };
+                memo.borrow_mut().insert(key, value.clone());
+                Some(Some(value))
+            }
+            _ => None,
+        }
     }
 
     /// Exact native source equality over common constructor and match children.

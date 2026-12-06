@@ -11173,6 +11173,20 @@ impl ExecutionState {
         self
     }
 
+    /// Bind `name` to `value` as model data that hides any same-named
+    /// automatic object, rather than assigning the object the name resolves
+    /// to: a theorem's parameter names its argument, even where the program
+    /// has a live local of the same spelling.
+    pub(crate) fn with_logical_local(
+        mut self,
+        name: impl Into<BindingName>,
+        value: ProgramValue,
+    ) -> Self {
+        let program_type = value.program_type();
+        self.locals.bind_logical_typed(name, value, program_type);
+        self
+    }
+
     /// Bind an existing producer for proof-side expression lowering through
     /// the same local type/qualifier policy as `with_local`.
     pub(crate) fn with_retained_local(

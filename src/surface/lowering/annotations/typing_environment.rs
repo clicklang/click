@@ -103,6 +103,14 @@ pub(super) trait TypeScope {
     fn point_local_array_element_type(&self, _name: &str) -> Option<ProgramType> {
         None
     }
+    /// The type a C++ reference's carrier points at, from the state this
+    /// scope reads, where that state holds the carrier.
+    fn point_reference_pointee(
+        &self,
+        _carrier: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        None
+    }
 }
 
 /// The lowering context answers from the values lowering bound each name to,
@@ -531,6 +539,16 @@ impl<'a> TypingEnvironment<'a> {
             return None;
         }
         self.outer.point_local_array_element_type(name)
+    }
+
+    /// The type the C++ reference carrier `carrier` points at in the state
+    /// the scope reads. A carrier is a program binding, outside the lexical
+    /// binder namespace, so no binder here hides it.
+    pub(super) fn point_reference_pointee(
+        &self,
+        carrier: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        self.outer.point_reference_pointee(carrier)
     }
 
     pub(super) fn contract_result_in_scope(&self) -> bool {

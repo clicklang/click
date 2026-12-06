@@ -413,7 +413,10 @@ impl Declarations<'_> {
                 // element its fields are read through.
                 ProgramExpression::Variable(name) => self
                     .c_variable_type(name)
-                    .or_else(|| self.is_struct_object(name).then(struct_carrier_element)),
+                    .or_else(|| self.is_struct_object(name).then(struct_carrier_element))
+                    // A local the scope's state declares, such as one in
+                    // scope in its own initializer.
+                    .or_else(|| typing.point_local_type(name.named()?)),
                 // `&p[i]` and `&*p` point at `p`'s element: `*&p[i]` reads
                 // what `p[i]` reads, not an `int32`.
                 ProgramExpression::Index(base, _) | ProgramExpression::Load(base) => {
@@ -457,9 +460,10 @@ impl Declarations<'_> {
                 // A C++ reference's carrier is declared as a pointer to its
                 // referent.
                 .or_else(|| {
-                    name.reference_referent()
-                        .and_then(|_| self.c_variable_type(name.clone()))
+                    name.reference_referent()?;
+                    self.c_variable_type(name.clone())
                         .and_then(ProgramType::pointee_type)
+                        .or_else(|| typing.point_reference_pointee(name))
                 })
                 // A pointer global reads at its declared pointee.
                 .or_else(|| {

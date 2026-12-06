@@ -362,6 +362,7 @@ fn old_collect_spec_integer_bound_variables_inner(
             accumulator,
             item,
             body,
+            ..
         } => {
             variables.insert(*accumulator);
             variables.insert(*item);

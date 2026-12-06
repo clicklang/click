@@ -1838,6 +1838,7 @@ fn closing_goal_error(claim: &str, reason: crate::kernel::EnsureGoalRefusal) -> 
         EnsureGoalRefusal::Stopped(
             ExecutionLimit::GuardedConjunctionTooLong
             | ExecutionLimit::SymbolicPointerConditional
+            | ExecutionLimit::UnsupportedMatchArmResult { .. }
             | ExecutionLimit::UnsupportedPureFunctionResult(_),
         ) => diagnostic.with_kind(ClickErrorKind::Unsupported),
         EnsureGoalRefusal::Stopped(
@@ -4653,6 +4654,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::Mark(_)
+                                        | ProofTactic::PointLet { .. }
                                         | ProofTactic::FoldResource(_)
                                         | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)

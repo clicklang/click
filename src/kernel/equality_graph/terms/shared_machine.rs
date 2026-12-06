@@ -122,9 +122,17 @@ impl TermClasses {
                 continue;
             }
             let class = match term.node() {
+                N::Match(_) => {
+                    let node = self.intern_opaque_shared_machine(term, width);
+                    self.queue_constructor_match(
+                        node,
+                        term.clone(),
+                        super::MatchCarrier::Machine(width),
+                    );
+                    node
+                }
                 N::ThreadHandle(_)
                 | N::Fold(_)
-                | N::Match(_)
                 | N::FloatConvert { .. }
                 | N::MachineWordCall { .. } => self.intern_opaque_shared_machine(term, width),
                 N::MachineBinary {
