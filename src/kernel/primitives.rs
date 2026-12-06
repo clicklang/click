@@ -5945,6 +5945,14 @@ pub enum SpecResource {
         name: String,
         arguments: Vec<SpecExpression>,
     },
+    /// `authority(family(anchor, _, ...))`, built at evaluation by
+    /// `ResourceDescription::population_authority` from the evaluated anchor.
+    PopulationAuthority {
+        family: String,
+        anchor: Box<SpecExpression>,
+        schema: ResourceFieldSchema,
+        population_arity: Option<usize>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]

@@ -2414,6 +2414,20 @@ fn collect_resource_fact_reads_from_resource_subject(
             }
             Ok(())
         }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
+                collect_resource_fact_reads_from_contract_expression(
+                    argument,
+                    predicate_definitions,
+                    click_function_definitions,
+                    visited_predicates,
+                    visited_functions,
+                    reads,
+                    resource_name,
+                )?;
+            }
+            Ok(())
+        }
     }
 }
 

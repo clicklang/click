@@ -630,6 +630,11 @@ fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool 
         ResourceSubject::Declared { arguments, .. } => {
             arguments.iter().any(contains_old_expression)
         }
+        ResourceSubject::Authority(protected) => {
+            crate::surface::authority_subject_arguments(protected)
+                .iter()
+                .any(contains_old_expression)
+        }
     }
 }
 
@@ -802,6 +807,11 @@ fn resource_subject_contains_at_expression(resource: &ResourceSubject) -> bool {
             .chain(end.iter())
             .any(contains_at_expression),
         ResourceSubject::Declared { arguments, .. } => arguments.iter().any(contains_at_expression),
+        ResourceSubject::Authority(protected) => {
+            crate::surface::authority_subject_arguments(protected)
+                .iter()
+                .any(contains_at_expression)
+        }
     }
 }
 
@@ -1041,6 +1051,11 @@ fn collect_click_function_calls_in_resource_subject(
         }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                collect_click_function_calls(argument, calls);
+            }
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
                 collect_click_function_calls(argument, calls);
             }
         }
@@ -1829,6 +1844,21 @@ fn validate_recursive_calls_in_resource_subject(
         }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                validate_recursive_calls_in_expression(
+                    caller,
+                    argument,
+                    lower_bounds,
+                    structural_subterms,
+                    definitions,
+                    function_calls,
+                    measures,
+                    algebraic_definitions,
+                )?;
+            }
+            Ok(())
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in crate::surface::authority_subject_arguments(protected) {
                 validate_recursive_calls_in_expression(
                     caller,
                     argument,

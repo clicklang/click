@@ -5678,6 +5678,39 @@ fn evaluate_spec_resource_at_state_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<EvaluatedSpecResource>> {
+    if let SpecResource::PopulationAuthority {
+        family,
+        anchor,
+        schema,
+        population_arity,
+    } = resource
+    {
+        return Ok(evaluate_spec_retained_values_at_state_in(
+            scope,
+            std::slice::from_ref(anchor.as_ref()),
+            assumptions,
+            budget,
+        )?
+        .into_iter()
+        .filter_map(|path| {
+            let anchor = ResourceArguments::from_stored(
+                path.values
+                    .into_iter()
+                    .map(StoredResourceField::from_program),
+            );
+            // As for a memory range, a value that does not form the
+            // descriptor (here, a non-pointer anchor) yields no path.
+            let resource = ResourceDescription::population_authority(
+                family.clone(),
+                anchor,
+                schema.clone(),
+                *population_arity,
+            )
+            .ok()?;
+            Some((resource, path.facts, path.obligations))
+        })
+        .collect());
+    }
     if let SpecResource::Composite { name, arguments } | SpecResource::Token { name, arguments } =
         resource
     {
@@ -5833,7 +5866,9 @@ fn evaluate_spec_resource_at_state_in(
                 }),
             )
         }
-        SpecResource::Composite { .. } | SpecResource::Token { .. } => {
+        SpecResource::Composite { .. }
+        | SpecResource::Token { .. }
+        | SpecResource::PopulationAuthority { .. } => {
             unreachable!("retained resource arguments are evaluated above")
         }
     };

@@ -9188,6 +9188,26 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(declared_resource(*kind, name, arguments))
             }
+            ResourceSubject::Authority(protected) => {
+                let ResourceClause::Declared {
+                    name,
+                    arguments,
+                    type_schema: Some(schema),
+                    ..
+                } = protected.as_ref()
+                else {
+                    return Err("authority requires a checked resource type".into());
+                };
+                let [anchor, ..] = arguments.as_slice() else {
+                    return Err("authority requires a pointer anchor".into());
+                };
+                Ok(SpecResource::PopulationAuthority {
+                    family: name.clone(),
+                    anchor: Box::new(self.lower_contract_expression_to_spec(anchor, environment)?),
+                    schema: schema.clone(),
+                    population_arity: (arguments.len() > 1).then_some(arguments.len()),
+                })
+            }
         }
     }
 

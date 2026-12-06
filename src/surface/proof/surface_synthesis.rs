@@ -6852,6 +6852,63 @@ fn synthesize_saved_result_range_base(
     })
 }
 
+/// One argument of a declared resource, `index` of `arguments`, spelled from
+/// its retained program value or its written argument, as lowering reads it
+/// back. Composite, token and authority descriptors all raise arguments here.
+fn synthesize_resource_argument(
+    arguments: &crate::kernel::ResourceArguments,
+    index: usize,
+    name: &str,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let retained = arguments.retained_program_slot(index);
+    if let Some(value) = retained
+        && MachineIntegerType::from_program_type(value.program_type())
+            .is_some_and(|format| format.format().bits() <= 64)
+        && let Some(root) = value.producer_root()
+        && let Some(argument) = raise_written_word(
+            MachineOperandView::Shared(&root),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some(argument);
+    }
+    let written_argument = || {
+        arguments.get(index).and_then(|argument| {
+            synthesize_surface_resource_argument(
+                argument,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+    };
+    let raised = if let Some((address, address_is_provenance)) =
+        retained.and_then(|value| value.written_thin_pointer_address())
+    {
+        synthesize_resource_thin_pointer_argument(
+            &address,
+            address_is_provenance,
+            parameter_binding,
+            state,
+            bound_variables,
+            written_argument,
+        )
+    } else {
+        written_argument()
+    };
+    if raised.is_none() {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            format!("resource `{name}`: argument {index} unspelled")
+        });
+    }
+    raised
+}
+
 /// Sets the footprint entry an instance of one side of a `contains` is
 /// spelled at, and restores the outer one on drop.
 struct SynthesisFootprintEntryScope(Option<ProgramPointSelector>);
@@ -6979,50 +7036,14 @@ pub(super) fn synthesize_surface_resource_subject(
         };
         let arguments = (0..arguments.len())
             .map(|index| {
-                let retained = arguments.retained_program_slot(index);
-                if let Some(value) = retained
-                    && MachineIntegerType::from_program_type(value.program_type())
-                        .is_some_and(|format| format.format().bits() <= 64)
-                    && let Some(root) = value.producer_root()
-                    && let Some(argument) = raise_written_word(
-                        MachineOperandView::Shared(&root),
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )
-                {
-                    return Some(argument);
-                }
-                let written_argument = || {
-                    arguments.get(index).and_then(|argument| {
-                        synthesize_surface_resource_argument(
-                            argument,
-                            parameter_binding,
-                            state,
-                            bound_variables,
-                        )
-                    })
-                };
-                let raised = if let Some((address, address_is_provenance)) =
-                    retained.and_then(|value| value.written_thin_pointer_address())
-                {
-                    synthesize_resource_thin_pointer_argument(
-                        &address,
-                        address_is_provenance,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                        written_argument,
-                    )
-                } else {
-                    written_argument()
-                };
-                if raised.is_none() {
-                    crate::surface::proof::raise_lower_audit::note_reason(|| {
-                        format!("resource `{name}`: argument {index} unspelled")
-                    });
-                }
-                raised
+                synthesize_resource_argument(
+                    arguments,
+                    index,
+                    name,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
             })
             .collect::<Option<Vec<_>>>()?;
         return Some(ResourceSubject::Declared {
@@ -7031,6 +7052,40 @@ pub(super) fn synthesize_surface_resource_subject(
             arguments,
             parameter_types: Vec::new(),
         });
+    }
+    // Population authority is `authority(R(anchor))`, or
+    // `authority(R(anchor, _, ...))` for its population arity, which lowering
+    // builds back through `ResourceDescription::population_authority`.
+    if let Resource::PopulationAuthority(description) = resource {
+        let anchor = synthesize_resource_argument(
+            description.arguments(),
+            0,
+            description.family(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
+        let arity = description.population_arity().unwrap_or(1);
+        let arguments = std::iter::once(anchor)
+            .chain(std::iter::repeat_n(
+                SyntaxTerm::ResourceWildcard,
+                arity.saturating_sub(1),
+            ))
+            .collect();
+        return Some(ResourceSubject::Authority(Box::new(
+            crate::surface::ResourceClause::Declared {
+                // The checked schema declaration expansion would attach,
+                // as the descriptor retains it.
+                type_schema: Some(description.schema().clone()),
+                resource_type_arguments: Vec::new(),
+                resource_arguments: Vec::new(),
+                access: crate::surface::ResourceAccessMode::Own,
+                kind: crate::surface::ResourceKind::Token,
+                name: description.family().to_string(),
+                arguments,
+                parameter_types: Vec::new(),
+            },
+        )));
     }
     // A bound instance is its binder: `b` for `owns b: box(child)`, `r` for
     // `let { rest: r } = unfold(t)`, as the path's proof scope binds it (the

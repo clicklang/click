@@ -2746,6 +2746,16 @@ fn expand_declared_resource_subject(
                 parameter_types: info.parameter_types,
             })
         }
+        // Checked as the contract clause `owns authority(...)` is.
+        ResourceSubject::Authority(protected) => {
+            let [protected] = <[ResourceClause; 1]>::try_from(expand_resource_type_arguments(
+                "authority",
+                vec![*protected],
+                resource_definitions,
+            )?)
+            .map_err(|_| ClickError::new("authority expects exactly one resource type"))?;
+            Ok(ResourceSubject::Authority(Box::new(protected)))
+        }
         resource => Ok(resource),
     }
 }

@@ -2549,6 +2549,9 @@ pub enum ResourceSubject {
         arguments: Vec<SyntaxTerm>,
         parameter_types: Vec<InterfaceType>,
     },
+    /// `authority(R(anchor, _, ...))`: the population authority over a
+    /// family scope, spelled and checked as the contract clause is.
+    Authority(Box<ResourceClause>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -3245,6 +3248,32 @@ fn collect_current_resource_clause_variables(
     }
 }
 
+/// The arguments written in an `authority(R(...))` subject's protected
+/// type: its anchor, then a `_` for each further population argument.
+pub(crate) fn authority_subject_arguments(protected: &ResourceClause) -> &[SyntaxTerm] {
+    match protected {
+        ResourceClause::Declared { arguments, .. } => arguments,
+        _ => &[],
+    }
+}
+
+/// The `authority(R(...))` subject with each written argument of its
+/// protected type mapped by `map`; a population wildcard `_` is kept.
+pub(crate) fn map_authority_subject<E>(
+    protected: &ResourceClause,
+    mut map: impl FnMut(&SyntaxTerm) -> Result<SyntaxTerm, E>,
+) -> Result<ResourceSubject, E> {
+    let mut protected = protected.clone();
+    if let ResourceClause::Declared { arguments, .. } = &mut protected {
+        for argument in arguments.iter_mut() {
+            if !matches!(argument, SyntaxTerm::ResourceWildcard) {
+                *argument = map(argument)?;
+            }
+        }
+    }
+    Ok(ResourceSubject::Authority(Box::new(protected)))
+}
+
 fn collect_current_resource_subject_variables(
     subject: &ResourceSubject,
     names: &mut BTreeSet<String>,
@@ -3269,6 +3298,11 @@ fn collect_current_resource_subject_variables(
         }
         ResourceSubject::Declared { arguments, .. } => {
             for argument in arguments {
+                collect_current_contract_expression_variables(argument, names);
+            }
+        }
+        ResourceSubject::Authority(protected) => {
+            for argument in authority_subject_arguments(protected) {
                 collect_current_contract_expression_variables(argument, names);
             }
         }

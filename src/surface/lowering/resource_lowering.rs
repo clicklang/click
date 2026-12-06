@@ -2584,20 +2584,15 @@ fn lower_resource_clause_with_values_mode_at_entry(
                         ));
                     }
                 };
-                let description = crate::kernel::ResourceDescription::new(
-                    family.clone(),
-                    arguments.clone(),
-                    schema.clone(),
-                );
-                let description = match population_arity {
-                    Some(arity) => description
-                        .with_population_arity(arity)
-                        .map_err(ClickError::new)?,
-                    None => description,
-                };
-                return Ok(ResourceFact::own(Resource::PopulationAuthority(
-                    description,
-                )));
+                return Ok(ResourceFact::own(
+                    crate::kernel::ResourceDescription::population_authority(
+                        family.clone(),
+                        arguments.clone(),
+                        schema.clone(),
+                        population_arity,
+                    )
+                    .map_err(ClickError::new)?,
+                ));
             }
             if name == "mutex_live" {
                 let Some(mutex) = only_pointer() else {
