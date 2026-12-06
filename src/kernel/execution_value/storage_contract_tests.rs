@@ -2646,3 +2646,118 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
         );
     }
 }
+
+#[test]
+fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
+    use crate::kernel::eval::{
+        capture_load_variable_registry, restore_load_variable_registry,
+        scalar_read_for_exact_cell_at,
+    };
+    use crate::kernel::memory_history::{
+        atomic_canonicalization_term_visits, canonical_memory_deep,
+        reset_atomic_canonicalization_term_visits,
+    };
+
+    for (carrier, opposite_kind, wrap) in [
+        (
+            MachineIntegerType::Int8,
+            LoadKind::UInt8,
+            ProgramValue::Int8 as fn(OldMachineTerm) -> ProgramValue,
+        ),
+        (
+            MachineIntegerType::UInt32,
+            LoadKind::Int32,
+            ProgramValue::UInt32,
+        ),
+    ] {
+        let _session = VerificationSession::enter();
+        let unregistered = capture_load_variable_registry();
+        let ty = carrier.program_type();
+        let bytes = ty.byte_width();
+        let kind = LoadKind::of_type(ty).unwrap();
+        let source = Address::symbolic(Variable(998_924));
+        let intermediate = SymbolicMemory::local_pointer("narrow_union_source");
+        let initial = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(intermediate.base.clone(), bytes))
+            .begin_function_entry_memory();
+        let selected = initial.program_point().for_exact_read();
+        let source_word = scalar_read_for_exact_cell_at(&selected, &source, kind, bytes);
+        let expected = WrittenMachineRead::from_word(source_word.clone()).unwrap();
+        let intermediate_memory = initial
+            .memory()
+            .clone()
+            .store(intermediate.clone(), wrap(source_word.clone()));
+        let state = initial.with_memory(intermediate_memory);
+        let input =
+            scalar_read_for_exact_cell_at(&state.program_point(), &intermediate, kind, bytes);
+        let root = KernelTerm::owned_imported_scalar(ty, input);
+        let make_union = |name, observed| {
+            let address = SymbolicMemory::local_pointer(name);
+            let mut memory = SymbolicMemory::new().store_retained_union_views(
+                address.clone(),
+                bytes,
+                vec![(address.clone(), ty, root.clone().into())],
+            );
+            let key = (address, ty);
+            if observed {
+                std::sync::Arc::make_mut(&mut memory.union_cells)
+                    .insert(key.clone(), StoredMemoryValue::observed(root.clone()));
+            }
+            (memory, key)
+        };
+        let output_is_cold = |value: &StoredMemoryValue| {
+            matches!(&value.0.value, StoredProgramPayload::Machine { output, .. }
+                if output.get().is_none())
+                && value.0.word_output.get().is_none()
+        };
+        let check_read = |actual: &StoredMemoryValue| {
+            let read = actual.written_machine_read().unwrap();
+            let (point, address, read_kind) = read.written_read_parts();
+            assert!(point.written_read_key() == selected.written_read_key());
+            assert_eq!((address, read_kind), (&source, kind));
+            assert_eq!(read.identity(), expected.identity());
+            assert_eq!(actual.byte_width(), bytes);
+            assert_eq!(actual.program_type(), ty);
+        };
+
+        let (first, first_key) = make_union("narrow_memo_miss", false);
+        reset_atomic_canonicalization_term_visits();
+        let canonical = canonical_memory_deep(&first);
+        check_read(canonical.union_cells.get(&first_key).unwrap());
+        assert_eq!(atomic_canonicalization_term_visits(), 1);
+        assert!(!output_is_cold(first.union_cells.get(&first_key).unwrap()));
+
+        let opposite = crate::kernel::KernelMemoryRead::at(selected.clone(), &source)
+            .written_read(opposite_kind);
+        let original = first.union_cells.get(&first_key).unwrap();
+        assert!(original.with_memoized_narrow_read(&opposite).is_none());
+        if bytes == 4 {
+            let unrecorded =
+                crate::kernel::KernelMemoryRead::at(selected.clone(), &source.offset_by_bytes(4))
+                    .written_read(kind);
+            assert!(original.with_memoized_narrow_read(&unrecorded).is_none());
+        }
+        let registered = capture_load_variable_registry();
+        let loads = crate::kernel::interned_load_contents();
+        let exports = KernelTermExport::machine_export_count();
+        for name in ["narrow_memo_hit", "narrow_memo_restored"] {
+            let (memory, key) = make_union(name, true);
+            let canonical = canonical_memory_deep(&memory);
+            let actual = canonical.union_cells.get(&key).unwrap();
+            check_read(actual);
+            assert!(actual.is_observed());
+            let legacy = StoredMemoryValue::observed(wrap(source_word.clone()));
+            assert_eq!(actual.cmp(&legacy), std::cmp::Ordering::Equal);
+            assert_eq!(hash(actual), hash(&legacy));
+            assert!(output_is_cold(actual));
+            assert!(output_is_cold(memory.union_cells.get(&key).unwrap()));
+            assert_eq!(atomic_canonicalization_term_visits(), 1);
+            assert_eq!(crate::kernel::interned_load_contents(), loads);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+            restore_load_variable_registry(&unregistered);
+            assert!(original.with_memoized_narrow_read(&expected).is_none());
+            restore_load_variable_registry(&registered);
+        }
+    }
+}

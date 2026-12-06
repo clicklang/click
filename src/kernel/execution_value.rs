@@ -607,6 +607,35 @@ impl std::fmt::Debug for StoredMemoryValue {
     }
 }
 impl StoredMemoryValue {
+    /// The outer carrier of an exact narrow read that this cell can hold.
+    pub(in crate::kernel) fn narrow_read_carrier(
+        &self,
+        read: &WrittenMachineRead,
+    ) -> Option<MachineIntegerType> {
+        let carrier = MachineIntegerType::from_program_type(self.program_type())?;
+        let (point, address, kind) = read.written_read_parts();
+        (carrier.format().bits() <= 32
+            && kind.written_integer_format() == Some(carrier)
+            && point.read_version_id().is_some()
+            && read.identity().0.is_interned()
+            && crate::kernel::load_term_access_width_at(point, address, kind) == self.byte_width())
+        .then_some(carrier)
+    }
+
+    /// Store a checked memo result without opening the read's written output.
+    pub(in crate::kernel) fn with_memoized_narrow_read(
+        &self,
+        read: &WrittenMachineRead,
+    ) -> Option<Self> {
+        let carrier = self.narrow_read_carrier(read)?;
+        Some(Self(std::sync::Arc::new(StoredMemoryData {
+            word_output: Default::default(),
+            value: StoredProgramPayload::from_written_read(carrier, read.clone()),
+            key: Default::default(),
+            observed: self.is_observed(),
+        })))
+    }
+
     fn identity(&self) -> &ProgramStorageKey {
         self.0.key.get_or_init(|| self.0.value.key())
     }

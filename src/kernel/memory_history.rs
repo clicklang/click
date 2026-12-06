@@ -571,6 +571,11 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let union_cells = std::mem::take(&mut canonical.union_cells);
     for ((pointer, program_type), value) in union_cells.iter() {
         let key = canonicalize_pointer_loads(pointer);
+        if let Some(value) = memoized_narrow_union_read(value) {
+            std::sync::Arc::make_mut(&mut canonical.union_cells)
+                .insert((key, *program_type), value);
+            continue;
+        }
         if let Some(value) = canonicalize_stored_uint64_read(value) {
             std::sync::Arc::make_mut(&mut canonical.union_cells)
                 .insert((key, *program_type), value);
@@ -3552,6 +3557,30 @@ fn atomic_load_memo_hit<T>(
     })?;
     MemoCharge::hit(&charge);
     Some(result)
+}
+
+/// A bare read in the existing memo can go straight into a narrow union
+/// view. The ordinary decoder remains the only producer on a miss.
+fn memoized_narrow_union_read(value: &StoredMemoryValue) -> Option<StoredMemoryValue> {
+    use crate::instrumentation::{MemoCharge, without_charging};
+    use crate::kernel::WrittenWordSlot;
+
+    let (stored, charge) = without_charging(|| {
+        let input = value.written_machine_read()?;
+        value.narrow_read_carrier(input)?;
+        let (point, address, kind) = input.written_read_parts();
+        let (load, _) = input.identity();
+        let key = canonical_read_key(point, address, kind, &load);
+        ATOMIC_LOADS_CACHE.with(|cache| {
+            let cache = cache.borrow();
+            let (WrittenWordSlot::Read(result, _), charge) = cache.get(&key)? else {
+                return None;
+            };
+            Some((value.with_memoized_narrow_read(result)?, charge.clone()))
+        })
+    })?;
+    MemoCharge::hit(&charge);
+    Some(stored)
 }
 
 /// Canonicalize a union view that already owns an exact UInt64 read. Only
