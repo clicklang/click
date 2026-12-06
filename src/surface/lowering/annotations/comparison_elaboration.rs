@@ -3671,7 +3671,12 @@ impl Elaborator<'_> {
                 place: diagnostics::describe_contract_expression(&operand),
                 operand: Box::new(self.native_surface_term(*operand, typing)),
             },
-            term => SurfaceTerm::Untyped(term),
+            // A call with no C value, which no form above reads, is refused
+            // as lowering refuses the application.
+            term => match self.refusal_as_c_value(&term, typing) {
+                Some(message) => SurfaceTerm::Refused { message },
+                None => SurfaceTerm::Untyped(term),
+            },
         }
     }
 
@@ -5563,8 +5568,9 @@ impl Elaborator<'_> {
         }
     }
 
-    /// The refusal of `term` as a C value: an Integer binder, or an
-    /// application of a non-generic Click function that returns none, past
+    /// The refusal of `term` as a C value: an Integer binder, a call of a
+    /// name with no definition, or an application of a non-generic Click
+    /// function that returns none, past
     /// the checks lowering makes first (a slice operation, a specialized
     /// callback and the argument count).
     fn refusal_as_c_value(
@@ -5584,7 +5590,13 @@ impl Elaborator<'_> {
         let SyntaxTerm::Call { name, arguments } = term else {
             return None;
         };
-        let definition = self.definitions.functions.get(name)?;
+        // A name with no definition, other than a conversion lowering
+        // reads itself, is no function lowering can apply.
+        let Some(definition) = self.definitions.functions.get(name) else {
+            return integer_conversion_target(name)
+                .is_none()
+                .then(|| format!("unknown function `{name}`"));
+        };
         (definition.type_parameters().is_empty()
             && !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
