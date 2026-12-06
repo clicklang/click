@@ -1499,7 +1499,9 @@ point by the statements as written, `statement(i)`, `S.statement(j)`,
 `S.call(f, j)` and the rest, as a C proof does; Click reads them from the
 source with `syn` (`src/languages/rust/source_statements.rs`). In
 `call(f, j)`, `f` is written as a diagnostic prints it: a crate function's
-path, or a library function's path with its type arguments,
+path, an inherent method's path through its type, `call(calls::Acc::set, 0)`
+(`a_call_selector_names_an_inherent_method_by_its_path`), or a library
+function's path with its type arguments,
 `call(Box::drop<box_fields::Cell>, 1)`, `call(str::as_bytes, 0)` or
 `call(Option::unwrap<u32>, 0)`; a turbofish, `Box::drop::<box_fields::Cell>`,
 names the same instance. `Box::drop` without its type arguments selects none
