@@ -3492,8 +3492,9 @@ impl Elaborator<'_> {
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
             },
-            // A C variable with a known declared type is a typed name; one
-            // with no known type stays `Untyped`.
+            // A C variable with a known declared type is a typed name. One
+            // that nothing in scope binds is unbound, the error evaluation
+            // gives it; one bound at another kind stays `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => match self
@@ -3504,6 +3505,11 @@ impl Elaborator<'_> {
                     name,
                     ty: LeafType::Program(ty),
                 },
+                None if typing.binding_click_type(name.as_str()).is_none() => {
+                    SurfaceTerm::Refused {
+                        message: format!("unbound variable `{name}`"),
+                    }
+                }
                 None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
