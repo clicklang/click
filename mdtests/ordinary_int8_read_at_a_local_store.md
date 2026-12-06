@@ -22,14 +22,13 @@ int8 read(int8 value) {
     ensures result == value;
 } by {
     step_until(statement(5).entry);
-    mark written;
     step();
     have *p == value by close();
     have separate(memory(*q), memory(*p)) by close();
     have separate(statement(5).footprint, memory(*p)) by {
         deduce(separate(memory(*q), memory(*p)));
     }
-    have *p == at(written, *p) by {
+    have *p == at(statement(5).entry, *p) by {
         preserve(memory(*p), statement(5));
     }
     step_until(function.exit);

@@ -43,12 +43,11 @@ uint64 post(const uint8* p, uint64 n) {
    have to_integer(1u64) <= to_integer(n) by deduce(to_integer(0u64) < to_integer(n));
    have 1u64 <= n;
    have to_integer(n - 1u64) == to_integer(n) - to_integer(1u64);
-   mark before_decrement;
    step(); step();
-   have to_integer(n) == at(before_decrement, to_integer(n)) - 1 by close();
-   have to_integer(n) <= 15 by deduce(to_integer(n) == at(before_decrement, to_integer(n)) - 1, at(before_decrement, to_integer(n)) <= 15);
-   have 0 <= to_integer(n) by deduce(to_integer(n) == at(before_decrement, to_integer(n)) - 1, to_integer(1u64) <= at(before_decrement, to_integer(n)));
-   have to_integer(n) < at(before_decrement, to_integer(n)) by deduce(to_integer(n) == at(before_decrement, to_integer(n)) - 1);
+   have to_integer(n) == at(statement(0).region(1).entry, to_integer(n)) - 1 by close();
+   have to_integer(n) <= 15 by deduce(to_integer(n) == at(statement(0).region(1).entry, to_integer(n)) - 1, at(statement(0).region(1).entry, to_integer(n)) <= 15);
+   have 0 <= to_integer(n) by deduce(to_integer(n) == at(statement(0).region(1).entry, to_integer(n)) - 1, to_integer(1u64) <= at(statement(0).region(1).entry, to_integer(n)));
+   have to_integer(n) < at(statement(0).region(1).entry, to_integer(n)) by deduce(to_integer(n) == at(statement(0).region(1).entry, to_integer(n)) - 1);
    step_until(loop.back_edge);
    }
   }

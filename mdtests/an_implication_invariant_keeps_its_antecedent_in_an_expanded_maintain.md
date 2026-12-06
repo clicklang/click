@@ -38,7 +38,7 @@ uint64 f(uint64 x) {
         invariant i == 2 implies to_integer(x) * 1000000 < 1000000000;
         initialize by close();
         maintain by {
-            mark head;
+            let head = statement(1).statement(0).entry;
             step_until(loop.back_edge);
             have i == 1 implies to_integer(x) * 1000 < 1000000000;
             have i == 2 implies to_integer(x) * 1000000 < 1000000000 by {

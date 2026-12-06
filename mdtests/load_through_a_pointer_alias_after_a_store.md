@@ -49,12 +49,11 @@ void set_up_word(struct node* c) {
             step();
             step();
             have separate(memory(p->word), memory(c->up));
-            mark before_store;
             step();
             have separate(statement(2).footprint, memory(c->up)) by {
                 deduce(separate(memory(p->word), memory(c->up)));
             }
-            have c->up == at(before_store, c->up) by {
+            have c->up == at(statement(2).entry, c->up) by {
                 preserve(memory(c->up), statement(2));
             }
             have p == id;

@@ -40,36 +40,33 @@ void probe(struct node *p, struct node *q) {
             have separate(memory(q->next), memory(id->other));
             have separate(memory(q->tag), memory(id->other));
             have separate(memory(q->other), memory(id->other));
-            mark before_0;
             step();
             have separate(statement(0).footprint, memory(id->other)) by {
                 deduce(separate(memory(q->next), memory(id->other)));
             }
-            have id->other == at(before_0, id->other) by {
+            have id->other == at(statement(0).entry, id->other) by {
                 preserve(memory(id->other), statement(0));
             }
-            mark before_1;
             step();
             have separate(statement(1).footprint, memory(id->other)) by {
                 deduce(separate(memory(q->tag), memory(id->other)));
             }
-            have id->other == at(before_1, id->other) by {
+            have id->other == at(statement(1).entry, id->other) by {
                 preserve(memory(id->other), statement(1));
             }
-            have id->other == at(before_0, id->other) by {
-                rewrite(id->other, at(before_1, id->other));
+            have id->other == at(statement(0).entry, id->other) by {
+                rewrite(id->other, at(statement(1).entry, id->other));
                 close();
             }
-            mark before_2;
             step();
             have separate(statement(2).footprint, memory(id->other)) by {
                 deduce(separate(memory(q->other), memory(id->other)));
             }
-            have id->other == at(before_2, id->other) by {
+            have id->other == at(statement(2).entry, id->other) by {
                 preserve(memory(id->other), statement(2));
             }
-            have id->other == at(before_0, id->other) by {
-                rewrite(id->other, at(before_2, id->other));
+            have id->other == at(statement(0).entry, id->other) by {
+                rewrite(id->other, at(statement(2).entry, id->other));
                 close();
             }
 

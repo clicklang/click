@@ -250,7 +250,7 @@ int32 arena_init(struct arena* arena, int32 capacity) {
 
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(14).statement(0).entry;
             step();
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;

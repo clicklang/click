@@ -44,16 +44,15 @@ int32 parent(int32 *a, int32 *b, int32 n, int32 i) {
         instantiate(forall (k: int32) { 0 <= k and k < n implies defined(old(a[k])) }, i);
         close();
     }
-    mark before_call;
     let { result: r } = step(child);
-    have defined(at(before_call, a[i]));
+    have defined(at(statement(0).entry, a[i]));
     have exists (path: Path) {
-        pick(at(before_call, a[i]), path) == r
+        pick(at(statement(0).entry, a[i]), path) == r
     } by {
         close();
     }
     let rest = obtain(exists (rest: Path) {
-        pick(at(before_call, a[i]), rest) == r
+        pick(at(statement(0).entry, a[i]), rest) == r
     });
     step();
     close();

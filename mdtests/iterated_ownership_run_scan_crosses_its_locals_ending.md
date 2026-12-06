@@ -79,7 +79,7 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
 
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(4).statement(0).entry;
             let { lo: lo, hi: hi } = unfold(run);
             have hi == i by {
                 close();

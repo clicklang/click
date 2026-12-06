@@ -76,46 +76,44 @@ void probe(struct node *p, struct root *root) {
    rewrite(cursor, nid); close();
   }
   have separate(memory(cursor->left), memory(nid->right)) by { close(); }
-  mark before_detach;
   step();
   have separate(statement(7).footprint, memory(rid->left)) by {
    deduce(separate(memory(cursor->left), memory(rid->left)));
   }
-  have rid->left == at(before_detach, rid->left) by {
+  have rid->left == at(statement(7).entry, rid->left) by {
    preserve(memory(rid->left), statement(7));
   }
-  have rid->left == 0 by { rewrite(rid->left, at(before_detach, rid->left)); close(); }
+  have rid->left == 0 by { rewrite(rid->left, at(statement(7).entry, rid->left)); close(); }
   have separate(statement(7).footprint, memory(nid->right)) by {
    deduce(separate(memory(cursor->left), memory(nid->right)));
   }
-  have nid->right == at(before_detach, nid->right) by {
+  have nid->right == at(statement(7).entry, nid->right) by {
    preserve(memory(nid->right), statement(7));
   }
-  have nid->right == 0 by { rewrite(nid->right, at(before_detach, nid->right)); close(); }
+  have nid->right == 0 by { rewrite(nid->right, at(statement(7).entry, nid->right)); close(); }
   have separate(memory(rid->left), memory(near->right)) by {
    rewrite(near, rid); close();
   }
   have separate(memory(nid->right), memory(near->right)) by {
    rewrite(near, rid); close();
   }
-  mark before_attach;
   step();
   have near->right == cursor by { close(); }
   have rid->right == cursor by { rewrite(rid, near); close(); }
   have separate(statement(8).footprint, memory(rid->left)) by {
    deduce(separate(memory(rid->left), memory(near->right)));
   }
-  have rid->left == at(before_attach, rid->left) by {
+  have rid->left == at(statement(8).entry, rid->left) by {
    preserve(memory(rid->left), statement(8));
   }
-  have rid->left == 0 by { rewrite(rid->left, at(before_attach, rid->left)); close(); }
+  have rid->left == 0 by { rewrite(rid->left, at(statement(8).entry, rid->left)); close(); }
   have separate(statement(8).footprint, memory(nid->right)) by {
    deduce(separate(memory(nid->right), memory(near->right)));
   }
-  have nid->right == at(before_attach, nid->right) by {
+  have nid->right == at(statement(8).entry, nid->right) by {
    preserve(memory(nid->right), statement(8));
   }
-  have nid->right == 0 by { rewrite(nid->right, at(before_attach, nid->right)); close(); }
+  have nid->right == 0 by { rewrite(nid->right, at(statement(8).entry, nid->right)); close(); }
   step_until(function.exit); close();
  } }
  } }

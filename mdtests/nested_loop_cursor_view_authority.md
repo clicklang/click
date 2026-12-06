@@ -43,7 +43,7 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
  invariant viewable(bytes[0..8]);
  maintain by {
   have outer < 2;
-  mark outer_head;
+  let outer_head = statement(2).statement(0).entry;
   step_until(loop(1).entry);
   have chunk == bytes + (4 * outer);
   have 0 <= to_integer(4 * outer) by { deduce(0 <= outer, outer < 2); }
@@ -88,7 +88,7 @@ int32 f(const uint8* bytes) { views bytes[0..8]; ensures result == 0; } by {
     }
    }
   }
-  mark after_inner;
+  let after_inner = statement(2).statement(3).entry;
   have 0 <= outer;
   have outer < 2;
   step(); step();

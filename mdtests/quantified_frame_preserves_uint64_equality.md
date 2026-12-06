@@ -20,8 +20,7 @@ void mark(uint64 *values, int32 *visited, int32 n, int32 cur, uint64 stamp) {
     requires forall (k: int32) { 0 <= k and k < n implies values[k] == stamp };
     ensures forall (k: int32) { 0 <= k and k < n implies values[k] == stamp };
 } by {
-    mark before;
-    have at(before, forall (k: int32) { 0 <= k and k < n implies values[k] == stamp }) by close();
+    have at(statement(0).entry, forall (k: int32) { 0 <= k and k < n implies values[k] == stamp }) by close();
     have contains(memory(visited[0..n]), memory(visited[cur])) by {
         apply(click::separation::contains_element(visited, 0, n, cur));
     }
@@ -47,11 +46,11 @@ void mark(uint64 *values, int32 *visited, int32 n, int32 cur, uint64 stamp) {
                 have separate(statement(0).footprint, memory(values[k])) by {
                     deduce(separate(memory(visited[cur]), memory(values[k])));
                 }
-                have values[k] == at(before, values[k]) by {
+                have values[k] == at(statement(0).entry, values[k]) by {
                     preserve(memory(values[k]), statement(0));
                 }
-                instantiate(at(before, forall (j: int32) { 0 <= j and j < n implies values[j] == stamp }), k);
-                rewrite(values[k], at(before, values[k]));
+                instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < n implies values[j] == stamp }), k);
+                rewrite(values[k], at(statement(0).entry, values[k]));
                 close();
             }
         }

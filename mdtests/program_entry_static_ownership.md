@@ -18,12 +18,11 @@ int main() {
     ensures result == 9;
 } by {
     step();
-    mark first;
     have counter == 8u32;
     step_until(function.exit);
-    have to_integer(result) == to_integer(at(first, counter) + 1u32);
-    rewrite(to_integer(result), to_integer(at(first, counter) + 1u32));
-    rewrite(at(first, counter), 8u32);
+    have to_integer(result) == to_integer(at(statement(1).entry, counter) + 1u32);
+    rewrite(to_integer(result), to_integer(at(statement(1).entry, counter) + 1u32));
+    rewrite(at(statement(1).entry, counter), 8u32);
     close();
 }
 ```

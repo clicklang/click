@@ -64,12 +64,11 @@ struct node* caller(struct node* p, struct node* q, struct node* parent) {
     let { bits: saved_bits } = unfold(child);
     have separate(memory(p->word), memory((p as (void *) as (struct sized *))->size));
     word_metadata_separation(p, q, { b: b });
-    mark before_update;
     have ((p->word & ~3) as (struct node *)) == parent by close();
     let kept = fold(packed(p, parent), { bits: saved_bits });
     step(update, { a: a, b: b });
     unfold(kept);
-    have p->word == at(before_update, p->word) by { close(); }
+    have p->word == at(statement(0).entry, p->word) by { close(); }
     have ((p->word & ~3) as (struct node *)) == parent by { close(); }
 }
 ```

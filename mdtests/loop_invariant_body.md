@@ -29,7 +29,6 @@ int32 count() { ensures result == 3; } by {
         invariant i <= 3;
         initialize by close();
         maintain by {
-            mark iteration;
             step();
         }
     }

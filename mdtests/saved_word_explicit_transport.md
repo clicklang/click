@@ -16,12 +16,11 @@ void copy(unsigned long* slot, int32* p) {
     views *slot;
     requires ((*slot & ~1) as (int32 *)) == p;
 } by {
-    mark before;
     step();
     have separate(statement(0).region(0).footprint, memory(*slot)) by {
         deduce();
     }
-    have *(slot as (int32 **)) == at(before, *(slot as (int32 **))) by {
+    have *(slot as (int32 **)) == at(statement(0).entry, *(slot as (int32 **))) by {
         preserve(memory(*slot), statement(0).region(0));
     }
     have ((*slot & ~1) as (int32 *)) == p by {

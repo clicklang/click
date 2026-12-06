@@ -16,12 +16,11 @@ void keep(uint8* bytes, uint64 i, uint64 k) {
         apply(separation::separate_elements(bytes, i, k));
         close();
     }
-    mark before;
     step();
     have separate(statement(0).footprint, memory(*(bytes + k))) by {
         deduce(separate(memory(*(bytes + i)), memory(*(bytes + k))));
     }
-    have bytes[k] == at(before, bytes[k]) by {
+    have bytes[k] == at(statement(0).entry, bytes[k]) by {
         preserve(memory(*(bytes + k)), statement(0));
     }
     step_until(function.exit);

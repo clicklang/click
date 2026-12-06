@@ -30,14 +30,13 @@ void keep(struct pair* p, int32 x) {
     step();
     have p->tag == 42 by { close(); }
     have p->count == 17 by { close(); }
-    mark before_join;
     branch ensuring { fact 1 == 1; } { true => { step(); } false => { step(); } }
     have p->tag == 42 by { close(); }
     have p->count == 17 by { close(); }
     have p->tag == 42 by {
         have p->tag == 42 by {
             deduce(
-                at(before_join, p->tag) == 42
+                at(statement(1).entry, p->tag) == 42
             );
         }
         close();

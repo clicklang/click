@@ -57,7 +57,7 @@ int32 count_run(int32 n) {
 
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             if i < 2 {
                 branch { true => { step(); } false => { close(); } }
                 step();

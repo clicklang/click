@@ -24,7 +24,7 @@ int32 cursor(const uint8* p, int32 n) {
    have to_integer(old(n) - n + 1) <= to_integer(old(n)) by deduce(0 <= n, n <= old(n), old(n) <= 15, n > 0);
    have 0 <= to_integer(old(n) - n) by deduce(0 <= n, n <= old(n), old(n) <= 15, n > 0);
    have to_integer(old(n) - n) <= 14 by deduce(0 <= n, n <= old(n), old(n) <= 15, n > 0);
-   mark head;
+   let head = statement(0).statement(0).entry;
    step_until(loop.back_edge);
    have p == at(head, p) + 1 by close();
    have to_integer(old(n) - n) == to_integer((old(n) - at(head, n)) + 1) by deduce(

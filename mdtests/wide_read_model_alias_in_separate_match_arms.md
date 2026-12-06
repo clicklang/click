@@ -75,19 +75,17 @@ void inspect(struct node* parent, int32 side) {
                     have side == direction(Parent::Left(pid, sm)) by { rewrite(Parent::Left(pid, sm), tree_context.model); close(); }
                     have side == 1 by { unfold(direction(Parent::Left(pid, sm))); close(); }
                     let { c: c } = unfold(tree_context);
-                    mark tag_inputs;
             match c.model {
                 Pair::At(model) => {
                     have Pair::At(model) == sm;
                     unfold(c);
                     step(); step(); step();
                     have sibling == model;
-                    have parent->tag == at(tag_inputs, parent->tag);
-                    mark rotation;
+                    have parent->tag == at(statement(2).statement(0).entry, parent->tag);
                     step(copy_tag);
-                    have sibling->tag == at(rotation, parent->tag);
+                    have sibling->tag == at(statement(2).statement(2).entry, parent->tag);
                     have model->tag == sibling->tag by { close(); }
-                    have model->tag == at(rotation, parent->tag) by { rewrite(model->tag, sibling->tag); close(); }
+                    have model->tag == at(statement(2).statement(2).entry, parent->tag) by { rewrite(model->tag, sibling->tag); close(); }
                     let child = fold(cell(sibling), {model: Pair::At(model)});
                     have child.model == sm by { rewrite(child.model, Pair::At(model)); close(); }
                     let tree_context = fold(parent_at(root), { model: Parent::Left(pid, sm), c: child });
@@ -101,20 +99,18 @@ void inspect(struct node* parent, int32 side) {
                     have side == direction(Parent::Right(pid, sm)) by { rewrite(Parent::Right(pid, sm), tree_context.model); close(); }
                     have side == 0 by { unfold(direction(Parent::Right(pid, sm))); close(); }
                     let { c: c } = unfold(tree_context);
-                    mark tag_inputs;
             match c.model {
                 Pair::At(model) => {
                     have Pair::At(model) == sm;
                     unfold(c);
                     step(); step();
                     have sibling == model;
-                    have parent->tag == at(tag_inputs, parent->tag);
+                    have parent->tag == at(statement(2).statement(0).entry, parent->tag);
                     step(); // Finish the selected if continuation.
-                    mark rotation;
                     step(copy_tag);
-                    have sibling->tag == at(rotation, parent->tag);
+                    have sibling->tag == at(statement(2).statement(2).entry, parent->tag);
                     have model->tag == sibling->tag by { close(); }
-                    have model->tag == at(rotation, parent->tag) by { rewrite(model->tag, sibling->tag); close(); }
+                    have model->tag == at(statement(2).statement(2).entry, parent->tag) by { rewrite(model->tag, sibling->tag); close(); }
                     let child = fold(cell(sibling), {model: Pair::At(model)});
                     have child.model == sm by { rewrite(child.model, Pair::At(model)); close(); }
                     let tree_context = fold(parent_at(root), { model: Parent::Right(pid, sm), c: child });

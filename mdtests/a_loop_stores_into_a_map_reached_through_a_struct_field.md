@@ -54,9 +54,8 @@ void mark_all(struct arena* arena) {
             have separate(memory(arena->data[i]), memory(arena->capacity)) by {
                 apply(click::separation::separate_restrict(memory(arena->data[i]), memory(*arena), memory(arena->data[i]), memory(arena->capacity)));
             }
-            mark write;
             step();
-            have arena->capacity == at(write, arena->capacity) by {
+            have arena->capacity == at(statement(2).statement(0).entry, arena->capacity) by {
                 close();
             }
             step();

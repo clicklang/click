@@ -24,9 +24,8 @@ void probe(unsigned long *node, unsigned long *child, uint64 *out) {
         preserve(memory(*node), statement(0));
     }
     have ((load<uint64>(node) & ~1u64) as (uint64 *)) == child by { close(); }
-    mark selected;
     step();
-    have at(selected, ((load<uint64>(node) & ~1u64) as (uint64 *))) == child by { close(); }
+    have at(statement(1).entry, ((load<uint64>(node) & ~1u64) as (uint64 *))) == child by { close(); }
     have old(((load<uint64>(node) & ~1u64) as (uint64 *))) == child by { close(); }
     step_until(function.exit);
     close();

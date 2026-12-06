@@ -61,7 +61,7 @@ void with_fresh_map(int32* data, int32 capacity) {
         };
         owns occupied[0..capacity];
         maintain by {
-            mark iteration;
+            let iteration = statement(5).statement(0).entry;
             step();
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;
