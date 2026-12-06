@@ -28,15 +28,14 @@ void with_fact(struct node *parent, struct node *id) {
     requires (id->pc & 1) == 0;
     ensures id->pc == integer::uint64_wrapping_add(old(id->pc), 1u64);
 } by {
-    mark before;
     have parent->pc == id->pc by { rewrite(parent, id); close(); }
     step();
-    have id->pc == integer::uint64_wrapping_add(at(before, id->pc), 1u64) by {
-        unfold(integer::uint64_wrapping_add(at(before, id->pc), 1u64)); close();
+    have id->pc == integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64) by {
+        unfold(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
     }
-    have parent->pc == integer::uint64_wrapping_add(at(before, parent->pc), 1u64) by {
+    have parent->pc == integer::uint64_wrapping_add(at(statement(0).entry, parent->pc), 1u64) by {
         rewrite(parent->pc, id->pc);
-        rewrite(at(before, parent->pc), at(before, id->pc)); close();
+        rewrite(at(statement(0).entry, parent->pc), at(statement(0).entry, id->pc)); close();
     }
     step_until(function.exit);
 }
@@ -46,15 +45,14 @@ void with_wide_fact(struct node *parent, struct node *id) {
     requires (id->pc & 1) == 0u64;
     ensures id->pc == integer::uint64_wrapping_add(old(id->pc), 1u64);
 } by {
-    mark before;
     have parent->pc == id->pc by { rewrite(parent, id); close(); }
     step();
-    have id->pc == integer::uint64_wrapping_add(at(before, id->pc), 1u64) by {
-        unfold(integer::uint64_wrapping_add(at(before, id->pc), 1u64)); close();
+    have id->pc == integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64) by {
+        unfold(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
     }
-    have parent->pc == integer::uint64_wrapping_add(at(before, parent->pc), 1u64) by {
+    have parent->pc == integer::uint64_wrapping_add(at(statement(0).entry, parent->pc), 1u64) by {
         rewrite(parent->pc, id->pc);
-        rewrite(at(before, parent->pc), at(before, id->pc)); close();
+        rewrite(at(statement(0).entry, parent->pc), at(statement(0).entry, id->pc)); close();
     }
     step_until(function.exit);
 }
@@ -63,15 +61,14 @@ void without_fact(struct node *parent, struct node *id) {
     owns id->pc;
     ensures id->pc == integer::uint64_wrapping_add(old(id->pc), 1u64);
 } by {
-    mark before;
     have parent->pc == id->pc by { rewrite(parent, id); close(); }
     step();
-    have id->pc == integer::uint64_wrapping_add(at(before, id->pc), 1u64) by {
-        unfold(integer::uint64_wrapping_add(at(before, id->pc), 1u64)); close();
+    have id->pc == integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64) by {
+        unfold(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
     }
-    have parent->pc == integer::uint64_wrapping_add(at(before, parent->pc), 1u64) by {
+    have parent->pc == integer::uint64_wrapping_add(at(statement(0).entry, parent->pc), 1u64) by {
         rewrite(parent->pc, id->pc);
-        rewrite(at(before, parent->pc), at(before, id->pc)); close();
+        rewrite(at(statement(0).entry, parent->pc), at(statement(0).entry, id->pc)); close();
     }
     step_until(function.exit);
 }

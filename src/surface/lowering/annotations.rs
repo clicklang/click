@@ -3317,13 +3317,31 @@ pub(in crate::surface) fn elaborate_contract_range_types(
     let click_functions = ClickFunctionEnvironment::new(&[]);
     let struct_sizes = file.struct_sizes.clone();
     let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
-    for block in file.function_blocks.iter_mut().chain(
-        file.tactic_definitions
-            .iter_mut()
-            .map(TacticDefinition::function_block_mut),
-    ) {
-        let Some((_, function)) = functions.get(&block.signature.name) else {
-            continue;
+    let blocks = file
+        .function_blocks
+        .iter_mut()
+        .map(|block| (block, false))
+        .chain(
+            file.tactic_definitions
+                .iter_mut()
+                .map(|definition| (definition.function_block_mut(), false)),
+        )
+        .chain(
+            file.contract_definitions
+                .iter_mut()
+                .map(|definition| (definition.function_block_mut(), true)),
+        );
+    for (block, named_contract) in blocks {
+        // A bodiless block (`extern`, a library interface, a named
+        // contract) is read through its declared signature, as its callers
+        // read it: Click's declaration is the interface, not a C header's.
+        let external;
+        let function = match functions.get(&block.signature.name) {
+            Some((_, function)) if !named_contract && !block.is_external() => function,
+            _ => {
+                external = crate::surface::verification::external_c_function(block);
+                &external
+            }
         };
         let elaborator = Elaborator::of_function(function, definitions);
         let mut context = SpecElaborationContext::for_function_contract();
@@ -3334,7 +3352,7 @@ pub(in crate::surface) fn elaborate_contract_range_types(
         };
         for requirement in &mut block.requires {
             match requirement {
-                Requirement::LoadableSegment { segment } => declared(&context, segment),
+                Requirement::LoadableSegment { segment } => declared(&context, &mut *segment),
                 Requirement::Resource(clause) => {
                     for_each_clause_segment(clause, &mut |segment| declared(&context, segment))
                 }

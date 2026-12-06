@@ -48,13 +48,12 @@ int32 count_byte2(uint8 p[], uint8 x) {
                 }
             }
         }
-        mark second;
         branch ensuring { fact count == bytes::count(p, 0, 2, x); } {
             true => {
                 step();
                 have count == bytes::count(p, 0, 2, x) by {
                     unfold(bytes::count(p, 0, 2, x));
-                    rewrite(at(second, count), (if at(first, p[0]) == at(first, x) { 1 } else { 0 }));
+                    rewrite(at(statement(3).entry, count), (if at(first, p[0]) == at(first, x) { 1 } else { 0 }));
                     have p[1] == x by close();
                     have (if p[1] == x { 1 } else { 0 }) == 1 by close();
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
@@ -64,7 +63,7 @@ int32 count_byte2(uint8 p[], uint8 x) {
             false => {
                 have count == bytes::count(p, 0, 2, x) by {
                     unfold(bytes::count(p, 0, 2, x));
-                    rewrite(at(second, count), (if at(first, p[0]) == at(first, x) { 1 } else { 0 }));
+                    rewrite(at(statement(3).entry, count), (if at(first, p[0]) == at(first, x) { 1 } else { 0 }));
                     have p[1] != x by close();
                     have (if p[1] == x { 1 } else { 0 }) == 0 by close();
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);

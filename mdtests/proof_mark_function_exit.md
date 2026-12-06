@@ -15,12 +15,11 @@ verifying "set_value.c";
 
 int set_value(int *p) {
     owns p[0..1];
-    ensures result == at(done, p[0]);
+    ensures result == at(statement(2).exit, p[0]);
 } by {
     step();
     step();
     step();
-    mark done;
     close();
 }
 ```

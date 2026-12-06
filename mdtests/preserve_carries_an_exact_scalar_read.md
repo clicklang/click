@@ -25,10 +25,9 @@ void touch(struct Pair* p) {
     apply(click::separation::contains_refl(memory(p->first)));
     apply(click::separation::separate_restrict(memory(p->first), memory(p->second),
         memory(p->first), memory((&p->second)[0..1])));
-    mark before_store;
     step();
     have separate(statement(0).footprint, memory((&p->second)[0..1])) by {
-        deduce(at(before_store, separate(memory(p->first), memory((&p->second)[0..1]))));
+        deduce(at(statement(0).entry, separate(memory(p->first), memory((&p->second)[0..1]))));
     }
     have exact(p->second) == old(exact(p->second)) by {
         preserve(memory((&p->second)[0..1]), statement(0));

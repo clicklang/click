@@ -25,14 +25,12 @@ void caller(int32* v, int32 n, int32 i) {
     requires 0 <= n;
     owns v[0..n];
 } by {
-    mark start;
     step();
-    mark middle;
     step();
-    have 0 <= i and i < n implies at(middle, v[i]) == v[i] by {
+    have 0 <= i and i < n implies at(statement(1).entry, v[i]) == v[i] by {
         intro() { close(); }
     }
-    have 0 <= i and i < n implies v[i] == at(start, v[i]) by {
+    have 0 <= i and i < n implies v[i] == at(statement(0).entry, v[i]) by {
         intro() { close(); }
     }
     step();

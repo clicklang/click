@@ -90,7 +90,7 @@ void clear_data(struct region* region) {
         invariant forall (k: int32) { 0 <= k and k < arena->capacity implies region->arena->occupied[k] == old(region->arena->occupied[k]) };
         initialize by close();
         maintain by {
-            mark opened;
+            let opened = statement(4).statement(0).entry;
             have contains(memory(arena->data[0..arena->capacity]), memory(arena->data[i])) by {
                 apply(click::separation::contains_element(arena->data, 0, arena->capacity, i));
             }

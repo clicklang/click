@@ -193,14 +193,13 @@ struct node* rotate_left(
     have separate(memory(pivot->right), memory(node->right)) by { close(); }
     have node->augmented == old(node->augmented) by close();
     have separate(memory(node->augmented), memory(node->right)) by close();
-    mark before_right;
     step_until(statement(3).entry);
     have separate(statement(2).footprint, memory(node->left)) by {
-        deduce(at(before_right, separate(memory(node->left), memory(node->right))));
+        deduce(at(statement(2).entry, separate(memory(node->left), memory(node->right))));
     }
     have defined(node->left) by { preserve(memory(node->left), statement(2)); }
     have separate(statement(2).footprint, memory(pivot->right)) by {
-        deduce(at(before_right, separate(memory(pivot->right), memory(node->right))));
+        deduce(at(statement(2).entry, separate(memory(pivot->right), memory(node->right))));
     }
     have defined(pivot->right) by { preserve(memory(pivot->right), statement(2)); }
 
@@ -211,45 +210,44 @@ struct node* rotate_left(
     have defined(pivot->right) by { close(); }
     have separate(memory(pivot->right), memory(pivot->left)) by { close(); }
     have separate(statement(2).footprint, memory(node->augmented)) by {
-        deduce(at(before_right, separate(memory(node->augmented), memory(node->right))));
+        deduce(at(statement(2).entry, separate(memory(node->augmented), memory(node->right))));
     }
-    have node->augmented == at(before_right, node->augmented) by {
+    have node->augmented == at(statement(2).entry, node->augmented) by {
         close();
     }
     have node->augmented == old(node->augmented) by {
-        rewrite(node->augmented, at(before_right, node->augmented));
+        rewrite(node->augmented, at(statement(2).entry, node->augmented));
         close();
     }
     have separate(memory(node->augmented), memory(pivot->left)) by close();
-    mark before_left;
     step_until(statement(4).entry);
     have separate(statement(3).footprint, memory(node->left)) by {
-        deduce(at(before_left, separate(memory(node->left), memory(pivot->left))));
+        deduce(at(statement(3).entry, separate(memory(node->left), memory(pivot->left))));
     }
     have defined(node->left) by { preserve(memory(node->left), statement(3)); }
     have separate(statement(3).footprint, memory(node->right)) by {
-        deduce(at(before_left, separate(memory(node->right), memory(pivot->left))));
+        deduce(at(statement(3).entry, separate(memory(node->right), memory(pivot->left))));
     }
     have defined(node->right) by { preserve(memory(node->right), statement(3)); }
-    have node->right == at(before_left, node->right) by { preserve(memory(node->right), statement(3)); }
+    have node->right == at(statement(3).entry, node->right) by { preserve(memory(node->right), statement(3)); }
     have node->right == middle by {
-        rewrite(node->right, at(before_left, node->right));
+        rewrite(node->right, at(statement(3).entry, node->right));
         close();
     }
     have pivot->left == node by { close(); }
     have separate(statement(3).footprint, memory(pivot->right)) by {
-        deduce(at(before_left, separate(memory(pivot->right), memory(pivot->left))));
+        deduce(at(statement(3).entry, separate(memory(pivot->right), memory(pivot->left))));
     }
     have defined(pivot->right) by { preserve(memory(pivot->right), statement(3)); }
     have defined(pivot->left) by { close(); }
     have separate(statement(3).footprint, memory(node->augmented)) by {
-        deduce(at(before_left, separate(memory(node->augmented), memory(pivot->left))));
+        deduce(at(statement(3).entry, separate(memory(node->augmented), memory(pivot->left))));
     }
-    have node->augmented == at(before_left, node->augmented) by {
+    have node->augmented == at(statement(3).entry, node->augmented) by {
         close();
     }
     have node->augmented == old(node->augmented) by {
-        rewrite(node->augmented, at(before_left, node->augmented));
+        rewrite(node->augmented, at(statement(3).entry, node->augmented));
         close();
     }
     fold(shape(node));

@@ -35,7 +35,7 @@ int32 fill_tail_old_prefix_segment(int32 p[], int32 n) {
             0 <= k and k < 1 implies p[k] == old(p[k])
         };
         maintain by {
-            mark iter;
+            let iter = statement(2).statement(0).entry;
             step();
             have forall (k: int32) {
                 0 <= k and k < 1 implies p[k] == old(p[k])

@@ -138,7 +138,7 @@ int32 sum(int32 a[], int32 n) {
             }
         }
         maintain by {
-            mark iter;
+            let iter = statement(4).statement(0).entry;
             have -1000 <= a[i] and a[i] <= 1000 by {
                 instantiate(forall (k: int32) { 0 <= k and k < n implies -1000 <= a[k] and a[k] <= 1000 }, i);
                 close();

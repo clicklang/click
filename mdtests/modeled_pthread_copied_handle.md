@@ -42,13 +42,12 @@ int32 run(struct cell *p) {
     step();
     step();
     branch { true => { step(); close(); } false => {} }
-    mark created;
     step();
     step();
     step();
-    have saved == at(created, h) by close();
+    have saved == at(statement(2).entry, h) by close();
     step();
-    have saved == at(created, h) by close();
+    have saved == at(statement(2).entry, h) by close();
     step();
     step();
     close();

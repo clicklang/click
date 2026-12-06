@@ -661,7 +661,10 @@ fn build_library_selection(
             append_library_module(&mut file, module.file.clone());
         }
     }
-    let file = expand_declared_resource_clauses(file)?;
+    let mut file = expand_declared_resource_clauses(file)?;
+    // The library's contracts are bodiless: each range is elaborated from
+    // its block's declared signature.
+    crate::surface::lowering::elaborate_contract_range_types(&mut file, &BTreeMap::new());
     let theorem_index = file
         .theorem_definitions()
         .iter()

@@ -61,14 +61,13 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
         rewrite(r->next, at(statement(3).entry, r->next));
         close();
     }
-    mark call_entry;
     let {after: after} = step(helper, {before: before});
-    have separate(at(call_entry, before) * memory(p->tag), memory(r->next)) by close();
-    have contains(at(call_entry, before) * memory(p->tag), call(helper, 0).footprint) by close();
+    have separate(at(statement(4).entry, before) * memory(p->tag), memory(r->next)) by close();
+    have contains(at(statement(4).entry, before) * memory(p->tag), call(helper, 0).footprint) by close();
     apply(separation::contains_refl(memory(r->next)));
-    apply(separation::separate_restrict(at(call_entry, before) * memory(p->tag), memory(r->next),
+    apply(separation::separate_restrict(at(statement(4).entry, before) * memory(p->tag), memory(r->next),
         call(helper, 0).footprint, memory(r->next)));
-    have r->next == at(call_entry, r->next) by {
+    have r->next == at(statement(4).entry, r->next) by {
         preserve(memory(r->next), call(helper, 0));
     }
     have r->next == 0;

@@ -113,7 +113,7 @@ void probe(struct node* g, struct node* n) {
                     unfold(kept);
 
                     have n->right == saved;
-                    mark before_call;
+                    let before_call = statement(0).statement(4).entry;
                     let { after: after } =
                         step(set_word, { w: w });
 

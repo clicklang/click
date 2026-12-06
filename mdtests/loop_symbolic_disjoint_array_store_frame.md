@@ -48,7 +48,7 @@ void traverse(int32 *next, int32 *visited, int32 n, int32 from, int32 to) diverg
         owns visited[0..n];
         initialize by { close(); }
         maintain by {
-            mark iter;
+            let iter = statement(1).statement(0).entry;
             have 0 <= next[cur] and next[cur] < n by {
                 instantiate(forall (k: int32) {
                     0 <= k and k < n implies 0 <= next[k] and next[k] < n

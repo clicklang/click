@@ -39,7 +39,7 @@ uint8 fill_byte_tail(uint8 p[], int32 n) {
         invariant i >= 1 and i <= n;
         invariant first_byte(p) == old(first_byte(p));
         maintain by {
-            mark before_store;
+            let before_store = statement(2).statement(0).entry;
             unfold(first_byte(p));
             have p[0] == old(first_byte(p)) by { close(); }
             have i != 0 by { close(); }

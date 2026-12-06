@@ -43,7 +43,6 @@ int32 loop_stdlib_permutation_invariant(int32 p[3]) {
             close();
         }
         maintain by {
-            mark iteration;
             unfold(permutation::permutation(p, old(p), 0, 3));
             step();
             have i >= 0 and i <= 3;

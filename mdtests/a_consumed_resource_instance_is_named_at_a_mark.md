@@ -30,10 +30,9 @@ void caller(struct node* child, int32* slot) {
     produces c: box(child);
 } by {
     have separate(b, memory(*slot)) by { close(); }
-    mark before_call;
     let { c: c } = step(touch, { b: b });
-    have separate(at(before_call, b), memory(*slot)) by { close(); }
-    apply(separation::separate_symm(at(before_call, b), memory(*slot)));
+    have separate(at(statement(0).entry, b), memory(*slot)) by { close(); }
+    apply(separation::separate_symm(at(statement(0).entry, b), memory(*slot)));
 }
 ```
 

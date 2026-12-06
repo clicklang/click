@@ -79,9 +79,8 @@ void put(struct Node *p, struct Node *q, int32 x, uint64 stamp) {
                 }
             }
         }
-        mark joined;
-        have at(joined, child->tag) - stamp == address(id) by {
-            rewrite(at(joined, child->tag), address(id) + stamp);
+        have at(region(8).entry, child->tag) - stamp == address(id) by {
+            rewrite(at(region(8).entry, child->tag), address(id) + stamp);
             have to_integer(address(id)) + to_integer(stamp)
                 == to_integer(stamp) + to_integer(address(id)) by { close(); }
             rewrite(

@@ -40,13 +40,12 @@ void f(struct cell* root) {
 } by {
     unfold(child);
     have separate(memory((root->base.left as (void *) as (struct cell *))->value), memory(root->value));
-    mark before_store;
     step_until(function.exit);
-    have (root->base.left as (void *) as (struct cell *))->value == at(before_store, (root->base.left as (void *) as (struct cell *))->value) by {
-        have ((root->base.left as (void *)) as (struct cell *))->value == at(before_store, ((root->base.left as (void *)) as (struct cell *))->value) by {
+    have (root->base.left as (void *) as (struct cell *))->value == at(statement(0).entry, (root->base.left as (void *) as (struct cell *))->value) by {
+        have ((root->base.left as (void *)) as (struct cell *))->value == at(statement(0).entry, ((root->base.left as (void *)) as (struct cell *))->value) by {
             deduce(
-                at(before_store, ((root->base.left as (void *)) as (struct cell *))->value) ==
-                    at(before_store, ((root->base.left as (void *)) as (struct cell *))->value)
+                at(statement(0).entry, ((root->base.left as (void *)) as (struct cell *))->value) ==
+                    at(statement(0).entry, ((root->base.left as (void *)) as (struct cell *))->value)
             );
         }
         close();

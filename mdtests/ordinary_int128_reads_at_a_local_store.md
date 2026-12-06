@@ -30,14 +30,13 @@ int128 read_signed(int128 value) {
     step();
     step();
     step();
-    mark written;
     step();
     have *(&slot) == value by close();
     have separate(memory(*(&other)), memory(*(&slot))) by close();
     have separate(region(3).footprint, memory(*(&slot))) by {
         deduce(separate(memory(*(&other)), memory(*(&slot))));
     }
-    have *(&slot) == at(written, *(&slot)) by {
+    have *(&slot) == at(region(3).entry, *(&slot)) by {
         preserve(memory(*(&slot)), region(3));
     }
     step_until(function.exit);
@@ -50,14 +49,13 @@ uint128 read_unsigned(uint128 value) {
     step();
     step();
     step();
-    mark written;
     step();
     have *(&slot) == value by close();
     have separate(memory(*(&other)), memory(*(&slot))) by close();
     have separate(region(3).footprint, memory(*(&slot))) by {
         deduce(separate(memory(*(&other)), memory(*(&slot))));
     }
-    have *(&slot) == at(written, *(&slot)) by {
+    have *(&slot) == at(region(3).entry, *(&slot)) by {
         preserve(memory(*(&slot)), region(3));
     }
     step_until(function.exit);

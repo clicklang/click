@@ -140,6 +140,9 @@ struct SourceExecutionLayoutData {
     /// Exact written expressions for closure creation regions, in both directions.
     closure_regions: BTreeMap<Vec<crate::surface::SourcePathStep>, Option<usize>>,
     closure_paths: BTreeMap<usize, Vec<crate::surface::SourcePathStep>>,
+    /// How many arguments each call region passes, for refusing
+    /// `.argument(j)` past the last one.
+    call_argument_counts: BTreeMap<usize, usize>,
     /// The function each direct-call region calls, for `.call(f, j)`.
     call_targets: BTreeMap<usize, String>,
     /// The object each call region receives as each by-value aggregate
@@ -1019,6 +1022,13 @@ impl SourceExecutionLayout {
                     {
                         layout.call_numbers.insert(statement_index, *call);
                         layout.step_regions.insert(*call, statement_index);
+                    }
+                    if let ProgramStatement::CallResult { arguments, .. }
+                    | ProgramStatement::Call { arguments, .. } = statement
+                    {
+                        layout
+                            .call_argument_counts
+                            .insert(statement_index, arguments.len());
                     }
                     if let ProgramStatement::StepValue {
                         steps, expression, ..
@@ -2210,6 +2220,21 @@ impl SourceExecutionLayout {
                 .copied()
                 .flatten()
                 .ok_or_else(|| {
+                    // Past the call's last argument, say how many it passes.
+                    if let Some((SourcePathStep::ClosureArgument(argument), call_path)) =
+                        steps.split_last()
+                        && let Ok(call) = self.source_path_region(call_path, kind)
+                        && let Some(&count) = data.call_argument_counts.get(&call)
+                        && *argument >= count
+                    {
+                        return format!(
+                            "`{}` passes {count} argument{}, so `argument({argument})` names none",
+                            crate::surface::diagnostics::describe_code_region_ref(
+                                &crate::surface::CodeRegionRef::Path(call_path.to_vec())
+                            ),
+                            if count == 1 { "" } else { "s" },
+                        );
+                    }
                     format!(
                         "`{}` does not identify one closure creation",
                         crate::surface::diagnostics::describe_code_region_ref(
@@ -3545,6 +3570,7 @@ mod source_execution_layout_tests {
                 reference_binding_sites: BTreeMap::new(),
                 closure_regions: BTreeMap::new(),
                 closure_paths: BTreeMap::new(),
+                call_argument_counts: BTreeMap::new(),
                 statements,
                 assignments: BTreeMap::new(),
                 reads: Vec::new(),

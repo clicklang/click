@@ -25,8 +25,7 @@ void mark(int32 *next, int32 *visited) {
         0 <= k and k < 2 implies old(next[k]) == next[k]
     };
 } by {
-    mark entry;
-    have at(entry, forall (k: int32) {
+    have at(statement(0).entry, forall (k: int32) {
         0 <= k and k < 2 implies 0 <= next[k]
     }) by { close(); }
     have contains(memory(visited[0..1]), memory(visited[0])) by {
@@ -34,7 +33,7 @@ void mark(int32 *next, int32 *visited) {
     }
     step();
     have forall (k: int32) {
-        0 <= k and k < 2 implies next[k] == at(entry, next[k])
+        0 <= k and k < 2 implies next[k] == at(statement(0).entry, next[k])
     } by {
         intro() {
             intro() {
@@ -56,19 +55,19 @@ void mark(int32 *next, int32 *visited) {
     } by {
         intro() {
             intro() {
-                instantiate(forall (j: int32) { 0 <= j and j < 2 implies next[j] == at(entry, next[j]) }, k);
-                instantiate(at(entry, forall (j: int32) { 0 <= j and j < 2 implies 0 <= next[j] }), k);
-                rewrite(next[k], at(entry, next[k]));
+                instantiate(forall (j: int32) { 0 <= j and j < 2 implies next[j] == at(statement(0).entry, next[j]) }, k);
+                instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < 2 implies 0 <= next[j] }), k);
+                rewrite(next[k], at(statement(0).entry, next[k]));
                 close();
             }
         }
     }
     have forall (k: int32) {
-        0 <= k and k < 2 implies at(entry, next[k]) == next[k]
+        0 <= k and k < 2 implies at(statement(0).entry, next[k]) == next[k]
     } by {
         intro() {
             intro() {
-                instantiate(forall (j: int32) { 0 <= j and j < 2 implies next[j] == at(entry, next[j]) }, k);
+                instantiate(forall (j: int32) { 0 <= j and j < 2 implies next[j] == at(statement(0).entry, next[j]) }, k);
                 close();
             }
         }

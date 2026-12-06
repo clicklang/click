@@ -51,7 +51,7 @@ int32 probe_fill(int32 p[], int32 lo, int32 hi, int32 v) {
             }
         }
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             step();
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;

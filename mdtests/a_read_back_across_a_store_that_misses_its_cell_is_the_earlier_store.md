@@ -93,9 +93,8 @@ int32 global_planned(int32 u) {
     step();
     step();
     step();
-    mark before_store;
     step();
-    have u != 0 implies g[0] == at(before_store, g[0]) by {
+    have u != 0 implies g[0] == at(statement(2).region(1).entry, g[0]) by {
         if u == 0 {
             close();
         } else {
@@ -105,7 +104,7 @@ int32 global_planned(int32 u) {
             have separate(statement(2).footprint, memory(g[0])) by {
                 deduce(separate(memory(g[u]), memory(g[0])));
             }
-            have g[0] == at(before_store, g[0]) by {
+            have g[0] == at(statement(2).region(1).entry, g[0]) by {
                 preserve(memory(g[0]), statement(2));
             }
             close();
@@ -122,7 +121,6 @@ int32 global_stepped(int32 u) {
     step();
     step();
     step();
-    mark before_store;
     step();
     if u == 0 {
         step();
@@ -136,7 +134,7 @@ int32 global_stepped(int32 u) {
         have separate(statement(2).footprint, memory(g[0])) by {
             deduce(separate(memory(g[u]), memory(g[0])));
         }
-        have g[0] == at(before_store, g[0]) by {
+        have g[0] == at(statement(2).region(1).entry, g[0]) by {
             preserve(memory(g[0]), statement(2));
         }
         step();
@@ -160,9 +158,8 @@ int32 heap_planned(int32 u) {
         step();
         step();
         step();
-        mark before_store;
         step();
-        have u != 0 implies buf[0] == at(before_store, buf[0]) by {
+        have u != 0 implies buf[0] == at(statement(5).entry, buf[0]) by {
             if u == 0 {
                 close();
             } else {
@@ -172,7 +169,7 @@ int32 heap_planned(int32 u) {
                 have separate(statement(5).footprint, memory(buf[0])) by {
                     deduce(separate(memory(buf[u]), memory(buf[0])));
                 }
-                have buf[0] == at(before_store, buf[0]) by {
+                have buf[0] == at(statement(5).entry, buf[0]) by {
                     preserve(memory(buf[0]), statement(5));
                 }
                 close();
@@ -194,7 +191,6 @@ int32 heap_stepped(int32 u) {
         step();
         step();
         step();
-        mark before_store;
         step();
         if u == 0 {
             step();
@@ -209,7 +205,7 @@ int32 heap_stepped(int32 u) {
             have separate(statement(5).footprint, memory(buf[0])) by {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
-            have buf[0] == at(before_store, buf[0]) by {
+            have buf[0] == at(statement(5).entry, buf[0]) by {
                 preserve(memory(buf[0]), statement(5));
             }
             step();
@@ -234,9 +230,8 @@ int32 zeroed_heap_planned(int32 u) {
         step();
         step();
         step();
-        mark before_store;
         step();
-        have u != 0 implies buf[0] == at(before_store, buf[0]) by {
+        have u != 0 implies buf[0] == at(statement(5).entry, buf[0]) by {
             if u == 0 {
                 close();
             } else {
@@ -246,7 +241,7 @@ int32 zeroed_heap_planned(int32 u) {
                 have separate(statement(5).footprint, memory(buf[0])) by {
                     deduce(separate(memory(buf[u]), memory(buf[0])));
                 }
-                have buf[0] == at(before_store, buf[0]) by {
+                have buf[0] == at(statement(5).entry, buf[0]) by {
                     preserve(memory(buf[0]), statement(5));
                 }
                 close();

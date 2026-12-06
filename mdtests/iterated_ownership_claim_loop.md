@@ -115,7 +115,7 @@ void claim_run(int32* data, int32* occupied, int32 capacity, int32 start, int32 
             have start <= i;
             have 0 <= i;
             have i < capacity;
-            mark opened;
+            let opened = statement(2).statement(0).entry;
             step();
             step();
             have forall (k: int32) {

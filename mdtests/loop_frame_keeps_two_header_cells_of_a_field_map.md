@@ -47,7 +47,7 @@ void mark_tail(struct arena* arena, int32 end) {
         decreases end - i;
         initialize by close();
         maintain by {
-            mark before_store;
+            let before_store = statement(2).statement(0).entry;
             have i != 0 by { close(); }
             have i != 1 by { close(); }
             apply(click::separation::separate_elements(arena->occupied, i, 0));

@@ -21,8 +21,7 @@ void mark(int32 *next, int32 *visited, int32 n, int32 cur) {
     requires forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n };
     ensures forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n };
 } by {
-    mark before;
-    have at(before, forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n }) by close();
+    have at(statement(0).entry, forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] and next[k] < n }) by close();
     have contains(memory(visited[0..n]), memory(visited[cur])) by {
         apply(click::separation::contains_element(visited, 0, n, cur));
     }
@@ -48,11 +47,11 @@ void mark(int32 *next, int32 *visited, int32 n, int32 cur) {
                 have separate(statement(0).footprint, memory(next[k])) by {
                     deduce(separate(memory(visited[cur]), memory(next[k])));
                 }
-                have next[k] == at(before, next[k]) by {
+                have next[k] == at(statement(0).entry, next[k]) by {
                     preserve(memory(next[k]), statement(0));
                 }
-                instantiate(at(before, forall (j: int32) { 0 <= j and j < n implies 0 <= next[j] and next[j] < n }), k);
-                rewrite(next[k], at(before, next[k]));
+                instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < n implies 0 <= next[j] and next[j] < n }), k);
+                rewrite(next[k], at(statement(0).entry, next[k]));
                 close();
             }
         }

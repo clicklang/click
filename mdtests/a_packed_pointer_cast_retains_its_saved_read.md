@@ -14,9 +14,8 @@ void pack(uint64 *dst, uint64 *seen, uint64 *target) {
     ensures 1 == 1;
 } by {
     step();
-    mark stored;
     step();
-    have at(stored, ((load<uint64>(seen) & ~3) as (uint64 *))) == target by close();
+    have at(statement(1).entry, ((load<uint64>(seen) & ~3) as (uint64 *))) == target by close();
     step_until(function.exit); close();
 }
 ```

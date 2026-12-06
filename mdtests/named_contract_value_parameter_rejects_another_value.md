@@ -54,5 +54,5 @@ int32 caller(int32 x) {
 ```
 
 ```expect
-fail: unproved obligation: `Adds(&add3, 4)`
+fail: unproved obligation: `Adds(&add3, { amount: 4 })`
 ```

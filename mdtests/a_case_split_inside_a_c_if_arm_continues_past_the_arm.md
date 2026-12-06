@@ -48,7 +48,6 @@ int32 read_back(int32 u, int32 c) {
 } by {
     step(); step(); step(); step();
     have loc[0] == 3 by { close(); }
-    mark before_store;
     step();
     have loc[u] == 7 by { close(); }
     have loc[0] == 3 or loc[0] == 7 by {
@@ -63,16 +62,15 @@ int32 read_back(int32 u, int32 c) {
             have separate(statement(4).footprint, memory(loc[0])) by {
                 deduce(separate(memory(loc[u]), memory(loc[0])));
             }
-            have loc[0] == at(before_store, loc[0]) by {
+            have loc[0] == at(statement(4).entry, loc[0]) by {
                 preserve(memory(loc[0]), statement(4));
             }
-            have loc[0] == 3 by { rewrite(loc[0], at(before_store, loc[0])); close(); }
+            have loc[0] == 3 by { rewrite(loc[0], at(statement(4).entry, loc[0])); close(); }
             close();
         }
     }
-    mark stored;
     step();
-    have loc[0] == at(stored, loc[0]) by { close(); }
+    have loc[0] == at(statement(5).entry, loc[0]) by { close(); }
     have loc[0] == 3 or loc[0] == 7 by { close(); }
 }
 

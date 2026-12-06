@@ -42,7 +42,7 @@ uint32 sum(const uint8* bytes, uint64 length, uint64 start) {
         maintain by {
             have done <= 12u64;
             have done + 4 <= 16 by { deduce(done <= 12u64); }
-            mark head;
+            let head = statement(3).statement(0).entry;
             step_until(loop.back_edge);
             have done == at(head, done) + 4;
             have at(head, done) <= 12u64;

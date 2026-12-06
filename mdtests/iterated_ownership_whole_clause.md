@@ -61,7 +61,7 @@ void init_cells(int32* data, int32* occupied, int32 capacity) {
         };
         owns occupied[0..capacity];
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             step();
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;
@@ -114,8 +114,7 @@ void init_cells(int32* data, int32* occupied, int32 capacity) {
         close();
     }
     fold(arena_cells(data, occupied, capacity)[..]);
-    mark clause_args;
-    unfold(at(clause_args, arena_cells(data, occupied, capacity))[..]);
+    unfold(at(region(5).entry, arena_cells(data, occupied, capacity))[..]);
     fold(arena_cells(data, occupied, capacity)[..]);
     fold(arena_cells(data, occupied, capacity));
 }
@@ -135,7 +134,7 @@ void init_full(int32* data, int32* occupied, int32 capacity) {
         };
         owns occupied[0..capacity];
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             step();
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;

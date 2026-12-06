@@ -40,7 +40,6 @@ int32 f(int32 u, int32 w) {
     } else {
         step_until(statement(5).entry);
         have buf[0] == 3 by close();
-        mark before_store;
         step();
         if u == 0 {
             if w > 0 { step_until(function.exit); } else { step_until(function.exit); }
@@ -82,11 +81,11 @@ int32 f(int32 u, int32 w) {
             have separate(statement(5).footprint, memory(buf[0])) by {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
-            have buf[0] == at(before_store, buf[0]) by {
+            have buf[0] == at(statement(5).entry, buf[0]) by {
                 preserve(memory(buf[0]), statement(5));
             }
             have buf[0] == 3 by {
-                rewrite(buf[0], at(before_store, buf[0]));
+                rewrite(buf[0], at(statement(5).entry, buf[0]));
                 close();
             }
             if w > 0 { step_until(function.exit); } else { step_until(function.exit); }

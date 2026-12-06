@@ -19,7 +19,6 @@ int32 read_after_write(int32** slot, int32* target, int32* other) {
 } by {
     have separate(memory(*other), memory(*slot)) by { close(); }
     have separate(memory(*other), memory(*target)) by { close(); }
-    mark before;
     step();
     have separate(statement(0).footprint, memory(*slot)) by {
         deduce(separate(memory(*other), memory(*slot)));
@@ -27,17 +26,17 @@ int32 read_after_write(int32** slot, int32* target, int32* other) {
     have separate(statement(0).footprint, memory(*target)) by {
         deduce(separate(memory(*other), memory(*target)));
     }
-    have *slot == at(before, *slot) by {
+    have *slot == at(statement(0).entry, *slot) by {
         preserve(memory(*slot), statement(0));
     }
     have *slot == target by {
-        deduce(*slot == at(before, *slot), at(before, *slot) == target);
+        deduce(*slot == at(statement(0).entry, *slot), at(statement(0).entry, *slot) == target);
     }
-    have *target == at(before, *target) by {
+    have *target == at(statement(0).entry, *target) by {
         preserve(memory(*target), statement(0));
     }
     have *target == 7 by {
-        deduce(*target == at(before, *target), at(before, *target) == 7);
+        deduce(*target == at(statement(0).entry, *target), at(statement(0).entry, *target) == 7);
     }
     step();
 }

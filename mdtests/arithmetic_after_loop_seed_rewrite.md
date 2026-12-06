@@ -52,7 +52,7 @@ uint64 seed(uint64 word, uint64 len) {
    have to_integer(1u64) <= to_integer(len) by deduce(to_integer(0u64) < to_integer(len));
    have 1u64 <= len;
    have to_integer(len - 1u64) == to_integer(len) - to_integer(1u64);
-   mark before_decrement;
+   let before_decrement = statement(1).statement(0).entry;
    step();
    have to_integer(len) == at(before_decrement, to_integer(len)) - 1 by close();
    have to_integer(len) <= 15 by deduce(to_integer(len) == at(before_decrement, to_integer(len)) - 1, at(before_decrement, to_integer(len)) <= 15);

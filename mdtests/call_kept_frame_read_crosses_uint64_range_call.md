@@ -30,10 +30,9 @@ void f(struct node* node, struct node** root, uint64 n) {
     ensures 1 == 1;
 } by {
     step();
-    mark before;
     step();
     step();
-    have child->right == at(before, child->right);
+    have child->right == at(statement(0).region(1).entry, child->right);
     step();
     close();
 }

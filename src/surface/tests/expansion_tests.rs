@@ -8615,17 +8615,19 @@ fn serialized_loop_premises_reject_a_changed_state_or_polarity() {
     let expanded = expand_function_proof_source(source, &sources, "fill_tail").unwrap();
     verify_c_sources(&expanded, &sources).expect("serialized loop proof must reverify");
 
-    let original = "have at(loop(0).exit, i) <= at(loop(0).exit, n) by {";
+    // The invariant's conjunction stays anchored at the loop's exit; its
+    // selected conjunct is spelled in the current state after the loop.
+    let original = "have at(loop(0).exit, i) >= at(loop(0).exit, 1) and at(loop(0).exit, i) <= at(loop(0).exit, n) by {";
     assert!(expanded.contains(original), "{expanded}");
     for corrupted in [
         expanded.replacen(
             original,
-            "have at(region(3).entry, i) <= at(loop(0).exit, n) by {",
+            "have at(loop(0).exit, i) >= at(loop(0).exit, 1) and at(region(3).entry, i) <= at(loop(0).exit, n) by {",
             1,
         ),
         expanded.replacen(
             original,
-            "have not at(loop(0).exit, i) <= at(loop(0).exit, n) by {",
+            "have not (at(loop(0).exit, i) >= at(loop(0).exit, 1) and at(loop(0).exit, i) <= at(loop(0).exit, n)) by {",
             1,
         ),
     ] {
@@ -27469,10 +27471,9 @@ fn integer_let_coefficients_expand_without_normalize() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, label);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
-        assert!(
-            expanded.contains("apply(click::integer::"),
-            "{label}\n{expanded}"
-        );
+        // close()'s computed leaf decides a literal-coefficient identity
+        // itself, so the expansion may keep it as a simple `close()`; it must
+        // not fall back to `normalize()`, and the text must recheck.
         assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim_after_expansion(
