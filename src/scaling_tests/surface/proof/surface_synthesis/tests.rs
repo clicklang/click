@@ -1446,3 +1446,100 @@ fn a_scope_bound_instance_is_spelled_by_its_binder_in_one_lookup() {
     });
     assert!(work.windows(2).all(|pair| pair[0] == pair[1]), "{work:?}");
 }
+
+/// A loop-head value that no local holds now is spelled where it was
+/// introduced, `at(loop(0).head, i)`, by one index lookup. Struct-pointer
+/// parameters whose fields hold other values are not searched, however many
+/// there are; one whose field holds this very value does not spell it either,
+/// since `o->f` lowers to a read of the cell, not to the value.
+#[test]
+fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let fields = 4usize;
+    let layout = crate::languages::interface::RecordLayout::from_explicit_fields(
+        (0..fields)
+            .map(|field| {
+                (
+                    format!("f{field}"),
+                    InterfaceType::Int32,
+                    4 * field as u32,
+                    4,
+                )
+            })
+            .collect(),
+        4 * fields as u32,
+        4,
+    )
+    .unwrap();
+    let head = ProgramPointRef {
+        region: CodeRegionRef::Loop(0),
+        kind: ProgramPointKind::Head,
+    };
+    let term = OldMachineTerm::var(Variable(1_205_000));
+    let word = MachineIntegerType::Int32.value_from_term(term.clone());
+    let mut points = RecordedStates::new();
+    points.insert(
+        head.clone(),
+        ExecutionState::new().with_local("i", word.clone()),
+    );
+    let _points = SynthesisRecordedPointsScope::enter(&points);
+    let mut samples = Vec::new();
+    for owners in [1usize, 4, 16, 64] {
+        for holds in [false, true] {
+            let mut parameters = Vec::new();
+            let mut arguments = Vec::new();
+            let mut current = ExecutionState::new();
+            let mut memory = SymbolicMemory::new();
+            for owner in 0..owners {
+                let name = format!("o{owner}");
+                let block = Address::new(
+                    AddressBase::Concrete(name.clone()),
+                    AddressOffset::constant(0),
+                );
+                let pointer = ProgramValue::typed_pointer(block, ProgramType::UInt8Pointer);
+                parameters.push(
+                    crate::languages::interface::ImportedParameter::new(
+                        InterfaceType::UInt8Pointer,
+                        name.clone(),
+                        None,
+                    )
+                    .with_pointee_struct_layout("span".into(), layout.clone()),
+                );
+                arguments.push(ProgramExpression::value(pointer.clone()));
+                current = current.with_local(name.as_str(), pointer);
+                memory = memory.with_block(name.as_str(), (4 * fields) as u32);
+                for field in 0..fields {
+                    let cell = Address::new(
+                        AddressBase::Concrete(name.clone()),
+                        AddressOffset::constant(4 * field as i64),
+                    );
+                    // The last field of the last owner holds the value itself
+                    // when `holds`; every other field holds a value of its own.
+                    let value = if holds && owner + 1 == owners && field + 1 == fields {
+                        word.clone()
+                    } else {
+                        int32((1000 * owner + field) as u32)
+                    };
+                    memory = memory.store(cell, value);
+                }
+            }
+            let current = current.with_memory(memory);
+            let binding = ParameterBinding::new(&parameters, &arguments);
+            let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
+                synthesize_surface_bitvector(&term, binding, &current, &BTreeMap::new())
+            });
+            match spelled {
+                Some(SyntaxTerm::At { selector, .. }) => {
+                    assert_eq!(selector, ProgramPointSelector::from(head.clone()));
+                }
+                other => panic!("{owners} owners, holds {holds}: spelled {other:?}"),
+            }
+            samples.push((owners, holds, work));
+        }
+    }
+    let base = samples[0].2;
+    assert!(
+        samples.iter().all(|(_, _, work)| *work <= base + 4),
+        "spelling a loop-head value searched the struct owners: {samples:?}"
+    );
+}
