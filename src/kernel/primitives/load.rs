@@ -85,10 +85,11 @@ impl Load {
     /// key returns the load already interned, keeping its first point.
     pub(crate) fn at(point: ProgramPoint, cell: &Address) -> Self {
         use std::hash::{Hash, Hasher};
-        // Terms of two memory arenas never meet: an arena starts only with a
-        // verification session, which also clears this interner, and a
-        // `Load` keys a legacy point by arena id where `ProgramPoint`
-        // compared memories by content.
+        // An arena starts only with a verification session, which also
+        // clears this interner, and a `Load` keys a legacy point by arena id
+        // where `ProgramPoint` compared memories by content. Terms of an
+        // earlier arena can still meet this one's in the process-wide term
+        // interner; `Load`'s equality keeps them apart.
         #[cfg(test)]
         if point.read_version_id().is_none() && !CROSS_ARENA_LOADS.with(std::cell::Cell::get) {
             assert_eq!(
@@ -196,9 +197,15 @@ impl Load {
     }
 }
 
+/// Two loads are equal when they hold one slot and one read key. In a
+/// session one slot is one read key, so the slot decides. Two sessions can
+/// fill the same slot, since the slot comes from a hash that counts only the
+/// session's own points, and the process-wide term interner holds terms of
+/// both while an earlier session's proof is alive; the read key, whose
+/// point id carries its session's token, keeps them apart.
 impl PartialEq for Load {
     fn eq(&self, other: &Self) -> bool {
-        self.node.id == other.node.id
+        self.node.id == other.node.id && self.node.point.read_key() == other.node.point.read_key()
     }
 }
 
@@ -226,12 +233,13 @@ impl PartialOrd for Load {
 ///
 /// The point (`ProgramPoint`'s order, by memory content for a legacy point)
 /// and then the cell break ties, so they run only when two content hashes
-/// collide. One id is one point key and cell, so this agrees with equality.
-/// The id breaks only the tie of equal-content memories of two arenas, which
-/// never meet in one proof.
+/// collide. In one session one id is one point key and cell, so this agrees
+/// with equality; loads of two sessions differ in their point's token, which
+/// `ProgramPoint`'s order compares after the sequence. The id breaks only the
+/// tie of equal-content memories of two arenas, which never meet in one proof.
 impl Ord for Load {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        if self.node.id == other.node.id {
+        if self == other {
             return std::cmp::Ordering::Equal;
         }
         self.node
