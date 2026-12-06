@@ -2459,6 +2459,7 @@ impl Parser {
                     .with_kind(ClickErrorKind::Type)
                     .located_by_ambient_declaration()
             })?;
+        super::lowering::elaborate_definition_range_types(&mut file);
         super::validation::validate_click_definitions(&file).map_err(|error| {
             error
                 .with_kind(ClickErrorKind::Type)
