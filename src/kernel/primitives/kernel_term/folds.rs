@@ -29,6 +29,9 @@ pub struct KernelFold {
     pub(crate) item: Variable,
     /// Start, end, initial value, body, in that order.
     pub(crate) arguments: [KernelTerm; 4],
+    /// The accumulator's and item's written names, kept from the fold's
+    /// lowering for raising. They take no part in identity or interning.
+    pub(crate) names: FoldBinderNames,
 }
 
 enum Int32FoldBody {
@@ -62,7 +65,14 @@ impl KernelFold {
             accumulator,
             item,
             arguments,
+            names: FoldBinderNames::default(),
         })
+    }
+
+    /// This fold with the accumulator and item spelled as written.
+    pub(crate) fn with_names(mut self, names: FoldBinderNames) -> Self {
+        self.names = names;
+        self
     }
 
     fn projection_or_literal_body(&self) -> Option<Int32FoldBody> {
@@ -487,6 +497,30 @@ mod tests {
                 .export_integer(&mut KernelTermExport::default())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn folds_differing_only_in_binder_names_intern_to_one_term() {
+        let fold = |names: [&str; 2]| {
+            KernelFold::new(
+                KernelFoldIndex::Integer,
+                Variable(21),
+                Variable(22),
+                [
+                    KernelTerm::variable(KernelType::Integer, Variable(20)),
+                    KernelTerm::variable(KernelType::Integer, Variable(23)),
+                    KernelTerm::variable(KernelType::Integer, Variable(24)),
+                    KernelTerm::variable(KernelType::Integer, Variable(21)),
+                ],
+            )
+            .unwrap()
+            .with_names(names.map(BinderName::written))
+        };
+        let written = fold(["total", "i"]);
+        let renamed = fold(["sum", "k"]);
+        assert_eq!(written, renamed);
+        assert_eq!(written.clone().into_term().id(), renamed.into_term().id());
+        assert_eq!(written.names[0].as_str(), Some("total"));
     }
 
     #[test]

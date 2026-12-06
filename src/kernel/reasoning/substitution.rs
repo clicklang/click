@@ -194,6 +194,7 @@ impl<'a> BitvectorSubstitution<'a> {
                 self.fold_child(initial),
                 body,
             ],
+            names: fold.names.clone(),
         };
         result
             .simplify_machine()
@@ -6073,6 +6074,7 @@ mod spec_carrier_substitution_binder_tests {
     fn int32_fold(item: Variable, source: Variable) -> SpecExpression {
         SpecExpression::IntegerToMachine {
             value: Box::new(SpecIntegerExpression::RangeFold {
+                names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
                     start: Box::new(int32_value(source)),
                     end: Box::new(SpecExpression::value(ProgramValue::Int32(
@@ -8904,6 +8906,7 @@ fn substitute_pointer_variable_in_spec_integer(
             accumulator,
             item,
             body,
+            names,
         } => {
             let index = match index {
                 SpecIntegerRangeFoldIndex::Int32 { start, end } => {
@@ -8943,6 +8946,7 @@ fn substitute_pointer_variable_in_spec_integer(
                 accumulator: *accumulator,
                 item: *item,
                 body: Box::new(substitute_pointer_variable_in_spec_integer(body, from, to)),
+                names: names.clone(),
             }
         }
     }

@@ -2547,6 +2547,7 @@ fn evaluate_spec_integer_expression_paths_in(
             accumulator,
             item,
             body,
+            names,
         } => {
             let index_paths =
                 evaluate_spec_integer_range_fold_indices_in(scope, index, assumptions, budget)?;
@@ -2617,6 +2618,7 @@ fn evaluate_spec_integer_expression_paths_in(
                                     *accumulator,
                                     *item,
                                     body_value,
+                                    names.clone(),
                                 ),
                                 facts,
                                 obligations,
@@ -2709,6 +2711,7 @@ fn evaluate_spec_integer_expression_paths_in(
                                 *accumulator,
                                 *item,
                                 body_path.value.clone(),
+                                names.clone(),
                             ),
                             facts,
                             obligations,
@@ -11165,6 +11168,7 @@ pub(super) fn symbolic_spec_range_fold_value(
             [start, end, initial, body],
         )
         .expect("int32 fold producer")
+        .with_names([BinderName::binding(accumulator), BinderName::binding(item)])
         .into_term(),
     ))
 }

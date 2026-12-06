@@ -7064,6 +7064,7 @@ impl AnnotationLowerer<'_> {
                         accumulator: accumulator_variable,
                         item: item_variable,
                         body: Box::new(body),
+                        names: SurfaceBinder::fold_names(accumulator, item),
                     });
                 }
                 body_environment.integer_values.remove(item);
@@ -7095,6 +7096,7 @@ impl AnnotationLowerer<'_> {
                     accumulator: accumulator_variable,
                     item: item_variable,
                     body: Box::new(body),
+                    names: SurfaceBinder::fold_names(accumulator, item),
                 })
             }
             SyntaxTerm::Let {

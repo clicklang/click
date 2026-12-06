@@ -509,6 +509,7 @@ pub(in crate::kernel) fn transport_node(
                 accumulator: fold.accumulator,
                 item: fold.item,
                 arguments: <&[KernelTerm; 4]>::try_from(children).ok()?.clone(),
+                names: fold.names.clone(),
             }
             .into_term(),
             KernelTermNode::MachineIf { arguments } => {
