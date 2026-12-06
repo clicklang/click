@@ -1009,8 +1009,10 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 node => {
-                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
-                        return Some(application);
+                    match node.written_word_slot() {
+                        Some(WrittenWordSlot::Count(application, _)) => return Some(application),
+                        Some(WrittenWordSlot::Read(..)) => return None,
+                        _ => {}
                     }
                     root.written_machine_input()
                         .or_else(|| root.retained_non_call_input())?
