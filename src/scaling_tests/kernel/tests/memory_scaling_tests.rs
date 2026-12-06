@@ -381,7 +381,7 @@ fn normalizing_64_bit_allocation_tokens_in_distinct_heap_blocks_is_linear() {
     for size in SIZES {
         let _session = crate::kernel::VerificationSession::enter();
         let resources = (0..size as u64).fold(ResourceContext::new(), |resources, identity| {
-            let count = OldMachineTerm::var(Variable((1 << 40) + identity));
+            let count = OldMachineTerm::var(Variable((1 << 30) + identity));
             resources.unchecked_with_fact(ResourceFact::own_heap_allocation(
                 heap_cell(identity, 0),
                 &wide_allocation_size(&count),
@@ -546,7 +546,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
+        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 30) + identity));
         let index = OldMachineTerm::var(Variable(1 << 41));
         // The allocation's admission bound and the store's index bound.
         let assumptions = PureFactContext::new()
@@ -638,7 +638,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
+        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 30) + identity));
         let bytes = |identity: u64| {
             OldMachineTerm::uint64_multiply(count(identity), OldMachineTerm::uint64_constant(8))
         };

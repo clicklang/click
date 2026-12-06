@@ -1001,13 +1001,10 @@ mod shared_operand_tests {
                     .expect("test value admits its written operand"),
                 machine.ty(),
             );
-            if legacy
-                == Some(
-                    machine
-                        .ty()
-                        .value_from_term(machine.value().clone())
-                        .expect("test value admits its written operand"),
-                )
+            if machine
+                .ty()
+                .value_from_term(machine.value().clone())
+                .is_some_and(|candidate| legacy.as_ref() == Some(&candidate))
                 || legacy.as_ref().is_some_and(|value| {
                     crate::kernel::spec::program_value_bitvector_term(value).is_some_and(|term| {
                         term == *machine.value()
