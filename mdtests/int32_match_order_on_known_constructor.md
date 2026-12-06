@@ -69,7 +69,13 @@ theorem nested_cast() {
     ensures ((match Packet::Full(7) {
         Packet::Empty => 0,
         Packet::Full(n) => n,
-    }) as int64) < (9 as int64) by close();
+    }) as int64) < (9 as int64) by {
+        have (match Packet::Full(7) {
+            Packet::Empty => 0,
+            Packet::Full(n) => n,
+        }) == 7;
+        close();
+    }
 }
 
 ```
