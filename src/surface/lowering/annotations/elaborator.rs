@@ -1635,6 +1635,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     result_in_scope: bool,
     retained_states: Option<&RecordedStates>,
+    current_state: Option<&ExecutionState>,
     definitions: SpecDefinitions<'_>,
 ) -> ElaboratedProofClause<'s> {
     let mut declarations = Declarations::of_function(function);
@@ -1652,6 +1653,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         contract_exception_type: None,
         retained_states,
         point: None,
+        current_state,
     };
     let mut captures = BTreeSet::<QuantifierCapture>::new();
     collect_click_proposition_referenced_bindings(proposition, &mut captures);
@@ -1670,6 +1672,13 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         type_inference_failure: std::cell::RefCell::new(None),
     };
     let surface = elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&declared));
+    if crate::instrumentation::collecting_untyped_proof_clauses()
+        && format!("{surface:?}").contains("Untyped(")
+    {
+        crate::instrumentation::record_untyped_proof_clause(|| {
+            crate::surface::printing::source_click_proposition(proposition)
+        });
+    }
     ElaboratedProofClause {
         surface,
         failure: elaborator.type_inference_failure.take(),

@@ -196,6 +196,14 @@ pub(crate) enum SurfaceTerm {
         region: super::CodeRegionRef,
         ty: super::ProgramType,
     },
+    /// `R.parameter(name)`: the object the region's call receives as its
+    /// by-value aggregate parameter `name`, recorded in the function's
+    /// execution, at the type its binding declares.
+    RegionParameter {
+        region: super::CodeRegionRef,
+        name: String,
+        ty: super::ProgramType,
+    },
     /// `R.allocation`: the allocation the region's call produced, recorded
     /// in the function's execution, at that value's type.
     RegionAllocation {

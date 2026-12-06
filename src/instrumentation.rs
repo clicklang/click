@@ -2745,3 +2745,39 @@ mod checking_budget_tests {
         });
     }
 }
+
+thread_local! {
+    static UNTYPED_PROOF_CLAUSES: std::cell::RefCell<Option<std::collections::BTreeSet<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `operation`, collecting the spelling of every proof clause on this
+/// thread whose elaboration left a part `Untyped`: the census that tracks
+/// removing that form. Nothing is recorded outside such a run.
+pub fn collect_untyped_proof_clauses<R>(
+    operation: impl FnOnce() -> R,
+) -> (R, std::collections::BTreeSet<String>) {
+    let outer = UNTYPED_PROOF_CLAUSES.with(|clauses| {
+        clauses
+            .borrow_mut()
+            .replace(std::collections::BTreeSet::new())
+    });
+    let result = operation();
+    let collected = UNTYPED_PROOF_CLAUSES
+        .with(|clauses| std::mem::replace(&mut *clauses.borrow_mut(), outer))
+        .unwrap_or_default();
+    (result, collected)
+}
+
+/// Whether a census of untyped proof clauses is collecting on this thread.
+pub(crate) fn collecting_untyped_proof_clauses() -> bool {
+    UNTYPED_PROOF_CLAUSES.with(|clauses| clauses.borrow().is_some())
+}
+
+pub(crate) fn record_untyped_proof_clause(spelling: impl FnOnce() -> String) {
+    UNTYPED_PROOF_CLAUSES.with(|clauses| {
+        if let Some(clauses) = clauses.borrow_mut().as_mut() {
+            clauses.insert(spelling());
+        }
+    });
+}

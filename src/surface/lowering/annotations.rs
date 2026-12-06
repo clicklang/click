@@ -4031,6 +4031,7 @@ fn elaborate_loop_invariants<'a>(
                     &Default::default(),
                     false,
                     None,
+                    None,
                     spec_definitions,
                 ),
             );

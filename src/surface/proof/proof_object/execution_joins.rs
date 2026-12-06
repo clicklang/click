@@ -1107,6 +1107,7 @@ impl<'a> Proof<'a> {
                         &Default::default(),
                         false,
                         Some(&common_states),
+                        None,
                         context.spec_definitions,
                     ),
                 )),
