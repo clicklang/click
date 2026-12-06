@@ -4538,7 +4538,10 @@ impl Elaborator<'_> {
         second: &ResourceSubject,
         typing: &TypingEnvironment<'_>,
     ) -> Result<
-        Option<(crate::surface::SurfaceResource, crate::surface::SurfaceResource)>,
+        Option<(
+            crate::surface::SurfaceResource,
+            crate::surface::SurfaceResource,
+        )>,
         String,
     > {
         let mut resources = Vec::with_capacity(2);
@@ -4574,9 +4577,8 @@ impl Elaborator<'_> {
         else {
             return None;
         };
-        (!base_type.to_kernel_type().is_pointer()).then(|| {
-            "saved memory base must be a pointer with a known element width".to_string()
-        })
+        (!base_type.to_kernel_type().is_pointer())
+            .then(|| "saved memory base must be a pointer with a known element width".to_string())
     }
 
     pub(super) fn surface_resource(
