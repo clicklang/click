@@ -135,22 +135,22 @@ impl Elaborator<'_> {
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Separate { left, right },
-                )) => {
-                    if let Some(left) = self.surface_resource(left, typing)
-                        && let Some(right) = self.surface_resource(right, typing)
-                    {
+                )) => match self.surface_resource_pair(left, right, typing) {
+                    Ok(Some((left, right))) => {
                         *node = SurfaceProposition::Separate { left, right };
                     }
-                }
+                    Err(message) => *node = SurfaceProposition::Refused { message },
+                    Ok(None) => {}
+                },
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Contains { parent, child },
-                )) => {
-                    if let Some(parent) = self.surface_resource(parent, typing)
-                        && let Some(child) = self.surface_resource(child, typing)
-                    {
+                )) => match self.surface_resource_pair(parent, child, typing) {
+                    Ok(Some((parent, child))) => {
                         *node = SurfaceProposition::Contains { parent, child };
                     }
-                }
+                    Err(message) => *node = SurfaceProposition::Refused { message },
+                    Ok(None) => {}
+                },
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::ResourceViewable { resource },
                 )) => {
@@ -3496,6 +3496,16 @@ impl Elaborator<'_> {
                         .collect(),
                 }
             }
+            // Any other count is refused, with lowering's reason.
+            SyntaxTerm::ResourceCount(resource) => SurfaceTerm::Refused {
+                message: match *resource {
+                    ResourceClause::Declared { .. } => {
+                        "count requires R(anchor), R(anchor, _, ...), or an exact member"
+                    }
+                    _ => "`count(...)` expects a declared resource",
+                }
+                .to_string(),
+            },
             // A resource's scalar field carries the type the parser
             // resolved for it.
             SyntaxTerm::ResourceField(access)
@@ -4519,6 +4529,56 @@ impl Elaborator<'_> {
     /// terms and a saved range's element width the pointer's declared one.
     /// `None` for a segment, an operand with no native form here, or a
     /// saved range whose width lowering learns only from the lowered base.
+    /// The two resources of a `separate` or `contains`, or the reason
+    /// lowering refuses the first that it refuses, as it lowers them in
+    /// order; `Ok(None)` where elaboration types neither outcome.
+    fn surface_resource_pair(
+        &self,
+        first: &ResourceSubject,
+        second: &ResourceSubject,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<
+        Option<(crate::surface::SurfaceResource, crate::surface::SurfaceResource)>,
+        String,
+    > {
+        let mut resources = Vec::with_capacity(2);
+        for subject in [first, second] {
+            match self.surface_resource(subject, typing) {
+                Some(resource) => resources.push(resource),
+                None => {
+                    return match self.surface_resource_refusal(subject, typing) {
+                        Some(message) => Err(message),
+                        None => Ok(None),
+                    };
+                }
+            }
+        }
+        let second = resources.pop().expect("two resources");
+        let first = resources.pop().expect("two resources");
+        Ok(Some((first, second)))
+    }
+
+    /// The reason lowering refuses a resource elaboration does not type,
+    /// where elaboration knows it: saved memory whose base has a known
+    /// type that is no pointer.
+    fn surface_resource_refusal(
+        &self,
+        subject: &ResourceSubject,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<String> {
+        let ResourceSubject::SavedMemory { base, .. } = subject else {
+            return None;
+        };
+        let ClickType::Program(base_type) =
+            self.contract_expression_click_type_in_scope(base, typing, &mut Vec::new())?
+        else {
+            return None;
+        };
+        (!base_type.to_kernel_type().is_pointer()).then(|| {
+            "saved memory base must be a pointer with a known element width".to_string()
+        })
+    }
+
     pub(super) fn surface_resource(
         &self,
         subject: &ResourceSubject,
