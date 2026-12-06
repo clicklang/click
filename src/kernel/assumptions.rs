@@ -12418,12 +12418,33 @@ impl ExecutionPureFact {
         before: SymbolicMemory,
         after: crate::kernel::ProgramPoint,
         pointer: Address,
-        value: ProgramValue,
+        value: impl Into<CertifiedStoreValue>,
         authorized_range: Option<MemoryRange>,
     ) -> Self {
-        let value_equation =
-            super::memory_history::store_value_equation_at(&after, &pointer, &value)
-                .map(std::sync::Arc::new);
+        let value = value.into();
+        let value_equation = match &value {
+            CertifiedStoreValue::Native(value) => {
+                super::memory_history::store_value_equation_at(&after, &pointer, value)
+            }
+            CertifiedStoreValue::RegisteredInt64Read(value) => {
+                let (format, read) = value
+                    .exact_written_read()
+                    .expect("checked signed store operand");
+                let kind = read.written_read_parts().2;
+                let root = value
+                    .registered_signed_read_root()
+                    .expect("original signed store operand");
+                Some(super::memory_history::store_machine_equation_at(
+                    &after,
+                    &pointer,
+                    format,
+                    kind,
+                    value.byte_width(),
+                    MachineOperandView::Shared(root),
+                ))
+            }
+        }
+        .map(std::sync::Arc::new);
         let after_point = after.clone();
         let after = after.seen_memory().memory().clone();
         // A store's fact claims nothing: the store payload is the record.

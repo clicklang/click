@@ -717,7 +717,7 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
 pub(in crate::kernel) fn add_memory_store_obligation(
     state: &ExecutionState,
     pointer: &Address,
-    value: &ProgramValue,
+    value: &CertifiedStoreValue,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProofObligation>> {

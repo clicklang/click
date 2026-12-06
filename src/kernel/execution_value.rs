@@ -774,6 +774,45 @@ impl StoredMemoryValue {
         };
         stored.with_observed(self.is_observed())
     }
+    pub(in crate::kernel) fn from_registered_signed_read(value: &ExecutionValue) -> Option<Self> {
+        let root = value.shared()?;
+        if root.ty() != &KernelType::Program(ProgramType::Int64) {
+            return None;
+        }
+        let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+            return None;
+        };
+        let carrier = MachineIntegerType::Int64;
+        if !read.is_registered_at_format(carrier) {
+            return None;
+        }
+        Some(Self(std::sync::Arc::new(StoredMemoryData {
+            word_output: Default::default(),
+            value: StoredProgramPayload::Machine {
+                carrier,
+                written: WrittenMachineProducer::Read {
+                    read: read.clone(),
+                    root: std::sync::OnceLock::from(Some(root.clone())),
+                },
+                output: Default::default(),
+            },
+            key: Default::default(),
+            observed: false,
+        })))
+    }
+
+    pub(in crate::kernel) fn registered_signed_read_root(&self) -> Option<&KernelTerm> {
+        let StoredProgramPayload::Machine {
+            carrier: MachineIntegerType::Int64,
+            written: WrittenMachineProducer::Read { root, .. },
+            ..
+        } = &self.0.value
+        else {
+            return None;
+        };
+        root.get()?.as_ref()
+    }
+
     pub(in crate::kernel) fn with_checked_machine_read(
         &self,
         producer: &StoredMachineTerm,

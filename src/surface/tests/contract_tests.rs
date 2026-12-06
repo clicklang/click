@@ -3777,6 +3777,63 @@ fn an_integer_model_field_raises_as_its_field() {
     }
 }
 
+/// A model field a tactic minted and a `fold` then moved into another
+/// instance raises as the field of the instance the move recorded:
+/// `whole.tag`, read in the binder that received it. The contract input it
+/// equals is spelled by its own binder, `child.tag`, which still names that
+/// value after the fold consumed it.
+#[test]
+fn a_moved_model_field_raises_as_the_field_it_was_moved_to() {
+    let lines = model_field_audit_lines("mdtests/stored_pointer_child_survives_resource_unfold.md");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("same\t") && line.contains("whole.tag == child.tag")),
+        "the moved value is spelled by its holder: {lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+}
+
+/// A model field a call minted, then assigned by a later call that keeps the
+/// instance, raises at the point that names its mint:
+/// `at(statement(0).exit, model.total)`, which lowers back to the value the
+/// first call minted while the bare `model.total` names the new one.
+#[test]
+fn a_reassigned_model_field_raises_where_it_was_minted() {
+    let lines = model_field_audit_lines(
+        "mdtests/a_model_field_reassigned_after_its_call_is_read_where_minted.md",
+    );
+    assert!(
+        lines.iter().any(|line| line.starts_with("same\t")
+            && line
+                .contains("(model.total : Integer) == (at(statement(0).exit, model.total) + 1)")),
+        "the earlier value is spelled at its mint: {lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+}
+
+fn model_field_audit_lines(fixture: &str) -> Vec<String> {
+    let (source, programs) = super::expansion_tests::mdtest_sources(fixture);
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    })
+}
+
+fn assert_every_record_round_trips(lines: &[String]) {
+    let differing = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every record round-trips: {differing:#?}"
+    );
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
