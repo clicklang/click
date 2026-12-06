@@ -37,6 +37,7 @@ pub(super) fn raise_match(
             shared_declaration_variable,
             shared_declaration_slice,
             |body| raise_kernel_term(body, parameter_binding, state, bound_variables),
+            |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
         )?;
         Some(SyntaxTerm::AlgebraicMatch {
             scrutinee: Box::new(scrutinee),
@@ -165,6 +166,7 @@ fn raise_arms<'a, T: 'a, D: 'a>(
     declaration_variable: impl Fn(&D) -> Option<(BindingCarrier, Variable)>,
     declaration_slice: impl Fn(&D) -> Option<crate::kernel::SliceElement>,
     raise_body: impl Fn(&T) -> Option<SyntaxTerm>,
+    name_is_free: impl Fn(&str) -> bool,
 ) -> Option<Vec<crate::surface::AlgebraicMatchArm>> {
     let mut arms = Vec::with_capacity(inputs.len());
     for (variant, binding_names, declarations, body) in inputs {
@@ -177,7 +179,7 @@ fn raise_arms<'a, T: 'a, D: 'a>(
                 BindingCarrier::Integer => folds::BinderCarrier::Integer,
                 BindingCarrier::Algebraic => folds::BinderCarrier::Algebraic,
             };
-            let name = folds::marker(binding_names.get(index));
+            let name = folds::written_or_fresh(binding_names.get(index), &name_is_free);
             scopes
                 .0
                 .push(folds::Binding::enter((carrier, variable), name.clone()));
@@ -229,6 +231,7 @@ pub(super) fn raise_machine_match(
                 _ => None,
             },
             |body| synthesize_surface_bitvector(body, parameter_binding, state, bound_variables),
+            |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
         )?;
         Some(SyntaxTerm::AlgebraicMatch {
             scrutinee: Box::new(expression),
@@ -311,6 +314,13 @@ mod tests {
         }
     }
 
+    /// Whether `body` is a reference to `binder`: a bitvector position
+    /// spells it as a program variable, any other as `binder.reference()`.
+    fn names_binder(body: &SyntaxTerm, binder: &SurfaceBinder) -> bool {
+        *body == binder.reference()
+            || *body
+                == SyntaxTerm::ProgramExpression(ProgramExpression::Variable(binder.clone().into()))
+    }
     #[test]
     fn common_match_surface_retains_each_result_carrier_and_typed_binding() {
         let variable = Variable(991950);
@@ -425,17 +435,18 @@ mod tests {
                 let [payload] = arm.bindings.as_slice() else {
                     panic!("one payload")
                 };
-                assert_eq!(arm.body, payload.reference());
+                assert!(names_binder(&arm.body, payload));
             }
             let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = result else {
                 panic!()
             };
             assert_eq!(*scrutinee, SyntaxTerm::Binding("payload".into()));
+            // The arm keeps the name written on it.
             assert!(matches!(
                 arms[0].bindings.as_slice(),
-                [SurfaceBinder::Generated(_)]
+                [SurfaceBinder::Written(name)] if name == "item"
             ));
-            assert_eq!(arms[0].body, arms[0].bindings[0].reference());
+            assert!(names_binder(&arms[0].body, &arms[0].bindings[0]));
             assert!(folds::scoped_binder_name(folds::BinderCarrier::Algebraic, variable).is_none());
             assert!(folds::binder_name(true, variable).is_none());
             assert!(folds::binder_name(false, variable).is_none());
@@ -495,11 +506,12 @@ mod tests {
         let SyntaxTerm::AlgebraicMatch { arms, .. } = &result else {
             panic!()
         };
-        assert!(
-            arms[0]
-                .bindings
-                .iter()
-                .all(|name| matches!(name, SurfaceBinder::Generated(_)))
+        // `item` already names a free variable of the body, so that binder is
+        // fresh; `integer_item` shadows nothing and keeps its written name.
+        assert!(matches!(arms[0].bindings[0], SurfaceBinder::Generated(_)));
+        assert_eq!(
+            arms[0].bindings[1],
+            SurfaceBinder::Written("integer_item".into())
         );
         assert_ne!(arms[0].bindings[0], arms[0].bindings[1]);
         let text = crate::surface::diagnostics::describe_contract_expression(&result);
