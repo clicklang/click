@@ -307,6 +307,22 @@ pub(crate) fn rewrite_source_is_null_pointer(equality: &Proposition) -> bool {
     })
 }
 
+/// Whether a 64-bit equality is the canonical pointer alignment atom: one
+/// operand masks a pointer's address word, the other is zero.
+fn is_word64_pointer_alignment([left, right]: [MachineOperandView<'_>; 2]) -> bool {
+    let zero = |word: MachineOperandView<'_>| {
+        word.uint64_constant() == Some(0) || word.int64_constant() == Some(0)
+    };
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(masked, other)| {
+            zero(other)
+                && masked
+                    .pointer_alignment(MachineOperandView::integer_address)
+                    .is_some()
+        })
+}
+
 pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(condition, truth) = equality {
         if !truth {
@@ -318,6 +334,13 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
         let view = condition.producer_view();
         if let Some((format, CompareRelation::Equal, [a, b])) = view.comparison() {
             if format.format().bits() > 32 && format != MachineIntegerType::Int64 {
+                return None;
+            }
+            // A pointer alignment `(p as uint64 & m) == 0` is one atom with
+            // no written orientation: either spelling lowers to the masked
+            // word first. Its reverse is a term no spelling lowers to, so a
+            // `rewrite` written for it would not replay.
+            if is_word64_pointer_alignment([a, b]) {
                 return None;
             }
             return Some(Proposition::condition_is(
@@ -2994,6 +3017,30 @@ mod tests {
             true,
         );
         assert!(!rewrite_source_is_null_pointer(&equality));
+    }
+
+    #[test]
+    fn a_pointer_alignment_atom_has_no_reverse() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(991_961));
+        let aligned =
+            Proposition::condition_is(StoredConditionTerm::pointer_aligned(pointer, 8), true);
+        assert!(reverse_equality(&aligned).is_none());
+
+        // A plain 64-bit word equality with zero keeps its reverse.
+        let format = MachineIntegerType::Int64;
+        let word = KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(991_962));
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [word, zero],
+            ))
+            .unwrap(),
+            true,
+        );
+        assert!(reverse_equality(&equality).is_some());
     }
 
     #[test]
