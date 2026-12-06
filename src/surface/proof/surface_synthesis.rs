@@ -5461,12 +5461,33 @@ fn raise_machine_binary(
         MachineBinaryOp::Multiply => SyntaxTerm::Multiply(left, right),
         MachineBinaryOp::Divide => SyntaxTerm::Divide(left, right),
         MachineBinaryOp::Remainder => SyntaxTerm::Remainder(left, right),
-        MachineBinaryOp::ShiftLeft => SyntaxTerm::ShiftLeft(left, right),
-        MachineBinaryOp::ShiftRight => SyntaxTerm::ShiftRight(left, right),
+        MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
+            raise_machine_shift(format, operator, left, right)
+        }
         MachineBinaryOp::BitwiseAnd => SyntaxTerm::BitwiseAnd(left, right),
         MachineBinaryOp::BitwiseOr => SyntaxTerm::BitwiseOr(left, right),
         MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),
     })
+}
+
+/// Spell a machine shift from its own format. C promotes an operand narrower
+/// than 32 bits before shifting, so only Rust's `<<`/`>>`, which keep the
+/// left operand's width, produce an 8- or 16-bit shift; it raises to the Rust
+/// shift, which lowers back to that node. Wider shifts lower identically from
+/// either spelling and keep the C one.
+fn raise_machine_shift(
+    format: MachineIntegerType,
+    operator: MachineBinaryOp,
+    left: Box<SyntaxTerm>,
+    right: Box<SyntaxTerm>,
+) -> SyntaxTerm {
+    let narrow = format.format().bits() < 32;
+    match (operator, narrow) {
+        (MachineBinaryOp::ShiftLeft, true) => SyntaxTerm::RustShiftLeft(left, right),
+        (MachineBinaryOp::ShiftRight, true) => SyntaxTerm::RustShiftRight(left, right),
+        (MachineBinaryOp::ShiftLeft, false) => SyntaxTerm::ShiftLeft(left, right),
+        _ => SyntaxTerm::ShiftRight(left, right),
+    }
 }
 
 fn raise_integer_operation(
@@ -9497,7 +9518,10 @@ fn synthesize_surface_bitvector_unaudited(
             },
         }),
         OldMachineTerm::RetainedBinary {
-            op, left, right, ..
+            op,
+            format,
+            left,
+            right,
         } => {
             let (left, right) = binary(left, right)?;
             Some(match op {
@@ -9506,8 +9530,9 @@ fn synthesize_surface_bitvector_unaudited(
                 MachineBinaryOp::Multiply => SyntaxTerm::Multiply(left, right),
                 MachineBinaryOp::Divide => SyntaxTerm::Divide(left, right),
                 MachineBinaryOp::Remainder => SyntaxTerm::Remainder(left, right),
-                MachineBinaryOp::ShiftLeft => SyntaxTerm::ShiftLeft(left, right),
-                MachineBinaryOp::ShiftRight => SyntaxTerm::ShiftRight(left, right),
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight => {
+                    raise_machine_shift(*format, *op, left, right)
+                }
                 MachineBinaryOp::BitwiseAnd => SyntaxTerm::BitwiseAnd(left, right),
                 MachineBinaryOp::BitwiseOr => SyntaxTerm::BitwiseOr(left, right),
                 MachineBinaryOp::BitwiseXor => SyntaxTerm::BitwiseXor(left, right),
