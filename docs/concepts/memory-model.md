@@ -680,9 +680,10 @@ carries function-entry memory. Both carry the same C pointer value unless the
 pointer variable itself changed.
 
 Freeing an allocation ends its lifetime only in the current and later states. A load
-inside `old(...)` remains a historical entry-state value when the entry
-permissions and bounds justified that load; the corresponding current-state
-load is still rejected as use-after-free.
+inside `old(...)` remains a historical entry-state value. A proof term's load is
+a logical read, which needs no permission in its state; only a load the state
+shows freed or ended is refused, so the corresponding current-state load is
+rejected as use-after-free.
 
 ## Write footprints and frames
 

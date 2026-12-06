@@ -2233,7 +2233,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
             field: "rank".into(),
             field_index: 0,
             click_type: Some(ClickType::Program(InterfaceType::Int32)),
-            point_scoped: false,
+            point_scope: crate::surface::PointScope::Lexical,
         }),
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
     };

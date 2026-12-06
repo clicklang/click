@@ -270,9 +270,11 @@ can be applied; see
 ensures result == old(p[0]);
 ```
 
-This is how postconditions talk about preservation or change. The expression
-inside `old(...)` still needs to be meaningful in the entry state, so memory
-viewability and permission requirements still matter.
+This is how postconditions talk about preservation or change. A proof term's
+read is a logical read: inside `old(...)` or `at(point, ...)` it is the value
+the cell has in that state, and it needs no viewability or permission there.
+A read of memory the state shows freed or ended is refused with "the
+proposition reads memory this state shows freed or ended".
 
 ## Field resources
 

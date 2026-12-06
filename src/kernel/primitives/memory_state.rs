@@ -9535,6 +9535,20 @@ impl ExecutionState {
         }
     }
 
+    /// The value `identity` last held on this path before it was retired:
+    /// one lookup. Only a proof term's `at(point, ...)` reads it; contract
+    /// evaluation reads held instances only. This never grants ownership.
+    pub(crate) fn retired_resource_instance(
+        &self,
+        identity: impl Into<InstanceRef>,
+    ) -> Option<&ResourceInstance> {
+        let identity = match identity.into() {
+            InstanceRef::Body => self.resource_bindings.as_ref()?.body()?,
+            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+        };
+        self.resources.retired_instance(identity)
+    }
+
     /// Model reads may use an opening's captured fields. Resource operations
     /// use the separate live-instance lookup.
     pub(crate) fn projected_resource_field(

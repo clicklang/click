@@ -12119,7 +12119,7 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
             click_type: Some(ClickType::Program(
                 crate::surface::generics::interface_type_from_program_type(interface_type),
             )),
-            point_scoped: false,
+            point_scope: crate::surface::PointScope::Lexical,
         }))
     };
     if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {
@@ -12542,7 +12542,7 @@ fn synthesize_surface_algebraic_unaudited(
                     click_type: Some(ClickType::Algebraic(surface_algebraic_type(
                         &term.algebraic_type,
                     )?)),
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }))
             };
             if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {

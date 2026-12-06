@@ -2496,10 +2496,23 @@ pub struct ResourceFieldAccess {
     field: String,
     field_index: usize,
     click_type: Option<ClickType>,
-    /// Written inside `at(point, ..)` with an owner name whose block had
-    /// ended: lowering takes the instance from the names in scope at the
-    /// point, and `identity` is the parser's placeholder of the same resource.
-    point_scoped: bool,
+    /// Which names `owner` is read in.
+    point_scope: PointScope,
+}
+
+/// The names a resource field's owner is read in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum PointScope {
+    /// Outside `at(point, ..)`: the lexical binding, `identity`.
+    Lexical,
+    /// Inside `at(point, ..)`, with an owner name bound here: the instance
+    /// the name named in the proof scope at the point, if it named one
+    /// there, else the lexical binding, `identity`.
+    PointThenLexical,
+    /// Inside `at(point, ..)`, with an owner name whose block had ended:
+    /// only the names in scope at the point; `identity` is the parser's
+    /// placeholder of the same resource.
+    PointOnly,
 }
 
 impl ResourceFieldAccess {

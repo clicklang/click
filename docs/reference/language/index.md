@@ -4171,23 +4171,39 @@ block has ended is refused with "unknown point name"
 `mdtests/a_point_let_cannot_take_a_c_variable_name.md`). Expansion writes each
 use as the point itself and keeps the `let` line.
 
-For a named instance, `at(point, name)` names the instance as it was held at
-that point. It is how a proof names an instance a call has since consumed,
-which the current state no longer holds.
-A point where the path did not hold `name` is refused with "resource instance `name`
-is not owned at this state"
+For a named instance, `at(point, name)` and `at(point, name.field)` read the
+instance as it was at that point. It is how a proof names an instance a call
+has since consumed, which the current state no longer holds. Each case is one
+lookup:
+
+1. The state at `point` holds the instance: its value there.
+2. The path retired the instance (consumed, unfolded, freed or passed to a
+   call) at or before `point`: the value it last held. A retired instance's
+   fields no longer change, so this is its value at `point`.
+3. The instance was introduced at `point`'s program point after the state
+   there was recorded, by a loop head, a join or a contract entry: its current
+   value. An instance a call returns or produces exists only after the call.
+4. Otherwise the instance did not exist yet at `point`, which is refused with
+   "`name` did not exist yet at `point`; it was introduced at `<point>`",
+   naming where it starts to exist.
+
+A read never grants ownership: `at(point, name)` used as a resource names the
+instance's value, not a resource the proof holds
 (`mdtests/a_consumed_resource_instance_is_named_at_a_mark.md`,
-`mdtests/a_resource_instance_is_not_named_at_a_mark_where_it_is_not_held.md`).
+`mdtests/at_a_point_reads_the_last_value_of_an_instance_retired_before_it.md`,
+`mdtests/at_a_point_before_an_instance_exists_names_where_it_is_introduced.md`).
 
 Inside `at(point, ...)`, a resource instance name is read in the scope it had
-at `point`. A name bound inside a proof block, which ends with its block, can
+at `point` where it had one there, and otherwise in the scope where `at` is
+written. A name bound inside a proof block, which ends with its block, can
 therefore still be read as `at(point, name.field)` at a point inside that
 block. Where the name was bound in several ended blocks, each point reads the
-binding it was taken under. A point taken outside the block is refused with
+binding it was taken under. A name whose block has ended, at a point taken
+outside the block, is refused with
 "the resource instance `name` is not in scope at `point`"
 (`mdtests/at_a_point_reads_an_instance_name_whose_block_has_ended.md`,
 `mdtests/at_a_point_before_an_instance_name_s_block_is_refused.md`). A name
-still in scope where `at` is written reads its current binding. A point inside
+rebound since `point` reads the instance it named at `point`. A point inside
 one arm of a two-arm join is not kept past the join unless both arms recorded
 it alike, so such a point is read inside the arm.
 
