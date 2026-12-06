@@ -5812,10 +5812,12 @@ fn check_local_read_versions(value_type: ProgramType, disjoint_type: ProgramType
             MachineIntegerType::from_program_type(value_type).unwrap(),
             read,
         );
-        assert!(
-            matches!(root.node(), crate::kernel::KernelTermNode::MemoryLoad { point, .. }
-            if point.id() == write.program_point_id())
-        );
+        let (selected, address, kind) = crate::kernel::MachineOperandView::Shared(&root)
+            .written_read_parts()
+            .expect("the lowered operand retains its selected read");
+        assert_eq!(selected.id(), write.program_point_id());
+        assert_eq!(address, &slot);
+        assert_eq!(kind, load_kind);
         let raised = raise_kernel_term(
             &root,
             ParameterBinding::default(),
