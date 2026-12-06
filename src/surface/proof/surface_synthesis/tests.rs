@@ -9953,7 +9953,9 @@ fn machine_arithmetic_round_trips_after_checked_rewrite() {
                 let value = match format {
                     T::Int32 => ProgramValue::Int32(value),
                     T::UInt32 => ProgramValue::UInt32(value),
-                    T::Int64 => ProgramValue::Int64(value),
+                    T::Int64 => {
+                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
+                    }
                     T::UInt64 => {
                         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
                     }
