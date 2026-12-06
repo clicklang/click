@@ -462,9 +462,11 @@ impl Elaborator<'_> {
                 Some(ClickType::Integer)
             }
             // The built-in conversion of an Integer to a natural number.
-            SyntaxTerm::Call { name, arguments } if name == "to_nat" && arguments.len() == 1 => Some(
-                ClickType::Algebraic(crate::surface::AlgebraicTypeApplication::concrete("Nat")),
-            ),
+            SyntaxTerm::Call { name, arguments } if name == "to_nat" && arguments.len() == 1 => {
+                Some(ClickType::Algebraic(
+                    crate::surface::AlgebraicTypeApplication::concrete("Nat"),
+                ))
+            }
             SyntaxTerm::Call { name, .. } => self
                 .definitions
                 .functions
