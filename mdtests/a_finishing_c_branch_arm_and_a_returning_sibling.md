@@ -1,8 +1,7 @@
-# One C branch return still owes the shared continuation
+# Both C branch returns prove their postconditions
 
-Both arms reach function exit. The true arm finishes its own postcondition
-proof. The false arm alone owes the join interface and checks the following
-tactics.
+The true arm uses an explicit `finish()` and the false arm leaves the join by
+returning. Each arm proves the postcondition independently.
 
 ```c filename=finish_return_branch.c
 int sign(int x) {
@@ -24,10 +23,10 @@ int sign(int x) {
         }
         false => {
             step_until(function.exit);
+            have result == 1;
+            close();
         }
     }
-    have result == 1;
-    close();
 }
 ```
 

@@ -796,12 +796,12 @@ proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
 Write `finish();` directly in a C branch arm.
 Its remaining tactics can step through the rest of the C arm and the shared
 code privately. They prove the function's postconditions or, in `maintain`,
-finish the enclosing iteration. Only an arm that rejoins owes the branch's
-`ensuring` facts. If both arms reach function exit and one uses `finish()`,
-the sibling still owes its postconditions and continues through the following
-tactics. See `mdtests/branch_arm_finish.md`,
+finish the enclosing iteration. A C return also leaves the join. Prove its
+postconditions inside that arm. Only an arm that reaches the continuation
+owes the branch's `ensuring` assertions. If every arm returns, the branch
+ends the proof and no tactics can follow it. See `mdtests/branch_arm_finish.md`,
 `mdtests/a_finishing_c_branch_arm_can_exit_maintenance.md`, and
-`mdtests/a_finishing_c_branch_arm_leaves_a_returning_sibling.md`.
+`mdtests/a_finishing_c_branch_arm_and_a_returning_sibling.md`.
 An arm whose last tactic is a nested proof `if`, `cases`, or `match` whose arms
 all finish needs no `finish();` of its own: no path through it reaches the
 join (`mdtests/an_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md`,

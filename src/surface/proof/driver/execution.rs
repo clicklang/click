@@ -2043,6 +2043,15 @@ fn advance_checked_linear_continuation<'a>(
         if !matches!(indexed.tactic, ProofTactic::ImplicitSolve)
             && proof
                 .execution()
+                .is_some_and(|execution| execution.presentation.finished_by_branch)
+        {
+            return Err(proof.at_source_tactic(indexed.source_index).step_error(
+                "no `branch` arm reaches the continuation. Prove the postconditions inside the returning arms",
+            ));
+        }
+        if !matches!(indexed.tactic, ProofTactic::ImplicitSolve)
+            && proof
+                .execution()
                 .is_some_and(|execution| execution.presentation.finished_by_loop_guard)
         {
             return Err(proof
@@ -6698,7 +6707,6 @@ fn advance_checked_branch_arms<'a>(
     let has_sole_feasible_arm = record.sole_feasible_arm().is_some();
     let owner = split.clone();
     let mut advanced = split;
-    let mut arm_finishes = [false; 2];
     let mut all_arms_refuted = true;
     for (take_then, region) in [(true, then_branch), (false, else_branch)] {
         if record.arm_id(take_then).is_none() {
@@ -6732,7 +6740,6 @@ fn advance_checked_branch_arms<'a>(
                 Some(continuation),
             )?
         } else if let Some(finish) = direct_finish_site(region) {
-            arm_finishes[usize::from(!take_then)] = true;
             advance_finishing_function_arm(
                 advanced.focus_split_arm(record, take_then)?,
                 Some(record),
@@ -6794,53 +6801,42 @@ fn advance_checked_branch_arms<'a>(
     }
     let mut consumed_continuation = false;
     let mut continuation_arm = None;
-    if !has_sole_feasible_arm {
-        let then_exit = advanced.arm_at_function_exit(record, true);
-        let else_exit = advanced.arm_at_function_exit(record, false);
-        let continuing_then = match (then_exit, else_exit, arm_finishes) {
-            (true, false, _) => Some(false),
-            (false, true, _) => Some(true),
-            (true, true, [true, false]) => Some(false),
-            (true, true, [false, true]) => Some(true),
-            _ => None,
-        };
-        if let Some(take_then) = continuing_then {
-            // Only the continuing arm owes the interface and the suffix.
-            // A surviving arm that already reached function exit still
-            // has its outcome claims to prove through that suffix.
-            let mut continuing = advanced
-                .focus_split_arm(record, take_then)?
-                .restore_branch_local_scope_from(&owner);
-            if let Some(assertions) = ensuring {
-                continuing = continuing.check_sole_arm_interface(assertions)?;
-            }
-            if !continuing.is_at_function_exit() {
-                continuing = continuing.continue_arm_into_parent_frontier(record)?;
-            }
-            let next = driven!(advance_focused_execution_region(
-                continuing,
-                Some(record),
-                continuation,
-                expansion_capture,
-                proof_site,
-                owning_source_index,
-                depth + 1,
-            ));
-            if !next.is_at_function_exit() {
-                return decline_short_of_exit();
-            }
-            advanced = next;
-            consumed_continuation = true;
-            continuation_arm = Some(usize::from(!take_then));
-        }
-    }
-    let all_arms_finish = [true, false].into_iter().all(|take_then| {
-        record.arm_id(take_then).is_none() || arm_finishes[usize::from(!take_then)]
-    });
-    if all_arms_finish && !ends_after_split(continuation) {
-        return Err(advanced.step_error(
-            "every live `branch` arm finishes the proof; move the following tactics into the arms",
+    let then_exit = advanced.arm_at_function_exit(record, true);
+    let else_exit = advanced.arm_at_function_exit(record, false);
+    let all_arms_finish = match record.sole_feasible_arm() {
+        Some(true) => then_exit,
+        Some(false) => else_exit,
+        None => then_exit && else_exit,
+    };
+    if all_arms_finish && !all_arms_refuted && !ends_after_split(continuation) {
+        return Err(owner.step_error(
+            "no `branch` arm reaches the continuation. Prove the postconditions inside the returning arms",
         ));
+    }
+    if !has_sole_feasible_arm && then_exit != else_exit {
+        let take_then = !then_exit;
+        let mut continuing = advanced
+            .focus_split_arm(record, take_then)?
+            .restore_branch_local_scope_from(&owner);
+        if let Some(assertions) = ensuring {
+            continuing = continuing.check_sole_arm_interface(assertions)?;
+        }
+        continuing = continuing.continue_arm_into_parent_frontier(record)?;
+        let next = driven!(advance_focused_execution_region(
+            continuing,
+            Some(record),
+            continuation,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+            depth + 1,
+        ));
+        if !next.is_at_function_exit() {
+            return decline_short_of_exit();
+        }
+        advanced = next;
+        consumed_continuation = true;
+        continuation_arm = Some(usize::from(!take_then));
     }
     let empty = checked_execution_region_is_empty(then_branch)
         && checked_execution_region_is_empty(else_branch);
@@ -6849,15 +6845,12 @@ fn advance_checked_branch_arms<'a>(
     } else {
         ensuring.clone()
     };
-    if join_interface.is_some()
-        && !record.supports_interface_branch()
-        && !advanced.split_arms_at_function_exit(record)
-    {
+    if join_interface.is_some() && !record.supports_interface_branch() {
         return decline();
     }
     Ok(Ok(AdvancedBranchArms {
         advanced,
-        consumed_continuation: consumed_continuation || all_arms_refuted,
+        consumed_continuation: consumed_continuation || all_arms_finish || all_arms_refuted,
         continuation_arm,
         empty,
         join_interface,

@@ -594,15 +594,18 @@ fn returned_unfold_witnesses_replay_in_their_written_scope() {
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn outcome_if_keeps_its_obtain_scopes_in_expansion() {
     let (source, program) = mdtest_sources("mdtests/obtain_outcome_binding_is_local_to_its_arm.md");
-    let branched_source = source.replace(
-        "step_until(function.exit);",
-        "branch { true => { step_until(function.exit); } false => { step_until(function.exit); } }",
-    );
+    let with_branch = |source: &str| {
+        let (prefix, arm) = source.split_once("    step_until(function.exit);").unwrap();
+        let arm = arm.trim_end().strip_suffix('}').unwrap();
+        format!(
+            "{prefix}    branch {{\n        true => {{ step_until(function.exit);{arm}}}\n        false => {{ step_until(function.exit);{arm}}}\n    }}\n}}\n"
+        )
+    };
     let branched_program = vec![(
         program[0].0.clone(),
         "int reuse_name(int n) { if (n < 0) { return n; } else { return n; } }".to_string(),
     )];
-    let opposite_arms = branched_source
+    let opposite_arms = source
         .replace("if result == n ensuring {} then {", "if n < 0 ensuring {} then {")
         .replace(
             "    } else {\n    }",
@@ -611,17 +614,19 @@ fn outcome_if_keeps_its_obtain_scopes_in_expansion() {
     // `step_until` occurs once per arm in the branched sources.
     let claim = "ensures exists (k: int32) { k < result };";
     for (source, program, condition) in [
-        (source, program, "result == n"),
-        (branched_source, branched_program.clone(), "result == n"),
-        (opposite_arms, branched_program, "n < 0"),
+        (source.clone(), program, "result == n"),
+        (
+            with_branch(&source),
+            branched_program.clone(),
+            "result == n",
+        ),
+        (with_branch(&opposite_arms), branched_program, "n < 0"),
     ] {
         let program = crate::cli::source_refs(&program);
         let selected_claim = crate::surface::claim_labels::claim(&source, &program, claim);
         let expanded = expand_c_claim_source_by_label(&source, &program, &selected_claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
-        // Each arm's obtain stays in its arm. After the explicit `branch`, the
-        // expansion copies the proof suffix into each arm; it must still pass
-        // the audit and reverify.
+        // Each arm's obtain stays in its arm through expansion and replay.
         assert!(
             expanded.contains(&format!("if {condition} ensuring {{")),
             "{expanded}"
@@ -17416,7 +17421,6 @@ fn explicit_branch_arms_retain_terminal_execute_search() {
                     step_until(function.exit);
                 }
             }
-            close();
         }
     "#;
 
@@ -26543,7 +26547,6 @@ int32 f(int32* p, int32 x, int32 y) {
     with(cell(p)) {
         branch { true => { step_until(function.exit); } false => { step_until(function.exit); } }
     }
-    close();
 }
 "#;
     let sources = [("returns.c", c_source)];
