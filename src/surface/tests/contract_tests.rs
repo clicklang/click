@@ -3558,6 +3558,35 @@ fn a_member_entry_count_raises_with_its_arguments() {
     }
 }
 
+/// A fact that raised keeps no reason from a raising route it did not need.
+/// The segment copy's invariant goal raises `old(*&src[..])` after the
+/// pointer route for `src + i` gave up, and its audit row used to carry that
+/// route's "pointer unspelled" note although the goal round-tripped.
+#[test]
+fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/copy_n_segment_invariant.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let raised = lines
+        .iter()
+        .filter(|line| line.starts_with("same\t") || line.starts_with("differs\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        raised.iter().any(|line| line.contains("old(*&src[")),
+        "the invariant goal is audited: {lines:#?}"
+    );
+    for line in &raised {
+        let reasons = line.split('\t').nth(10).unwrap_or_default();
+        assert!(reasons.is_empty(), "a raised fact keeps no note: {line}");
+    }
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole

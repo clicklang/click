@@ -412,6 +412,7 @@ impl<'a> Proof<'a> {
                     audit::note_unspelled_reason();
                     return (RoundTrip::Unraised, String::new(), String::new());
                 };
+                audit::discard_raising_reasons();
                 let raised = crate::surface::printing::source_click_proposition(&surface);
                 let lowered = self.lower_proposition_spelling(&surface);
                 match lowered {
