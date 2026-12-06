@@ -758,10 +758,46 @@ impl GlobalDeclarations {
     }
 }
 
+/// The globals with external linkage a program's definitions declare, which
+/// have one type throughout the program.
+#[derive(Clone, Default)]
+pub(crate) struct LinkedGlobals {
+    globals: DeclarationMap<CGlobal>,
+    arrays: DeclarationMap<CGlobalArray>,
+}
+
+impl LinkedGlobals {
+    pub(crate) fn of<'a>(definitions: impl IntoIterator<Item = &'a ImportedFunction>) -> Self {
+        let mut linked = Self::default();
+        for definition in definitions {
+            for (name, global) in &definition.globals {
+                if !global.is_file_static() && !linked.globals.contains_key(name) {
+                    linked.globals.insert(name.clone(), global.clone());
+                }
+            }
+            for (name, array) in &definition.global_arrays {
+                if !array.is_file_static() && !linked.arrays.contains_key(name) {
+                    linked.arrays.insert(name.clone(), array.clone());
+                }
+            }
+        }
+        linked
+    }
+}
+
 impl ImportedFunction {
     /// The global and static objects this function sees, as declared.
     pub(crate) fn global_declarations(&self) -> GlobalDeclarations {
         GlobalDeclarations(self.storage_types.clone())
+    }
+
+    /// This function seeing `globals`, the program's globals with external
+    /// linkage ([`LinkedGlobals::of`]): the objects a bodiless function's
+    /// contract can name.
+    pub(crate) fn with_linked_globals(mut self, globals: &LinkedGlobals) -> Self {
+        self.globals = globals.globals.clone();
+        self.global_arrays = globals.arrays.clone();
+        self.index_storage_types()
     }
 
     /// Rebuild `storage_types` after the objects it indexes change.
