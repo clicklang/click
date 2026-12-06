@@ -12517,6 +12517,12 @@ pub struct ResourceContext {
     /// from semantic equality, hashing and ordering.
     /// A shared persistent root keeps clones constant-work and never copies facts.
     instance_consumptions: Option<std::sync::Arc<PersistentMap<InstanceId, InstanceConsumption>>>,
+    /// The last value each instance held before this path stopped holding
+    /// it, filed where its owned fact is removed. Proof terms read a retired
+    /// instance's fields from it. Like `instance_consumptions`, this is path
+    /// metadata omitted from semantic equality, hashing and ordering; it
+    /// never grants ownership or supplies a fact.
+    retired_instances: Option<std::sync::Arc<PersistentMap<InstanceId, ResourceInstance>>>,
     /// Derived trusted-kernel index. It never supplies ownership evidence.
     memory_equalities: std::sync::Mutex<memory_equality_index::MemoryPairings>,
     pub(super) storage: std::sync::Arc<ResourceContextStorage>,
@@ -12542,6 +12548,7 @@ impl Clone for ResourceContext {
     fn clone(&self) -> Self {
         Self {
             instance_consumptions: self.instance_consumptions.clone(),
+            retired_instances: self.retired_instances.clone(),
             storage: self.storage.clone(),
             framed_origins: self.framed_origins.clone(),
             observable_projection: self.observable_projection.clone(),
@@ -12564,6 +12571,23 @@ impl ResourceContext {
         identity: InstanceId,
     ) -> Option<&InstanceConsumption> {
         self.instance_consumptions.as_ref()?.get(&identity)
+    }
+
+    /// The value `identity` last held before this path stopped holding it.
+    /// One lookup; this never grants ownership or supplies a fact.
+    pub(crate) fn retired_instance(&self, identity: InstanceId) -> Option<&ResourceInstance> {
+        self.retired_instances.as_ref()?.get(&identity)
+    }
+
+    /// Files `instance` as retired, where its owned fact is removed.
+    pub(super) fn record_retired_instance(&mut self, instance: &ResourceInstance) {
+        let map = self
+            .retired_instances
+            .as_deref()
+            .cloned()
+            .unwrap_or_default()
+            .with_inserted(instance.identity(), instance.clone());
+        self.retired_instances = Some(std::sync::Arc::new(map));
     }
 
     pub(super) fn record_instance_consumption(

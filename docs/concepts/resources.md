@@ -1393,9 +1393,10 @@ with `{ start: s + 1 }` asks for `data[s + 1..capacity]` and checks the facts at
 `s + 1`. No algebraic model or `match` is needed for a value that is just a
 number; keep those for models with genuinely different shapes.
 
-`unfold` gives the instance up, so after it the field has no instance to be
-read from. The unfold pattern keeps the value by name, as a `match` arm keeps a
-payload: `let { start: s } = unfold(before);` binds `s` to the value the
+`unfold` gives the instance up, so after it a bare `before.start` has no held
+instance to be read from; `at(point, before.start)` at a point at or after the
+unfold reads the value it last held. The unfold pattern keeps the value by
+name, as a `match` arm keeps a payload: `let { start: s } = unfold(before);` binds `s` to the value the
 folded instance held. That name is ordinary proof data for the rest of the
 function, which matters most in a loop: a loop invariant reads `old(...)` at
 the loop's entry, where `before` is already consumed, so the invariant has to
@@ -1497,10 +1498,10 @@ has the same repair: say what you want kept.
   `mdtests/do_while_returns_rebound_resources.md` for returning a reconstructed
   path and an empty list while retaining a caller-owned cell.
 - **`unfold` and the `fold` that answers it.** `unfold(c)` gives the instance up,
-  so at the `fold` below it `c.rank` names no model at all — there is no
-  instance of that identity to read. Name the value it had where it still
-  existed: `let c = fold(Cell(), { rank: old(c.rank) });`, or bind it at the
-  unfold, `let { rank: r } = unfold(c);`, and write `r`.
+  so at the `fold` below it a bare `c.rank` names no held model. Name the value
+  it had where it still existed: `let c = fold(Cell(), { rank: old(c.rank) });`,
+  bind it at the unfold, `let { rank: r } = unfold(c);`, and write `r`, or read
+  the value it last held at a point after the unfold, `at(point, c.rank)`.
 
 The same holds for a population count. A contract's `produces` or `consumes`
 moves `count(R(a))`, and the transition relates the two counts, so an `ensures`

@@ -6634,6 +6634,28 @@ impl AnnotationLowerer<'_> {
     /// The instance a point-scoped `at(point, name.field)` names: the one
     /// `name` named in the proof scope at the point. One lookup in the
     /// point's recorded scope; a name not in it is refused.
+    /// The instance `access.owner` named in the proof scope at the point of
+    /// `at(point, ..)`, if it named one there: one lookup in the point's
+    /// recorded scope. A name that named another resource there is refused.
+    fn point_scope_binding(
+        &self,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Option<Result<crate::kernel::InstanceId, String>> {
+        let point = environment.call_result_point.as_ref()?;
+        let (identity, resource) = self.retained_states?.scope_name_at(point, &access.owner)?;
+        Some(if *resource == access.resource_name {
+            Ok(*identity)
+        } else {
+            Err(format!(
+                "`{}` names a `{resource}` instance at `{}`, not a `{}` instance",
+                access.owner,
+                crate::surface::diagnostics::describe_program_point_selector(point),
+                access.resource_name
+            ))
+        })
+    }
+
     fn point_scoped_instance(
         &self,
         access: &ResourceFieldAccess,
@@ -6672,10 +6694,17 @@ impl AnnotationLowerer<'_> {
         // fresh field variables were registered under. One insert per access,
         // so that a refusal downstream can spell a model-field variable
         // instead of printing it (`crate::kernel::model_fields`).
-        let identity = if access.point_scoped {
-            self.point_scoped_instance(access, environment)?.into()
-        } else {
-            access.identity
+        let identity = match access.point_scope {
+            crate::surface::PointScope::Lexical => access.identity,
+            crate::surface::PointScope::PointThenLexical => {
+                match self.point_scope_binding(access, environment) {
+                    Some(binding) => binding?.into(),
+                    None => access.identity,
+                }
+            }
+            crate::surface::PointScope::PointOnly => {
+                self.point_scoped_instance(access, environment)?.into()
+            }
         };
         if let Some(state) = environment.reference_state.as_ref() {
             let value = if access.field_index == crate::kernel::ResourceFieldProjection::WITNESS {
@@ -6684,17 +6713,16 @@ impl AnnotationLowerer<'_> {
                     .cloned()
                     .map(AlgebraicValue::Program)
             } else {
-                state
-                    .projected_resource_field(
-                        identity,
-                        &access.children,
-                        access.field_index,
-                        access.projected_name().as_deref(),
-                    )
-                    .and_then(|(instance, index)| {
-                        crate::kernel::record_transport_field(instance, index);
-                        instance.fields().get(index)
-                    })
+                let (instance, index) = self.point_resource_field(
+                    state,
+                    environment.call_result_point.as_ref(),
+                    identity,
+                    access,
+                )?;
+                crate::kernel::record_transport_field(instance, index);
+                instance
+                    .fields()
+                    .get(index)
                     .map(crate::kernel::ResourceFieldValue::into_native)
             };
             return value.map(Some).ok_or_else(|| {
@@ -6705,6 +6733,124 @@ impl AnnotationLowerer<'_> {
             });
         }
         Ok(None)
+    }
+
+    /// The instance and field index `at(point, name.field)` reads in the
+    /// point's recorded state `state`: the instance the state holds; else,
+    /// where the instance was retired at or before the point, the value it
+    /// last held; else, where it was introduced at the point's program point
+    /// after the state was recorded, its current value. Otherwise it did not
+    /// exist yet at the point, and the refusal names where it was introduced.
+    /// Each case is one lookup.
+    fn point_resource_field<'s>(
+        &'s self,
+        state: &'s ExecutionState,
+        point: Option<&ProgramPointSelector>,
+        identity: crate::kernel::InstanceRef,
+        access: &ResourceFieldAccess,
+    ) -> Result<(&'s crate::kernel::ResourceInstance, usize), String> {
+        let projected_name = access.projected_name();
+        if let Some(found) = state.projected_resource_field(
+            identity,
+            &access.children,
+            access.field_index,
+            projected_name.as_deref(),
+        ) {
+            return Ok(found);
+        }
+        let field_index = |instance: &crate::kernel::ResourceInstance| {
+            if access.children.is_empty() {
+                return Some(access.field_index);
+            }
+            let field = access
+                .children
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once(access.field.as_str()))
+                .collect::<Vec<_>>()
+                .join(".");
+            instance
+                .schema()
+                .fields()
+                .iter()
+                .position(|(name, _)| *name == field)
+        };
+        let not_held = || {
+            format!(
+                "resource instance `{}` is not owned at this state",
+                access.owner
+            )
+        };
+        if !access.children.is_empty() {
+            return Err(not_held());
+        }
+        let instance = self.unheld_point_instance(state, point, identity, &access.owner)?;
+        field_index(instance)
+            .map(|index| (instance, index))
+            .ok_or_else(not_held)
+    }
+
+    /// The instance `identity` a proof term reads at a point whose recorded
+    /// state `state` does not hold it: where it was retired at or before the
+    /// point, the value it last held; else, where it was introduced at the
+    /// point's program point after the state was recorded (by a loop head,
+    /// a join, refinement or a contract entry; a call's instance exists only
+    /// after the call), its current value.
+    /// Otherwise it did not exist yet at the point, and the refusal names
+    /// where it was introduced. Each case is one lookup.
+    fn unheld_point_instance<'s>(
+        &'s self,
+        state: &'s ExecutionState,
+        point: Option<&ProgramPointSelector>,
+        identity: crate::kernel::InstanceRef,
+        name: &str,
+    ) -> Result<&'s crate::kernel::ResourceInstance, String> {
+        if let Some(instance) = state.retired_resource_instance(identity) {
+            return Ok(instance);
+        }
+        let Some(current) = self.local_type_state.and_then(|current| {
+            current
+                .resource_instance_fields(identity)
+                .or_else(|| current.retired_resource_instance(identity))
+        }) else {
+            return Err(format!(
+                "resource instance `{name}` is not owned at this state"
+            ));
+        };
+        // A call's mint records the call's entry, but the instance exists
+        // only after the call; every other mint's point is where the
+        // instance exists.
+        if current.introduction().is_some_and(|introduced| {
+            Some(introduced.point) == state.program_point_id()
+                && !matches!(
+                    introduced.minted_by,
+                    crate::kernel::model_fields::ModelMint::CallReturn { .. }
+                        | crate::kernel::model_fields::ModelMint::Produced { .. }
+                )
+        }) {
+            return Ok(current);
+        }
+        let point = point.map_or_else(
+            || "this point".to_string(),
+            |point| {
+                format!(
+                    "`{}`",
+                    crate::surface::diagnostics::describe_program_point_selector(point)
+                )
+            },
+        );
+        Err(
+            match self
+                .retained_states
+                .and_then(|states| states.introduced_instance_point(current))
+            {
+                Some(selector) => format!(
+                    "`{name}` did not exist yet at {point}; it was introduced at `{}`",
+                    crate::surface::diagnostics::describe_program_point_selector(&selector)
+                ),
+                None => format!("`{name}` did not exist yet at {point}; it was introduced later"),
+            },
+        )
     }
 
     fn contract_expression_is_integer(
@@ -9350,9 +9496,10 @@ impl AnnotationLowerer<'_> {
         let Some(state) = self.retained_states.and_then(|states| states.get(selector)) else {
             return Ok(None);
         };
-        let instance = state
-            .resource_instance_at_path(identity, &[])
-            .ok_or_else(|| format!("resource instance `{name}` is not owned at this state"))?;
+        let instance = match state.resource_instance_at_path(identity, &[]) {
+            Some(instance) => instance,
+            None => self.unheld_point_instance(state, Some(selector), identity.into(), name)?,
+        };
         Ok(Some(SpecResource::Value(Resource::Instance(
             instance.clone(),
         ))))
@@ -9379,9 +9526,11 @@ impl AnnotationLowerer<'_> {
             None => None,
         };
         if let Some(state) = named.or(environment.reference_state.as_ref()) {
-            let instance = state
-                .resource_instance_at_path(identity, &[])
-                .ok_or_else(|| format!("resource instance `{name}` is not owned at this state"))?;
+            let point = at.or(environment.call_result_point.as_ref());
+            let instance = match state.resource_instance_at_path(identity, &[]) {
+                Some(instance) => instance,
+                None => self.unheld_point_instance(state, point, identity.into(), name)?,
+            };
             Ok(SpecResource::Value(Resource::Instance(instance.clone())))
         } else {
             Ok(SpecResource::Instance {

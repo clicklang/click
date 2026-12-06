@@ -4342,7 +4342,7 @@ impl Parser {
                 field: hidden_name.clone(),
                 field_index: fields.len(),
                 click_type: Some(child_field.click_type.clone()),
-                point_scoped: false,
+                point_scope: crate::surface::PointScope::Lexical,
             };
             fields.push(ResourceFieldDefinition {
                 name: hidden_name,
@@ -4357,7 +4357,7 @@ impl Parser {
                     field: child_field.name.clone(),
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ResourceField(hidden.clone()),
@@ -4406,7 +4406,7 @@ impl Parser {
                             field: field.name.clone(),
                             field_index,
                             click_type: Some(field.click_type.clone()),
-                            point_scoped: false,
+                            point_scope: crate::surface::PointScope::Lexical,
                         },
                     )
                 })
@@ -11989,7 +11989,7 @@ impl Parser {
                     field: child_field.to_string(),
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }),
             ));
         }
@@ -17111,6 +17111,13 @@ impl Parser {
                             .clone()
                             .or_else(|| self.names.resource_bindings.get(owner).cloned())
                     {
+                        let point_scope = if point_scoped.is_some() {
+                            crate::surface::PointScope::PointOnly
+                        } else if self.at_depth > 0 {
+                            crate::surface::PointScope::PointThenLexical
+                        } else {
+                            crate::surface::PointScope::Lexical
+                        };
                         if self.peek() != Some(&Token::Dot) {
                             return Err(self.error("resource fields use `.`, not `->`"));
                         }
@@ -17132,7 +17139,7 @@ impl Parser {
                             field,
                             field_index: 0,
                             click_type: None,
-                            point_scoped: point_scoped.is_some(),
+                            point_scope,
                         });
                         continue;
                     }
@@ -18336,7 +18343,7 @@ impl Parser {
                     field,
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }));
             }
         }
@@ -18408,7 +18415,7 @@ impl Parser {
                     field: path.join("."),
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }));
             }
             return Ok(call);

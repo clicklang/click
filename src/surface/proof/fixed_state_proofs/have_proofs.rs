@@ -1284,7 +1284,7 @@ fn refuse_impossible_loads(
         // state it is indexed by; the bounded sentence names the base and
         // width, which is what the reader has to fix.
         return Err(format!(
-            "the proposition reads memory that is not viewable here: {}",
+            "the proposition reads memory this state shows freed or ended: {}",
             crate::surface::diagnostics::describe_pure_fact(
                 obligation,
                 ParameterBinding::default()

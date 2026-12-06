@@ -3412,6 +3412,9 @@ impl ResourceContext {
         });
         self.advance_observable_removal(&previous, entry, prepare_footprint);
         self.advance_published_resource_entries();
+        if let ResourceFact::Own(Resource::Instance(instance), _) = &fact {
+            self.record_retired_instance(instance);
+        }
         if fact.is_own() {
             self.rekey_cached_support_entries(&fact);
         }
