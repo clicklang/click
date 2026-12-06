@@ -2761,6 +2761,7 @@ fn evaluate_resource_argument_with_state(
                     pre_state: entry_state,
                     state,
                     result,
+                    at_exceptional_exit: false,
                     recorded_states: &RecordedStates::new(),
                 },
                 SpecDefinitions::without_structs(

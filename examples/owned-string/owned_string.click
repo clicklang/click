@@ -119,8 +119,11 @@ int32 owned_string_init(
     have data[0] == 0;
     have terminated_at(owner->data, owner->len) by {
         unfold(terminated_at(owner->data, owner->len));
-        rewrite(owner->data, data);
-        rewrite(owner->len, 0);
+        have owner->data[owner->len] == 0 by {
+            rewrite(owner->data, data);
+            rewrite(owner->len, 0);
+            close();
+        }
         close();
     }
     have 0 <= owner->len;

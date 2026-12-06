@@ -27,7 +27,10 @@ theorem bounded_is_small(x: int32, limit: int32) {
     ensures small(x) by {
         unfold(bounded_by(x, limit));
         unfold(small(x));
-        deduce(x <= limit, limit <= 10);
+        have x <= 10 by {
+            deduce(x <= limit, limit <= 10);
+        }
+        close();
     }
 }
 

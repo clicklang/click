@@ -3086,7 +3086,7 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         let unfolded = root
             .driver()
             .apply_step(unfold.clone())
-            .expect("the selected predicate fact and goal should unfold");
+            .expect("the selected predicate fact should unfold");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
         let allocation_bound = 40 * logarithmic_height + 160;
@@ -3095,13 +3095,13 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
             "size {size} proposition unfold allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert!(unfolded.facts().contains(&goal));
-        assert_eq!(unfolded.goal(), Some(&goal));
-        assert_eq!(unfolded.surface_goal(), Some(&goal_surface));
+        assert_eq!(unfolded.goal(), Some(&predicate));
+        assert_eq!(unfolded.surface_goal(), Some(&predicate_surface));
 
         let complete = unfolded
             .driver()
             .apply_step(ProofStep::CloseByFact)
-            .expect("the unfolded predicate fact should close the unfolded goal");
+            .expect("the original predicate fact should close the unchanged goal");
         assert!(complete.is_complete());
         assert_eq!(
             complete.certificate().steps(),

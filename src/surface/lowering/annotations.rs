@@ -2792,6 +2792,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     // forming and casting its address must not read uninitialized storage.
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
+    context.at_exceptional_exit = declarations.at_exceptional_exit;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
@@ -9805,11 +9806,10 @@ impl AnnotationLowerer<'_> {
             (CodeRegion::Loop(index), ProgramPointKind::Entry) => {
                 Ok(ResolvedProgramPoint::LoopEntry(index))
             }
-            // `result` is in scope only once the function has returned, in a
-            // postcondition or at a returned outcome: the state read there is
-            // the exit state. Before the return there is no exit to read.
+            // Each finished path reads its own exit state. Only a returning
+            // path has a `result` binding.
             (CodeRegion::Function, ProgramPointKind::Exit)
-                if environment.contract_result_in_scope =>
+                if environment.contract_result_in_scope || environment.at_exceptional_exit =>
             {
                 Ok(ResolvedProgramPoint::Current)
             }
@@ -11879,6 +11879,7 @@ pub(super) fn cast_to_spec(
 /// to, and the declared type of each native parameter of a theorem.
 #[derive(Default)]
 pub(in crate::surface) struct FixedStateDeclarations {
+    pub(in crate::surface) at_exceptional_exit: bool,
     pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
     pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
 }
@@ -12361,6 +12362,7 @@ fn point_environment(
         reference_state: Some(state.clone()),
         call_result_point: Some(selector.clone()),
         contract_result_in_scope: environment.contract_result_in_scope,
+        at_exceptional_exit: false,
         contract_result: environment.contract_result.clone(),
         contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,

@@ -1119,8 +1119,6 @@ struct Parser {
     /// recognizes their spelling; lowering and proof checking still enforce
     /// their availability at the point of use.
     loop_proof_value_names: crate::persistent::PersistentSet<String>,
-    /// A predicate goal may introduce its declared quantifiers when unfolded.
-    loop_predicate_bodies: BTreeMap<String, SyntaxProposition>,
     resource_parameters: BTreeMap<String, usize>,
     program_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
@@ -2396,7 +2394,6 @@ impl Parser {
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
-            loop_predicate_bodies: BTreeMap::new(),
             reference_binding_functions: BTreeMap::new(),
             reference_binding_layouts: BTreeMap::new(),
             rust_binding_conversions: Default::default(),
@@ -3935,8 +3932,6 @@ impl Parser {
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
-        self.loop_predicate_bodies
-            .insert(name.clone(), body.clone());
         Ok(PredicateDefinition {
             name,
             type_parameters,
@@ -11302,16 +11297,8 @@ impl Parser {
             return;
         }
         let mut pending = vec![proposition];
-        let mut predicates = BTreeSet::new();
         while let Some(proposition) = pending.pop() {
             match proposition {
-                SyntaxProposition::PredicateCall { name, .. } => {
-                    if predicates.insert(name)
-                        && let Some(body) = self.loop_predicate_bodies.get(name)
-                    {
-                        pending.push(body);
-                    }
-                }
                 SyntaxProposition::ForAll {
                     name,
                     written_name,
@@ -21102,8 +21089,18 @@ mod loop_name_tests {
     }
 
     #[test]
-    fn loop_phase_proofs_recognize_binders_from_predicate_goals() {
-        parse_loop("invariant alias(); initialize by { intro() { have introduced == introduced; } } maintain by { have alias() by { intro() { have introduced == introduced; } } }").unwrap();
+    fn loop_phase_proofs_require_a_quantified_goal_to_recognize_its_binder() {
+        let error = parse_loop(
+            "invariant alias(); initialize by { unfold(alias()); intro() { have introduced == introduced; } }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("unknown name `introduced` in loop initialize clause"),
+            "{error}"
+        );
+        parse_loop("invariant alias(); initialize by { unfold(alias()); have forall (introduced: int32) { introduced == introduced } by { intro() { have introduced == introduced; } } }").unwrap();
     }
 
     #[test]

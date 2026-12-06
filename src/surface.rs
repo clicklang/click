@@ -6688,6 +6688,8 @@ struct SpecElaborationContext {
     /// Bare `result` names the internal contract-return binding here;
     /// explicit C bindings keep their source identifier and value.
     contract_result_in_scope: bool,
+    /// This proof is checking an exceptional function exit.
+    at_exceptional_exit: bool,
     /// A fixed return value, separate from all lexical bindings.
     contract_result: Option<RetainedProgramValue>,
     /// The type of the exception an exceptional postcondition's
@@ -6713,6 +6715,7 @@ impl Default for SpecElaborationContext {
             reference_state: None,
             call_result_point: None,
             contract_result_in_scope: false,
+            at_exceptional_exit: false,
             contract_result: None,
             contract_exception_type: None,
             checking_definedness: false,
@@ -6771,6 +6774,7 @@ impl SpecElaborationContext {
                 reference_state: None,
                 call_result_point: None,
                 contract_result_in_scope: false,
+                at_exceptional_exit: false,
                 contract_result: None,
                 contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
@@ -6812,6 +6816,7 @@ impl SpecElaborationContext {
             // The return value is a logical proof binding, like `let`.
             // Historical C reads still use their own entry bindings.
             contract_result_in_scope: self.contract_result_in_scope,
+            at_exceptional_exit: false,
             contract_result: self.contract_result.clone(),
             contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
@@ -8766,6 +8771,7 @@ pub(in crate::surface) struct FixedStateFrame<'a> {
     pub(in crate::surface) pre_state: &'a ExecutionState,
     pub(in crate::surface) state: &'a ExecutionState,
     pub(in crate::surface) result: Option<FixedStateResult<'a>>,
+    pub(in crate::surface) at_exceptional_exit: bool,
     pub(in crate::surface) recorded_states: &'a RecordedStates,
 }
 
@@ -8794,6 +8800,7 @@ impl<'a> FixedStateFrame<'a> {
             pre_state,
             state,
             result,
+            at_exceptional_exit: false,
             recorded_states,
         }
     }

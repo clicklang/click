@@ -43,10 +43,13 @@ void fill_t(uint8* dst) {
     }
     have bytes::all_equal(dst, 0u64, 4u64, 7u8) by {
         unfold(bytes::all_equal(dst, 0u64, 4u64, 7u8));
-        intro() {
-            instantiate((0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 }), k);
-            close();
+        have (0u64..4u64).all(|k| { dst[k] == 7u8 }) by {
+            intro() {
+                instantiate((0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 }), k);
+                close();
+            }
         }
+        close();
     }
     close();
 }
