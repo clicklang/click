@@ -427,7 +427,6 @@ fn terminal_frontier_branch_seals_without_a_body_rerun() {
             ensures result == 1 or result == 2;
         } by {
             branch { true => { step(); } false => { step(); } }
-            close();
         }
     "#;
 

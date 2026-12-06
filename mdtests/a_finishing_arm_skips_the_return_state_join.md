@@ -56,16 +56,24 @@ int32 pick_scoped(int32* p, int32 flag) {
     owns r: slot(p);
     ensures result == 5 or result == 7;
 } by {
-    branch { true => { step(); } false => { step(); } }
-    with(r) {
-        if result == 7 ensuring { fact result == 5; } then {
-            finish();
-            have result == 7 by close();
-        } else {}
-        have result == 5 by close();
+    branch {
+        true => {
+            step();
+            with(r) {
+                if result == 7 ensuring {} then {
+                    finish();
+                    have result == 7 by close();
+                } else {}
+            }
+        }
+        false => {
+            step();
+            with(r) {
+                have result == 5 by close();
+            }
+            close();
+        }
     }
-    have result == 5 by close();
-    close();
 }
 ```
 

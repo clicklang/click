@@ -619,9 +619,11 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// Frontier-local loop clauses, paired with the kernel-owned verified
     /// rules and migrated across joins as arm deltas.
     pub(in crate::surface::proof) frontier_loop_clauses: FrontierLoopClauses,
+    pub(in crate::surface::proof) finished_by_loop_guard: bool,
+    /// All arms of a written C branch have left execution.
+    pub(in crate::surface::proof) finished_by_branch: bool,
     /// Outcome tactics deferred during execution, applied in order at
     /// finalization; joins carry each arm's suffix.
-    pub(in crate::surface::proof) finished_by_loop_guard: bool,
     pub(in crate::surface::proof) post_execution_tactics:
         PersistentSequence<DeferredPostExecutionTactic>,
     /// Value names introduced by tactics scheduled directly on this frontier.
@@ -915,6 +917,7 @@ impl ExecutionProofState {
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
                 finished_by_loop_guard: false,
+                finished_by_branch: false,
                 post_execution_tactics: PersistentSequence::default(),
                 deferred_value_bindings: DeferredValueBindings::default(),
                 partitioned_post_execution_tactics: PersistentSequence::default(),

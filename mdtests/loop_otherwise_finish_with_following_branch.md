@@ -20,13 +20,17 @@ int32 guard_or_break(int32 flag, int32 other) {
         maintain by { step(); }
         otherwise {
             finish();
-            branch { true => { step(); } false => { step(); } }
-            close();
+            branch {
+                true => { step(); close(); }
+                false => { step(); close(); }
+            }
         }
     }
     have flag != 0 by close();
-    branch { true => { step(); } false => { step(); } }
-    close();
+    branch {
+        true => { step(); close(); }
+        false => { step(); close(); }
+    }
 }
 ```
 
