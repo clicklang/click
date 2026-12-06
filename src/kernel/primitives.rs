@@ -17700,6 +17700,21 @@ pub(in crate::kernel) enum CertifiedStoreValue {
 }
 
 impl CertifiedStoreValue {
+    /// Match the exact stored carrier and read without flattening its producer.
+    pub(in crate::kernel) fn held_read_identity(
+        &self,
+    ) -> Option<(MachineIntegerType, &Load, LoadKind)> {
+        let (format, operand) = match self {
+            Self::Native(value) => value.written_integer_operand()?,
+            Self::RegisteredInt64Read(value) => (
+                MachineIntegerType::Int64,
+                MachineOperandView::Shared(value.registered_signed_read_root()?),
+            ),
+        };
+        let (load, kind) = operand.held_read_identity()?;
+        Some((format, load, kind))
+    }
+
     /// The legacy equivalence graph still consumes native values.
     pub(in crate::kernel) fn native_for_equivalence(&self) -> &ProgramValue {
         match self {
