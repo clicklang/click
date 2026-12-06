@@ -1564,11 +1564,24 @@ fn pointer_element_width_for_argument(
             value_type.pointee_type().map(ProgramType::byte_width)
         }
         SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => known.get(name).copied(),
-        SyntaxTerm::ProgramExpression(expression)
-        | SyntaxTerm::CUnary {
-            lowered: expression,
-            ..
+        SyntaxTerm::CUnary { op, .. } => {
+            match crate::surface::lowering::contract_expression_as_program_expression(argument) {
+                Some(expression) => {
+                    pointer_element_width_for_program_expression(&expression, known)
+                }
+                // An operand with no C form: a typed pointer cast states its
+                // element; nothing else here does.
+                None => op.cast().and_then(|shape| {
+                    shape
+                        .pointee_struct
+                        .is_none()
+                        .then(|| shape.target_type.pointee_type())
+                        .flatten()
+                        .map(ProgramType::byte_width)
+                }),
+            }
         }
+        SyntaxTerm::ProgramExpression(expression)
         | SyntaxTerm::QualifiedC {
             lowered: expression,
             ..

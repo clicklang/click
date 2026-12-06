@@ -260,7 +260,7 @@ impl Analysis<'_> {
             }
             SyntaxTerm::CUnary {
                 operand,
-                lowered: ProgramExpression::Cast { target_type, .. },
+                op: CUnaryOp::Cast(CastShape { target_type, .. }),
             } if target_type.is_object_pointer() => self.expression(operand, bindings),
             SyntaxTerm::If {
                 then_branch,

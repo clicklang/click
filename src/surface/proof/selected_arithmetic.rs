@@ -375,16 +375,10 @@ fn explicit_native_rewrite_equality(
     fn cast(operand: &SyntaxTerm, format: crate::kernel::MachineIntegerType) -> SyntaxTerm {
         SyntaxTerm::CUnary {
             operand: Box::new(operand.clone()),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::value(int32(0))),
-                target_type: format.program_type(),
-                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            op: CUnaryOp::Cast(CastShape::new(
+                format.program_type(),
+                crate::kernel::IntegerCastMode::CConversion,
+            )),
         }
     }
     match surface {

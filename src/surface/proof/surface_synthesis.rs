@@ -4394,7 +4394,7 @@ fn spell_signed_low_word_operand(term: MachineOperandView<'_>, expression: &mut 
     let low_word = |term: MachineOperandView<'_>, expression: &mut SyntaxTerm| {
         if matches!(term.cast(), Some((MachineCastSpelling::UInt32From64, ..)))
             && let SyntaxTerm::CUnary {
-                lowered: ProgramExpression::Cast { target_type, .. },
+                op: CUnaryOp::Cast(CastShape { target_type, .. }),
                 ..
             } = expression
             && *target_type == ProgramType::UInt32
@@ -5426,18 +5426,10 @@ fn raise_constructor_pointer(
                 && pointer.bounds().is_none()
             {
                 let cast = |operand: SyntaxTerm, target_type| SyntaxTerm::CUnary {
-                    lowered: ProgramExpression::Cast {
-                        expression: Box::new(ProgramExpression::value(ProgramValue::Pointer(
-                            pointer.clone(),
-                        ))),
+                    op: CUnaryOp::Cast(CastShape::new(
                         target_type,
-                        integer_mode: crate::kernel::IntegerCastMode::Standard,
-                        pointee_struct: None,
-                        pointee_struct_size: None,
-                        pointee_volatile: false,
-                        pointee_constant: false,
-                        explicit_qualification: false,
-                    },
+                        crate::kernel::IntegerCastMode::Standard,
+                    )),
                     operand: Box::new(operand),
                 };
                 cast(
@@ -6295,20 +6287,14 @@ fn raise_kernel_term_dispatch(
                 }
                 SyntaxTerm::CUnary {
                     operand: Box::new(expression),
-                    lowered: ProgramExpression::Cast {
-                        expression: Box::new(ProgramExpression::value(int32(0))),
-                        target_type: destination.program_type(),
-                        integer_mode: if *encoding == MachineCastSpelling::UInt32From64 {
+                    op: CUnaryOp::Cast(CastShape::new(
+                        destination.program_type(),
+                        if *encoding == MachineCastSpelling::UInt32From64 {
                             crate::kernel::IntegerCastMode::Standard
                         } else {
                             crate::kernel::IntegerCastMode::CConversion
                         },
-                        pointee_struct: None,
-                        pointee_struct_size: None,
-                        pointee_volatile: false,
-                        pointee_constant: false,
-                        explicit_qualification: false,
-                    },
+                    )),
                 }
             }
         }
@@ -7689,7 +7675,7 @@ fn field_address_expression(
     field: &crate::languages::interface::RecordField,
 ) -> Option<ProgramExpression> {
     match field_address(base, field_name.to_owned(), field) {
-        SyntaxTerm::CUnary { lowered, .. } => Some(lowered),
+        address @ SyntaxTerm::CUnary { .. } => contract_expression_as_program_expression(&address),
         _ => None,
     }
 }
@@ -7725,7 +7711,9 @@ fn field_address(
             lowered: read.clone(),
             offset_bytes: field.offset_bytes().into(),
         }),
-        lowered: ProgramExpression::AddressOf(Box::new(read)),
+        op: CUnaryOp::split(&ProgramExpression::AddressOf(Box::new(read)))
+            .expect("an address is a unary C operation")
+            .0,
     }
 }
 
@@ -9199,7 +9187,10 @@ fn synthesize_surface_bitvector_unaudited(
                     }
                     operand => SyntaxTerm::CUnary {
                         operand: Box::new(operand),
-                        lowered: cast(ProgramExpression::value(int32(0))),
+                        op: CUnaryOp::Cast(CastShape::new(
+                            ProgramType::UInt64,
+                            crate::kernel::IntegerCastMode::Standard,
+                        )),
                     },
                 },
             )
@@ -9514,7 +9505,9 @@ fn synthesize_surface_bitvector_unaudited(
                 Some(match program_operand(pointer) {
                     operand @ SyntaxTerm::ProgramBinding(_) => SyntaxTerm::CUnary {
                         operand: Box::new(operand),
-                        lowered: load,
+                        op: CUnaryOp::split(&load)
+                            .expect("a load is a unary C operation")
+                            .0,
                     },
                     _ => SyntaxTerm::ProgramExpression(load),
                 })
@@ -9630,16 +9623,10 @@ fn synthesize_surface_bitvector_unaudited(
                 state,
                 bound_variables,
             )?),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::value(int32(0))),
-                target_type: ProgramType::UInt32,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            op: CUnaryOp::Cast(CastShape::new(
+                ProgramType::UInt32,
+                crate::kernel::IntegerCastMode::Standard,
+            )),
         }),
         OldMachineTerm::RetainedBinary {
             op,
@@ -10007,17 +9994,12 @@ fn synthesize_parameter_field_indexed_int32_load(
     // may instead be a pointer to a struct, whose indexing scales by that
     // struct's size. Spell the address through the supported byte view and
     // retain the scalar load's width explicitly.
+    contract_expression_to_program_expression(&field)?;
     let bytes = SyntaxTerm::CUnary {
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(contract_expression_to_program_expression(&field)?),
-            target_type: ProgramType::UInt8Pointer,
-            integer_mode: crate::kernel::IntegerCastMode::Standard,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            ProgramType::UInt8Pointer,
+            crate::kernel::IntegerCastMode::Standard,
+        )),
         operand: Box::new(field),
     };
     let address = SyntaxTerm::Add(
@@ -10029,15 +10011,15 @@ fn synthesize_parameter_field_indexed_int32_load(
             ))),
         )),
     );
+    contract_expression_to_program_expression(&address)?;
     Some(SyntaxTerm::CUnary {
-        lowered: ProgramExpression::TypedLoad {
-            pointer: Box::new(contract_expression_to_program_expression(&address)?),
+        op: CUnaryOp::TypedLoad(TypedLoadShape {
             value_type: ProgramType::Int32,
             volatile: false,
             pointee_constant: false,
             access_class: None,
             source: Default::default(),
-        },
+        }),
         operand: Box::new(address),
     })
 }

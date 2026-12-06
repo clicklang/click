@@ -496,16 +496,9 @@ impl Declarations<'_> {
                     from_state.and_then(ProgramType::pointee_type)
                 })
                 .or_else(|| typing.bound_pointer_pointee_type(name)),
-            ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-                ProgramType::Int32Array(_) => Some(ProgramType::Int32),
-                ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
-                ProgramType::Int64Array(_) => Some(ProgramType::Int64),
-                ProgramType::Int128Array(_) => Some(ProgramType::Int128),
-                ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
-                ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
-                ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
-                value_type => value_type.pointee_type(),
-            },
+            ProgramExpression::TypedLoad { value_type, .. } => {
+                typed_load_array_element_type(*value_type)
+            }
             ProgramExpression::PointerOffsetBytes { pointer, .. }
             | ProgramExpression::Subobject { pointer, .. } => {
                 self.program_expression_array_element_type(pointer, typing)
@@ -697,4 +690,21 @@ fn declared_value_type(name: &crate::kernel::BindingName) -> Option<ProgramType>
 /// `int32 *`, whose fields come from the struct's declared layout.
 fn struct_carrier_element() -> ProgramType {
     ProgramType::Int32
+}
+
+/// The element a typed load of a `value_type` cell is indexed by: an
+/// array's element, or a pointer's pointee.
+pub(in crate::surface) fn typed_load_array_element_type(
+    value_type: ProgramType,
+) -> Option<ProgramType> {
+    match value_type {
+        ProgramType::Int32Array(_) => Some(ProgramType::Int32),
+        ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
+        ProgramType::Int64Array(_) => Some(ProgramType::Int64),
+        ProgramType::Int128Array(_) => Some(ProgramType::Int128),
+        ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
+        ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
+        ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
+        value_type => value_type.pointee_type(),
+    }
 }

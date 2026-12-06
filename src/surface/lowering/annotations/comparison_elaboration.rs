@@ -3032,7 +3032,7 @@ impl Elaborator<'_> {
         // application of a function that returns none, is refused.
         if let SyntaxTerm::CUnary {
             operand,
-            lowered: ProgramExpression::Cast { .. },
+            op: CUnaryOp::Cast(_),
         } = &term
             && let Some(message) = self.refusal_as_c_value(operand, typing)
         {
@@ -3042,13 +3042,13 @@ impl Elaborator<'_> {
         // view of an operand that is no scalar object pointer.
         if let SyntaxTerm::CUnary {
             operand,
-            lowered:
-                ProgramExpression::Cast {
+            op:
+                CUnaryOp::Cast(CastShape {
                     target_type,
                     pointee_struct,
                     integer_mode,
                     ..
-                },
+                }),
         } = &term
             && !self.refuses_byte_view_cast(
                 operand,
@@ -3069,21 +3069,17 @@ impl Elaborator<'_> {
         // pointer operand.
         if let SyntaxTerm::CUnary {
             operand,
-            lowered:
-                lowered @ (ProgramExpression::PointerOffsetBytes { .. }
-                | ProgramExpression::Subobject { .. }),
+            op: op @ (CUnaryOp::PointerOffsetBytes(_) | CUnaryOp::Subobject { .. }),
         } = &term
             && let Some(pointer) = self.native_operand(operand, typing)
         {
             let pointer = Box::new(pointer);
-            return match lowered {
-                ProgramExpression::PointerOffsetBytes { bytes, .. } => {
-                    SurfaceTerm::PointerOffsetBytes {
-                        pointer,
-                        bytes: *bytes,
-                    }
-                }
-                ProgramExpression::Subobject { width, .. } => SurfaceTerm::Subobject {
+            return match op {
+                CUnaryOp::PointerOffsetBytes(bytes) => SurfaceTerm::PointerOffsetBytes {
+                    pointer,
+                    bytes: *bytes,
+                },
+                CUnaryOp::Subobject { width } => SurfaceTerm::Subobject {
                     pointer,
                     width: *width,
                 },
@@ -3092,11 +3088,13 @@ impl Elaborator<'_> {
         }
         // `&operand` reads the address the front end resolved, with
         // `result` naming the contract result where it is in scope.
+        // The parser builds an address only over a C operand, so its C form
+        // is the operation applied to the operand's.
         if let SyntaxTerm::CUnary {
             operand,
-            lowered:
-                lowered @ (ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)),
+            op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
         } = &term
+            && let Some(lowered) = super::contract_expression_as_program_expression(&term)
             && let Ok(expression) = {
                 let values = if typing.contract_result_in_scope() {
                     BTreeMap::from([(
@@ -3109,7 +3107,7 @@ impl Elaborator<'_> {
                     BTreeMap::new()
                 };
                 super::substitute_program_expression_in(
-                    lowered,
+                    &lowered,
                     &super::ContractSubstitutions::for_contract_result(&values),
                 )
             }
@@ -3144,20 +3142,20 @@ impl Elaborator<'_> {
         // that type.
         if let SyntaxTerm::CUnary {
             operand,
-            lowered: ProgramExpression::TypedLoad { value_type, .. },
+            op: CUnaryOp::TypedLoad(shape),
         } = &term
             && let Some(pointer) = self.native_operand(operand, typing)
         {
             return SurfaceTerm::Dereference {
                 pointer: Box::new(pointer),
-                value_type: *value_type,
+                value_type: shape.value_type,
             };
         }
         // A load the front end left untyped reads at its pointer's pointee
         // type, where elaboration knows it and the access is not refused.
         if let SyntaxTerm::CUnary {
             operand,
-            lowered: ProgramExpression::Load(_),
+            op: CUnaryOp::Load,
         } = &term
             && let Some(value_type) = self.pointee_element_type(operand, typing)
             && let Some(pointer) = self.native_operand(operand, typing)

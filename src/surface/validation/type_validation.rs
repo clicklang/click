@@ -3998,6 +3998,23 @@ fn resource_types_compatible(
     click_argument_types_compatible(actual, expected)
 }
 
+/// The type of a C fragment in a contract, once it reads only what `context`
+/// has in scope and its pointer casts and accesses are typed.
+fn infer_c_fragment_type(
+    expression: &ProgramExpression,
+    variables: &BinderMap<InterfaceType>,
+    context: &str,
+) -> Result<Option<InterfaceType>, ClickError> {
+    if !variables.contains_key("result") && program_expression_uses_variable(expression, "result") {
+        return Err(ClickError::new(format!(
+            "`result` is not available in {context}"
+        )));
+    }
+    validate_pointer_cast_operands(expression, variables, context)?;
+    refuse_untyped_pointer_access(expression, variables, context)?;
+    Ok(infer_program_expression_type(expression, variables))
+}
+
 pub(super) fn infer_contract_expression_type(
     expression: &SyntaxTerm,
     variables: &BinderMap<InterfaceType>,
@@ -4096,7 +4113,7 @@ pub(super) fn infer_contract_expression_type(
         // target's type; a pointer cast's operand checks need a C operand.
         SyntaxTerm::CUnary {
             operand,
-            lowered: ProgramExpression::Cast { target_type, .. },
+            op: CUnaryOp::Cast(CastShape { target_type, .. }),
         } if crate::surface::lowering::contract_expression_as_program_expression(operand)
             .is_none() =>
         {
@@ -4109,11 +4126,25 @@ pub(super) fn infer_contract_expression_type(
             }
             Ok(interface_type_from_program_type(target_type))
         }
-        SyntaxTerm::QualifiedC {
-            lowered: expression,
-            ..
+        SyntaxTerm::CUnary { operand, op } => {
+            match crate::surface::lowering::contract_expression_as_program_expression(expression) {
+                Some(lowered) => infer_c_fragment_type(&lowered, variables, context),
+                // An operand with no C form, such as a pure value: a load has
+                // the type it reads, and `byte_offset` its pointer operand's.
+                None => match op {
+                    CUnaryOp::Cast(shape) => {
+                        Ok(interface_type_from_program_type(&shape.target_type))
+                    }
+                    CUnaryOp::TypedLoad(shape) => Ok((shape.value_type != ProgramType::Void)
+                        .then(|| generics::interface_type_from_program_type(shape.value_type))),
+                    CUnaryOp::PointerOffsetBytes(_) => {
+                        infer_contract_expression_type(operand, variables, click_functions, context)
+                    }
+                    _ => Ok(None),
+                },
+            }
         }
-        | SyntaxTerm::CUnary {
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }
@@ -4121,18 +4152,7 @@ pub(super) fn infer_contract_expression_type(
         | SyntaxTerm::Field {
             lowered: expression,
             ..
-        } => {
-            if !variables.contains_key("result")
-                && program_expression_uses_variable(expression, "result")
-            {
-                return Err(ClickError::new(format!(
-                    "`result` is not available in {context}"
-                )));
-            }
-            validate_pointer_cast_operands(expression, variables, context)?;
-            refuse_untyped_pointer_access(expression, variables, context)?;
-            Ok(infer_program_expression_type(expression, variables))
-        }
+        } => infer_c_fragment_type(expression, variables, context),
         SyntaxTerm::ArrayIndex { lowered, .. } => {
             if !variables.contains_key("result")
                 && program_expression_uses_variable(lowered, "result")

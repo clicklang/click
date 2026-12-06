@@ -1287,19 +1287,17 @@ fn rewrite_contract_expression_exact(
         | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::Binding(_)
         | SyntaxTerm::IntegerLiteral(_) => (expression.clone(), false),
-        SyntaxTerm::CUnary { operand, lowered } => {
+        SyntaxTerm::CUnary { operand, op } => {
             let (operand, changed) = unary(operand);
-            let fragment = match contract_expression_as_program_expression(&operand) {
-                Some(fragment) => fragment,
-                None if keeps_placeholder_operand(lowered) => {
-                    crate::kernel::program_expression::int32_literal(0)
-                }
-                None => return (expression.clone(), false),
-            };
+            if !op.accepts_operand_without_c_form()
+                && contract_expression_as_program_expression(&operand).is_none()
+            {
+                return (expression.clone(), false);
+            }
             (
                 SyntaxTerm::CUnary {
-                    lowered: c_unary_with_operand(lowered, fragment),
                     operand: Box::new(operand),
+                    op: op.clone(),
                 },
                 changed,
             )
@@ -1409,13 +1407,14 @@ fn rewrite_contract_expression_exact(
             if !changed {
                 return (expression.clone(), false);
             }
-            let Some(fragment) = contract_expression_as_program_expression(&operand) else {
+            if contract_expression_as_program_expression(&operand).is_none() {
                 return (expression.clone(), false);
-            };
+            }
+            let (op, _) = CUnaryOp::split(lowered).expect("a cast or load is a unary C operation");
             (
                 SyntaxTerm::CUnary {
                     operand: Box::new(operand),
-                    lowered: c_unary_with_operand(lowered, fragment),
+                    op,
                 },
                 changed,
             )
@@ -3572,11 +3571,7 @@ pub(in crate::surface) fn pure_function_result_value(
     let Some(target_type) = pure_function_result_scalar_type(definition) else {
         return value;
     };
-    let lowered = ProgramExpression::Cast {
-        expression: Box::new(
-            contract_expression_as_program_expression(&value)
-                .unwrap_or(crate::kernel::program_expression::int32_literal(0)),
-        ),
+    let shape = CastShape {
         target_type,
         // At an 8- or 16-bit result the body's arithmetic is at that type
         // (G2); any other result keeps C's conversion as before.
@@ -3596,7 +3591,7 @@ pub(in crate::surface) fn pure_function_result_value(
     };
     SyntaxTerm::CUnary {
         operand: Box::new(value),
-        lowered,
+        op: CUnaryOp::Cast(shape),
     }
 }
 
@@ -3619,20 +3614,14 @@ pub(in crate::surface) fn pure_function_parameter_argument_of_type(
     if let Some(crate::surface::ClickType::Program(actual)) = argument_type
         && let Some(expected) = parameter.click_type().interface_type()
         && needs_character_byte_view(*actual, expected.to_kernel_type())
-        && let Some(pointer) = contract_expression_as_program_expression(argument)
+        && contract_expression_as_program_expression(argument).is_some()
     {
         return SyntaxTerm::CUnary {
             operand: Box::new(argument.clone()),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(pointer),
-                target_type: crate::kernel::ProgramType::UInt8Pointer,
-                integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            op: CUnaryOp::Cast(CastShape::new(
+                crate::kernel::ProgramType::UInt8Pointer,
+                crate::kernel::IntegerCastMode::PointerCoercion,
+            )),
         };
     }
     pure_function_parameter_argument(parameter, argument)
@@ -3658,21 +3647,7 @@ pub(in crate::surface) fn pure_function_parameter_argument(
     };
     SyntaxTerm::CUnary {
         operand: Box::new(argument.clone()),
-        // CUnary's operand is authoritative during lowering. Retain an exact
-        // C spelling when one exists for printing and C-fragment substitution.
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(
-                contract_expression_as_program_expression(argument)
-                    .unwrap_or(crate::kernel::program_expression::int32_literal(0)),
-            ),
-            target_type,
-            integer_mode,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(target_type, integer_mode)),
     }
 }
 
@@ -3704,40 +3679,31 @@ pub(in crate::surface) fn character_byte_view(
         operand: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.clone(),
         ))),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Variable(name.clone())),
-            target_type: crate::kernel::ProgramType::UInt8Pointer,
-            integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            crate::kernel::ProgramType::UInt8Pointer,
+            crate::kernel::IntegerCastMode::PointerCoercion,
+        )),
     }
 }
 
 /// The pointer a [`character_byte_view`] views, if `expression` is one.
 pub(in crate::surface) fn character_byte_view_name(expression: &SyntaxTerm) -> Option<&str> {
-    let SyntaxTerm::CUnary { operand, lowered } = expression else {
+    let SyntaxTerm::CUnary { operand, op } = expression else {
         return None;
     };
     let (
         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
-        ProgramExpression::Cast {
-            expression,
+        CUnaryOp::Cast(CastShape {
             target_type: crate::kernel::ProgramType::UInt8Pointer,
             pointee_struct: None,
             pointee_volatile: false,
             ..
-        },
-    ) = (operand.as_ref(), lowered)
+        }),
+    ) = (operand.as_ref(), op)
     else {
         return None;
     };
-    matches!(expression.as_ref(), ProgramExpression::Variable(inner) if inner == name)
-        .then(|| name.named())
-        .flatten()
+    name.named()
 }
 
 /// Whether a value of C type `actual` passed where kernel type `expected`
@@ -3822,9 +3788,11 @@ pub(in crate::surface) fn contract_c_unary(
             SyntaxTerm::Field { .. } | SyntaxTerm::CUnary { .. }
         )
     {
+        let (op, _) =
+            CUnaryOp::split(&lowered).expect("contract_c_unary takes a unary C operation");
         SyntaxTerm::CUnary {
             operand: Box::new(operand),
-            lowered,
+            op,
         }
     } else {
         SyntaxTerm::ProgramExpression(lowered)
@@ -3832,22 +3800,18 @@ pub(in crate::surface) fn contract_c_unary(
 }
 
 /// `operand as target_type`, the node the parser builds for a written Click
-/// cast. `operand` is authoritative; `lowered` keeps the cast and the operand
-/// as a C expression when it is one, else a placeholder (see
-/// `SyntaxTerm::CUnary`). Raising builds casts here too, so a raised cast is
-/// the node its printed text parses to.
+/// cast, whose operand may have no C form (see `SyntaxTerm::CUnary`).
+/// Raising builds casts here too, so a raised cast is the node its printed
+/// text parses to.
 pub(in crate::surface) fn click_cast_term(
     operand: SyntaxTerm,
     target_type: crate::kernel::ProgramType,
     pointee_constant: bool,
     pointee_volatile: bool,
 ) -> SyntaxTerm {
-    let expression = contract_expression_as_program_expression(&operand)
-        .unwrap_or(crate::kernel::program_expression::int32_literal(0));
     SyntaxTerm::CUnary {
         operand: Box::new(operand),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(expression),
+        op: CUnaryOp::Cast(CastShape {
             target_type,
             // This cast was written in the contract. Pointer targets
             // use the specification cast rule, not the C conversion
@@ -3864,7 +3828,7 @@ pub(in crate::surface) fn click_cast_term(
             pointee_volatile,
             pointee_constant,
             explicit_qualification: false,
-        },
+        }),
     }
 }
 
@@ -3879,75 +3843,9 @@ pub(in crate::surface) fn byte_offset_term(operand: SyntaxTerm, bytes: u32) -> S
         Some(pointer) => contract_c_unary(operand, lowered(pointer)),
         None => SyntaxTerm::CUnary {
             operand: Box::new(operand),
-            lowered: lowered(crate::kernel::program_expression::int32_literal(0)),
+            op: CUnaryOp::PointerOffsetBytes(bytes.into()),
         },
     }
-}
-
-/// Whether the parser keeps this unary C operation over a placeholder
-/// operand when its operand is not a C expression, such as a recorded
-/// `region(N).result` under a cast, a typed load or `byte_offset`.
-fn keeps_placeholder_operand(lowered: &ProgramExpression) -> bool {
-    matches!(
-        lowered,
-        ProgramExpression::Cast { .. }
-            | ProgramExpression::TypedLoad { .. }
-            | ProgramExpression::PointerOffsetBytes { .. }
-    )
-}
-
-/// How many member narrowings are stacked at the top of a pointer.
-fn subobject_depth(mut pointer: &ProgramExpression) -> usize {
-    let mut depth = 0;
-    while let ProgramExpression::Subobject { pointer: inner, .. } = pointer {
-        depth += 1;
-        pointer = inner;
-    }
-    depth
-}
-
-pub(in crate::surface) fn c_unary_with_operand(
-    lowered: &ProgramExpression,
-    operand: ProgramExpression,
-) -> ProgramExpression {
-    let mut lowered = lowered.clone();
-    match &mut lowered {
-        ProgramExpression::AddressOf(expression) => {
-            let mut operand = operand;
-            // A member address selects the field's own bounds. Rebuilding
-            // its source operand must keep that selection around the new
-            // field pointer, including after a binding substitution. The
-            // rebuilt field load may already be narrowed to the member, as
-            // the parser's field pointer is; the address's own selection
-            // still stacks on it, as it does where the clause was parsed.
-            if let (
-                ProgramExpression::TypedLoad {
-                    pointer: original, ..
-                },
-                ProgramExpression::TypedLoad {
-                    pointer: replacement,
-                    ..
-                },
-            ) = (expression.as_ref(), &mut operand)
-                && let ProgramExpression::Subobject { width, .. } = original.as_ref()
-                && subobject_depth(original) > subobject_depth(replacement)
-            {
-                **replacement = ProgramExpression::Subobject {
-                    pointer: Box::new((**replacement).clone()),
-                    width: *width,
-                };
-            }
-            **expression = operand;
-        }
-        ProgramExpression::Cast { expression, .. }
-        | ProgramExpression::CheckedObjectAddress(expression)
-        | ProgramExpression::Load(expression) => **expression = operand,
-        ProgramExpression::PointerOffsetBytes { pointer, .. }
-        | ProgramExpression::Subobject { pointer, .. }
-        | ProgramExpression::TypedLoad { pointer, .. } => **pointer = operand,
-        _ => unreachable!("CUnary stores a unary C operation"),
-    }
-    lowered
 }
 
 /// A projection rooted at an explicit C binding keeps that namespace even
@@ -4092,11 +3990,11 @@ fn substitute_contract_expression_node(
         SyntaxTerm::Old(_) | SyntaxTerm::At { .. } if substitutions.current_program_values => {
             Ok(expression.clone())
         }
-        SyntaxTerm::CUnary { operand, lowered }
+        SyntaxTerm::CUnary { operand, op }
             if substitutions.current_program_values
                 && matches!(
-                    lowered,
-                    ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)
+                    op,
+                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress
                 )
                 && matches!(
                     contract_expression_as_program_expression(operand),
@@ -4105,18 +4003,16 @@ fn substitute_contract_expression_node(
         {
             Ok(expression.clone())
         }
-        SyntaxTerm::CUnary { operand, lowered } => {
+        SyntaxTerm::CUnary { operand, op } => {
             let operand = substitute_contract_expression_in(operand, substitutions)?;
-            let fragment = match contract_expression_as_program_expression(&operand) {
-                Some(fragment) => fragment,
-                None if keeps_placeholder_operand(lowered) => {
-                    crate::kernel::program_expression::int32_literal(0)
-                }
-                None => return Err("C unary operand is not a C expression".to_string()),
-            };
+            if !op.accepts_operand_without_c_form()
+                && contract_expression_as_program_expression(&operand).is_none()
+            {
+                return Err("C unary operand is not a C expression".to_string());
+            }
             Ok(SyntaxTerm::CUnary {
-                lowered: c_unary_with_operand(lowered, fragment),
                 operand: Box::new(operand),
+                op: op.clone(),
             })
         }
         SyntaxTerm::MemoryLoad {
@@ -4520,15 +4416,13 @@ fn substitute_program_expression_as_contract_with_numerals_in(
                 substitutions,
                 false,
             )?;
+            let (op, _) = CUnaryOp::split(expression).expect("a cast is a unary C operation");
             Ok(match contract_expression_as_program_expression(&operand) {
-                Some(fragment) => {
-                    SyntaxTerm::ProgramExpression(c_unary_with_operand(expression, fragment))
-                }
+                Some(fragment) => SyntaxTerm::ProgramExpression(op.apply(fragment)),
+                // The authoritative operand carries the state.
                 None => SyntaxTerm::CUnary {
                     operand: Box::new(operand),
-                    // The authoritative operand carries the state. The
-                    // cached C operation supplies only its cast metadata.
-                    lowered: expression.clone(),
+                    op,
                 },
             })
         }
@@ -5042,6 +4936,19 @@ fn typed_memory_load_fragment(
     }
 }
 
+/// The C form of `op` over an operand whose C form `operand` gives: the
+/// operation applied to it, or none when the operand has none. A function
+/// address does not depend on how its operand spelled the name.
+fn c_unary_c_form(
+    op: &CUnaryOp,
+    operand: impl FnOnce() -> Option<ProgramExpression>,
+) -> Option<ProgramExpression> {
+    match op {
+        CUnaryOp::FunctionAddress(key) => Some(ProgramExpression::FunctionAddress(key.clone())),
+        op => Some(op.apply(operand()?)),
+    }
+}
+
 pub(in crate::surface) fn contract_expression_as_program_expression(
     expression: &SyntaxTerm,
 ) -> Option<ProgramExpression> {
@@ -5104,10 +5011,9 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
             ..
         }
         | SyntaxTerm::ProgramExpression(expression) => Some(expression.clone()),
-        SyntaxTerm::CUnary { operand, lowered } => Some(c_unary_with_operand(
-            lowered,
-            contract_expression_as_program_expression(operand)?,
-        )),
+        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || {
+            contract_expression_as_program_expression(operand)
+        })?),
         SyntaxTerm::MemoryLoad {
             pointer,
             value_type,
@@ -5258,10 +5164,9 @@ pub(in crate::surface) fn contract_expression_to_program_expression(
             ..
         }
         | SyntaxTerm::ProgramExpression(expression) => Some(expression.clone()),
-        SyntaxTerm::CUnary { operand, lowered } => Some(c_unary_with_operand(
-            lowered,
-            contract_expression_to_program_expression(operand)?,
-        )),
+        SyntaxTerm::CUnary { operand, op } => Some(c_unary_c_form(op, || {
+            contract_expression_to_program_expression(operand)
+        })?),
         SyntaxTerm::MemoryLoad {
             pointer,
             value_type,

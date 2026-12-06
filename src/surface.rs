@@ -52,7 +52,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
     match expression {
         SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(name))
         | SyntaxTerm::CUnary {
-            lowered: ProgramExpression::FunctionAddress(name),
+            op: CUnaryOp::FunctionAddress(name),
             ..
         } => Some(name),
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(expression)) => {
@@ -65,6 +65,8 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
     }
 }
 
+mod c_unary;
+pub use c_unary::{CUnaryOp, CastShape, MemberSelection, TypedLoadShape};
 mod checking;
 pub(crate) mod claim_labels;
 pub use claim_labels::{ClaimId, strip_printed_owner};
@@ -3655,12 +3657,12 @@ pub enum SyntaxTerm {
         pointee_constant: bool,
     },
     /// A C unary operation whose operand retains source and binding syntax.
-    /// Scalar casts and typed loads may also wrap a pure or historical expression. `operand` is authoritative;
-    /// in that case `lowered` retains the cast metadata with a placeholder, and
-    /// conversion back to a C fragment must rebuild from `operand` or refuse.
+    /// Casts, typed loads and `byte_offset` may also wrap a pure or
+    /// historical expression. Its C form is `op` applied to the operand's C
+    /// form, when the operand has one; see [`CUnaryOp`].
     CUnary {
         operand: Box<SyntaxTerm>,
-        lowered: ProgramExpression,
+        op: CUnaryOp,
     },
     /// A source-level struct field place paired with its lowered C expression.
     ///
@@ -9750,19 +9752,21 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<S
         ) => false,
         // `address(p)` of a name is that pointer value's integer
         // representation: it reads nothing its operand does not.
+        // An operand with no C form is read where it is evaluated.
         SyntaxTerm::CUnary {
             operand,
-            lowered:
-                ProgramExpression::Cast {
-                    expression,
+            op:
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     ..
-                },
-        } if matches!(
-            expression.as_ref(),
-            ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
-                | ProgramExpression::Value(_)
-        ) =>
+                }),
+        } if contract_expression_as_program_expression(operand).is_none_or(|expression| {
+            matches!(
+                expression,
+                ProgramExpression::Variable(crate::kernel::BindingName::Named(_))
+                    | ProgramExpression::Value(_)
+            )
+        }) =>
         {
             contract_expression_reads_memory(operand, callees)
         }

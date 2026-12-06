@@ -6898,7 +6898,7 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
             base:
                 SyntaxTerm::CUnary {
                     operand,
-                    lowered: ProgramExpression::AddressOf(_),
+                    op: CUnaryOp::AddressOf { .. },
                 },
             start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(start)),
             end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(end)),
@@ -8003,14 +8003,14 @@ fn describe_contract_state(expression: &SyntaxTerm, wrap: &dyn Fn(String) -> Str
         SyntaxTerm::ProgramExpression(expression) => describe_c_state(expression, wrap),
         // `result` and a scalar cast of it read no state.
         SyntaxTerm::Binding(_) => describe_contract_expression(expression),
-        SyntaxTerm::CUnary { operand, lowered }
+        SyntaxTerm::CUnary { operand, op }
             if matches!(operand.as_ref(), SyntaxTerm::Binding(_))
                 && matches!(
-                    lowered,
-                    ProgramExpression::Cast {
+                    op,
+                    CUnaryOp::Cast(CastShape {
                         pointee_struct: None,
                         ..
-                    }
+                    })
                 ) =>
         {
             describe_contract_expression(expression)
@@ -8594,31 +8594,31 @@ fn describe_contract_expression_grouping_casts(
             typed_load_type_argument(*value_type, *volatile, *pointee_constant),
             describe_contract_expression(pointer)
         ),
-        SyntaxTerm::CUnary { operand, lowered } => {
+        SyntaxTerm::CUnary { operand, op } => {
             let operand = describe_contract_expression(operand);
-            match lowered {
-                ProgramExpression::FunctionAddress(_) => format!("&{operand}"),
-                ProgramExpression::Cast {
+            match op {
+                CUnaryOp::FunctionAddress(_) => format!("&{operand}"),
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::VoidPointer,
                     integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
                     ..
-                } => {
+                }) => {
                     // The name is only in scope in the body of the binding.
                     format!("(let pointer: void* = {operand}; pointer)")
                 }
-                ProgramExpression::Cast {
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     integer_mode: crate::kernel::IntegerCastMode::Standard,
                     pointee_struct: None,
                     ..
-                } => format!("address({operand})"),
-                ProgramExpression::Cast {
+                }) => format!("address({operand})"),
+                CUnaryOp::Cast(CastShape {
                     target_type,
                     pointee_struct,
                     pointee_constant,
                     pointee_volatile,
                     ..
-                } => {
+                }) => {
                     let cast = if pointee_struct.is_none()
                         && rust_spelling()
                         && let Some(spelling) = rust_scalar_spelling(target_type)
@@ -8643,23 +8643,25 @@ fn describe_contract_expression_grouping_casts(
                         cast
                     }
                 }
-                ProgramExpression::PointerOffsetBytes { bytes, .. } => {
+                CUnaryOp::PointerOffsetBytes(bytes) => {
                     describe_pointer_offset_bytes(&operand, *bytes)
                 }
-                ProgramExpression::TypedLoad {
+                CUnaryOp::TypedLoad(TypedLoadShape {
                     value_type,
                     volatile,
                     pointee_constant,
                     ..
-                } => format!(
+                }) => format!(
                     "load<{}>({operand})",
                     typed_load_type_argument(*value_type, *volatile, *pointee_constant)
                 ),
-                ProgramExpression::Load(_) => format!("*({operand})"),
-                ProgramExpression::AddressOf(_) | ProgramExpression::Subobject { .. } => {
+                CUnaryOp::Load => format!("*({operand})"),
+                CUnaryOp::AddressOf { .. } | CUnaryOp::Subobject { .. } => {
                     format!("&({operand})")
                 }
-                _ => unreachable!("CUnary stores a unary C operation"),
+                CUnaryOp::CheckedObjectAddress => {
+                    unreachable!("the parser builds no checked object address over Surface syntax")
+                }
             }
         }
         // A pointer address must retain its specification spelling: a scalar

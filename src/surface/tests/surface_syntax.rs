@@ -3654,15 +3654,12 @@ fn typed_loads_lower_and_raise_back_to_the_same_term() {
         ))
         .unwrap_or_else(|error| panic!("`{text}` should parse: {}", error.report()));
         let body = file.click_function_definitions()[0].body().unwrap().clone();
-        let (SyntaxTerm::ProgramExpression(lowered @ ProgramExpression::TypedLoad { .. })
-        | SyntaxTerm::CUnary {
-            lowered: lowered @ ProgramExpression::TypedLoad { .. },
-            ..
-        }) = &body
+        let Some(lowered @ ProgramExpression::TypedLoad { .. }) =
+            crate::surface::lowering::contract_expression_as_program_expression(&body)
         else {
             panic!("`{text}` should lower to a typed load: {body:?}");
         };
-        (body.clone(), lowered.clone())
+        (body.clone(), lowered)
     };
     for (text, expected) in [
         ("load<int8>(p)", (ProgramType::Int8, false, false)),
@@ -3747,15 +3744,12 @@ fn an_untyped_pointer_cast_lowers_and_raises_back_to_the_same_term() {
         ))
         .unwrap_or_else(|error| panic!("`{text}` should parse: {}", error.report()));
         let body = file.click_function_definitions()[0].body().unwrap().clone();
-        let (SyntaxTerm::ProgramExpression(lowered @ ProgramExpression::Cast { .. })
-        | SyntaxTerm::CUnary {
-            lowered: lowered @ ProgramExpression::Cast { .. },
-            ..
-        }) = &body
+        let Some(lowered @ ProgramExpression::Cast { .. }) =
+            crate::surface::lowering::contract_expression_as_program_expression(&body)
         else {
             panic!("`{text}` should lower to a cast: {body:?}");
         };
-        (body.clone(), lowered.clone())
+        (body.clone(), lowered)
     };
     let (cast, lowered) = lowered_cast("p as Pointer");
     assert!(matches!(
