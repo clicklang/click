@@ -131,29 +131,30 @@ fn check_obligation_collection_scaling(owing: bool) {
                 )
             })
             .collect::<Vec<_>>();
-        let ((result, collected), work) = crate::instrumentation::measure_deterministic_work(|| {
-            if owing {
-                let (result, owed) = owing_definedness(|| {
-                    refuse_unproved_conversion_bounds(&obligations, &context, &site)
-                });
-                let owed = owed
-                    .iter()
-                    .map(|obligation| obligation.proposition().clone())
-                    .collect::<Vec<_>>();
-                (result, owed)
-            } else {
-                let (result, probe) =
-                    crate::surface::proof::execution_planning::probe_open_obligations(|| {
+        let ((result, collected), work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                if owing {
+                    let (result, owed) = owing_definedness(|| {
                         refuse_unproved_conversion_bounds(&obligations, &context, &site)
                     });
-                let recorded = probe
-                    .recorded
-                    .into_iter()
-                    .map(|requirement| requirement.proposition)
-                    .collect::<Vec<_>>();
-                (result, recorded)
-            }
-        });
+                    let owed = owed
+                        .iter()
+                        .map(|obligation| obligation.proposition().clone())
+                        .collect::<Vec<_>>();
+                    (result, owed)
+                } else {
+                    let (result, probe) =
+                        crate::surface::proof::execution_planning::probe_open_obligations(|| {
+                            refuse_unproved_conversion_bounds(&obligations, &context, &site)
+                        });
+                    let recorded = probe
+                        .recorded
+                        .into_iter()
+                        .map(|requirement| requirement.proposition)
+                        .collect::<Vec<_>>();
+                    (result, recorded)
+                }
+            });
         result.unwrap();
         assert_eq!(collected.len(), requirements as usize);
         for (collected, obligation) in collected.iter().zip(&obligations) {
@@ -163,7 +164,10 @@ fn check_obligation_collection_scaling(owing: bool) {
     };
     let selected = [4, 16, 64, 256].map(|n| work(n, 0, false));
     for pair in selected.windows(2) {
-        assert!(pair[1] <= pair[0] * 5 + 64, "requirements (owing: {owing}): {selected:?}");
+        assert!(
+            pair[1] <= pair[0] * 5 + 64,
+            "requirements (owing: {owing}): {selected:?}"
+        );
     }
     let ambient = [4, 16, 64, 256].map(|n| work(4, n, false));
     assert!(
