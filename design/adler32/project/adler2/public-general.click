@@ -1,4 +1,5 @@
 // General public API composition; the harness checks all unchanged callee bodies.
+import click::separation;
 impl adler2::Adler32 {
     fn write_slice(&mut self, bytes: &[u8]) {
      requires (self.a as u32) <= 65520u32;
@@ -18,7 +19,18 @@ impl adler2::Adler32 {
      step_until(function.exit);
      apply(adler_canonical_observation(self.a));
      apply(adler_canonical_observation(self.b));
-     have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) } by close();
+     // The call writes only self.a and self.b, so each viewed byte is preserved across it.
+     apply(separation::separate_star(memory(self.a), memory(self.b), memory(bytes[0u64..bytes.len()])));
+     have contains(memory(self.a) * memory(self.b), statement(0).call(0).footprint) by close();
+     apply(separation::contains_refl(memory(bytes[0u64..bytes.len()])));
+     apply(separation::separate_restrict(memory(self.a) * memory(self.b), memory(bytes[0u64..bytes.len()]), statement(0).call(0).footprint, memory(bytes[0u64..bytes.len()])));
+     have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) } by {
+      intro(k) { intro() {
+       have separate(statement(0).call(0).footprint, memory(bytes[k])) by close();
+       have bytes[k] == at(statement(0).call(0).entry, bytes[k]) by { preserve(memory(bytes[k]), statement(0).call(0)); }
+       close();
+      } }
+     }
      close();
     }
 }
