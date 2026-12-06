@@ -480,11 +480,89 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
     expect(value_site(value), expected, &term).err()
 }
 
-/// Audit the written word of a retained UInt64 store, including its children.
-pub(in crate::kernel) fn uint64_word_width_mismatch(
-    word: &OldMachineTerm,
-) -> Option<WidthMismatch> {
-    expect("ProgramValue::UInt64", CarrierWidth::Bits64, word).err()
+/// Check retained arithmetic without naming any read. The outer option
+/// indicates whether the borrowed walk handled every operand.
+pub(in crate::kernel) fn retained_uint64_width_mismatch(
+    root: &KernelTerm,
+) -> Option<Option<WidthMismatch>> {
+    use CarrierWidth::{Bits32, Bits64};
+    let mut pending = vec![(root, Bits64, "ProgramValue::UInt64")];
+    let mut visited = std::collections::HashSet::new();
+    while let Some((node, expected, site)) = pending.pop() {
+        if !visited.insert((node.id(), expected)) {
+            continue;
+        }
+        note_width_read();
+        let found = match node.node() {
+            KernelTermNode::MachineBinary {
+                format,
+                operator,
+                arguments: [left, right],
+            } if !matches!(
+                operator,
+                MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight
+            ) =>
+            {
+                let width = if format.format().bits() == 32 {
+                    Bits32
+                } else {
+                    match machine_operator_width(
+                        "format-carrying binary operator",
+                        *format,
+                        is_native_narrow_operator(*operator),
+                    ) {
+                        Ok(width) => width,
+                        Err(mismatch) => return Some(Some(mismatch)),
+                    }
+                };
+                let operand_site = match width {
+                    Bits32 => "32-bit operator",
+                    Bits64 => "64-bit operator",
+                    _ => "narrow operator",
+                };
+                pending.extend([(right, width, operand_site), (left, width, operand_site)]);
+                width
+            }
+            KernelTermNode::MachineCast {
+                encoding,
+                source,
+                destination,
+                operand,
+            } => {
+                let operand_site = match encoding {
+                    MachineCastSpelling::Generic => "MachineIntegerCast operand",
+                    MachineCastSpelling::UInt32From64 => "64-to-32-bit conversion",
+                    MachineCastSpelling::UInt64FromInt64 => "64-bit conversion",
+                    _ => "32-to-64-bit conversion",
+                };
+                pending.push((
+                    operand,
+                    CarrierWidth::of_machine_type(*source),
+                    operand_site,
+                ));
+                CarrierWidth::of_machine_type(*destination)
+            }
+            KernelTermNode::MemoryLoad { kind, .. } => CarrierWidth::of_load(*kind),
+            kind => match kind.written_word_slot() {
+                Some(WrittenWordSlot::Read(read, _)) => {
+                    CarrierWidth::of_load(read.written_read_parts().2)
+                }
+                _ => match MachineOperandView::Shared(node).written_leaf()? {
+                    WrittenMachineLeaf::Literal(format, _) => CarrierWidth::of_machine_type(format),
+                    WrittenMachineLeaf::ThreadHandle(_) => Bits64,
+                    WrittenMachineLeaf::Variable(_) => continue,
+                },
+            },
+        };
+        if found != expected {
+            return Some(Some(WidthMismatch {
+                site,
+                expected,
+                found,
+            }));
+        }
+    }
+    Some(None)
 }
 
 /// A `_Bool` constant outside `0..=1`: a `Bool` rides zero-extended in a

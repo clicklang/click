@@ -899,10 +899,9 @@ impl StoredMemoryValue {
         }
         if self.program_type() == ProgramType::UInt64
             && let StoredProgramPayload::Value(ExecutionValue::Shared(root)) = &self.0.value
-            && let Ok(word) = MachineOperandView::Shared(root).try_written_predicate_operand()
+            && let Some(mismatch) = crate::kernel::retained_uint64_width_mismatch(root)
         {
-            return crate::kernel::uint64_word_width_mismatch(&word)
-                .map(|mismatch| mismatch.to_string());
+            return mismatch.map(|mismatch| mismatch.to_string());
         }
         crate::kernel::value_mismatch(self.native())
     }
