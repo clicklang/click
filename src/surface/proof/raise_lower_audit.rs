@@ -1893,6 +1893,31 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn a_loop_head_value_stored_in_a_field_round_trips_at_the_head() {
+        // After the loop, `out->end = i` stores the head's `i`, and the
+        // fold carries it in `outcome.model`. At the return no local holds
+        // it. Spelling it by the field that holds it, `out->end`, lowered to
+        // a read of that cell at the return, a different term.
+        let lines = raised_round_trips(
+            "a_loop_head_value_stored_in_a_field_raises_at_the_head.md",
+            include_str!(
+                "../../../mdtests/a_loop_head_value_stored_in_a_field_raises_at_the_head.md"
+            ),
+        );
+        let reached = lines
+            .iter()
+            .filter(|(_, raised)| {
+                raised.starts_with("ScanOutcome::Reached(at(loop(0).head, i)) ==")
+            })
+            .collect::<Vec<_>>();
+        assert!(!reached.is_empty(), "{lines:#?}");
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn an_execution_theorem_names_its_target_binder_entry_model() {
         // `lift` executes against `Progress`, whose `owns cell` the
         // conclusion renames `k`. The entry model of `k` was minted with the

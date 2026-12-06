@@ -8789,9 +8789,6 @@ fn synthesize_surface_bitvector_unaudited(
     if let Some(field) = synthesize_local_aggregate_field(term, state) {
         return Some(field);
     }
-    if let Some(field) = synthesize_local_struct_pointer_field(term, parameter_binding, state) {
-        return Some(field);
-    }
     if let Some(retained_state) = synthesize_state_local(term) {
         return Some(retained_state);
     }
@@ -9821,76 +9818,6 @@ fn synthesize_parameter_field_indexed_int32_load(
         },
         operand: Box::new(address),
     })
-}
-
-/// A scalar field of a struct-pointer parameter or local whose cell holds
-/// `term`, spelled `owner->field`. The layouts come from the installed local
-/// layout scope; without one, no local is a candidate.
-fn synthesize_local_struct_pointer_field(
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-) -> Option<SyntaxTerm> {
-    // An abstract cell variable needs its parameter field as a name.
-    // Preserve operation syntax for compound terms: naming an arithmetic
-    // expression by the field currently holding it creates rewrite cycles.
-    let owners = if matches!(term, OldMachineTerm::RetainedVariable(_)) {
-        range_struct_owners(parameter_binding, state)
-    } else {
-        struct_owners(parameter_binding, state)
-    };
-    for owner in owners {
-        for (field_name, field) in owner.layout.fields() {
-            let value_type = field.interface_type().to_kernel_type();
-            if value_type.is_pointer() || value_type.byte_width() == 0 {
-                continue;
-            }
-            let pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
-            let ExpressionOutcome::Value(loaded) = state.memory().load(&pointer) else {
-                continue;
-            };
-            let loaded = match loaded.numeric_value().clone() {
-                ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-                ProgramValue::Int8(value) => value,
-                ProgramValue::Bool(value)
-                | ProgramValue::Int16(value)
-                | ProgramValue::Int32(value)
-                | ProgramValue::UInt8(value)
-                | ProgramValue::UInt16(value)
-                | ProgramValue::UInt32(value)
-                | ProgramValue::Int64(value)
-                | ProgramValue::UInt64(value)
-                | ProgramValue::Int128(value)
-                | ProgramValue::UInt128(value) => value,
-                ProgramValue::Pointer(_)
-                | ProgramValue::Parameter(_)
-                | ProgramValue::Void
-                | ProgramValue::Float32(_)
-                | ProgramValue::Float64(_) => {
-                    continue;
-                }
-            };
-            if loaded != *term {
-                continue;
-            }
-            return Some(SyntaxTerm::Field {
-                pointee_struct: None,
-                base: Box::new(SyntaxTerm::ProgramExpression(owner.base.clone())),
-                field: field_name.clone(),
-                field_type: Some(field.interface_type()),
-                lowered: ProgramExpression::TypedLoad {
-                    pointer: Box::new(owner_member_pointer(&owner.base, field)),
-                    value_type,
-                    volatile: false,
-                    pointee_constant: field.pointee_is_constant(),
-                    access_class: None,
-                    source: Default::default(),
-                },
-                offset_bytes: field.offset_bytes().into(),
-            });
-        }
-    }
-    None
 }
 
 fn synthesize_local_aggregate_field(
