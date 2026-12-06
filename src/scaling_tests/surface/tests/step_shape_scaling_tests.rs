@@ -1945,12 +1945,14 @@ fn saved_iterated_base_ignores_aliases_states_and_unrelated_resources() {
             "    requires 0 <= index;",
             &format!("{requirements}    requires 0 <= index;"),
         );
-        let marks = (0..size)
-            .map(|i| format!("    mark unrelated{i};\n"))
+        let names = (0..size)
+            .map(|i| format!("    let unrelated{i} = statement(0).entry;\n"))
             .collect::<String>();
-        click = click.replace("    mark before;", &format!("{marks}    mark before;"));
-        // The two unfolds, the mark, and the step precede the indexed fold.
-        let indexed_fold = 4 + size;
+        let anchor = "    unfold(cell);\n";
+        assert!(click.contains(anchor));
+        click = click.replace(anchor, &format!("{anchor}{names}"));
+        // The two unfolds, the point names, and the step precede the indexed fold.
+        let indexed_fold = 3 + size;
         let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
             verify_c_sources(&click, &[(sources[0].0.as_str(), c.as_str())])
         });

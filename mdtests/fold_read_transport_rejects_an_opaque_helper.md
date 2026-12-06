@@ -61,7 +61,6 @@ void set_end(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures through(v, 0, i) == old(through(v, 0, i));
 } by {
-    mark entry;
     have viewable(v[0..n]) by { observe(v[0..n]); close(); }
     have i <= n by { deduce(i < n); }
     have contains(memory(v[0..n]), memory(v[0..i])) by {
@@ -71,7 +70,7 @@ void set_end(int32 *v, int32 i, int32 n) {
         apply(click::separation::viewable_restrict(memory(v[0..n]), memory(v[0..i])));
     }
     step();
-    have forall (k: int32) { 0 <= k and k < i implies v[k] == at(entry, v[k]) } by {
+    have forall (k: int32) { 0 <= k and k < i implies v[k] == at(statement(0).entry, v[k]) } by {
         intro() {
             intro() {
                 have i != k by { deduce(k < i); }
@@ -90,7 +89,7 @@ void set_end(int32 *v, int32 i, int32 n) {
         apply(click::separation::viewable_restrict(memory(v[0..n]), memory(v[0..i])));
     }
     have i <= 1073741823 by { deduce(i < n, n <= 1073741823); }
-    apply(same_through(v, at(entry, v), 0, i, i));
+    apply(same_through(v, at(statement(0).entry, v), 0, i, i));
 }
 ```
 
