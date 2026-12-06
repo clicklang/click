@@ -2421,6 +2421,7 @@ pub(super) fn execute_program_function_call_paths(
             assumptions,
             execution_context.environment,
             budget,
+            execution_context.semantics.statement_free_application,
         );
     }
     // A header-provided `static inline` or `static __always_inline` helper
@@ -2474,6 +2475,7 @@ pub(super) fn execute_program_function_call_paths(
             assumptions,
             execution_context.environment,
             budget,
+            execution_context.semantics.statement_free_application,
         );
     }
     budget.consume_function_call()?;
@@ -2652,6 +2654,7 @@ pub(super) fn execute_external_function_rule(
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
+    statement_free: bool,
 ) -> ExecutionResult<Vec<FunctionPath>> {
     // External summaries use the same body-independent application
     // interface as verified rules, but remain an assumption: do not
@@ -2684,6 +2687,7 @@ pub(super) fn execute_external_function_rule(
                 .then_some(FramedCallRule::ScopedHypothesis { _rule: rule }),
             representation_copy: rule.representation_copy(),
             value_arguments: &[],
+            statement_free,
         }],
         None,
         binder_application
@@ -2773,7 +2777,7 @@ pub(crate) fn prepare_verified_tactic_rule(
         function,
         &arguments,
         &assumptions.clone().retaining_required_obligations(),
-        ExecutionContext::apply_verified_rules(environment),
+        ExecutionContext::apply_tactic_rule(environment),
         &mut budget,
     )
     .map_err(|limit| format!("applying tactic `{name}` stopped at {limit}"))?;
@@ -2813,6 +2817,7 @@ fn execute_verified_function_rule(
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     budget: &mut ExecutionBudget,
+    statement_free: bool,
 ) -> ExecutionResult<Vec<FunctionPath>> {
     // A call step's binder map names exactly this call.
     // The map is the whole binding: every instance binder the callee declares
@@ -2841,6 +2846,7 @@ fn execute_verified_function_rule(
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
             representation_copy: None,
             value_arguments: &[],
+            statement_free,
         }],
         None,
         binder_application
@@ -2888,6 +2894,7 @@ pub(super) fn suspend_verified_worker(
             framed_rule: Some(FramedCallRule::Verified { _rule: rule }),
             representation_copy: None,
             value_arguments: &[],
+            statement_free: false,
         }],
         None,
         None,
@@ -3322,6 +3329,10 @@ struct FunctionContractApplication<'a> {
     representation_copy: Option<RepresentationCopyEffect>,
     /// The values a named contract's fact fixed for its value parameters.
     value_arguments: &'a [StoredProgramValue],
+    /// A tactic application, which runs no C statement: it reaches no call
+    /// effect or exit point, so a rule that stages nothing leaves the state
+    /// at the point it stood at.
+    statement_free: bool,
 }
 
 fn representation_copy_arguments(
@@ -4326,7 +4337,11 @@ fn execute_verified_function_applications_with_suspension(
         }
         // Every value the call writes is in place: the call's effect point,
         // at which everything it reads before its exit is read.
-        post_state.complete_staged_memory_as_call_effect();
+        if application.statement_free {
+            post_state.complete_staged_memory();
+        } else {
+            post_state.complete_staged_memory_as_call_effect();
+        }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
         // built once, here, so the population transition and the returned
@@ -5188,7 +5203,11 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
-        post_state.complete_staged_memory_at_new_point();
+        if application.statement_free {
+            post_state.complete_staged_memory();
+        } else {
+            post_state.complete_staged_memory_at_new_point();
+        }
         produced_word_equations(&post_state, &produced_words, &mut facts, budget);
         // A consumed allocation named through a pointer proven equal to it,
         // a contract's `result == p`, retires the storage the call's entry
@@ -8049,6 +8068,7 @@ fn execute_named_contract_applications_paths(
                 framed_rule: application.framed_rule,
                 representation_copy: None,
                 value_arguments: contract.value_arguments(),
+                statement_free: false,
             }
         })
         .collect::<Vec<_>>();
@@ -21492,6 +21512,8 @@ fn declared_resource_argument_state<'a>(
 
 #[cfg(test)]
 mod resource_argument_point_tests;
+#[cfg(test)]
+mod tactic_point_tests;
 
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
