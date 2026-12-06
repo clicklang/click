@@ -31,5 +31,5 @@ int32 f(int32 p[2], int32 j) {
 ```
 
 ```expect
-fail: checked outcome `close` search did not retain a complete proof for `11:5 (in f)`
+fail: `ensures allpos(p, j)` failed for `11:5 (in f)` path 0: unclosed goal: allpos(p, j)
 ```
