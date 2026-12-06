@@ -13999,3 +13999,45 @@ fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
         assert!(!lowered.contains(&name(term)), "{lowered}");
     }
 }
+
+/// Only Rust's `<<`/`>>` keep a narrow operand's width; C promotes it first.
+/// An 8- or 16-bit shift raises to the Rust shift, which lowers back to the
+/// same node, and a wider one keeps the C spelling.
+#[test]
+fn a_narrow_machine_shift_raises_to_the_rust_shift() {
+    let operand = KernelTerm::int32_literal(1);
+    let name = |_: &KernelTerm| {
+        Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            "v".into(),
+        )))
+    };
+    let raise = |format, operator| {
+        raise_machine_binary(format, operator, &[operand.clone(), operand.clone()], name)
+            .expect("both operands raise")
+    };
+    for format in [
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int8,
+        MachineIntegerType::UInt16,
+        MachineIntegerType::Int16,
+    ] {
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftLeft),
+            SyntaxTerm::RustShiftLeft(..)
+        ));
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftRight),
+            SyntaxTerm::RustShiftRight(..)
+        ));
+    }
+    for format in [MachineIntegerType::UInt32, MachineIntegerType::Int64] {
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftLeft),
+            SyntaxTerm::ShiftLeft(..)
+        ));
+        assert!(matches!(
+            raise(format, MachineBinaryOp::ShiftRight),
+            SyntaxTerm::ShiftRight(..)
+        ));
+    }
+}

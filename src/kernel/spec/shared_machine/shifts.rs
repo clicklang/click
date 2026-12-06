@@ -47,6 +47,16 @@ pub(super) fn rust(
         right.machine()?,
         Some(bits),
     )?;
+    // A narrow left shift by a 32-bit count is the narrow type's native
+    // shift (decision G4), built by the constructor the Rust frontend's
+    // program shift uses, so one operation has one term on both sides. The
+    // count's range obligation above is kept.
+    if op == MachineBinaryOp::ShiftLeft
+        && let Some(native) = super::narrow::execution_shift_left(format, left, right)
+    {
+        result.value = native;
+        return Some(result);
+    }
     let KernelType::Program(result_type) = result.value.ty() else {
         unreachable!()
     };
