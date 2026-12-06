@@ -3238,7 +3238,7 @@ fn evaluated_segment_covers_resource_fact_read(
         assumptions,
         contract_environment,
         &state,
-        segment.field_element_width().unwrap_or(4),
+        segment.stored_element_width().unwrap_or(4),
     ) else {
         return false;
     };
@@ -3529,6 +3529,7 @@ mod read_authority_tests {
         end: ProgramExpression,
     ) -> ContractSegment {
         ContractSegment {
+            element_type: None,
             uninitialized: false,
             state,
             surface: ContractSegmentSurface::Range {

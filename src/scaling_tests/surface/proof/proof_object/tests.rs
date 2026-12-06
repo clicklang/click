@@ -1326,6 +1326,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     );
     let surface = SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: base.clone(),

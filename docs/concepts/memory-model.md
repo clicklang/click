@@ -577,7 +577,11 @@ requires viewable((p + 1)[0..n - 1]);
 Segment forms are half-open `int32` element ranges. For `int32 p[]`,
 `viewable(p[0..n])` means cells `p[0]` through `p[n - 1]` are available for
 four-byte `int32` access. For `uint8 p[]`, the same form covers `n`
-one-byte elements.
+one-byte elements. In a function contract, the element is the pointee of
+the base's type as the contract's clauses elaborate it, whatever form the
+base takes: `owns o[0][0..3]` for `uint8 **o` covers three bytes of `*o`
+(see
+[`a_byte_range_through_a_pointer_to_pointer_ends_at_its_last_byte.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_through_a_pointer_to_pointer_ends_at_its_last_byte.md)).
 
 Native `uint64` element ranges preserve their full counts.
 A prefix of the suffix at `p + (whole - remaining)` retains read authority

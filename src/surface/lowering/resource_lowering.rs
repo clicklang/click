@@ -3201,7 +3201,7 @@ fn lower_resource_segment_with_values(
     // retain their explicitly supplied frontend layout widths.
     let element_width = if matches!(segment.surface, ContractSegmentSurface::Range { .. })
         && matches!(segment.base, ProgramExpression::Variable(_))
-        && segment.field_element_width().is_none()
+        && segment.stored_element_width().is_none()
     {
         base.program_type()
             .pointee_type()
@@ -3819,7 +3819,7 @@ fn contract_segment_element_width_with_parameter<'a>(
     ) {
         return 4;
     }
-    if let Some(element_width) = segment.field_element_width() {
+    if let Some(element_width) = segment.stored_element_width() {
         return element_width;
     }
     if matches!(&segment.base, ProgramExpression::Variable(name)
@@ -3868,7 +3868,7 @@ pub(in crate::surface) fn contract_segment_element_width_with_pointer_types(
             _ => None,
         }
     }
-    if segment.field_element_width().is_some()
+    if segment.stored_element_width().is_some()
         || contract_expression_element_width(parameters, &segment.base).is_some()
         || matches!(&segment.base, ProgramExpression::Variable(name)
             if name == &crate::kernel::CONTRACT_RESULT
@@ -3970,18 +3970,20 @@ pub(in crate::surface) fn declared_segment_observation_count(
 }
 
 /// The element type of a contract segment's cells: a field's declared type,
-/// or the pointee of its base as this parameter list or the base's own form
+/// the type a function contract's elaboration gave its base's pointee, or
+/// the pointee of its base as this parameter list or the base's own form
 /// states it. `int32` otherwise, which is not a guess about a pointee-less
 /// base (validation refuses a `void *` or `Pointer` range) but a known gap:
 /// a struct object (`owns *obj`, `&first`) is seeded as `int32` words, and a
-/// base this list does not type, such as a static's address, `*slot` or
-/// `pp[0]`, gets no element type of its own.
+/// range outside a function contract (a loop contract, a theorem, a resource
+/// body) whose base this list does not type gets no element type of its own.
 pub(in crate::surface) fn contract_segment_element_type(
     parameters: &[crate::languages::interface::ImportedParameter],
     segment: &ContractSegment,
 ) -> ProgramType {
     segment
         .field_element_type()
+        .or(segment.elaborated_element_type())
         .or_else(|| contract_expression_element_type(parameters, &segment.base))
         .unwrap_or(ProgramType::Int32)
 }

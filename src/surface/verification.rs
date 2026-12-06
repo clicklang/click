@@ -688,6 +688,8 @@ fn verify_click_file_theorem_context(
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     modules::reject_theorem_justification_cycles(&file)?;
     let parsed_sources = parse_verified_sources_context(&file, sources)?;
+    let mut file = file;
+    super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
     let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources, struct_layouts)?;
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
     let theorem = file
@@ -2150,6 +2152,8 @@ fn verify_program_in_context(
         );
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
+        let mut file = file;
+        super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
         let (file, parsed_sources) =
             with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
         record_never_address_taken_locals(&parsed_sources, session_is_fresh);
@@ -7653,6 +7657,7 @@ pub(in crate::surface) fn substitute_contract_segment(
                 .map_err(|error| error.message().to_string())
         };
         return Ok(ContractSegment {
+            element_type: segment.element_type,
             uninitialized: segment.uninitialized,
             state: segment.state,
             base: lower(&segment.base, base)?,
@@ -7662,6 +7667,7 @@ pub(in crate::surface) fn substitute_contract_segment(
         });
     }
     Ok(ContractSegment {
+        element_type: segment.element_type,
         uninitialized: segment.uninitialized,
         state: segment.state,
         base: substitute_program_expression_in(&segment.base, substitutions)?,

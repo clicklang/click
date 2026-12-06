@@ -14459,6 +14459,7 @@ impl Parser {
                 source: Default::default(),
             }));
             return Ok(vec![ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -14511,6 +14512,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: (**carrier).clone(),
@@ -14528,6 +14530,7 @@ impl Parser {
                 crate::kernel::program_expression::int32_literal(1),
             );
             return Ok(vec![ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: (**carrier).clone(),
@@ -14565,6 +14568,7 @@ impl Parser {
                 let end_expression = SyntaxTerm::ProgramExpression(end.clone());
                 let start = crate::kernel::program_expression::int32_literal(0);
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14586,6 +14590,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14604,6 +14609,7 @@ impl Parser {
             );
             let Some(struct_name) = struct_name else {
                 return Ok(vec![ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base,
@@ -14696,6 +14702,7 @@ impl Parser {
                         .expect("C segment base"),
                 )));
             return Ok(vec![ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -14749,6 +14756,7 @@ impl Parser {
             end = ProgramExpression::Add(Box::new(offset), Box::new(end));
         }
         Ok(vec![ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -14789,6 +14797,7 @@ impl Parser {
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
             return Ok(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -14808,6 +14817,7 @@ impl Parser {
             )));
         }
         Ok(ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
@@ -15016,6 +15026,7 @@ impl Parser {
             // A base whose layout this parse cannot name, such as a loaded
             // pointer, keeps its field name for later lowering to resolve.
             return Ok(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
@@ -15061,6 +15072,7 @@ impl Parser {
             let field_base =
                 crate::kernel::program_expression::pointer_offset_bytes(base, field.offset);
             return ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::TypedLoad {
@@ -15105,6 +15117,7 @@ impl Parser {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: field_pointer,
@@ -15120,6 +15133,7 @@ impl Parser {
                 };
             }
             return ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: field_pointer,
@@ -15139,6 +15153,7 @@ impl Parser {
         let start = offset_bytes / element_width;
         let end = field.slot_end_bytes / element_width;
         ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
