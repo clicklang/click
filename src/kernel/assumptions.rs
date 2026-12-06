@@ -1222,7 +1222,12 @@ pub(crate) fn record_consulted_premises(assumptions: &PureFactContext, propositi
                             .exact_observation_source(view, *truth)
                     })
             }),
-        _ => None,
+        // An algebraic equation is filed as its condition.
+        proposition => algebraic_equation_condition(proposition).and_then(|(condition, truth)| {
+            assumptions
+                .condition_facts
+                .stored_premise(&condition, truth)
+        }),
     };
     let premises = if let Some(source) = source {
         vec![source]
@@ -5615,7 +5620,7 @@ impl PureFactContext {
         self.equality_graph.admitted.exact_constant_equalities =
             crate::persistent::PersistentMap::default();
         for (stored, value) in conditions.scan_stored_for_upkeep() {
-            let source = Proposition::condition_is(stored.clone(), *value);
+            let source = condition_source(stored.clone(), *value);
             self.adjust_scalar_evidence_input(stored, *value, Some(&source));
             self.adjust_exact_constant_equality(stored, *value);
             self.adjust_bitvector64_equality(stored, *value, &source);
@@ -5685,7 +5690,7 @@ impl PureFactContext {
                 self.index_retained_boolean(stored, view.written_call(), *value);
                 continue;
             }
-            let source = Proposition::condition_is(stored.clone(), *value);
+            let source = condition_source(stored.clone(), *value);
             if let Some((operator, operands)) =
                 super::machine_integer::comparison::written_integer_comparison(view)
             {
@@ -6277,7 +6282,8 @@ impl PureFactContext {
             index = adjust_stated_index(&index, key, proposition);
         };
         for (condition, value) in self.condition_facts.scan_stored_for_upkeep() {
-            add(&Proposition::condition_is(condition.clone(), *value));
+            add(&stated_algebraic_equation(condition, *value)
+                .unwrap_or_else(|| condition_source(condition.clone(), *value)));
         }
         for proposition in self.prop_facts.scan_for_upkeep() {
             add(proposition);
@@ -8287,6 +8293,16 @@ impl PureFactContext {
                 Proposition::ConditionIs(condition, value) => {
                     self.knows_condition_or_stated_separation(condition, !*value)
                 }
+                // The index keys on written operand order; a disequality
+                // holds in either, so both orientations are looked up.
+                Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
+                    [[left, right], [right, left]].into_iter().any(|[a, b]| {
+                        self.knows_condition_or_stated_separation(
+                            &StoredConditionTerm::algebraic_equation(a, b),
+                            false,
+                        )
+                    })
+                }
                 _ => false,
             },
             _ => false,
@@ -8506,6 +8522,19 @@ impl PureFactContext {
         value: bool,
         source: Option<std::sync::Arc<Proposition>>,
     ) -> Self {
+        self.assume_stated_condition(condition, value, source, false)
+    }
+
+    /// File `condition` at `value`. With `stated_by_caller`, the caller
+    /// files the proposition it assumed (an algebraic `Equal`) as written,
+    /// so this filing states nothing of its own.
+    fn assume_stated_condition(
+        self,
+        condition: StoredConditionTerm,
+        value: bool,
+        source: Option<std::sync::Arc<Proposition>>,
+        stated_by_caller: bool,
+    ) -> Self {
         let known = self.condition_facts.stored_value(&condition);
         // Repeated facts can still file a closed Integer conditional's selected
         // comparison. A cold root of any other kind has no such written form.
@@ -8515,9 +8544,8 @@ impl PureFactContext {
             );
             return self.assume_selected_integer_comparison(reading, value);
         }
-        let source = source.unwrap_or_else(|| {
-            std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))
-        });
+        let source = source
+            .unwrap_or_else(|| std::sync::Arc::new(condition_source(condition.clone(), value)));
         let view = condition.producer_view();
         if let Some((format, operation, operands)) = view.overflow() {
             return self
@@ -8545,7 +8573,7 @@ impl PureFactContext {
         {
             return self.assume_integer_comparison(source, operator, operands, value, known);
         }
-        self.assume_condition_with_source(view, value, Some(source), known)
+        self.assume_condition_with_source(view, value, Some(source), known, stated_by_caller)
     }
 
     fn assume_overflow_condition(
@@ -8582,7 +8610,7 @@ impl PureFactContext {
             }
             if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
                 let key = overflow_condition_match_key(format, operation, operands);
-                self.file_condition_source(&source);
+                self.file_condition_source(&source, false);
                 self.index_overflow_condition(stored, value, key, true);
                 self.adjust_atomic_connection_fact(&source);
                 self.content_fingerprint ^= Self::fingerprint(1, &(stored, value));
@@ -8638,7 +8666,7 @@ impl PureFactContext {
             }
             self = self.assume_integer_operation_bound(view, value);
             if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
-                self.file_condition_source(&source);
+                self.file_condition_source(&source, false);
                 self.index_integer_order_bound(stored, value, &source);
                 self.index_integer_comparison(
                     stored,
@@ -8734,7 +8762,7 @@ impl PureFactContext {
                 self = self.assume_stored_condition(resolved, truth, None);
             }
             if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
-                self.file_condition_source(&source);
+                self.file_condition_source(&source, false);
                 self.adjust_atomic_connection_fact(&source);
                 let connective = call.is_none();
                 self.index_retained_boolean(stored, call, value);
@@ -8790,12 +8818,13 @@ impl PureFactContext {
         value: bool,
         mut source: Option<std::sync::Arc<Proposition>>,
         known: Option<bool>,
+        stated_by_caller: bool,
     ) -> Self {
         let (decided, reduced) = if known == Some(value) {
             (None, None)
         } else {
             let proposition = source.get_or_insert_with(|| {
-                std::sync::Arc::new(Proposition::condition_is(view.stored_field(), value))
+                std::sync::Arc::new(condition_source(view.stored_field(), value))
             });
             let decided = if value && let Some([left, right]) = view.written_algebraic_equality() {
                 decided_algebraic_if(&Proposition::Equal(
@@ -8824,11 +8853,16 @@ impl PureFactContext {
         };
         let closed_if = crate::kernel::proof::fact_reasoning::closed_integer_if_comparison(view);
         let mut next = self
-            .assume_condition_once_shared(view, value, source)
+            .assume_condition_once_shared(view, value, source, stated_by_caller)
             .assume_selected_integer_comparison(closed_if, value);
         if let Some(reading) = match_order {
-            let source = std::sync::Arc::new(Proposition::condition_is(reading.clone(), value));
-            next = next.assume_condition_once_shared(reading.producer_view(), value, Some(source));
+            let source = std::sync::Arc::new(condition_source(reading.clone(), value));
+            next = next.assume_condition_once_shared(
+                reading.producer_view(),
+                value,
+                Some(source),
+                false,
+            );
         }
         next = next.file_signedness_readings(view, value, sign_bit_equivalents, sign_cast_division);
         if let Some((condition, value, selected)) = decided {
@@ -8886,7 +8920,7 @@ impl PureFactContext {
 
     fn file_signedness_reading(self, reading: StoredConditionTerm, value: bool) -> Self {
         if let Some(written) = reading.is_pointer_equality().then_some(&reading) {
-            self.assume_condition_once_shared(written.operand_view(), value, None)
+            self.assume_condition_once_shared(written.operand_view(), value, None, false)
         } else {
             self.assume_selected_integer_comparison(Some(reading), value)
         }
@@ -8936,7 +8970,7 @@ impl PureFactContext {
         if self.restates_known_condition(self.condition_facts.stored_value(&reading), value) {
             return self;
         }
-        let source = std::sync::Arc::new(Proposition::condition_is(reading.clone(), value));
+        let source = std::sync::Arc::new(condition_source(reading.clone(), value));
         self.assume_stored_condition(reading, value, Some(source))
     }
 
@@ -9011,6 +9045,7 @@ impl PureFactContext {
         condition: BooleanOperandView<'_>,
         value: bool,
         source: Option<std::sync::Arc<Proposition>>,
+        stated_by_caller: bool,
     ) -> Self {
         // Proof branches frequently restate a path fact (for example while
         // lowering the consequent of an implication). Preserve the shared
@@ -9022,7 +9057,7 @@ impl PureFactContext {
         }
         crate::kernel::eval::check_canonical_at_creation(condition, value);
         let proposition = source.unwrap_or_else(|| {
-            std::sync::Arc::new(Proposition::condition_is(condition.stored_field(), value))
+            std::sync::Arc::new(condition_source(condition.stored_field(), value))
         });
         #[cfg(test)]
         if crate::kernel::load_variable_fact_census::active() {
@@ -9147,7 +9182,7 @@ impl PureFactContext {
         if self.restates_condition(condition, value) {
             return self;
         }
-        let stored = self.file_condition_source(&proposition);
+        let stored = self.file_condition_source(&proposition, stated_by_caller);
         self.adjust_signed_order_bound(stored, value);
         self.adjust_null_pointer_offset(stored, value);
         self.index_pointer_alignment(stored, value);
@@ -9176,6 +9211,7 @@ impl PureFactContext {
     fn file_condition_source<'a>(
         &mut self,
         proposition: &'a std::sync::Arc<Proposition>,
+        stated_by_caller: bool,
     ) -> &'a StoredConditionTerm {
         self.execution_variable_ceiling
             .file_proposition(proposition);
@@ -9183,13 +9219,20 @@ impl PureFactContext {
             unreachable!("condition fact source");
         };
         self.condition_facts = self.condition_facts.with_inserted(stored.clone(), *value);
-        self.execution_fact_projection.insert(
-            ContextFactKey::for_proposition(proposition),
-            std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
-        );
+        if !stated_by_caller {
+            // The fact as stated: an algebraic equality condition is stated
+            // in its `Equal` form, the one a written comparison lowers to.
+            // The truth index above keys on the condition term itself.
+            let stated = stated_algebraic_equation(stored, *value)
+                .map_or_else(|| proposition.clone(), std::sync::Arc::new);
+            self.execution_fact_projection.insert(
+                ContextFactKey::for_proposition(&stated),
+                std::sync::Arc::new(ExecutionPureFact::from_shared(stated.clone())),
+            );
+            self.adjust_stated_proposition_index(&stated);
+        }
         self.adjust_pointer_class_fact(proposition);
         self.adjust_memory_load_condition_index(stored);
-        self.adjust_stated_proposition_index(proposition);
         stored
     }
 
@@ -9256,6 +9299,9 @@ impl PureFactContext {
         if let Proposition::ConditionIs(condition, value) = proposition.as_ref() {
             return self.assume_stored_condition(condition.clone(), *value, Some(proposition));
         }
+        if let Some((condition, value)) = algebraic_equation_condition(&proposition) {
+            self = self.assume_stated_condition(condition, value, None, true);
+        }
         if let Proposition::Not(body) = proposition.as_ref() {
             if let Proposition::ConditionIs(condition, value) = body.as_ref() {
                 return self.assume_stored_condition(condition.clone(), !*value, None);
@@ -9308,6 +9354,12 @@ impl PureFactContext {
     /// fail a scaling regression until its representation changes. Every
     /// caller names the violation it carries.
     pub(crate) fn assume_proposition_uncharged(mut self, proposition: Proposition) -> Self {
+        // An algebraic equation or disequality is also its condition, filed
+        // in the truth index, which carries it through aliases. The
+        // proposition itself is filed below as written.
+        if let Some((condition, value)) = algebraic_equation_condition(&proposition) {
+            self = self.assume_stated_condition(condition, value, None, true);
+        }
         match proposition {
             Proposition::ConditionIs(condition, value) => {
                 self = self.assume_stored_condition(condition, value, None);
@@ -9637,10 +9689,7 @@ impl PureFactContext {
         self.universal_equality_sources = Default::default();
         let conditions = self.condition_facts.clone();
         for (condition, value) in conditions.scan_stored_for_upkeep() {
-            self.adjust_atomic_connection_fact(&Proposition::condition_is(
-                condition.clone(),
-                *value,
-            ));
+            self.adjust_atomic_connection_fact(&condition_source(condition.clone(), *value));
         }
         let propositions = self.prop_facts.clone();
         for proposition in propositions.scan_for_upkeep() {
@@ -9951,6 +10000,24 @@ impl PureFactContext {
             "restrict to selected facts",
             conditions.len().saturating_add(propositions.len()),
         );
+        // A selected algebraic equation is filed as its condition, as
+        // assuming it would: one filing per selected fact.
+        let mut selected_conditions = conditions
+            .iter()
+            .map(|(condition, value)| (condition.clone(), *value, false))
+            .collect::<Vec<_>>();
+        let mut selected_propositions = Vec::with_capacity(propositions.len());
+        for proposition in propositions {
+            match algebraic_equation_condition(proposition) {
+                // Filed as its condition and, as written, as a proposition.
+                Some((condition, value)) => {
+                    selected_conditions.push((condition, value, true));
+                    selected_propositions.push(proposition);
+                }
+                None => selected_propositions.push(proposition),
+            }
+        }
+        let (conditions, propositions) = (&selected_conditions, selected_propositions);
         // Start from selected input, never withdraw inherited pointer sources.
         // Only retained typing metadata is consulted by selected load-variable key.
         let mut restricted = Self::new();
@@ -9966,30 +10033,39 @@ impl PureFactContext {
             .admitted
             .typed_pointer_read_definitions
             .clone();
-        for (stored, value) in conditions {
-            let proposition =
-                std::sync::Arc::new(Proposition::condition_is(stored.clone(), *value));
+        let mut stated = Vec::with_capacity(conditions.len());
+        for (stored, value, stated_by_proposition) in conditions {
+            let proposition = std::sync::Arc::new(condition_source(stored.clone(), *value));
             restricted
                 .execution_variable_ceiling
                 .file_proposition(&proposition);
             restricted.condition_facts = restricted
                 .condition_facts
                 .with_inserted(stored.clone(), *value);
-            restricted.execution_fact_projection.insert(
-                ContextFactKey::for_proposition(&proposition),
-                std::sync::Arc::new(ExecutionPureFact::from_shared(proposition)),
-            );
+            if !stated_by_proposition {
+                stated.push(
+                    stated_algebraic_equation(stored, *value)
+                        .map_or(proposition, std::sync::Arc::new),
+                );
+            }
         }
         // Condition support is replaced next. Reconstructing the inherited
         // graph here would reconstruct unselected ambient edges, then discard it.
         restricted.clear_proposition_facts();
+        // Project each selected condition as stated once the proposition
+        // projection is cleared: an algebraic equation is stated as `Equal`.
+        for stated in stated {
+            restricted.execution_fact_projection.insert(
+                ContextFactKey::for_proposition(&stated),
+                std::sync::Arc::new(ExecutionPureFact::from_shared(stated)),
+            );
+        }
         restricted.rebuild_signed_order_bounds();
         restricted.rebuild_null_pointer_offsets();
         restricted.rebuild_memory_load_condition_facts();
         restricted.rebuild_condition_match_indexes();
-        for (condition, value) in conditions {
-            restricted
-                .admit_exact_propagation(Proposition::condition_is(condition.clone(), *value));
+        for (condition, value, _) in conditions {
+            restricted.admit_exact_propagation(condition_source(condition.clone(), *value));
         }
         // File proposition edges and resource indexes only after their
         // condition graph is the selected one, never the inherited graph.
@@ -12347,7 +12423,7 @@ impl ExecutionPureFact {
         // Its value equation stays in the payload, which the readers that
         // need it register; assuming it with every path context would walk
         // the stored value at each publication.
-        let proposition = std::sync::Arc::new(Proposition::condition_is(
+        let proposition = std::sync::Arc::new(condition_source(
             crate::kernel::StoredConditionTerm::constant(true),
             true,
         ));
@@ -15285,7 +15361,7 @@ mod diagnostic_sample_tests {
             &OldMachineTerm::var(Variable(660_100)),
             &OldMachineTerm::constant(5),
         );
-        let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
+        let source = std::sync::Arc::new(condition_source(condition.clone(), false));
         let context = PureFactContext::new().assume_shared_proposition(source);
         let (sample, count) = context.diagnostic_fact_sample(0, 1);
         assert_eq!(count, 1);
@@ -15855,7 +15931,7 @@ mod shared_load_atom_comparison_tests {
         );
         let _root = condition.root().expect("stored overflow");
 
-        let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
+        let source = std::sync::Arc::new(condition_source(condition.clone(), false));
         let stored = PureFactContext::new().assume_shared_proposition(source.clone());
 
         assert!(std::sync::Arc::ptr_eq(
@@ -16786,4 +16862,45 @@ pub(in crate::kernel) fn same_allocation_pointers(
 #[cfg(test)]
 mod same_allocation_scaling_tests {
     include!("../scaling_tests/kernel/assumptions/same_allocation_tests.rs");
+}
+
+/// The truth-index condition and value of an algebraic equation
+/// `a == b` or disequality `!(a == b)`.
+fn algebraic_equation_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
+    let (equation, truth) = match proposition {
+        Proposition::Not(body) => (body.as_ref(), false),
+        equation => (equation, true),
+    };
+    let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = equation else {
+        return None;
+    };
+    Some((StoredConditionTerm::algebraic_equation(left, right), truth))
+}
+
+/// The `Equal` statement of an algebraic equality condition, over the
+/// written algebraic terms its operands retain: the form a written
+/// comparison states, compared by those terms rather than by re-exporting
+/// the operand roots at each comparison.
+fn stated_algebraic_equation(condition: &StoredConditionTerm, truth: bool) -> Option<Proposition> {
+    let [left, right] = condition.operand_view().algebraic_equality()?;
+    let side = |root: KernelTerm| {
+        let written = crate::kernel::StoredAlgebraicTerm::from_root(root)
+            .expect("an algebraic equality's operands are algebraic")
+            .old_form()
+            .clone();
+        Term::Algebraic(written.into())
+    };
+    let equation = Proposition::Equal(side(left), side(right));
+    Some(if truth {
+        equation
+    } else {
+        Proposition::Not(Box::new(equation))
+    })
+}
+
+/// The truth-index record of `condition` at `truth`, built directly: the
+/// filing code reads the condition back from it. What the context states is
+/// derived from the condition in `file_condition_source`.
+fn condition_source(condition: impl Into<StoredConditionTerm>, truth: bool) -> Proposition {
+    Proposition::ConditionIs(condition.into(), truth)
 }

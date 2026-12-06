@@ -15772,8 +15772,28 @@ pub use self::KernelProposition as Proposition;
 
 impl KernelProposition {
     /// Store an exact native input or an already-retained logical condition.
+    ///
+    /// An algebraic equality condition is stated in its one canonical form,
+    /// `a == b` (`Equal`) or its negation, which is also what a written
+    /// algebraic comparison lowers to. A program condition `a == b` over
+    /// algebraic values and the same written comparison are one fact.
     pub fn condition_is(condition: impl Into<StoredConditionTerm>, truth: bool) -> Self {
-        Self::ConditionIs(condition.into(), truth)
+        let condition = condition.into();
+        if let Some([left, right]) = condition.operand_view().algebraic_equality() {
+            let side = |root| {
+                Term::Algebraic(
+                    crate::kernel::StoredAlgebraicTerm::from_root(root)
+                        .expect("an algebraic equality's operands are algebraic"),
+                )
+            };
+            let equation = Self::Equal(side(left), side(right));
+            return if truth {
+                equation
+            } else {
+                Self::Not(Box::new(equation))
+            };
+        }
+        Self::ConditionIs(condition, truth)
     }
 
     /// The written Boolean literal and its asserted polarity. Compound

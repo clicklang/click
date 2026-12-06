@@ -386,24 +386,23 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
             have separate(memory(source->checked_out), memory(destination->capacity));
             have separate(memory(source->checked_out), memory(object->value)) by { close(); }
             have separate(memory(destination->checked_out), memory(object->value)) by { close(); }
-            mark before_source_write;
             step();
             have separate(statement(0).footprint, memory(destination->checked_out)) by {
                 deduce(separate(memory(source->checked_out), memory(destination->checked_out)));
             }
-            have destination->checked_out == at(before_source_write, destination->checked_out) by {
+            have destination->checked_out == at(statement(0).entry, destination->checked_out) by {
                 preserve(memory(destination->checked_out), statement(0));
             }
             have separate(statement(0).footprint, memory(destination->capacity)) by {
                 deduce(separate(memory(source->checked_out), memory(destination->capacity)));
             }
-            have destination->capacity == at(before_source_write, destination->capacity) by {
+            have destination->capacity == at(statement(0).entry, destination->capacity) by {
                 preserve(memory(destination->capacity), statement(0));
             }
             have separate(statement(0).footprint, memory(object->value)) by {
                 deduce(separate(memory(source->checked_out), memory(object->value)));
             }
-            have object->value == at(before_source_write, object->value) by {
+            have object->value == at(statement(0).entry, object->value) by {
                 preserve(memory(object->value), statement(0));
             }
             have separate(memory(destination->checked_out), memory(destination->capacity));
@@ -414,7 +413,7 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
             have destination->capacity == at(statement(1).entry, destination->capacity) by {
                 preserve(memory(destination->capacity), statement(1));
             }
-            have destination->capacity == at(before_source_write, destination->capacity) by {
+            have destination->capacity == at(statement(0).entry, destination->capacity) by {
                 close();
             }
             have separate(statement(1).footprint, memory(object->value)) by {

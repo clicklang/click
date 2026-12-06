@@ -574,3 +574,22 @@ fn constructor_injectivity_splits_wide_pointer_counts() {
     assert!(joined.equality_graph.are_uint64_equal(&n, &m));
     assert!(joined.equality_graph.are_equal(&p, &q));
 }
+
+#[test]
+fn an_algebraic_equality_condition_is_stated_as_its_equation() {
+    // A Rust `matches!(s, Shape::Empty)` condition is the native
+    // `AlgebraicEqual(s, Empty)`; the written `s == Shape::Empty` lowers to
+    // `Equal(s, Empty)`. `condition_is` states the condition as that
+    // equation, so the two are one fact and the condition raises to a
+    // comparison that lowers back to it, at either polarity.
+    let ty = model_type("Shape", AlgebraicValueType::Program(ProgramType::Int32));
+    let s = variable(&ty, 1);
+    let empty = constructor(&ty, "Empty", vec![]);
+    assert_eq!(condition(&s, &empty, true), eq(&s, &empty));
+    assert_eq!(
+        condition(&s, &empty, false),
+        Proposition::Not(Box::new(eq(&s, &empty)))
+    );
+    let negated = PureFactContext::new().assume_proposition(condition(&s, &empty, false));
+    assert!(negated.contains_known(&Proposition::Not(Box::new(eq(&empty, &s)))));
+}

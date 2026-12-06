@@ -28,19 +28,18 @@ fn cover(bytes: &[u8]) -> usize {
                 have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) < to_integer(bytes.len());
                 have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4 <= 18446744073709551615;
                 have (bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4u64);
-                mark head;
                 step_until(loop(0).back_edge);
-                have (bytes.len() - bytes.len() % 4u64 - at(head, iter.v.len())) + 4u64 == bytes.len() - bytes.len() % 4u64 - iter.v.len();
+                have (bytes.len() - bytes.len() % 4u64 - at(region(38).entry, iter.v.len())) + 4u64 == bytes.len() - bytes.len() % 4u64 - iter.v.len();
                 have iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
-                have iter.v.len() < at(head, iter.v.len()) by {
-                    have iter.v.len() == at(head, iter.v.len()) - 4u64;
-                    have 4 <= to_integer(at(head, iter.v.len()));
-                    apply(click::integer::uint64_subtract_to_integer(at(head, iter.v.len()), 4u64));
-                    have to_integer(iter.v.len()) == to_integer(at(head, iter.v.len()) - 4u64);
-                    have to_integer(iter.v.len()) < to_integer(at(head, iter.v.len())) by {
+                have iter.v.len() < at(region(38).entry, iter.v.len()) by {
+                    have iter.v.len() == at(region(38).entry, iter.v.len()) - 4u64;
+                    have 4 <= to_integer(at(region(38).entry, iter.v.len()));
+                    apply(click::integer::uint64_subtract_to_integer(at(region(38).entry, iter.v.len()), 4u64));
+                    have to_integer(iter.v.len()) == to_integer(at(region(38).entry, iter.v.len()) - 4u64);
+                    have to_integer(iter.v.len()) < to_integer(at(region(38).entry, iter.v.len())) by {
                         deduce(
-                            to_integer(iter.v.len()) == to_integer(at(head, iter.v.len()) - 4u64),
-                            to_integer(at(head, iter.v.len()) - 4u64) == to_integer(at(head, iter.v.len())) - to_integer(4u64)
+                            to_integer(iter.v.len()) == to_integer(at(region(38).entry, iter.v.len()) - 4u64),
+                            to_integer(at(region(38).entry, iter.v.len()) - 4u64) == to_integer(at(region(38).entry, iter.v.len())) - to_integer(4u64)
                         );
                     }
                     close();

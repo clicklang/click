@@ -20,18 +20,17 @@ fn restore(early: bool, value: &mut i32) -> i32 {
     step_until(statement(4).entry);
     if not early {
         step_until(call(Guard_drop, 0).entry);
-        mark drop_normal;
         step() by {
             close();
         }
-        have *moved.slot == at(drop_normal, moved.saved) by close();
-        have moved.slot == at(drop_normal, moved.slot) by close();
-        have at(drop_normal, moved.slot) == value by close();
+        have *moved.slot == at(call(Guard_drop, 0).entry, moved.saved) by close();
+        have moved.slot == at(call(Guard_drop, 0).entry, moved.slot) by close();
+        have at(call(Guard_drop, 0).entry, moved.slot) == value by close();
         have moved.slot == value by {
-            rewrite(moved.slot, at(drop_normal, moved.slot));
+            rewrite(moved.slot, at(call(Guard_drop, 0).entry, moved.slot));
             close();
         }
-        have *value == at(drop_normal, moved.saved) by {
+        have *value == at(call(Guard_drop, 0).entry, moved.saved) by {
             rewrite(value, moved.slot);
             close();
         }
@@ -39,25 +38,24 @@ fn restore(early: bool, value: &mut i32) -> i32 {
         have result == (if early == true { 7 } else { 9 }) by {
             close();
         }
-        have at(drop_normal, moved.saved) == old(*value) by close();
+        have at(call(Guard_drop, 0).entry, moved.saved) == old(*value) by close();
         have *value == old(*value) by {
-            rewrite(*value, at(drop_normal, moved.saved));
+            rewrite(*value, at(call(Guard_drop, 0).entry, moved.saved));
             close();
         }
     } else {
         step_until(call(Guard_drop, 1).entry);
-        mark drop_early;
         step() by {
             close();
         }
-        have *moved.slot == at(drop_early, moved.saved) by close();
-        have moved.slot == at(drop_early, moved.slot) by close();
-        have at(drop_early, moved.slot) == value by close();
+        have *moved.slot == at(call(Guard_drop, 1).entry, moved.saved) by close();
+        have moved.slot == at(call(Guard_drop, 1).entry, moved.slot) by close();
+        have at(call(Guard_drop, 1).entry, moved.slot) == value by close();
         have moved.slot == value by {
-            rewrite(moved.slot, at(drop_early, moved.slot));
+            rewrite(moved.slot, at(call(Guard_drop, 1).entry, moved.slot));
             close();
         }
-        have *value == at(drop_early, moved.saved) by {
+        have *value == at(call(Guard_drop, 1).entry, moved.saved) by {
             rewrite(value, moved.slot);
             close();
         }
@@ -65,9 +63,9 @@ fn restore(early: bool, value: &mut i32) -> i32 {
         have result == (if early == true { 7 } else { 9 }) by {
             close();
         }
-        have at(drop_early, moved.saved) == old(*value) by close();
+        have at(call(Guard_drop, 1).entry, moved.saved) == old(*value) by close();
         have *value == old(*value) by {
-            rewrite(*value, at(drop_early, moved.saved));
+            rewrite(*value, at(call(Guard_drop, 1).entry, moved.saved));
             close();
         }
     }

@@ -725,16 +725,12 @@ impl<'a> ProofScope<'a> {
     }
 
     fn join_inner(self, returned: Option<JoinFacts<'_>>) -> Result<Proof<'a>, ClickError> {
-        // Entry lowering threads the original guarded judgments into later
-        // declarations. Keep that exact checked judgment as well as the body
-        // proved after discharging its prefix; otherwise a later declaration
-        // exposes an already-proved internal guard to the user's `intro`.
-        let entry_completion = self
-            .loop_entry_goal
-            .as_ref()
-            .filter(|(_, prefix_len)| *prefix_len != 0)
-            .map(|_| self.completed_loop_entry_goal())
-            .transpose()?;
+        // A loop entry goal joins only the body its scope proved. The guards
+        // `begin_loop_entry_goal` removed were already facts, and the entry
+        // judgment for declaration i lists every earlier declaration as a
+        // guard, so adding that whole judgment would cost each join work in
+        // proportion to the number of earlier declarations. The planner keeps
+        // the guarded judgment through `completed_loop_entry_goal`.
         match *self.structure {
             ProofScopeStructure::Have {
                 proposition,
@@ -749,11 +745,6 @@ impl<'a> ProofScope<'a> {
                 let mut facts = self.root.facts().clone();
                 facts = facts.with_kernel_checked_have(kernel.clone());
                 let mut checked_facts = vec![kernel.clone()];
-                if let Some(completion) = entry_completion {
-                    let guarded = completion.proposition();
-                    facts = facts.with_kernel_checked_fact(guarded.clone());
-                    checked_facts.push(guarded.clone());
-                }
 
                 let mut shared_spellings = Vec::new();
                 if let Some(JoinFacts { common, .. }) = &returned {

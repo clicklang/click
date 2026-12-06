@@ -126,31 +126,32 @@ impl Elaborator<'_> {
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Loadable { segment },
                 )) => {
-                    if let Some(element_width) = self.segment_element_width(segment, typing) {
+                    let segment = self.typed_segment(segment, typing);
+                    if let Some(element_width) = self.segment_element_width(&segment, typing) {
                         *node = SurfaceProposition::Loadable {
-                            segment: Box::new(segment.clone()),
+                            segment: Box::new(segment),
                             element_width,
                         };
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Separate { left, right },
-                )) => {
-                    if let Some(left) = self.surface_resource(left, typing)
-                        && let Some(right) = self.surface_resource(right, typing)
-                    {
+                )) => match self.surface_resource_pair(left, right, typing) {
+                    Ok(Some((left, right))) => {
                         *node = SurfaceProposition::Separate { left, right };
                     }
-                }
+                    Err(message) => *node = SurfaceProposition::Refused { message },
+                    Ok(None) => {}
+                },
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Contains { parent, child },
-                )) => {
-                    if let Some(parent) = self.surface_resource(parent, typing)
-                        && let Some(child) = self.surface_resource(child, typing)
-                    {
+                )) => match self.surface_resource_pair(parent, child, typing) {
+                    Ok(Some((parent, child))) => {
                         *node = SurfaceProposition::Contains { parent, child };
                     }
-                }
+                    Err(message) => *node = SurfaceProposition::Refused { message },
+                    Ok(None) => {}
+                },
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::ResourceViewable { resource },
                 )) => {
@@ -812,7 +813,16 @@ impl AnnotationLowerer<'_> {
     /// those arms applies to these operators: they are never pointer
     /// arithmetic, never refused as untyped pointer access, and never a
     /// region read. An `Untyped` term is lowered by that Syntax lowering.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_native(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_native_at_level(term, environment))
+    }
+
+    fn lower_surface_native_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -1452,7 +1462,16 @@ impl AnnotationLowerer<'_> {
     /// `lower_contract_integer_to_spec` lowers it: one unit of integer work,
     /// then the operands, combined over Integer terms when both are terms.
     /// An `Untyped` term is lowered by that Syntax lowering.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_integer(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_integer_at_level(term, environment))
+    }
+
+    fn lower_surface_integer_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -1817,7 +1836,16 @@ impl AnnotationLowerer<'_> {
     /// Lower an algebraic Surface term: a typed constructor as the Syntax
     /// lowering builds one, its fields at their kinds, and an `Untyped` term
     /// by the Syntax lowering.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_algebraic(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_algebraic_at_level(term, environment))
+    }
+
+    fn lower_surface_algebraic_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -2056,7 +2084,16 @@ impl AnnotationLowerer<'_> {
     /// or through the array reference it is bound to; `old` and `at` in
     /// that state's context; a step by whole elements; and any other pointer
     /// in the current state; each at the element type elaboration chose.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_array_ref(
+        &mut self,
+        array: &crate::surface::SurfaceArrayRef,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::surface::SpecArrayRef, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_array_ref_at_level(array, environment))
+    }
+
+    fn lower_surface_array_ref_at_level(
         &mut self,
         array: &crate::surface::SurfaceArrayRef,
         environment: &SpecElaborationContext,
@@ -2241,6 +2278,17 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(super::declared_resource(*kind, name, arguments))
             }
+            R::Authority {
+                family,
+                anchor,
+                schema,
+                population_arity,
+            } => Ok(SpecResource::PopulationAuthority {
+                family: family.clone(),
+                anchor: Box::new(self.lower_surface_native(anchor, environment)?),
+                schema: schema.clone(),
+                population_arity: *population_arity,
+            }),
         }
     }
 
@@ -2331,7 +2379,16 @@ impl AnnotationLowerer<'_> {
 
     /// Lower an elaborated sequence, as `lower_contract_sequence_to_spec`
     /// lowers the syntax it was elaborated from.
+    /// Hands back the binder level, as the Syntax lowerings do.
     fn lower_surface_sequence(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecSequenceExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_sequence_at_level(term, environment))
+    }
+
+    fn lower_surface_sequence_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -3497,6 +3554,16 @@ impl Elaborator<'_> {
                         .collect(),
                 }
             }
+            // Any other count is refused, with lowering's reason.
+            SyntaxTerm::ResourceCount(resource) => SurfaceTerm::Refused {
+                message: match *resource {
+                    ResourceClause::Declared { .. } => {
+                        "count requires R(anchor), R(anchor, _, ...), or an exact member"
+                    }
+                    _ => "`count(...)` expects a declared resource",
+                }
+                .to_string(),
+            },
             // A resource's scalar field carries the type the parser
             // resolved for it.
             SyntaxTerm::ResourceField(access)
@@ -4520,6 +4587,70 @@ impl Elaborator<'_> {
     /// terms and a saved range's element width the pointer's declared one.
     /// `None` for a segment, an operand with no native form here, or a
     /// saved range whose width lowering learns only from the lowered base.
+    /// The two resources of a `separate` or `contains`, or the reason
+    /// lowering refuses the first that it refuses, as it lowers them in
+    /// order; `Ok(None)` where elaboration types neither outcome.
+    fn surface_resource_pair(
+        &self,
+        first: &ResourceSubject,
+        second: &ResourceSubject,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<
+        Option<(
+            crate::surface::SurfaceResource,
+            crate::surface::SurfaceResource,
+        )>,
+        String,
+    > {
+        let mut resources = Vec::with_capacity(2);
+        for subject in [first, second] {
+            match self.surface_resource(subject, typing) {
+                Some(resource) => resources.push(resource),
+                None => {
+                    return match self.surface_resource_refusal(subject, typing) {
+                        Some(message) => Err(message),
+                        None => Ok(None),
+                    };
+                }
+            }
+        }
+        let second = resources.pop().expect("two resources");
+        let first = resources.pop().expect("two resources");
+        Ok(Some((first, second)))
+    }
+
+    /// The reason lowering refuses a resource elaboration does not type,
+    /// where elaboration knows it: saved memory whose base has a known
+    /// type that is no pointer.
+    fn surface_resource_refusal(
+        &self,
+        subject: &ResourceSubject,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<String> {
+        if let ResourceSubject::Authority(protected) = subject {
+            return match protected.as_ref() {
+                ResourceClause::Declared {
+                    arguments,
+                    type_schema: Some(_),
+                    ..
+                } => arguments
+                    .is_empty()
+                    .then(|| "authority requires a pointer anchor".to_string()),
+                _ => Some("authority requires a checked resource type".to_string()),
+            };
+        }
+        let ResourceSubject::SavedMemory { base, .. } = subject else {
+            return None;
+        };
+        let ClickType::Program(base_type) =
+            self.contract_expression_click_type_in_scope(base, typing, &mut Vec::new())?
+        else {
+            return None;
+        };
+        (!base_type.to_kernel_type().is_pointer())
+            .then(|| "saved memory base must be a pointer with a known element width".to_string())
+    }
+
     pub(super) fn surface_resource(
         &self,
         subject: &ResourceSubject,
@@ -4577,10 +4708,13 @@ impl Elaborator<'_> {
                     None => None,
                 },
             },
-            ResourceSubject::Memory(segment) => R::Memory {
-                element_width: self.segment_element_width(segment, typing)?,
-                segment: Box::new(segment.clone()),
-            },
+            ResourceSubject::Memory(segment) => {
+                let segment = self.typed_segment(segment, typing);
+                R::Memory {
+                    element_width: self.segment_element_width(&segment, typing)?,
+                    segment: Box::new(segment),
+                }
+            }
             ResourceSubject::Declared {
                 kind,
                 name,
@@ -4594,10 +4728,48 @@ impl Elaborator<'_> {
                     .map(|argument| self.native_operand(argument, typing))
                     .collect::<Option<Vec<_>>>()?,
             },
-            // Like a segment, authority stays untyped: lowering reads its
-            // checked protected type from the syntax.
-            ResourceSubject::Authority(_) => return None,
+            ResourceSubject::Authority(protected) => {
+                let ResourceClause::Declared {
+                    name,
+                    arguments,
+                    type_schema: Some(schema),
+                    ..
+                } = protected.as_ref()
+                else {
+                    return None;
+                };
+                let [anchor, ..] = arguments.as_slice() else {
+                    return None;
+                };
+                R::Authority {
+                    family: name.clone(),
+                    anchor: self.native_operand(anchor, typing)?,
+                    schema: schema.clone(),
+                    population_arity: (arguments.len() > 1).then_some(arguments.len()),
+                }
+            }
         })
+    }
+
+    /// `segment` with the cell type its base elaborates to where it is read:
+    /// at entry for an `old` range.
+    fn typed_segment(
+        &self,
+        segment: &crate::surface::ContractSegment,
+        typing: &TypingEnvironment<'_>,
+    ) -> crate::surface::ContractSegment {
+        let mut segment = segment.clone();
+        match segment.state {
+            crate::surface::ContractSegmentState::Current => {
+                super::elaborate_range_type(self, &mut segment, typing)
+            }
+            crate::surface::ContractSegmentState::Old => {
+                if let Ok(entry) = typing.at_entry(&self.point_inputs()) {
+                    super::elaborate_range_type(self, &mut segment, &typing.over(&*entry));
+                }
+            }
+        }
+        segment
     }
 
     /// The width of the element a contract segment steps by, from the

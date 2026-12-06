@@ -12923,11 +12923,14 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
         .map(|(proposition, _, _, _)| proposition)
     };
     let original = lower(written).unwrap();
-    let Proposition::ConditionIs(field, true) = &original else {
+    let Proposition::Equal(
+        crate::kernel::Term::Algebraic(left),
+        crate::kernel::Term::Algebraic(right),
+    ) = &original
+    else {
         panic!("generic value equality: {original:?}");
     };
-    let [left, right] = field.operand_view().written_algebraic_equality().unwrap();
-    for term in [left, right] {
+    for term in [left.old_form(), right.old_form()] {
         assert!(matches!(
             &term.node,
             AlgebraicTermNode::MemoryLoad { point, .. }

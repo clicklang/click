@@ -951,6 +951,8 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             loop_index: 0,
             statement_index: 0,
             next_quantifier_variable: 0,
+            binder_scope_depth: 0,
+            quantifier_high_water: 0,
             quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
             branch_join_target: None,
             retained_states: None,
@@ -1129,6 +1131,8 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -1226,6 +1230,8 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -1760,6 +1766,8 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         loop_index,
         statement_index: record.statement_index,
         next_quantifier_variable: previous.quantifiers_after,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -2311,6 +2319,8 @@ fn annotate_function(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -2657,6 +2667,8 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
@@ -2722,6 +2734,8 @@ fn fixed_state_elaboration<'a>(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         branch_join_target: None,
         implicit_contract_mutable_segments: &[],
@@ -2792,6 +2806,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     // forming and casting its address must not read uninitialized storage.
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
+    context.at_exceptional_exit = declarations.at_exceptional_exit;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
@@ -3268,6 +3283,8 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -3343,34 +3360,240 @@ pub(in crate::surface) fn elaborate_contract_range_types(
                 &external
             }
         };
-        let elaborator = Elaborator::of_function(function, definitions);
-        let mut context = SpecElaborationContext::for_function_contract();
-        let declared = |context: &SpecElaborationContext, segment: &mut ContractSegment| {
-            let scope =
-                declared_scope::DeclaredScope::of_context(&elaborator.declarations, context, None);
-            elaborate_range_type(&elaborator, segment, &TypingEnvironment::in_scope(&scope));
+        elaborate_clause_range_types(
+            function,
+            definitions,
+            &mut block.requires,
+            block.constructs.iter_mut().chain(
+                block
+                    .ensures
+                    .iter_mut()
+                    .chain(&mut block.exceptional_ensures)
+                    .filter_map(|ensure| match &mut ensure.ensure {
+                        Ensure::Resource(clause) => Some(clause),
+                        Ensure::Proposition(_) => None,
+                    }),
+            ),
+        );
+        elaborate_region_range_types(block, function, definitions);
+    }
+}
+
+/// Elaborate the plain ranges of each loop or proof region's resource
+/// clauses where the region is entered, with the C names in scope there, as
+/// its invariants are elaborated (`elaborate_loop_invariants`).
+fn elaborate_region_range_types(
+    block: &mut FunctionBlock,
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+) {
+    if block
+        .structural_clauses
+        .iter()
+        .all(|clause| clause.resources().is_empty())
+    {
+        return;
+    }
+    let layout = match function.prelowered_kernel_function() {
+        Some(_) => None,
+        None => SourceExecutionLayout::for_function(function).ok(),
+    };
+    let mut clauses = block.structural_clauses.to_vec();
+    for clause in &mut clauses {
+        elaborate_structural_clause_range_types(clause, layout.as_ref(), function, definitions);
+    }
+    block.structural_clauses = clauses.into();
+}
+
+/// Elaborate the plain ranges of `clause`'s declared resources in the scope
+/// of the region it is bound to, so each range carries the element type of
+/// its base. A loop clause names the locals in scope at that loop's head.
+pub(in crate::surface) fn elaborate_structural_clause_range_types(
+    clause: &mut StructuralClause,
+    layout: Option<&SourceExecutionLayout>,
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+) {
+    if clause.resources().is_empty() {
+        return;
+    }
+    let bindings = layout.and_then(|layout| {
+        let entry = layout.execution_region_entry(*clause.region()).ok()?;
+        layout.site(entry)?.source_bindings()
+    });
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = bindings.cloned();
+    declarations.statement_declarations = None;
+    let context = match clause.region() {
+        CodeRegion::Loop(loop_index) => SpecElaborationContext::for_loop_invariant(*loop_index),
+        _ => SpecElaborationContext::default(),
+    };
+    let values = PersistentBinderMap::default();
+    let scope = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &context.integer_values,
+        algebraic_values: &context.algebraic_values,
+        values: &values,
+        contract_result_in_scope: false,
+        contract_exception_type: None,
+        retained_states: None,
+        point: None,
+        current_state: None,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states: None,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&scope);
+    for resource in &mut clause.resources {
+        for_each_clause_segment(resource, &mut |segment| {
+            elaborate_range_type(&elaborator, segment, &typing)
+        });
+    }
+}
+
+/// Elaborate the plain ranges of each theorem's clauses and each resource
+/// body, from the parameters they declare, as `elaborate_contract_range_types`
+/// does for a function contract. These name no C declaration, so this runs
+/// when the file is parsed.
+pub(in crate::surface) fn elaborate_definition_range_types(file: &mut ClickFile) {
+    let predicates = PredicateEnvironment::new(&[]);
+    let click_functions = ClickFunctionEnvironment::new(&[]);
+    let struct_sizes = file.struct_sizes.clone();
+    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
+    // A theorem's clauses name its parameters, at their declared types.
+    for theorem in &mut file.theorem_definitions {
+        let function = declared_parameters_function(
+            &theorem.name,
+            theorem.parameters.iter().filter_map(declared_parameter),
+        );
+        elaborate_clause_range_types(
+            &function,
+            definitions,
+            &mut theorem.requires,
+            theorem
+                .ensures
+                .iter_mut()
+                .filter_map(|ensure| match &mut ensure.ensure {
+                    Ensure::Resource(clause) => Some(clause),
+                    Ensure::Proposition(_) => None,
+                }),
+        );
+    }
+    // A resource body names the resource's parameters and the witnesses it
+    // asserts, at their declared types.
+    for resource in &mut file.resource_definitions {
+        let Some(body) = &mut resource.composite_body else {
+            continue;
         };
-        for requirement in &mut block.requires {
-            match requirement {
-                Requirement::LoadableSegment { segment } => declared(&context, &mut *segment),
-                Requirement::Resource(clause) => {
-                    for_each_clause_segment(clause, &mut |segment| declared(&context, segment))
-                }
-                Requirement::Proposition(_) => {}
+        let function = declared_parameters_function(
+            &resource.name,
+            resource
+                .parameters
+                .iter()
+                .filter_map(declared_parameter)
+                .chain(body_witnesses(body)),
+        );
+        let mut clauses = Vec::new();
+        resource_body_clauses(body, &mut clauses);
+        elaborate_clause_range_types(&function, definitions, &mut [], clauses.into_iter());
+    }
+}
+
+/// Elaborate the plain ranges of a contract's requirements, read at entry,
+/// and of the clauses `produced`, read where `result` is in scope, from
+/// `function`'s declarations.
+fn elaborate_clause_range_types<'c>(
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+    requires: &mut [Requirement],
+    produced: impl Iterator<Item = &'c mut ResourceClause>,
+) {
+    let elaborator = Elaborator::of_function(function, definitions);
+    let mut context = SpecElaborationContext::for_function_contract();
+    let declared = |context: &SpecElaborationContext, segment: &mut ContractSegment| {
+        let scope =
+            declared_scope::DeclaredScope::of_context(&elaborator.declarations, context, None);
+        elaborate_range_type(&elaborator, segment, &TypingEnvironment::in_scope(&scope));
+    };
+    for requirement in requires {
+        match requirement {
+            Requirement::LoadableSegment { segment } => declared(&context, segment),
+            Requirement::Resource(clause) => {
+                for_each_clause_segment(clause, &mut |segment| declared(&context, segment))
             }
+            Requirement::Proposition(_) => {}
         }
-        context.contract_result_in_scope = true;
-        for clause in &mut block.constructs {
-            for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
+    }
+    context.contract_result_in_scope = true;
+    for clause in produced {
+        for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
+    }
+}
+
+/// A declaration with parameters of these types and names, for the clauses
+/// of a definition that is no C function: a theorem or a resource body.
+fn declared_parameters_function(
+    name: &str,
+    parameters: impl Iterator<Item = crate::languages::interface::ImportedParameter>,
+) -> crate::languages::interface::ImportedFunction {
+    crate::languages::interface::ImportedFunction::external(
+        InterfaceType::Void,
+        name.to_string(),
+        parameters.collect(),
+    )
+}
+
+/// A parameter of a program type, as a declaration's parameter. A Click
+/// value (an `Integer`, an algebraic value, a resource) names no memory.
+fn declared_parameter(
+    parameter: &FunctionParameter,
+) -> Option<crate::languages::interface::ImportedParameter> {
+    let interface_type = parameter.click_type().interface_type()?;
+    Some(
+        crate::languages::interface::ImportedParameter::from_binding(
+            interface_type,
+            parameter.binding_name(),
+            parameter.struct_name().map(str::to_string),
+        ),
+    )
+}
+
+/// The pointers a resource body asserts to exist, in every match arm.
+fn body_witnesses(
+    body: &CompositeResourceBody,
+) -> Vec<crate::languages::interface::ImportedParameter> {
+    let mut witnesses = body
+        .witnesses
+        .iter()
+        .map(|witness| {
+            crate::languages::interface::ImportedParameter::from_binding(
+                witness.interface_type,
+                witness.name.as_str(),
+                None,
+            )
+        })
+        .collect::<Vec<_>>();
+    if let Some(matched) = &body.matched {
+        for arm in &matched.arms {
+            witnesses.extend(body_witnesses(&arm.body));
         }
-        for ensure in block
-            .ensures
-            .iter_mut()
-            .chain(&mut block.exceptional_ensures)
-        {
-            if let Ensure::Resource(clause) = &mut ensure.ensure {
-                for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
-            }
+    }
+    witnesses
+}
+
+/// Every resource clause a resource body holds, in every match arm.
+fn resource_body_clauses<'b>(
+    body: &'b mut CompositeResourceBody,
+    clauses: &mut Vec<&'b mut ResourceClause>,
+) {
+    clauses.extend(body.contains.iter_mut());
+    if let Some(matched) = &mut body.matched {
+        for arm in &mut matched.arms {
+            resource_body_clauses(&mut arm.body, clauses);
         }
     }
 }
@@ -3423,7 +3646,8 @@ fn for_each_clause_segment(
         | ResourceClause::Quantified { resource, .. } => for_each_clause_segment(resource, visit),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => visit(segment),
         ResourceClause::MemoryAggregate { segments, .. } => segments.iter_mut().for_each(visit),
-        ResourceClause::Declared { .. } | ResourceClause::Iterated(_) => {}
+        ResourceClause::Iterated(clause) => visit(&mut clause.element),
+        ResourceClause::Declared { .. } => {}
     }
 }
 
@@ -3506,6 +3730,8 @@ fn function_contract_summary_with_source(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -4250,6 +4476,10 @@ struct AnnotationLowerer<'a> {
     loop_index: usize,
     statement_index: usize,
     next_quantifier_variable: u64,
+    /// How many binder-numbering scopes enclose the current lowering, and
+    /// the highest level any of them reached: see `binder_scope`.
+    binder_scope_depth: u32,
+    quantifier_high_water: u64,
     /// The producer this lowering binds its variables as.
     quantifier_producer: crate::kernel::Producer,
     branch_join_target: Option<&'a ProgramPointRef>,
@@ -5414,7 +5644,39 @@ impl AnnotationLowerer<'_> {
     /// Lower a proposition written in Syntax: elaborate the whole clause,
     /// binder bodies included, then lower the Surface, so no part of the
     /// clause is elaborated inside its lowering (`design/typed-surface.md`).
+    /// Runs one lowering as a binder-numbering scope. Binder numbers are
+    /// levels: a nested scope hands its level back when it ends, so sibling
+    /// scopes reuse identities they never share and one written term lowers
+    /// to one term at the same depth. The outermost scope, a whole clause,
+    /// instead ends at the highest level it reached, so the next clause
+    /// lowered by this context binds above every identity this one used.
+    fn binder_scope<T>(&mut self, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let level = self.next_quantifier_variable;
+        self.binder_scope_depth += 1;
+        let lowered = lower(self);
+        self.binder_scope_depth -= 1;
+        self.quantifier_high_water = self
+            .quantifier_high_water
+            .max(self.next_quantifier_variable);
+        self.next_quantifier_variable = if self.binder_scope_depth == 0 {
+            self.quantifier_high_water
+        } else {
+            level
+        };
+        lowered
+    }
+
     fn click_proposition_to_spec_proposition(
+        &mut self,
+        proposition: &SyntaxProposition,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.click_proposition_to_spec_proposition_at_level(proposition, environment)
+        })
+    }
+
+    fn click_proposition_to_spec_proposition_at_level(
         &mut self,
         proposition: &SyntaxProposition,
         environment: &SpecElaborationContext,
@@ -5637,8 +5899,26 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    #[inline(never)]
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_for_all_proposition_to_spec(
+        &mut self,
+        proposition: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_for_all_proposition_to_spec_at_level(
+                proposition,
+                elaborated_body,
+                environment,
+            )
+        })
+    }
+
+    #[inline(never)]
+    fn lower_for_all_proposition_to_spec_at_level(
         &mut self,
         proposition: &SyntaxProposition,
         elaborated_body: Option<&SurfaceProposition<'_>>,
@@ -5796,8 +6076,26 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    #[inline(never)]
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_exists_proposition_to_spec(
+        &mut self,
+        proposition: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_exists_proposition_to_spec_at_level(
+                proposition,
+                elaborated_body,
+                environment,
+            )
+        })
+    }
+
+    #[inline(never)]
+    fn lower_exists_proposition_to_spec_at_level(
         &mut self,
         proposition: &SyntaxProposition,
         elaborated_body: Option<&SurfaceProposition<'_>>,
@@ -5995,7 +6293,35 @@ impl AnnotationLowerer<'_> {
     /// (`all`) or some item in the range, the body holds. A `wide` range
     /// ranges over `uint64` values, any other over `int32` ones.
     #[allow(clippy::too_many_arguments)]
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     pub(super) fn lower_range_binder(
+        &mut self,
+        all: bool,
+        item: &SurfaceBinder,
+        wide: bool,
+        start: SpecExpression,
+        end: SpecExpression,
+        body: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_range_binder_at_level(
+                all,
+                item,
+                wide,
+                start,
+                end,
+                body,
+                elaborated_body,
+                environment,
+            )
+        })
+    }
+
+    fn lower_range_binder_at_level(
         &mut self,
         all: bool,
         item: &SurfaceBinder,
@@ -6927,7 +7253,20 @@ impl AnnotationLowerer<'_> {
         ))
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_contract_integer_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_integer_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_integer_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -7446,7 +7785,20 @@ impl AnnotationLowerer<'_> {
         })
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_contract_expression_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_expression_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_expression_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -8270,7 +8622,20 @@ impl AnnotationLowerer<'_> {
             .enum_program_value_type(expression, typing)
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     pub(super) fn lower_contract_algebraic_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_algebraic_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_algebraic_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -9245,7 +9610,20 @@ impl AnnotationLowerer<'_> {
         })
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_contract_sequence_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecSequenceExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_sequence_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_sequence_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -9805,11 +10183,10 @@ impl AnnotationLowerer<'_> {
             (CodeRegion::Loop(index), ProgramPointKind::Entry) => {
                 Ok(ResolvedProgramPoint::LoopEntry(index))
             }
-            // `result` is in scope only once the function has returned, in a
-            // postcondition or at a returned outcome: the state read there is
-            // the exit state. Before the return there is no exit to read.
+            // Each finished path reads its own exit state. Only a returning
+            // path has a `result` binding.
             (CodeRegion::Function, ProgramPointKind::Exit)
-                if environment.contract_result_in_scope =>
+                if environment.contract_result_in_scope || environment.at_exceptional_exit =>
             {
                 Ok(ResolvedProgramPoint::Current)
             }
@@ -11879,6 +12256,7 @@ pub(super) fn cast_to_spec(
 /// to, and the declared type of each native parameter of a theorem.
 #[derive(Default)]
 pub(in crate::surface) struct FixedStateDeclarations {
+    pub(in crate::surface) at_exceptional_exit: bool,
     pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
     pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
 }
@@ -12361,6 +12739,7 @@ fn point_environment(
         reference_state: Some(state.clone()),
         call_result_point: Some(selector.clone()),
         contract_result_in_scope: environment.contract_result_in_scope,
+        at_exceptional_exit: false,
         contract_result: environment.contract_result.clone(),
         contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,

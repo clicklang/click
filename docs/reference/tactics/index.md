@@ -1288,8 +1288,8 @@ constant-bounded universal, such as a `sorted(p, 3)` postcondition: the
 expanded proof spells one `have` per non-vacuous instance (typically using
 `intro`, `instantiate(...)`, and `close()` with any needed frame proofs),
 and `enumerate()` checks exactly those instances against the goal's own
-guard-derived ranges. A goal stated as a predicate call is unfolded to the
-body that binds the instances, and proof search proves nearest pairs
+guard-derived ranges. For a predicate goal, the closer opens a separate proof
+of the body that binds the instances. Proof search proves nearest pairs
 first so a wider span can cite its neighbours. Instances are lowered lazily: a missing instance stops `enumerate` before
 visiting the rest of the numeric range, and search also stops generating
 instances at its first failed proof. The finite-universal planner and its
@@ -3384,12 +3384,13 @@ the reads.
 
 **Core.** Open one layer of the selected predicate application at the current
 state. Click adds its definition equivalence as an ordinary fact. If the
-application is already available, its body becomes available too. Matching
-occurrences in the current goal are replaced by that body.
+application is already available, its body becomes available too. The current
+goal stays as written. To prove the predicate by hand, prove the body in a
+`have` block and use the reverse implication with `apply`. The closer can
+also construct these steps.
 
-Other applications stay opaque. Later goals receive no special interpretation;
-open their applications explicitly as needed. A predicate called by the body
-also stays opaque until another unfold step opens it.
+Other applications stay opaque. A predicate called by the body also stays
+opaque until another unfold step opens it.
 
 Use `unfold(at(mark, predicate(args)))` to select an application at a saved
 snapshot. An explicitly written quantified proposition or named fact can also
@@ -3398,7 +3399,7 @@ select a quantified application without introducing free binder names.
 Bare predicate names are rejected. Owned resource bindings keep their existing
 `unfold(binding)` form; pure functions use `unfold(function(args))`.
 
-**Checked examples:** [`sorted_predicate.md`](https://github.com/clicklang/click/blob/master/mdtests/sorted_predicate.md), [`simple_statement_step_explicit_transport.md`](https://github.com/clicklang/click/blob/master/mdtests/simple_statement_step_explicit_transport.md)
+**Checked examples:** [`proving_a_predicate_from_its_body.md`](https://github.com/clicklang/click/blob/master/mdtests/proving_a_predicate_from_its_body.md), [`sorted_predicate.md`](https://github.com/clicklang/click/blob/master/mdtests/sorted_predicate.md), [`simple_statement_step_explicit_transport.md`](https://github.com/clicklang/click/blob/master/mdtests/simple_statement_step_explicit_transport.md)
 
 ### Unfolding resources
 

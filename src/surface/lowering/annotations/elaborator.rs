@@ -428,8 +428,11 @@ impl Elaborator<'_> {
                 result_type
             }
             // An Integer conditional: Integer branches, or one Integer branch
-            // and an unsuffixed numeral, which takes its type. Any other
-            // conditional keeps its C lowering, so it is not typed here.
+            // and a contextual one (an unsuffixed numeral, or a term of only
+            // numerals such as a fold from `0`), which takes its type, as in
+            // arithmetic above. Validation has refused an Integer branch
+            // beside a C one. Any other conditional keeps its C lowering, so
+            // it is not typed here.
             SyntaxTerm::If {
                 then_branch,
                 else_branch,
@@ -445,14 +448,12 @@ impl Elaborator<'_> {
                     typing,
                     lexical_bindings,
                 );
-                let integer_or_numeral = |branch_type: &Option<ClickType>, branch| {
-                    *branch_type == Some(ClickType::Integer)
-                        || (branch_type.is_none()
-                            && is_unsuffixed_integer_literal_expression(branch))
+                let integer_or_contextual = |branch_type: &Option<ClickType>| {
+                    matches!(branch_type, None | Some(ClickType::Integer))
                 };
                 ((then_type == Some(ClickType::Integer) || else_type == Some(ClickType::Integer))
-                    && integer_or_numeral(&then_type, then_branch)
-                    && integer_or_numeral(&else_type, else_branch))
+                    && integer_or_contextual(&then_type)
+                    && integer_or_contextual(&else_type))
                 .then_some(ClickType::Integer)
             }
             SyntaxTerm::Call { name, .. }
@@ -748,7 +749,15 @@ impl Elaborator<'_> {
                 .as_ref()
                 .and_then(ClickType::interface_type)
                 .and_then(|ty| ty.to_kernel_type().pointee_type())
-                .or_else(|| self.pointee_element_type(value, typing)),
+                .or_else(|| self.pointee_element_type(value, typing))
+                // A value such as a pure call's pointer result steps by the
+                // pointee of the type it elaborates at.
+                .or_else(|| {
+                    self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                        .as_ref()
+                        .and_then(ClickType::interface_type)
+                        .and_then(|ty| ty.to_kernel_type().pointee_type())
+                }),
             // A call's result steps by its recorded pointer's pointee:
             // `statement(0).call(make, 0).result[1]` for a `uint8 *` result
             // reads the byte at offset 1.

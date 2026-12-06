@@ -1154,7 +1154,7 @@ fn is_true(proposition: &Proposition) -> bool {
 fn negation(proposition: &Proposition) -> Proposition {
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            Proposition::ConditionIs(condition.clone(), !value)
+            Proposition::condition_is(condition.clone(), !value)
         }
         proposition => Proposition::Not(Box::new(proposition.clone())),
     }

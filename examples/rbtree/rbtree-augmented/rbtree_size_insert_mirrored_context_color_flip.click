@@ -198,7 +198,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 invariant parent == sized_mirrored_context_flip_parent(state.phase, state.outer);
                 initialize by close();
                 maintain by {
-                    mark iteration;
+                    let iteration = statement(1).statement(0).entry;
                     match state.phase {
                         SizedMirroredContextFlipPhase::Done(x, y, z) => {
                             have not (sized_mirrored_context_flip_running(state.phase) == 1) by {
@@ -372,10 +372,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             mark c5; step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(c5, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c6;
                             have gparent == x by close();
                             step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c6, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(statement(1).statement(3).entry, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
                             mark c7; step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(c7, *((&x->__rb_parent_color) as (int32 **))) by close();

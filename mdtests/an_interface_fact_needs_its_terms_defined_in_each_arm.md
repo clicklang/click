@@ -108,13 +108,16 @@ int32 bubble_pass3(int32 p[3]) {
                                 preserve(memory(p[0]), loop(0).statement(0).statement(2));
                             }
                             unfold(all_le_range(p, 0, j, p[j + 1]));
-                            intro() {
+                            have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
                                 intro() {
-                                    have k == 0 by close();
-                                    rewrite(k, 0);
-                                    close();
+                                    intro() {
+                                        have k == 0 by close();
+                                        rewrite(k, 0);
+                                        close();
+                                    }
                                 }
                             }
+                            close();
                         }
                     }
                 }

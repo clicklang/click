@@ -106,7 +106,6 @@ theorem compute_size_restores_subtree_size()
                                 let r = fold(optional_size(node->rb.rb_right), { value: 0 });
                                 apply(size_sum_defined(l.value, r.value));
                                 apply(size_sum_as_integer(l.value, r.value));
-                                mark before_compute;
                                 step(compute_size, { parent: metadata, left: l, right: r });
 
                                 have metadata.value == 1 + l.value + r.value by { close(); }
@@ -138,7 +137,7 @@ theorem compute_size_restores_subtree_size()
                                 have result == 0 or 1 == value by {
                                     cases {
                                         result == 0 => { close(); }
-                                        at(before_compute, metadata.value) == 1 + at(before_compute, l.value) + at(before_compute, r.value) => { close(); }
+                                        at(call(compute_size, 0).entry, metadata.value) == 1 + at(call(compute_size, 0).entry, l.value) + at(call(compute_size, 0).entry, r.value) => { close(); }
                                     }
                                 }
                                 let checked = fold(sized_at(node as (uint8 *) as (struct rb_node *)), { model: SizedTree::Node(identity, parent, color, 1, left_model, right_model), metadata: metadata, left: left, right: right });
@@ -204,7 +203,6 @@ theorem compute_size_restores_subtree_size()
                                 apply(size_sum_defined(l.value, r.value));
                                 apply(size_sum_as_integer(l.value, r.value));
                                 child_size_separation(node, node->rb.rb_right, { metadata: r });
-                                mark before_compute;
                                 step(compute_size, { parent: metadata, left: l, right: r });
 
                                 have l.value == 0 by { close(); }
@@ -234,7 +232,7 @@ theorem compute_size_restores_subtree_size()
                                 have result == 0 or 1 + rv == value by {
                                     cases {
                                         result == 0 => { close(); }
-                                        at(before_compute, metadata.value) == 1 + at(before_compute, l.value) + at(before_compute, r.value) => { close(); }
+                                        at(call(compute_size, 0).entry, metadata.value) == 1 + at(call(compute_size, 0).entry, l.value) + at(call(compute_size, 0).entry, r.value) => { close(); }
                                     }
                                 }
                                 let checked = fold(sized_at(node as (uint8 *) as (struct rb_node *)), { model: SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model), metadata: metadata, left: left, right: right });
@@ -322,7 +320,6 @@ theorem compute_size_restores_subtree_size()
                                 apply(size_sum_defined(l.value, r.value));
                                 apply(size_sum_as_integer(l.value, r.value));
                                 child_size_separation(node, node->rb.rb_left, { metadata: l });
-                                mark before_compute;
                                 step(compute_size, { parent: metadata, left: l, right: r });
 
                                 have l.value == lv by { close(); }
@@ -347,7 +344,7 @@ theorem compute_size_restores_subtree_size()
                                 have result == 0 or 1 + lv == value by {
                                     cases {
                                         result == 0 => { close(); }
-                                        at(before_compute, metadata.value) == 1 + at(before_compute, l.value) + at(before_compute, r.value) => { close(); }
+                                        at(call(compute_size, 0).entry, metadata.value) == 1 + at(call(compute_size, 0).entry, l.value) + at(call(compute_size, 0).entry, r.value) => { close(); }
                                     }
                                 }
                                 let checked = fold(sized_at(node as (uint8 *) as (struct rb_node *)), { model: SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model), metadata: metadata, left: left, right: right });
@@ -420,7 +417,6 @@ theorem compute_size_restores_subtree_size()
                                 apply(size_sum_as_integer(l.value, r.value));
                                 child_size_separation(node, node->rb.rb_left, { metadata: l });
                                 child_size_separation(node, node->rb.rb_right, { metadata: r });
-                                mark before_compute;
                                 step(compute_size, { parent: metadata, left: l, right: r });
 
                                 have l.value == lv by { close(); }
@@ -452,7 +448,7 @@ theorem compute_size_restores_subtree_size()
                                 have result == 0 or 1 + lv + rv == value by {
                                     cases {
                                         result == 0 => { close(); }
-                                        at(before_compute, metadata.value) == 1 + at(before_compute, l.value) + at(before_compute, r.value) => { close(); }
+                                        at(call(compute_size, 0).entry, metadata.value) == 1 + at(call(compute_size, 0).entry, l.value) + at(call(compute_size, 0).entry, r.value) => { close(); }
                                     }
                                 }
                                 let checked = fold(sized_at(node as (uint8 *) as (struct rb_node *)), { model: SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model), metadata: metadata, left: left, right: right });

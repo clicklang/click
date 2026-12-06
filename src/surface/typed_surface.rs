@@ -620,6 +620,15 @@ pub(crate) enum SurfaceResource {
         name: String,
         arguments: Vec<SurfaceTerm>,
     },
+    /// `authority(R(anchor, ...))`: the population authority of the checked
+    /// resource family `family` at the native `anchor`, over populations of
+    /// `population_arity` arguments when the family takes more than its anchor.
+    Authority {
+        family: String,
+        anchor: SurfaceTerm,
+        schema: crate::kernel::ResourceFieldSchema,
+        population_arity: Option<usize>,
+    },
 }
 
 /// An argument of a Click function application, by its parameter's type.
@@ -1735,6 +1744,25 @@ fn resource_refines<'a>(
                 && arguments.len() == context_arguments.len() =>
             {
                 terms.extend(arguments.iter().zip(context_arguments));
+            }
+            (
+                SurfaceResource::Authority {
+                    family,
+                    anchor,
+                    schema,
+                    population_arity,
+                },
+                SurfaceResource::Authority {
+                    family: context_family,
+                    anchor: context_anchor,
+                    schema: context_schema,
+                    population_arity: context_arity,
+                },
+            ) if family == context_family
+                && schema == context_schema
+                && population_arity == context_arity =>
+            {
+                terms.push((anchor, context_anchor));
             }
             (stored, context) => {
                 if stored != context {

@@ -2453,6 +2453,12 @@ fn evaluate_retained_memory_load_case(
     // and the pointer is one of those addresses. Asking slot by slot instead
     // split the load once per element, recursively, which overflowed the
     // stack for a file-scope array of a thousand elements.
+    //
+    // That the index lies on live slots is a fact, so for a C read it does
+    // not choose the term: the read keeps the symbolic read below, and the
+    // run's load enters as its side equation. A specification read denotes
+    // the value and takes the run's load itself.
+    let mut run_selected = None;
     if let Some(value) = symbolic_index_run_load(
         &memory,
         &pointer,
@@ -2462,11 +2468,14 @@ fn evaluate_retained_memory_load_case(
         source,
         purpose,
     ) {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value.into()),
-            facts,
-            obligations,
-        }];
+        if !matches!(purpose, LoadPurpose::Program | LoadPurpose::VolatileProgram) {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(value.into()),
+                facts,
+                obligations,
+            }];
+        }
+        run_selected = Some(ExecutionValue::from(value));
     }
     // A run the load indexes symbolically is never split slot by slot. Its
     // slots are one family of cells the facts did not place the index on; a
@@ -2641,7 +2650,7 @@ fn evaluate_retained_memory_load_case(
         return paths;
     }
 
-    finish_unresolved_load(
+    let paths = finish_unresolved_load(
         &memory,
         written,
         &pointer,
@@ -2654,7 +2663,25 @@ fn evaluate_retained_memory_load_case(
         origin,
         &read_point,
         symbolic_value,
-    )
+    );
+    if run_selected.is_none() {
+        return paths;
+    }
+    paths
+        .into_iter()
+        .map(|path| {
+            with_selected_cell_equation(
+                path,
+                run_selected.clone(),
+                &pointer,
+                value_type,
+                assumptions,
+                source,
+                purpose,
+                site,
+            )
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9128,11 +9155,12 @@ mod tests {
         assert_eq!(path.facts.len(), 1);
         let fact = &path.facts[0];
         assert!(fact.is_logical_read_equation());
-        let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = fact.proposition()
+        else {
             panic!("expected a positive read equation");
         };
         assert_eq!(
-            condition.root(),
+            StoredConditionTerm::algebraic_equation(left, right).root(),
             Some(&KernelTerm::algebraic_equal_raw([read, stored]))
         );
     }
@@ -12990,9 +13018,25 @@ mod structural_read_connective_tests {
                 });
                 assert_eq!(violations, 0);
                 let fact = Proposition::condition_is(condition.clone(), truth);
-                let Proposition::ConditionIs(result, polarity) = canonical_condition_fact(&fact)
-                else {
-                    unreachable!()
+                // An algebraic equality is stated as its equation, over the
+                // same retained operand roots.
+                let (result, polarity) = match canonical_condition_fact(&fact) {
+                    Proposition::ConditionIs(result, polarity) => (result, polarity),
+                    equation => {
+                        let (equation, polarity) = match &equation {
+                            Proposition::Not(body) => (body.as_ref(), false),
+                            equation => (equation, true),
+                        };
+                        let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) =
+                            equation
+                        else {
+                            unreachable!()
+                        };
+                        (
+                            StoredConditionTerm::algebraic_equation(left, right),
+                            polarity,
+                        )
+                    }
                 };
                 assert_eq!(result.root(), Some(&root));
                 assert_eq!(polarity, truth);

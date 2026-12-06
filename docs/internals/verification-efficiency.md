@@ -351,8 +351,7 @@ Current instances of the rule:
 - An explicit outcome closer searches once; its failure explanation does not
   rerun `close()` or the implicit closer. Failed condition-target questions use the
   closure-scoped failure memo.
-- Explicit return closers lower the folded claim goal once, and the unfolded
-  form only when the proof unfolded a predicate. Consecutive exact return
+- Explicit return closers lower the claim goal once. Consecutive exact return
   closers share one lazy `FunctionEnsureGoalContext`; any other tactic
   discards it. There is no global cache or structural state comparison.
 - A whole-cell memory query first uses its address-class index; an exact

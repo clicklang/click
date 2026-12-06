@@ -12916,6 +12916,8 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
         expand_c_tactic_source_at(click_source, &[("compare_swap2.c", c_source)], line, column);
     let expanded = expanded.expect("post-execution predicate goal should expand");
     assert!(expanded.contains("unfold(sorted_pair("), "{expanded}");
+    assert!(expanded.contains("have p[0] <= p[1] by {"), "{expanded}");
+    assert!(expanded.contains("implies sorted_pair("), "{expanded}");
     assert!(
         (expanded.contains("click::integer::") || expanded.contains("normalize")),
         "{expanded}"
@@ -21692,9 +21694,13 @@ fn unfolded_conjunction_have_solve_expands_and_rechecks() {
     .expect("the unfolded conjunction have solve should expand to exact child scopes");
     // Named store equations can close the whole conjunction by `close()`.
     // Both that certificate and a split certificate must expand and recheck.
-    assert!(!expanded.contains("have 0 <= pair->low"), "{expanded}");
     assert!(
-        !expanded.contains("have pair->low <= pair->high"),
+        expanded.contains("have 0 <= pair->low and pair->low <= pair->high by {"),
+        "{expanded}"
+    );
+    assert!(!expanded.contains("have 0 <= pair->low by"), "{expanded}");
+    assert!(
+        !expanded.contains("have pair->low <= pair->high by"),
         "{expanded}"
     );
     verify_c_sources(&expanded, &[("set_pair.c", c_source)]).unwrap_or_else(|error| {

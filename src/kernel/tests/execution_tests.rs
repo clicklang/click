@@ -3209,6 +3209,11 @@ fn load_items_field(
     offset: u32,
     value_type: ProgramType,
 ) -> ExpressionOutcome {
+    load_items_path(state, offset, value_type).outcome
+}
+
+/// The one path of a field load, with the obligations it owes.
+fn load_items_path(state: &ExecutionState, offset: u32, value_type: ProgramType) -> ExpressionPath {
     let paths = evaluate_program_expression_paths(
         state,
         &crate::kernel::program_expression::typed_load(
@@ -3225,7 +3230,7 @@ fn load_items_field(
     let [path] = paths.as_slice() else {
         panic!("one load path: {paths:?}");
     };
-    path.outcome.clone()
+    path.clone()
 }
 
 fn execute_declaration(state: &ExecutionState, statement: &ProgramStatement) -> ExecutionState {
@@ -3296,10 +3301,15 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
             &ExecutionState::new(),
             &program_declare("items", ProgramType::UInt8Array(length * 16)),
         );
-        assert_eq!(
-            load_items_field(&declared, 16 * (length - 1), ProgramType::Int32),
-            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            "[{length}] an array declared without an initializer is uninitialized"
+        // A read the facts do not show initialized owes its definedness to
+        // checking, which no fact discharges for unwritten storage.
+        assert!(
+            crate::kernel::tests::owes_initialized_read(&load_items_path(
+                &declared,
+                16 * (length - 1),
+                ProgramType::Int32
+            )),
+            "[{length}] an array declared without an initializer is read only through an owed definedness obligation"
         );
     }
 }
