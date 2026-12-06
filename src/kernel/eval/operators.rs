@@ -5426,29 +5426,60 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
-fn retained_uint64_shift_count(value: ProgramValue) -> Option<(KernelTerm, MachineIntegerType)> {
+fn retained_uint64_shift_count(
+    value: ProgramValue,
+) -> Option<(KernelTerm, Option<StoredConditionTerm>, StoredConditionTerm)> {
     if let ProgramValue::UInt64(word) = value.numeric_value() {
-        return Some((
-            word.clone().into_operator_root(),
-            MachineIntegerType::UInt64,
-        ));
+        let format = MachineIntegerType::UInt64;
+        let count = word.clone().into_operator_root();
+        let endpoint = KernelTerm::machine_word(format, 64);
+        let too_large = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::GreaterEqual,
+            [&count, &endpoint].map(MachineOperandView::Shared),
+        );
+        return Some((count, None, too_large));
     }
     let (word, unsigned, wide) = promote_program_shift_count(value)?;
-    let format = if unsigned {
-        MachineIntegerType::UInt64
-    } else {
-        MachineIntegerType::Int64
+    let (format, count) = match (unsigned, wide) {
+        (true, true) => (MachineIntegerType::UInt64, word),
+        (true, false) => (
+            MachineIntegerType::UInt64,
+            OldMachineTerm::uint64_from_32(word),
+        ),
+        (false, true) => (MachineIntegerType::Int64, word),
+        (false, false) => (
+            MachineIntegerType::Int64,
+            OldMachineTerm::int64_from_32(word),
+        ),
     };
-    let word = if wide {
-        word
-    } else if unsigned {
-        OldMachineTerm::uint64_from_32(word)
+    // A count supplied by another carrier already has written bounds in the
+    // native comparison path. Keep those guards when moving the result to
+    // the retained UInt64 expression.
+    let (negative, too_large) = if unsigned {
+        (
+            None,
+            StoredConditionTerm::uint64_greater_equal(
+                count.clone(),
+                OldMachineTerm::uint64_constant(64),
+            ),
+        )
     } else {
-        OldMachineTerm::int64_from_32(word)
+        (
+            Some(StoredConditionTerm::int64_signed_less_than(
+                count.clone(),
+                OldMachineTerm::int64_constant(0),
+            )),
+            StoredConditionTerm::int64_signed_greater_equal(
+                count.clone(),
+                OldMachineTerm::int64_constant(64),
+            ),
+        )
     };
     Some((
-        KernelTerm::owned_written_machine_operand(format, word),
-        format,
+        KernelTerm::owned_written_machine_operand(format, count),
+        negative,
+        too_large,
     ))
 }
 
@@ -5460,20 +5491,9 @@ fn apply_retained_uint64_shift(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let Some((count, format)) = retained_uint64_shift_count(right) else {
+    let Some((count, negative, too_large)) = retained_uint64_shift_count(right) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
-    let comparison = |relation, bits| {
-        let endpoint = KernelTerm::machine_word(format, bits);
-        StoredConditionTerm::machine_compare_views(
-            format,
-            relation,
-            [&count, &endpoint].map(MachineOperandView::Shared),
-        )
-    };
-    let too_large = comparison(CompareRelation::GreaterEqual, 64);
-    let negative =
-        (format == MachineIntegerType::Int64).then(|| comparison(CompareRelation::LessThan, 0));
     let finish = move |facts, obligations| {
         retained_uint64_operator_path(left.operator_binary(operation, count), facts, obligations)
     };
