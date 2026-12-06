@@ -1501,6 +1501,71 @@ fn synthesize_local_array_element_address(
     )))
 }
 
+/// Whether `pointer` is in the storage of an automatic local whose
+/// declaration is an array of `element_type` scalars. An array of structs
+/// keeps byte-wide storage and is spelled through its fields instead.
+fn in_declared_scalar_array(pointer: &Address, element_type: ProgramType) -> bool {
+    matches!(&pointer.base, AddressBase::AutomaticLocal { binding, .. }
+        if binding.struct_name().is_none()
+            && binding
+                .program_type()
+                .and_then(|declared| declared.array_element_type())
+                == Some(element_type))
+}
+
+/// The automatic local array whose storage starts at `pointer`, found
+/// through the locals' slot index for its block.
+fn local_array_at_storage<'state>(
+    pointer: &Address,
+    state: &'state ExecutionState,
+) -> Option<&'state crate::kernel::BindingName> {
+    if !matches!(pointer.base, AddressBase::AutomaticLocal { .. }) {
+        return None;
+    }
+    let [(name, element_type, slot)] = state
+        .locals()
+        .array_objects_with_slot_in(&pointer.base)
+        .try_into()
+        .ok()?;
+    (slot == pointer && in_declared_scalar_array(pointer, element_type)).then_some(name)
+}
+
+/// `loc[i]`: a read of an element of the automatic local array whose
+/// storage block `pointer` is in, at the array's element type, found through
+/// the locals' slot index, with its index read from the address's offset.
+fn synthesize_local_array_element(
+    pointer: &Address,
+    value_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if !matches!(pointer.base, AddressBase::AutomaticLocal { .. }) {
+        return None;
+    }
+    let [(name, element_type, slot)] = state
+        .locals()
+        .array_objects_with_slot_in(&pointer.base)
+        .try_into()
+        .ok()?;
+    if element_type != value_type || !in_declared_scalar_array(pointer, element_type) {
+        return None;
+    }
+    let index =
+        pointer.shared_element_index_from_base_with_width(slot, element_type.byte_width())?;
+    Some(SyntaxTerm::Index(
+        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            surface_local_name(name),
+        ))),
+        Box::new(pointer_indices::raise(
+            index.operand_view(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?),
+    ))
+}
+
 /// The disequality of two array element indices a store compares (or a
 /// pointer disequality's two element addresses differ by), spelled as a
 /// comparison of the index words: `((m - 1) as int32) != 0` for `int32`
@@ -8144,6 +8209,15 @@ fn synthesize_cell_place(
     {
         return Some((indexed, value_type));
     }
+    if let Some(element) = synthesize_local_array_element(
+        pointer,
+        value_type,
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
+        return Some((element, value_type));
+    }
     let address =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
@@ -11102,6 +11176,26 @@ fn synthesize_surface_pointer_in_frame(
     }
     if is_materialized_address(pointer) {
         return None;
+    }
+    // An automatic array's storage is the array's own name, as C spells
+    // the array decayed to a pointer to its first element, and an address
+    // of its element is `&a[i]`.
+    if let Some(name) = local_array_at_storage(pointer, state) {
+        return Some(ProgramExpression::Variable(surface_local_name(name)));
+    }
+    if let [(_, element_type, _)] = state
+        .locals()
+        .array_objects_with_slot_in(&pointer.base)
+        .as_slice()
+        && in_declared_scalar_array(pointer, *element_type)
+        && let Some(SyntaxTerm::ProgramExpression(element)) = synthesize_local_array_element_address(
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some(element);
     }
     if matches!(
         pointer.base,
