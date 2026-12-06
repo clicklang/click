@@ -1296,6 +1296,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         if variable.0 >= crate::kernel::ExecutionBudget::UNIVERSAL_WITNESS_LIMIT {
             return Err(PropositionCloseError::IntegerChoiceFresheningExhausted);
         }
+        crate::kernel::quantifiers::note_issued_witness(variable.0);
         Ok(variable)
     }
 
@@ -1951,6 +1952,9 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             variable
         })
         .ok_or("match requires a supported datatype with a nonempty constructor family")?;
+        if next > first.0 {
+            crate::kernel::quantifiers::note_issued_witness(next - 1);
+        }
         if order.is_empty()
             || order.len() != cases.len()
             || order
@@ -3605,6 +3609,45 @@ mod tests {
             Err(_) => panic!("the kernel should freshen a choice colliding with the focused goal"),
         };
         assert_ne!(witness, collision);
+    }
+
+    /// A witness is issued once per session, even when nothing in scope
+    /// still mentions it. Here the first choice is never published, as when
+    /// a loop's exit state keeps a value its body chose but not the facts
+    /// about it; the second choice from the same facts must not reissue it.
+    #[test]
+    fn integer_choice_never_reissues_a_witness_its_facts_forgot() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = crate::kernel::quantifiers::test_exists(
+            "source".into(),
+            Variable(61),
+            Sort::Integer,
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
+                    crate::kernel::IntegerTerm::var(Variable(61)).into(),
+                    crate::kernel::IntegerTerm::var(Variable(61)).into(),
+                ),
+                true,
+            ),
+        );
+        type TestProof = ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ()>;
+        let proof: TestProof = ProofObject::root(
+            (),
+            ProofBranch::new(
+                ProofObligation::Proposition(PropositionObligation::new(source.clone(), ())),
+                ProofBranchState {
+                    facts: PureFactStore::from_ordered(std::slice::from_ref(&source)),
+                    execution: None,
+                },
+            ),
+        );
+        let (_, first) = proof
+            .check_integer_exists_choice(&source, Variable(0))
+            .unwrap_or_else(|_| panic!("the first choice is issued"));
+        let (_, second) = proof
+            .check_integer_exists_choice(&source, Variable(0))
+            .unwrap_or_else(|_| panic!("the second choice is issued"));
+        assert_ne!(first, second);
     }
 
     #[test]

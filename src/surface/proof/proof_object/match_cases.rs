@@ -208,7 +208,6 @@ pub(in crate::surface::proof) enum OutcomeMatchInput<'a> {
 pub(in crate::surface::proof) struct OutcomeMatchCases {
     pub(in crate::surface::proof) partition: Arc<CheckedProofCasePartition>,
     arms: Vec<OutcomeMatchArm>,
-    pub(in crate::surface::proof) next_variable: u64,
 }
 
 struct OutcomeMatchArm {
@@ -556,7 +555,6 @@ impl<'a> Proof<'a> {
         &self,
         source: &ProofMatch,
         input: OutcomeMatchInput<'_>,
-        next_variable: u64,
     ) -> Result<OutcomeMatchCases, ClickError> {
         let execution = self
             .execution()
@@ -601,17 +599,15 @@ impl<'a> Proof<'a> {
             };
         let value = self.outcome_match_scrutinee(source, state, query, recorded_states)?;
         let case_indices = self.match_case_indices(source, &value, partition_state.locals())?;
-        let first = next_variable.max(self.state.locals().next_choice_variable);
-        let (partition, _, next_variable) = execution
+        let (partition, _) = execution
             .core
             .algebraic_case_partition_at(
                 partition_state,
                 authority,
                 &value,
-                context.function_environment,
                 definitions,
                 field.as_ref(),
-                first,
+                &context.constants.case_binders,
             )
             .ok_or_else(|| {
                 self.step_error("a `match` after execution requires a supported ADT scrutinee")
@@ -632,11 +628,7 @@ impl<'a> Proof<'a> {
             })
             .collect();
         arms.sort_unstable_by_key(|arm| arm.case);
-        Ok(OutcomeMatchCases {
-            partition,
-            arms,
-            next_variable,
-        })
+        Ok(OutcomeMatchCases { partition, arms })
     }
 
     fn match_resource_projection(
@@ -688,7 +680,6 @@ impl<'a> Proof<'a> {
                 outcome: data,
                 facts: self.facts(),
             },
-            self.state.locals().next_choice_variable,
         )?;
         let (case, facts) = cases.partition.sole_case_at(self.facts(), &data.core.state).ok_or_else(|| {
             self.step_error("this `match` needs to split the current return path, which Click cannot do here; use a fact-only `ensuring` join")
@@ -700,8 +691,7 @@ impl<'a> Proof<'a> {
         let additions = facts
             .introduced_since(self.facts())
             .expect("the selected case extends the current outcome facts");
-        let mut locals = self.state.locals().clone();
-        locals.next_choice_variable = cases.next_variable;
+        let locals = self.state.locals().clone();
         let transition =
             self.checked_fact_transition(locals, facts, false, additions.clone(), additions);
         let successor = self.with_kernel_state(self.publish_checked_transition(transition)?);
@@ -792,18 +782,16 @@ impl<'a> Proof<'a> {
         };
         let case_indices =
             self.match_case_indices(source, &value, execution.core.state.locals())?;
-        // Each case binder is an algebraic binder index. The kernel, not this
-        // spelling, checks freshness.
-        let first = self.state.locals().next_choice_variable;
-        let (partition, _, next) = execution
+        // Each case binder is an algebraic binder the session's allocator
+        // issues: fresh by construction, whatever scope this match is in.
+        let (partition, _) = execution
             .core
             .algebraic_case_partition(
                 self.facts(),
                 &value,
-                context.function_environment,
                 context.function.composite_resource_definitions(),
                 matched_resource_field.as_ref(),
-                first,
+                &context.constants.case_binders,
             )
             .ok_or_else(|| {
                 self.step_error(
@@ -812,8 +800,7 @@ impl<'a> Proof<'a> {
             })?;
         let (bindings, integer_bindings) =
             self.match_arm_bindings(source, &partition, &case_indices, &value)?;
-        let mut parent_locals = self.state.locals().clone();
-        parent_locals.next_choice_variable = next;
+        let parent_locals = self.state.locals().clone();
         let plan = ExecutionMatchPlan {
             partition,
             source: Arc::clone(source),

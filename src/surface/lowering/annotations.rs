@@ -71,6 +71,11 @@ fn allocate_quantifier_variable(
     Ok(variable)
 }
 
+/// The `AlgebraicBinder` variable a Surface binder index names. Written
+/// binders use their list position, below
+/// [`crate::kernel::proof::CaseBinderAllocator::FIRST_BINDER`]; case binders a
+/// proof `match` issued lie at or above it and round-trip through here too, so
+/// the two ranges never meet.
 pub(in crate::surface) fn algebraic_binder_variable(
     binder_index: usize,
 ) -> Result<Variable, String> {

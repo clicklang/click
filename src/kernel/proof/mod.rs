@@ -38,8 +38,8 @@ mod termination;
 
 pub(crate) use branches::{BranchId, ProofBranch, ProofBranchState, ProofBranches, SplitId};
 pub(crate) use execution::{
-    CheckedBranchSplit, CheckedBranchSplitError, CheckedCallEvent, CheckedCallEvents,
-    CheckedCallOutcomeSplit, CheckedExecutionEvent, CheckedProofCasePartition,
+    CaseBinderAllocator, CheckedBranchSplit, CheckedBranchSplitError, CheckedCallEvent,
+    CheckedCallEvents, CheckedCallOutcomeSplit, CheckedExecutionEvent, CheckedProofCasePartition,
     CheckedResourceObservation, CompletedExecutionFacts, ContractEntryAuthority, EvidenceRefusal,
     ExceptionalContinuation, ExceptionalEntry, ExecutionEvidence, ExecutionFrontier,
     ExecutionProofCore, ExecutionRegionKind, FrontierPosition, InstanceUnfoldError,

@@ -272,6 +272,11 @@ pub(in crate::surface::proof) struct ExecutionProofConstants {
     /// body of this proof, when `click expand` selected one. Presentation
     /// metadata only; it grants no authority and changes no check.
     pub(in crate::surface::proof) nested_tactic_capture: Option<Arc<NestedTacticCapture>>,
+    /// The proof session's one source of `match` case binders. A claim's
+    /// root creates it and every nested proof (a loop body, an invariant
+    /// closure) shares the same handle, so a binder issued in a loop body
+    /// can never be issued again after the loop.
+    pub(in crate::surface::proof) case_binders: crate::kernel::proof::CaseBinderAllocator,
 }
 
 impl Default for ExecutionProofConstants {
@@ -290,6 +295,7 @@ impl Default for ExecutionProofConstants {
             function_source_registry: Arc::new(FunctionSourceRegistry::default()),
             grouped_contract: false,
             nested_tactic_capture: None,
+            case_binders: crate::kernel::proof::CaseBinderAllocator::for_proof_session(),
         }
     }
 }
