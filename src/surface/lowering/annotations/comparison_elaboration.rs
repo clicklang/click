@@ -4178,7 +4178,29 @@ impl Elaborator<'_> {
                             });
                             crate::surface::SurfaceArgument::ArrayRef { array, view }
                         }
-                        None => crate::surface::SurfaceArgument::Untyped(argument),
+                        // A name nothing in scope binds or declares, such
+                        // as an arm binding outside its arm, is unbound:
+                        // the error evaluation gives its pointer.
+                        None => match argument {
+                            SyntaxTerm::Binding(name)
+                            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                crate::kernel::BindingName::Named(name),
+                            )) if self.binds_nothing(&name, typing) => {
+                                crate::surface::SurfaceArgument::Native(SurfaceTerm::Unbound {
+                                    name,
+                                })
+                            }
+                            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                                name @ crate::kernel::BindingName::Generated(_),
+                            )) if typing.binding_click_type(&name).is_none()
+                                && !typing.binds_value(&name) =>
+                            {
+                                crate::surface::SurfaceArgument::Native(SurfaceTerm::Unbound {
+                                    name: name.to_string(),
+                                })
+                            }
+                            argument => crate::surface::SurfaceArgument::Untyped(argument),
+                        },
                     }
                 }
                 ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
