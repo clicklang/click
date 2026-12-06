@@ -1074,6 +1074,17 @@ impl<'a> Proof<'a> {
                     "`branch ensuring` arms do not descend from the root recorded states",
                 )
             })?;
+        // The C names a fact reads are those in scope where the arms
+        // rejoin. A C branch's arms rejoin after the branch statement, where
+        // their locals have left scope, leaving the names in scope where it
+        // starts. The cases of a proof `if` rejoin where both arms stand,
+        // which may be inside a block they entered, such as a macro's
+        // statement expression, whose locals are still in scope.
+        let interface_scope_index = if rejoins_cases {
+            arms[0].execution.core.frontier.next_statement_index
+        } else {
+            parent_execution.core.frontier.next_statement_index
+        };
         // A mark freezes only the expressions inside `at(...)`. Mixed facts
         // still read the current arm/successor and need the same checked
         // interface lowering as unmarked facts. Resolve frozen expressions
@@ -1081,38 +1092,43 @@ impl<'a> Proof<'a> {
         let interface_specs = assertions
             .iter()
             .filter_map(|assertion| match assertion {
-                ProofAssertion::Fact(fact) => Some(lower_branch_interface_fact(
-                    fact,
-                    context.parsed_function,
-                    &interface_reference_state,
-                    &parent_execution.core.state,
-                    &target,
-                    &common_states,
-                    context.parameter_binding(),
-                    context.spec_definitions,
-                    // A fact is written at the branch: at its join the arms'
-                    // locals have left scope, leaving the names in scope
-                    // where the branch statement starts. It binds no Click
-                    // names of the proof.
-                    &crate::surface::lowering::elaborate_proof_clause(
+                ProofAssertion::Fact(fact) => Some(
+                    lower_branch_interface_fact(
                         fact,
                         context.parsed_function,
-                        context
-                            .constants
-                            .source_layout
-                            .site(parent_execution.core.frontier.next_statement_index)
-                            .map_or_else(
-                                || context.parsed_function.body_end_scope(),
-                                |site| site.scope(),
-                            ),
-                        &PersistentBinderMap::default(),
-                        &Default::default(),
-                        false,
-                        Some(&common_states),
-                        None,
+                        &interface_reference_state,
+                        &parent_execution.core.state,
+                        &target,
+                        &common_states,
+                        context.parameter_binding(),
                         context.spec_definitions,
-                    ),
-                )),
+                        // It binds no Click names of the proof.
+                        &crate::surface::lowering::elaborate_proof_clause(
+                            fact,
+                            context.parsed_function,
+                            context
+                                .constants
+                                .source_layout
+                                .site(interface_scope_index)
+                                .map_or_else(
+                                    || context.parsed_function.body_end_scope(),
+                                    |site| site.scope(),
+                                ),
+                            &PersistentBinderMap::default(),
+                            &Default::default(),
+                            false,
+                            Some(&common_states),
+                            None,
+                            context.spec_definitions,
+                        ),
+                    )
+                    .map_err(|error| {
+                        self.step_error(format!(
+                            "could not lower `{interface_name}` fact: {}",
+                            error.message()
+                        ))
+                    }),
+                ),
                 ProofAssertion::Resource(_) => None,
             })
             .collect::<Result<Vec<_>, _>>()?;
