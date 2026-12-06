@@ -26,5 +26,5 @@ void keep(struct node* p) {
 ```
 
 ```expect
-fail: algebraic initializer must denote one symbolic value
+fail: algebraic initializer passes a pointer argument not shown to satisfy `is_a<struct node>`
 ```
