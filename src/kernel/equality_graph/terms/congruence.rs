@@ -939,6 +939,21 @@ impl TermClasses {
                             }
                             continue;
                         }
+                        // A match is filed under its scrutinee's class, to
+                        // join its taken arm once that class holds a
+                        // constructor.
+                        I::AlgebraicMatch { .. } => {
+                            let node = self.intern_node(Node::IntegerAtom(shared.clone()));
+                            let matched =
+                                crate::kernel::KernelTermImport::default().integer(&shared);
+                            self.queue_constructor_match(
+                                node,
+                                matched,
+                                super::MatchCarrier::Integer,
+                            );
+                            values.push(node);
+                            continue;
+                        }
                         // Other binder-bearing terms retain their complete,
                         // shallow interned identity.
                         _ => Node::IntegerAtom(shared),
@@ -984,7 +999,22 @@ impl TermClasses {
                         // by a signature that would forget their binding scope.
                         // A conditional is an atom by its whole identity, as a
                         // scalar conditional is.
-                        N::Match { .. } | N::If { .. } => {
+                        N::Match { .. } => {
+                            let node = self.opaque_argument(&A::algebraic(term.clone()));
+                            if let Some(matched) = crate::kernel::KernelMatch::import_algebraic(
+                                &mut crate::kernel::KernelTermImport::default(),
+                                &term,
+                            ) {
+                                self.queue_constructor_match(
+                                    node,
+                                    matched.into_term(),
+                                    super::MatchCarrier::Algebraic,
+                                );
+                            }
+                            values.push(node);
+                            continue;
+                        }
+                        N::If { .. } => {
                             values.push(self.opaque_argument(&A::algebraic(term.clone())));
                             continue;
                         }
@@ -1786,13 +1816,10 @@ impl TermClasses {
                 term.node,
                 crate::kernel::AlgebraicTermNode::Constructor { .. }
             ) {
-                let root = self.root(node);
-                if !self.algebraic_constructors.contains_key(&root) {
-                    self.algebraic_constructors
-                        .insert(root, Arc::new(term.clone()));
-                }
+                self.retain_algebraic_constructor(node, term);
             }
         }
+        self.fire_queued_constructor_matches();
         changed
     }
 

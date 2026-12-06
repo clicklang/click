@@ -61,6 +61,8 @@ mod admitted;
 #[cfg(test)]
 mod algebraic_tests;
 mod constant_queries;
+#[cfg(test)]
+mod constructor_match_tests;
 mod evidence;
 #[cfg(test)]
 mod fact_congruence_tests;

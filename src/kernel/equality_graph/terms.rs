@@ -23,6 +23,8 @@ mod class_links;
 mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
+mod constructor_matches;
+use constructor_matches::MatchCarrier;
 mod integer_identities;
 use integer_identities::IntegerUnit;
 mod machine_relations;
@@ -743,6 +745,9 @@ pub(super) struct TermClasses {
     // use each class: the Integer counterpart of `int32_constants` and
     // `constant_uses` for the zero/unit identities.
     integer_identities: integer_identities::IntegerIdentities,
+    // Each interned match filed under its scrutinee's class, joined with its
+    // taken arm once that class holds a constructor witness.
+    constructor_matches: constructor_matches::ConstructorMatches,
     /// A typed creation identity witnessed in a word class. `None` records
     /// multiple identities: numeric equality alone cannot choose between them.
     thread_handles: PersistentMap<u64, Option<crate::kernel::ThreadHandleId>>,
@@ -1933,6 +1938,9 @@ impl TermClasses {
         }
         self.registering_dependencies = true;
         loop {
+            if self.register_queued_constructor_match() {
+                continue;
+            }
             if let Some((value, application)) = self.pending_pointer_calls.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(bits) = application.integer_address_bits() {
@@ -2091,6 +2099,7 @@ impl TermClasses {
             // it must not import additional equalities from cached memory.
         }
         self.registering_dependencies = false;
+        self.fire_queued_constructor_matches();
     }
 
     pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
@@ -3088,6 +3097,7 @@ impl TermClasses {
                 self.retain_numeric_address(kept, pointer);
             }
             self.merge_pointer_facts(moved, kept);
+            self.merge_constructor_matches(moved, kept);
             if let Some(constructor) = self.algebraic_constructors.get(&moved).cloned() {
                 crate::instrumentation::record_deterministic_work(1);
                 self.algebraic_constructors.remove(&moved);
@@ -3263,6 +3273,9 @@ impl TermClasses {
             changed = true;
         }
         self.closing = was_closing;
+        if !was_closing {
+            self.fire_queued_constructor_matches();
+        }
         changed
     }
 }
