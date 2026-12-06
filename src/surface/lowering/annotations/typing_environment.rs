@@ -60,6 +60,10 @@ pub(super) trait TypeScope {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType>;
+    /// Whether lowering binds the name to a value here: a fixed state's
+    /// current local, or the index of a fold lowered from its Syntax form.
+    /// Such a name is not unbound even where no declaration types it.
+    fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool;
     /// The type of a name read as a program binding.
     fn program_binding_click_type(
         &self,
@@ -159,6 +163,9 @@ impl TypeScope for SpecElaborationContext {
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
         Self::bound_enum_value_type(self, name)
+    }
+    fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
+        self.values.get(name).is_some()
     }
     fn program_binding_click_type(
         &self,
@@ -260,6 +267,9 @@ impl TypeScope for NoOuterNames {
         _: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
         None
+    }
+    fn binds_value(&self, _: &dyn crate::surface::binders::BinderKey) -> bool {
+        false
     }
     fn program_binding_click_type(
         &self,
@@ -480,6 +490,14 @@ impl<'a> TypingEnvironment<'a> {
                 .filter(|ty| matches!(ty, ProgramType::Parameter(_))),
             None => self.outer.bound_enum_value_type(&name),
         }
+    }
+
+    /// Whether lowering binds the name to a value in the outer scope.
+    pub(super) fn binds_value<Q: crate::surface::binders::BinderKey + ?Sized>(
+        &self,
+        name: &Q,
+    ) -> bool {
+        self.outer.binds_value(&name)
     }
 
     /// The outer scope at the function's entry, for `old(..)`. Only the

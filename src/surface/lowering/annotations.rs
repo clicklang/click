@@ -924,7 +924,14 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
             parameter_pointer_structs: Default::default(),
-            click_parameter_types: Default::default(),
+            // The body names the parameters at the types the definition
+            // declares.
+            click_parameter_types: definition
+                .parameters()
+                .iter()
+                .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             result_pointer_struct: None,
             local_type_state: None,
             global_declarations: None,

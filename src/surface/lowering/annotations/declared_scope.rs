@@ -185,6 +185,9 @@ impl TypeScope for DeclaredScope<'_> {
     ) -> Option<ProgramType> {
         None
     }
+    fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
+        self.values.get(name).is_some()
+    }
     fn program_binding_click_type(
         &self,
         name: &dyn crate::surface::binders::BinderKey,
