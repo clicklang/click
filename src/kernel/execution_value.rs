@@ -954,9 +954,8 @@ impl StoredMemoryValue {
         {
             return None;
         }
-        if self.program_type() == ProgramType::UInt64
-            && let StoredProgramPayload::Value(ExecutionValue::Shared(root)) = &self.0.value
-            && let Some(mismatch) = crate::kernel::retained_uint64_width_mismatch(root)
+        if let StoredProgramPayload::Value(ExecutionValue::Shared(root)) = &self.0.value
+            && let Some(mismatch) = crate::kernel::retained_word64_width_mismatch(root)
         {
             return mismatch.map(|mismatch| mismatch.to_string());
         }
