@@ -9107,6 +9107,12 @@ pub struct ExecutionBudget {
     /// count says nothing about why. Diagnostic only: no evaluation reads it
     /// back.
     pub(super) dropped_fold_body: Option<DroppedFoldBody>,
+    /// The object class of the first constructor field a specification
+    /// lowering dropped because its pointer value is not shown to point to
+    /// an object of that class. Such a field prunes its own evaluation path,
+    /// and the surviving path count says nothing about why. Diagnostic only:
+    /// no evaluation reads it back.
+    pub(super) dropped_object_pointer_class: Option<crate::kernel::effective_type::CAccessClass>,
     /// A comparison the requested operator could not build for its operands.
     /// Diagnostic only; it never changes which paths or terms are produced.
     pub(super) dropped_symbolic_pointer_conditional: bool,

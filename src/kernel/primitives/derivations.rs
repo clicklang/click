@@ -1563,6 +1563,24 @@ impl ExecutionBudget {
             });
     }
 
+    /// The object class of the first constructor field this budget's lowering
+    /// dropped for want of `is_a` evidence, for the message a caller writes
+    /// when the lowering produced no path at all.
+    pub(in crate::kernel) fn dropped_object_pointer_class(
+        &self,
+    ) -> Option<&crate::kernel::effective_type::CAccessClass> {
+        self.dropped_object_pointer_class.as_ref()
+    }
+
+    /// Records such a refusal. Diagnostic only; it decides nothing.
+    pub(in crate::kernel) fn record_dropped_object_pointer_class(
+        &mut self,
+        class: &crate::kernel::effective_type::CAccessClass,
+    ) {
+        self.dropped_object_pointer_class
+            .get_or_insert_with(|| class.clone());
+    }
+
     /// The fixed work allowances every budget starts from, beside the one
     /// field a caller must choose. Private, so "the other fields' defaults"
     /// stays a convenience and never becomes a way to leave the
@@ -1584,6 +1602,7 @@ impl ExecutionBudget {
             dropped_range_span: None,
             dropped_refuted_range_span: None,
             dropped_fold_body: None,
+            dropped_object_pointer_class: None,
             dropped_symbolic_pointer_conditional: false,
             dropped_comparison: None,
             program_byte_order: None,

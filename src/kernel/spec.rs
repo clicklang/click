@@ -624,11 +624,12 @@ pub(crate) fn capture_spec_algebraic_value(
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
 ) -> Result<AlgebraicTerm, String> {
+    let mut budget = ExecutionBudget::beside_live_state();
     let paths = evaluate_spec_algebraic_at_state_with_bindings_in(
         SpecScope::unbound(state, entry_state),
         expression,
         assumptions,
-        &mut SpecEvaluation::logical(&mut ExecutionBudget::beside_live_state()),
+        &mut SpecEvaluation::logical(&mut budget),
     )
     .map_err(|limit| {
         format!(
@@ -637,6 +638,14 @@ pub(crate) fn capture_spec_algebraic_value(
         )
     })?;
     let [path] = paths.as_slice() else {
+        if paths.is_empty()
+            && let Some(class) = budget.dropped_object_pointer_class()
+        {
+            return Err(format!(
+                "algebraic initializer passes a pointer argument not shown to satisfy `is_a<{}>`",
+                crate::kernel::object_types::object_class_spelling(class)
+            ));
+        }
         return Err("algebraic initializer must denote one symbolic value".into());
     };
     let unproved = path
@@ -4214,6 +4223,7 @@ fn evaluate_spec_algebraic_non_call_in(
                                     || !matches!(&value, ProgramValue::Pointer(pointer)
                                         if pointer.object_type_evidence().is_none())
                                 {
+                                    budget.record_dropped_object_pointer_class(class);
                                     continue;
                                 }
                                 // A held body asserts the constructor's nominal
@@ -8984,6 +8994,14 @@ fn refine_object_pointer_argument_with_null(
                     .representative(pointer);
                 witness != *pointer && names_declared_object(&witness)
             }
+            // A proved `is_a<T>(p)` names its pointer without evidence of its
+            // own, so it is found as that exact fact, in its pointer's class.
+            || assumptions.equality_graph.knows_pointer_predicate(
+                &crate::kernel::object_types::checked_call_type_fact(
+                    &ProgramValue::Pointer(pointer.clone()),
+                    object_class,
+                ),
+            )
             // A pointer the facts prove null meets the requirement too. It
             // keeps its written address rather than being respelled as null.
             || proves_null(assumptions, pointer.address()))
