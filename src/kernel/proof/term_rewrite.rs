@@ -4662,14 +4662,26 @@ impl<'a> TermRewrite<'a> {
                 sort: sort.clone(),
                 body: Box::new(self.proposition(body)),
             },
-            // Binder-bearing and compound propositions require their own explicit proof steps.
+            // A predicate's truth depends only on its arguments' values, so
+            // replacing an argument by an equal one is congruence, as in a
+            // quantifier body (`scoped_proposition`).
+            Proposition::Predicate { name, arguments } => Proposition::Predicate {
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.term(argument))
+                    .collect(),
+            },
+            // Binder-bearing and compound propositions require their own explicit
+            // proof steps. A checked rewrite refuses them as outside its scope,
+            // not as exhausted work: no budget ran out.
             _ => {
                 if self.comparison_reads.is_none()
                     && (self.integer_variables.is_some()
                         || self.typed_variables.is_some()
                         || self.enforce_integer_work_limit)
                 {
-                    self.integer_work_exhausted = true;
+                    self.unsupported_integer_scope = true;
                     exhausted_proposition()
                 } else {
                     proposition.clone()
