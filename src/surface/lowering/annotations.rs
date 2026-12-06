@@ -695,39 +695,6 @@ fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
         _ => false,
     }
 }
-fn constructor_arm_environment(
-    scrutinee: &SpecAlgebraicExpression,
-    arms: &[crate::surface::AlgebraicMatchArm],
-    environment: &SpecElaborationContext,
-) -> Option<(usize, SpecElaborationContext)> {
-    constructor_arm_scope(
-        scrutinee,
-        arms.iter()
-            .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice())),
-        environment,
-    )
-}
-
-/// The arm, of arms given by variant and bindings, a constructor scrutinee
-/// selects, and its bindings bound to the constructor's fields.
-fn constructor_arm_scope<'a>(
-    scrutinee: &SpecAlgebraicExpression,
-    mut arms: impl Iterator<Item = (&'a str, &'a [SurfaceBinder])>,
-    environment: &SpecElaborationContext,
-) -> Option<(usize, SpecElaborationContext)> {
-    let SpecAlgebraicExpressionNode::Constructor { variant, fields } = &scrutinee.node else {
-        return None;
-    };
-    let (index, (_, bindings)) = arms
-        .by_ref()
-        .enumerate()
-        .find(|(_, (arm_variant, _))| *arm_variant == variant.as_str())?;
-    Some((
-        index,
-        constructor_match_scope(environment, bindings, fields),
-    ))
-}
-
 /// A match binding shadows same-named values in the other carriers.
 fn bind_match_value(
     environment: &mut SpecElaborationContext,
@@ -751,18 +718,6 @@ fn bind_match_value(
             environment.integer_values.insert(binding.clone(), value);
         }
     }
-}
-
-fn constructor_match_scope(
-    environment: &SpecElaborationContext,
-    bindings: &[SurfaceBinder],
-    fields: &[SpecAlgebraicValue],
-) -> SpecElaborationContext {
-    let mut scope = environment.clone();
-    for (binding, field) in bindings.iter().zip(fields) {
-        bind_match_value(&mut scope, binding, field.clone());
-    }
-    scope
 }
 
 fn match_binding_variables(
@@ -8121,23 +8076,6 @@ impl AnnotationLowerer<'_> {
             ),
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 let scrutinee = self.lower_contract_algebraic_to_spec(scrutinee, environment)?;
-                if arms.iter().any(|arm| {
-                    arm.body.generated_binder().is_none()
-                        && !matches!(
-                            &arm.body,
-                            SyntaxTerm::IntegerLiteral(_)
-                                | SyntaxTerm::Binding(_)
-                                | SyntaxTerm::ProgramBinding(_)
-                                | SyntaxTerm::ProgramExpression(
-                                    ProgramExpression::Variable(_) | ProgramExpression::Value(_)
-                                )
-                        )
-                }) && let Some((selected, environment)) =
-                    constructor_arm_environment(&scrutinee, arms, environment)
-                {
-                    return self
-                        .lower_contract_expression_to_spec(&arms[selected].body, &environment);
-                }
                 let lowered_arms = arms
                     .iter()
                     .map(|arm| {
@@ -8162,13 +8100,6 @@ impl AnnotationLowerer<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                if !crate::kernel::scalar_match_has_pure_int32_arms(&lowered_arms)
-                    && let Some((selected, environment)) =
-                        constructor_arm_environment(&scrutinee, arms, environment)
-                {
-                    return self
-                        .lower_contract_expression_to_spec(&arms[selected].body, &environment);
-                }
                 Ok(SpecExpression::AlgebraicMatch {
                     scrutinee: Box::new(scrutinee),
                     arms: lowered_arms,
@@ -8898,13 +8829,6 @@ impl AnnotationLowerer<'_> {
                         ),
                         body: Box::new(body),
                     });
-                }
-                if result_type.as_ref().is_some_and(|ty| ty.rigid)
-                    && let Some((selected, environment)) =
-                        constructor_arm_environment(&scrutinee, arms, environment)
-                {
-                    return self
-                        .lower_contract_algebraic_to_spec(&arms[selected].body, &environment);
                 }
                 Ok(SpecAlgebraicExpression {
                     algebraic_type: result_type

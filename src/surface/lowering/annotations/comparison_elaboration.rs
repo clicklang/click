@@ -972,27 +972,14 @@ impl AnnotationLowerer<'_> {
                 }
                 Ok(lowered)
             }
-            // As the Syntax lowering reaches a native `match`: a constructor
-            // scrutinee selects its arm when some arm is not written as a
-            // leaf; otherwise each arm is lowered with its bindings bound to
-            // the variant's fields, and a constructor still selects its arm
-            // unless every arm is a pure `int32`.
+            // As the Syntax lowering reaches a native `match`: each arm is
+            // lowered with its bindings bound to the variant's fields. A
+            // constructor scrutinee keeps the match as written; checking
+            // selects its arm.
             SurfaceTerm::NativeMatch {
-                scrutinee,
-                arms,
-                leaf_arms,
+                scrutinee, arms, ..
             } => {
                 let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
-                let arm_shapes = || {
-                    arms.iter()
-                        .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice()))
-                };
-                if leaf_arms.iter().any(|leaf| !leaf)
-                    && let Some((selected, environment)) =
-                        super::constructor_arm_scope(&scrutinee, arm_shapes(), environment)
-                {
-                    return self.lower_surface_native(&arms[selected].body, &environment);
-                }
                 let lowered_arms = arms
                     .iter()
                     .map(|arm| {
@@ -1017,12 +1004,6 @@ impl AnnotationLowerer<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                if !crate::kernel::scalar_match_has_pure_int32_arms(&lowered_arms)
-                    && let Some((selected, environment)) =
-                        super::constructor_arm_scope(&scrutinee, arm_shapes(), environment)
-                {
-                    return self.lower_surface_native(&arms[selected].body, &environment);
-                }
                 Ok(SpecExpression::AlgebraicMatch {
                     scrutinee: Box::new(scrutinee),
                     arms: lowered_arms,
@@ -2013,15 +1994,6 @@ impl AnnotationLowerer<'_> {
                     ),
                     body: Box::new(body),
                 });
-            }
-            if result_type.as_ref().is_some_and(|ty| ty.rigid)
-                && let SpecAlgebraicExpressionNode::Constructor { variant, fields } =
-                    &scrutinee.node
-                && let Some(selected) = arms.iter().find(|arm| arm.variant == *variant)
-            {
-                let environment =
-                    super::constructor_match_scope(environment, &selected.bindings, fields);
-                return self.lower_surface_algebraic(&selected.body, &environment);
             }
             return Ok(SpecAlgebraicExpression {
                 algebraic_type: result_type

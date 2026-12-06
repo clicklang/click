@@ -7032,6 +7032,18 @@ theorem fold_match_unfolds(value: Integer) {
     ensures fold_match(FoldInput::Wrapped(value)) ==
         (0..1).fold(0, |acc, k| { acc + value }) by {
         unfold(fold_match(FoldInput::Wrapped(value)));
+        // The match inside the fold step is kept; checking selects its arm
+        // only outside the fold, so the arm equality is rewritten inside it.
+        have (match FoldInput::Wrapped(value) {
+            FoldInput::Empty => 0,
+            FoldInput::Wrapped(inner) => inner,
+            FoldInput::Machine(raw) => to_integer(raw),
+        }) == value;
+        rewrite(match FoldInput::Wrapped(value) {
+            FoldInput::Empty => 0,
+            FoldInput::Wrapped(inner) => inner,
+            FoldInput::Machine(raw) => to_integer(raw),
+        }, value);
         close();
     }
 }
