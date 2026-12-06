@@ -11105,6 +11105,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         continue;
                     }
                 }
+                // A null-pointer source would not replay (a round-trip gap
+                // on the pointer list); see `rewrite_source_is_null_pointer`.
+                if crate::kernel::proof::equality_rewrite::rewrite_source_is_null_pointer(
+                    &oriented_kernel,
+                ) {
+                    continue;
+                }
                 // Each candidate is one checked rewrite and a direct closer.
                 // Observe the tactic's deadline and work budget between
                 // candidates, including when none can close.
