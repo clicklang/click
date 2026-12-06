@@ -64,6 +64,11 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
             "used".into(),
         ))))),
     );
+    // The current locals' declared types, as a proof's current state gives
+    // them.
+    let current_type_state = ExecutionState::new()
+        .with_local("used", int32(9))
+        .with_local("late", int32(3));
     let mut costs = Vec::new();
     for size in [16, 64, 256, 1024] {
         let mut state = ExecutionState::new().with_local("used", int32(2));
@@ -84,6 +89,7 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
             BTreeSet::new(),
             BTreeMap::new(),
         );
+        lowerer.local_type_state = Some(&current_type_state);
         let reference = lowerer
             .click_proposition_to_spec_proposition(&proposition, &context)
             .unwrap();

@@ -12168,7 +12168,16 @@ mod integer_source_quantifier_tests {
                     ),
                     BTreeSet::new(),
                     BTreeMap::new(),
-                    Default::default(),
+                    // The theorem declares `x`, as its application does.
+                    FixedStateDeclarations {
+                        click_parameter_types: BTreeMap::from([(
+                            "x".to_string(),
+                            ClickType::Program(crate::languages::interface::InterfaceType::UInt64(
+                                crate::languages::c::target::LongRank::Long,
+                            )),
+                        )]),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .unwrap();
