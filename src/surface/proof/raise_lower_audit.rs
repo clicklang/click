@@ -1788,7 +1788,7 @@ int32 keep(int32* p) {
         let lines = raised_round_trips("pick.md", text);
         assert!(
             lines.iter().any(|(outcome, raised)| outcome == "same"
-                && raised.contains("memory(p[region(1).result])")),
+                && raised.contains("memory(p[statement(1).call(pick, 0).result])")),
             "{lines:#?}"
         );
         assert!(
