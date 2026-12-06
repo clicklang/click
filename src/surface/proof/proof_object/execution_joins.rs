@@ -1463,6 +1463,9 @@ impl<'a> Proof<'a> {
         record: &ExecutionSplit<'a>,
         assertions: Vec<ProofAssertion>,
     ) -> Result<Self, ClickError> {
+        if self.split_arms_at_function_exit(record) {
+            return self.join_focused_execution_exit(record, Some(assertions));
+        }
         let sole_arm = match record.arm_branches {
             [Some(id), None] => Some((true, 0usize, id)),
             [None, Some(id)] => Some((false, 1, id)),
@@ -1739,6 +1742,7 @@ impl<'a> Proof<'a> {
         proof_case_condition: Option<ProofCaseCondition>,
         call: Option<&CallOutcomeSplitPresentation>,
         route: Option<usize>,
+        ensuring: Option<Vec<ProofAssertion>>,
         arms: [CheckedExecutionJoinArm<'_>; 2],
     ) -> Result<CheckedExecutionJoinParts, ClickError> {
         // Both arms completed at function exit. Their outcomes remain
@@ -2361,7 +2365,7 @@ impl<'a> Proof<'a> {
                 threw_proof: Box::new(else_proof),
             }
         } else {
-            split_condition.step(None, then_proof, else_proof)
+            split_condition.step(ensuring, then_proof, else_proof)
         };
         Ok(CheckedExecutionJoinParts {
             trace_arm_paths,
@@ -2638,6 +2642,14 @@ impl<'a> Proof<'a> {
         &self,
         record: &ExecutionSplit<'a>,
     ) -> Result<Self, ClickError> {
+        self.join_focused_execution_exit(record, None)
+    }
+
+    fn join_focused_execution_exit(
+        &self,
+        record: &ExecutionSplit<'a>,
+        ensuring: Option<Vec<ProofAssertion>>,
+    ) -> Result<Self, ClickError> {
         let (ids, arms) = self.sibling_execution_arm_views(record)?;
         let parts = self.merge_terminal_execution_join(
             &record.parent_facts,
@@ -2647,9 +2659,16 @@ impl<'a> Proof<'a> {
             None,
             None,
             record.route,
+            ensuring.clone(),
             arms,
         )?;
-        self.resume_parent_after_sibling_join(record, ids, parts)
+        let joined = self.resume_parent_after_sibling_join(record, ids, parts)?;
+        if let Some(assertions) = ensuring {
+            // The outcome proof can read `result` once it has opened the
+            // returned state. Schedule the interface before the suffix.
+            return joined.check_sole_arm_interface(&assertions);
+        }
+        Ok(joined)
     }
 
     /// Rejoins two live successors of one checked call at their common
@@ -2748,6 +2767,7 @@ impl<'a> Proof<'a> {
             None,
             record.call_outcomes.as_ref(),
             None,
+            None,
             [returned_view, threw_view],
         )?;
         self.resume_parent_after_sibling_join(record, [returned_id, threw_id], parts)
@@ -2790,6 +2810,7 @@ impl<'a> Proof<'a> {
             Some(record.case_condition.clone()),
             None,
             Some(record.route),
+            None,
             [then_view, else_view],
         )?;
         self.resume_parent_after_sibling_join_from_marker(

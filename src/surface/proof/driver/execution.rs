@@ -6849,7 +6849,10 @@ fn advance_checked_branch_arms<'a>(
     } else {
         ensuring.clone()
     };
-    if join_interface.is_some() && !record.supports_interface_branch() {
+    if join_interface.is_some()
+        && !record.supports_interface_branch()
+        && !advanced.split_arms_at_function_exit(record)
+    {
         return decline();
     }
     Ok(Ok(AdvancedBranchArms {
