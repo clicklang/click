@@ -4214,6 +4214,7 @@ before it and counted from zero there:
 | `S.region(j)` | the `j`th atomic region of `S`'s own, in executable order |
 | `S.call(f, j)` | `S`'s `j`th call of `f`, in the order the calls run |
 | `S.call(j)` | `S`'s `j`th call of any callee, a call through a function pointer included, in the order the calls run |
+| `R.argument(j)` | the closure the call `R` creates as its `j`th argument (Rust); `.result` is the closure value, as in `Adds(statement(0).call(0).argument(0).result, { amount: k })`, and a `j` past `R`'s last argument is refused with its argument count |
 | `call(f, j)` | the function's `j`th call of `f`, counting all its calls of `f` in the order they run |
 | `call(j)` | the function's `j`th call of any callee, in the order the calls run |
 | `loop(i).test()` | the decision of loop `i`, after any condition preparation; pure conditions have the same test region |

@@ -585,6 +585,7 @@ fn verify_click_file_theorems_with_environment(
     function_environment: Option<&ExecutionEnvironment>,
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(file);
+    let _contract_value_parameters = super::printing::ContractValueParameterScope::for_file(file);
     let predicate_definitions = combined_predicate_definitions(file)?;
     let click_function_definitions = combined_click_function_definitions(file)?;
     let predicate_environment = PredicateEnvironment::new(&predicate_definitions)
@@ -692,6 +693,7 @@ fn verify_click_file_theorem_context(
     super::lowering::elaborate_contract_range_types(&mut file, &parsed_sources);
     let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources, struct_layouts)?;
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
+    let _contract_value_parameters = super::printing::ContractValueParameterScope::for_file(&file);
     let theorem = file
         .theorem_definitions()
         .iter()
@@ -2280,6 +2282,7 @@ fn verify_program_in_context(
         .collect();
 
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
+    let _contract_value_parameters = super::printing::ContractValueParameterScope::for_file(&file);
     let standard_library_theorems = standard_library_theorem_definitions()?;
     let (
         predicate_environment,

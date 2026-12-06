@@ -28,7 +28,7 @@ fn charon_parameterized_contract_fixes_its_value_where_attached() {
     assert!(
         rendered.contains("precondition clause 1")
             && rendered.contains("unproved obligation: `Adds(")
-            && rendered.contains(", (3 as i32))`"),
+            && rendered.contains("{ amount: (3 as i32) })`"),
         "{rendered}"
     );
 }

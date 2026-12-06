@@ -10195,6 +10195,7 @@ pub enum ProofKind {
 struct ReportScope {
     _model_accessors: Option<diagnostics::ModelAccessorScope>,
     _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+    _contract_value_parameters: Option<printing::ContractValueParameterScope>,
     _context: Option<ReportRenderContextScope>,
 }
 
@@ -10259,6 +10260,8 @@ struct ReportDetail {
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
     /// The library values' names, such as `stdout`, retained for lazy reports.
     c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
+    /// The named contracts' value parameters, retained for lazy reports.
+    contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
     implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
     /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
@@ -10295,17 +10298,21 @@ impl ReportDetail {
     fn capture() -> Option<std::sync::Arc<Self>> {
         let model_accessors = diagnostics::CapturedModelAccessors::capture();
         let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
+        let contract_value_parameters = printing::contract_value_parameters_in_scope();
         let implicit_step = proof_trace::implicit_step();
-        (model_accessors.is_some() || c_library_pointers.is_some() || implicit_step.is_some()).then(
-            || {
-                std::sync::Arc::new(Self {
-                    model_accessors,
-                    c_library_pointers,
-                    implicit_step,
-                    ..Self::default()
-                })
-            },
-        )
+        (model_accessors.is_some()
+            || c_library_pointers.is_some()
+            || contract_value_parameters.is_some()
+            || implicit_step.is_some())
+        .then(|| {
+            std::sync::Arc::new(Self {
+                model_accessors,
+                c_library_pointers,
+                contract_value_parameters,
+                implicit_step,
+                ..Self::default()
+            })
+        })
     }
 }
 
@@ -13231,6 +13238,9 @@ impl ClickError {
             _c_library_pointers: detail
                 .and_then(|detail| detail.c_library_pointers.as_ref())
                 .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+            _contract_value_parameters: detail
+                .and_then(|detail| detail.contract_value_parameters.as_ref())
+                .map(printing::ContractValueParameterScope::enter),
             _context: self
                 .report_context
                 .as_deref()

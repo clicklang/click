@@ -36,6 +36,11 @@ fn capturing_closures::moved(k: i32, x: i32) -> i32 {
     requires 0 <= k and k <= 999;
     requires 0 <= x and x <= 1000;
     ensures result == x + k + 1;
+} by {
+    step_until(function.exit);
+    // `m = k + 1` does not overflow, so its Integer value is `k`'s plus one.
+    have to_integer(k + 1) == to_integer(k) + 1 by close();
+    close();
 }
 
 contract fn Increments(x: i32) -> i32 {
