@@ -3817,6 +3817,39 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     );
 }
 
+/// An automatic array's storage raises as the array's name, as C spells the
+/// decayed array, and a read of its element as `a[0]`: a predicate over the
+/// array and its unfolding lower back to the facts they raise from.
+#[test]
+fn an_automatic_array_raises_by_its_name() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/predicate_automatic_array_ref_keeps_version.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let predicate = lines
+        .iter()
+        .filter(|line| line.contains("first_is("))
+        .collect::<Vec<_>>();
+    assert!(
+        !predicate.is_empty(),
+        "the predicate's facts are audited: {lines:#?}"
+    );
+    let failing = predicate
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        failing.is_empty(),
+        "the array and its element round-trip: {failing:#?}"
+    );
+}
+
 /// Unfolding a resource installs proof-only views: each names more cells of
 /// the same state. A viewability fact quotes its point's own memory, so it
 /// raises from that point, `at(function.entry, viewable(..))`, however many
