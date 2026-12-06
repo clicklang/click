@@ -2656,8 +2656,8 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         loop_records: None,
         reads_retired_instances: false,
     };
-    // The fact was elaborated where it is written, at the branch, so its C
-    // locals are typed from the names in scope there.
+    // The fact was elaborated with the C names in scope where the arms
+    // rejoin, so its C locals are typed from those.
     lowerer
         .lower_elaborated_proof_clause(elaborated, &SpecElaborationContext::default())
         .map_err(ClickError::new)
