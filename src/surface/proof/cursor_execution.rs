@@ -3031,6 +3031,11 @@ fn execute_step_from_frontier_position_selecting_path(
                     &[]
                 )
             ));
+            let error = if split_conditional_return {
+                error.with_proof_refusal(crate::surface::ProofRefusal::Tactic)
+            } else {
+                error
+            };
             return Err(match (path_case_split, split_condition) {
                 (true, Some((_, condition))) => error.with_path_case_condition(condition),
                 (true, None) => error.with_path_case_split(),
