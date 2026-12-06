@@ -2193,6 +2193,54 @@ fn a_bounded_symbolic_table_read_keeps_its_read_at_each_table_length() {
     assert_near_linear_scaling_at_sampled_sizes("bounded symbolic table read", &samples);
 }
 
+/// A C read of an array at an index the facts fix to a constant keeps its
+/// symbolic read: the run slot the facts select enters only as a side
+/// equation. So the read is the same term with and without the facts (no
+/// fact-stability record), for a parameter's viewed array and for a static
+/// table, and its work stays flat as the array grows.
+#[test]
+fn a_read_at_an_index_the_facts_fix_keeps_its_read_at_each_array_length() {
+    let samples = [4, 64, 256]
+        .into_iter()
+        .map(|size| {
+            let c_source = format!(
+                "static const int32 table[{size}];\n\
+                 int32 get(int32 i, int32 values[{size}]) {{\n    \
+                 return values[i] + table[i];\n}}\n"
+            );
+            let click_source = format!(
+                "verifying \"index.c\";\n\
+                 int32 get(int32 i, int32 values[{size}]) {{\n    \
+                 requires i == 2;\n    \
+                 views values[0..{size}];\n    \
+                 requires -1000 <= values[2] and values[2] <= 1000;\n    \
+                 ensures result == values[2];\n}}\n"
+            );
+            let mut verified = None;
+            let lines = crate::kernel::fact_stability::capture(|| {
+                let (result, sample) = scaling_sample(size, || {
+                    verify_c_sources(&click_source, &[("index.c", c_source.as_str())])
+                });
+                verified = Some((result, sample));
+            });
+            let (result, sample) = verified.expect("the fixture ran");
+            result.unwrap_or_else(|error| {
+                panic!(
+                    "size {size} fact-fixed index read failed: {}",
+                    error.message()
+                )
+            });
+            let reads = lines
+                .iter()
+                .filter(|line| line.contains("program read"))
+                .collect::<Vec<_>>();
+            assert!(reads.is_empty(), "size {size}: {reads:?}");
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling_at_sampled_sizes("fact-fixed index read", &samples);
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
