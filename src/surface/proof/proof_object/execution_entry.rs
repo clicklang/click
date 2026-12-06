@@ -272,6 +272,16 @@ impl<'a> Proof<'a> {
                 .at_source_tactic(source_index)
                 .step_error("the loop's finishing guard leaves no continuation for this tactic"));
         }
+        if execution.presentation.finished_by_branch
+            && !matches!(
+                tactic,
+                PostExecutionTactic::ImplicitSolve | PostExecutionTactic::CloseOpen { .. }
+            )
+        {
+            return Err(self.clone().at_source_tactic(source_index).step_error(
+                "no `branch` arm reaches the continuation. Prove the postconditions inside the returning arms",
+            ));
+        }
         // A terminal join restores the parent's locals. Each arm's deferred
         // tactics still refer to the aliases its checked calls introduced.
         // Capture the persistent map here, before that lexical scope is left.

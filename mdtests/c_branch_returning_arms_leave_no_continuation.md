@@ -1,7 +1,4 @@
-# A C branch interface at function exit
-
-Both returns must establish the written interface before the tactics after
-the branch can use it.
+# Two returning arms leave no continuation
 
 ```c filename=sign.c
 int sign(int x) {
@@ -19,7 +16,7 @@ verifying "sign.c";
 int sign(int x) {
     ensures result == -1 or result == 1;
 } by {
-    branch ensuring { fact result == -1 or result == 1; } {
+    branch {
         true => { step_until(function.exit); }
         false => { step_until(function.exit); }
     }
@@ -28,5 +25,5 @@ int sign(int x) {
 ```
 
 ```expect
-pass
+fail: no `branch` arm reaches the continuation
 ```
