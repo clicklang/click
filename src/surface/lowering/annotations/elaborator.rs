@@ -428,8 +428,11 @@ impl Elaborator<'_> {
                 result_type
             }
             // An Integer conditional: Integer branches, or one Integer branch
-            // and an unsuffixed numeral, which takes its type. Any other
-            // conditional keeps its C lowering, so it is not typed here.
+            // and a contextual one (an unsuffixed numeral, or a term of only
+            // numerals such as a fold from `0`), which takes its type, as in
+            // arithmetic above. Validation has refused an Integer branch
+            // beside a C one. Any other conditional keeps its C lowering, so
+            // it is not typed here.
             SyntaxTerm::If {
                 then_branch,
                 else_branch,
@@ -445,14 +448,12 @@ impl Elaborator<'_> {
                     typing,
                     lexical_bindings,
                 );
-                let integer_or_numeral = |branch_type: &Option<ClickType>, branch| {
-                    *branch_type == Some(ClickType::Integer)
-                        || (branch_type.is_none()
-                            && is_unsuffixed_integer_literal_expression(branch))
+                let integer_or_contextual = |branch_type: &Option<ClickType>| {
+                    matches!(branch_type, None | Some(ClickType::Integer))
                 };
                 ((then_type == Some(ClickType::Integer) || else_type == Some(ClickType::Integer))
-                    && integer_or_numeral(&then_type, then_branch)
-                    && integer_or_numeral(&else_type, else_branch))
+                    && integer_or_contextual(&then_type)
+                    && integer_or_contextual(&else_type))
                 .then_some(ClickType::Integer)
             }
             SyntaxTerm::Call { name, .. }
