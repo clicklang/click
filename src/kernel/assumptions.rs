@@ -1949,6 +1949,72 @@ impl Drop for ConditionDecisionGuard {
 }
 
 #[test]
+fn restricted_condition_rebuild_keeps_only_the_checked_pointer_read() {
+    use crate::kernel::{ExecutionState, KernelMemoryRead, KernelTerm, KernelType};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(982_920));
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let earlier = state.program_point().for_exact_read();
+    let later = state
+        .clone()
+        .with_memory(state.memory().clone().store(
+            cell.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(17)),
+        ))
+        .program_point()
+        .for_exact_read();
+    let variable = crate::kernel::eval::mint_load_variable_at(
+        &earlier,
+        &cell,
+        LoadKind::Int32,
+        &earlier,
+        C_POINTER_BYTE_WIDTH,
+    );
+    let value = Address::symbolic(variable);
+    let expected = Address::loaded_value_at(&earlier, &cell);
+    let mut ambient = PureFactContext::new();
+    ambient.file_typed_pointer_read(variable, &earlier, &cell, &value);
+    assert_eq!(
+        ambient.retained_pointer_read_application(&value),
+        Some(expected.clone())
+    );
+
+    let comparison = |format: MachineIntegerType, point: &ProgramPoint, kind, reverse| {
+        let name = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+        let read = KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, kind);
+        let arguments = if reverse { [read, name] } else { [name, read] };
+        StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            arguments,
+        ))
+        .unwrap()
+    };
+    let admitted = [MachineIntegerType::Int32, MachineIntegerType::UInt32]
+        .map(|format| comparison(format, &earlier, LoadKind::Int32, false));
+    for field in admitted {
+        let restricted = ambient.restricted_to_stored_facts(&[(field, true)], &[]);
+        assert_eq!(
+            restricted.retained_pointer_read_application(&value),
+            Some(expected.clone())
+        );
+    }
+    let format = MachineIntegerType::Int32;
+    for (field, truth) in [
+        (comparison(format, &earlier, LoadKind::Int32, false), false),
+        (comparison(format, &earlier, LoadKind::Int32, true), true),
+        (comparison(format, &later, LoadKind::Int32, false), true),
+        (comparison(format, &earlier, LoadKind::UInt32, false), true),
+    ] {
+        let sibling = ambient.restricted_to_stored_facts(&[(field, truth)], &[]);
+        assert_eq!(sibling.retained_pointer_read_application(&value), None);
+    }
+    let sibling = ambient.restricted_to_stored_facts(&[], &[]);
+    assert_eq!(sibling.retained_pointer_read_application(&value), None);
+}
+
+#[test]
 fn wide_load_equality_index_retains_the_original_comparison() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
@@ -5668,54 +5734,44 @@ impl PureFactContext {
             if !*value {
                 continue;
             }
-            if !matches!(
-                condition.producer_view().comparison(),
-                Some((
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    CompareRelation::Equal,
-                    _,
-                ))
-            ) {
+            let Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [name, read],
+            )) = condition.producer_view().comparison()
+            else {
+                continue;
+            };
+            let Some(variable) = name.variable().copied() else {
+                continue;
+            };
+            if read.written_read_point().is_none() {
                 continue;
             }
-            let Some((
-                _,
-                [
-                    OldMachineTerm::RetainedVariable(variable),
-                    OldMachineTerm::MemoryLoad(..),
-                ],
-            )) = condition.written_machine_predicate_operands()
-            else {
+            let Some(kind) = crate::kernel::registered_load_kind_for_variable(&variable) else {
                 continue;
             };
-            let Some(kind) = crate::kernel::registered_load_kind_for_variable(variable.variable())
-            else {
-                continue;
-            };
-            if let Some(definitions) = prior_typed_reads.get(variable.variable()) {
-                let name = OldMachineTerm::var(*variable.variable());
+            if let Some(definitions) = prior_typed_reads.get(&variable) {
+                let name = crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(ProgramType::Int32),
+                    variable,
+                );
                 for ((_, address), (pointer_value, point)) in definitions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
                     let read = crate::kernel::KernelMemoryRead::at(point.clone(), address)
-                        .written_scalar(kind);
+                        .scalar_operand(MachineIntegerType::Int32, kind);
                     if self
                         .condition_facts
-                        .written_comparison_fact(
+                        .retained_comparison_fact(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            &name,
-                            &read,
+                            [&name, &read].map(MachineOperandView::Shared),
                         )
                         .is_some_and(|(_, value)| value)
                     {
                         // The filed definition keeps the point it was read
                         // at.
-                        self.file_typed_pointer_read(
-                            *variable.variable(),
-                            point,
-                            address,
-                            pointer_value,
-                        );
+                        self.file_typed_pointer_read(variable, point, address, pointer_value);
                     }
                 }
             }
