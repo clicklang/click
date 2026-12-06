@@ -72,6 +72,9 @@ pub(crate) struct MemoryStateLabels {
     /// loop heads must not lose their name when the recent display fills up.
     recorded_states: Option<crate::surface::RecordedStates>,
     source_names: HashMap<Variable, String>,
+    /// Names a live declaration of the current state shadows: a value named
+    /// by one of these is the shadowed binding's and spells as `old(...)`.
+    shadowed_names: std::collections::BTreeSet<String>,
     /// Exact structural reads held by source locals or recorded states.
     source_read_names: HashMap<(KernelMemoryRead, LoadKind), String>,
     source_types: HashMap<Variable, crate::kernel::ProgramType>,
@@ -554,36 +557,84 @@ impl MemoryStateLabels {
         // which the merge below would otherwise replace with a kernel type.
         let (names, values) = self.declared_local_naming_tables(state);
         let current = Self::naming(ParameterBinding::new(&names, &values));
+        // A name a live declaration shadows, as a Rust `let (bytes, _) =
+        // bytes.split_at(2)` shadows the parameter `bytes`, reads that
+        // declaration here: the shadowed binding's values are its entry
+        // values, `old(bytes)`. The shadowing declaration spells as its
+        // canonical form, since its source spelling is not unique.
+        let declarations = self
+            .naming
+            .as_deref()
+            .map_or(&[][..], |(parameters, _)| parameters.as_slice());
+        let shadowed = state
+            .locals()
+            .object_values()
+            .filter_map(|(binding, _)| match binding {
+                crate::kernel::BindingName::Local(id) => {
+                    let spelling = id.spelling()?;
+                    // A declaration is not its own shadow: a C parameter
+                    // lives among the locals under its own binding.
+                    declarations
+                        .iter()
+                        .any(|declaration| {
+                            declaration.name() == spelling && declaration.binding_name() != binding
+                        })
+                        .then_some(spelling)
+                }
+                _ => None,
+            })
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>();
+        self.shadowed_names.clone_from(&shadowed);
+        let entry_name = |name: &str| {
+            shadowed
+                .iter()
+                .any(|shadowed| {
+                    name.strip_prefix(shadowed.as_str()).is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with('.') || rest.starts_with('[')
+                    })
+                })
+                .then(|| format!("old({name})"))
+        };
         // A reassigned parameter's entry value is not its current value.
         for (variable, name) in &mut self.source_names {
-            if names.iter().any(|local| local.name() == name)
+            if let Some(old) = entry_name(name) {
+                *name = old;
+            } else if names.iter().any(|local| local.name() == name)
                 && !current.source_names.contains_key(variable)
             {
                 *name = format!("old({name})");
             }
         }
         for (read, name) in &mut self.source_read_names {
-            if names.iter().any(|local| local.name() == name)
+            if let Some(old) = entry_name(name) {
+                *name = old;
+            } else if names.iter().any(|local| local.name() == name)
                 && !current.source_read_names.contains_key(read)
             {
                 *name = format!("old({name})");
             }
         }
         for (pointer, name) in &mut self.pointer_sources {
-            if names.iter().any(|local| local.name() == name)
+            if let Some(old) = entry_name(name) {
+                *name = old;
+            } else if names.iter().any(|local| local.name() == name)
                 && !current.pointer_sources.contains_key(pointer)
             {
                 *name = format!("old({name})");
             }
         }
         for (pointer, name) in current.pointer_sources {
+            let name = entry_name(&name).unwrap_or(name);
             self.pointer_sources.entry(pointer).or_insert(name);
         }
         for (read, name) in current.source_read_names {
+            let name = entry_name(&name).unwrap_or(name);
             self.source_read_names.entry(read).or_insert(name);
         }
         self.source_types.extend(current.source_types);
         for (variable, name) in current.source_names {
+            let name = entry_name(&name).unwrap_or(name);
             self.source_names.entry(variable).or_insert(name);
         }
         // Names the state no longer holds -- a parameter after its frame
@@ -1056,6 +1107,16 @@ impl MemoryStateLabels {
         };
         scope.push((variable, name.clone()));
         name
+    }
+
+    /// `spelled`, a spelling of the binding `name`, as it reads here: wrapped
+    /// in `old(...)` when a live declaration shadows `name`.
+    pub(super) fn spelled_in_scope(&self, name: &str, spelled: String) -> String {
+        if self.shadowed_names.contains(name) {
+            format!("old({spelled})")
+        } else {
+            spelled
+        }
     }
 
     fn source_name_for(&self, variable: Variable) -> Option<&str> {

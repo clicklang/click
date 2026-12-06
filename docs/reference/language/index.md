@@ -4117,7 +4117,9 @@ the parameter's entry value.
 In a Rust proof, `bytes.len()` reads the length of the slice named by `bytes`
 at the selected point. A Rust local can shadow a slice parameter.
 `program::bytes.len()` explicitly selects the Rust binding, and
-`old(program::bytes.len())` reads the original parameter length.
+`old(program::bytes.len())` reads the original parameter length. Where such a
+local is live, a report spells the shadowed parameter's values the same
+way, `old(bytes.len())`, never as plain `bytes`.
 
 C locals exist only while they are in scope. After function exit, refer to a
 local through a recorded point:
