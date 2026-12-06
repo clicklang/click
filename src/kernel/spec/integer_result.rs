@@ -55,6 +55,7 @@ impl IntegerResult {
         accumulator: Variable,
         item: Variable,
         body: Self,
+        names: FoldBinderNames,
     ) -> Self {
         Self(
             KernelFold::new(
@@ -69,6 +70,7 @@ impl IntegerResult {
                 ],
             )
             .expect("Integer fold result types")
+            .with_names(names)
             .into_term(),
         )
     }

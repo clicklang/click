@@ -359,7 +359,8 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     fold.item,
                     arguments,
                 )
-                .expect("normalization preserves machine fold carriers");
+                .expect("normalization preserves machine fold carriers")
+                .with_names(fold.names.clone());
                 let result = normalized
                     .simplify_machine()
                     .unwrap_or_else(|| normalized.into_term());

@@ -6078,6 +6078,7 @@ impl<'a> TermRewrite<'a> {
             accumulator,
             item,
             arguments: [start, end, initial, body?],
+            names: fold.names.clone(),
         })
     }
 

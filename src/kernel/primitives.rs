@@ -4617,6 +4617,8 @@ pub enum SpecIntegerExpression {
         accumulator: Variable,
         item: Variable,
         body: Box<Self>,
+        /// The accumulator's and item's written names, for raising only.
+        names: FoldBinderNames,
     },
 }
 
@@ -15484,6 +15486,10 @@ mod term_payload_view_tests {
 /// the same variable are one fact. A binder built by Click carries none.
 #[derive(Clone, Default)]
 pub struct BinderName(Option<std::sync::Arc<str>>);
+
+/// A range fold's accumulator and item names as written, for raising only.
+/// Like [`BinderName`], they never distinguish two terms.
+pub type FoldBinderNames = [BinderName; 2];
 
 impl BinderName {
     pub fn binding(name: &BindingName) -> Self {

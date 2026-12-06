@@ -92,6 +92,7 @@ fn integer_result_fold_assembly_does_not_export_growing_bodies() {
                     Variable(1010000 + 2 * depth as u64),
                     Variable(1010001 + 2 * depth as u64),
                     body,
+                    Default::default(),
                 );
                 assert_eq!(body.clone().into_kernel().children()[3], old);
             }
