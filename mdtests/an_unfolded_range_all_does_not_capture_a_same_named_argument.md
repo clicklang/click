@@ -31,5 +31,5 @@ int32 f(int32 p[2], int32 j) {
 ```
 
 ```expect
-fail: could not establish `(0..(j as int32)).all
+fail: checked outcome `close` search did not retain a complete proof for `11:5 (in f)`
 ```

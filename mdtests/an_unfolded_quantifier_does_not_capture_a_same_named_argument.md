@@ -33,5 +33,5 @@ int32 f(int32 p[2], int32 i) {
 ```
 
 ```expect
-fail: could not establish `forall
+fail: checked outcome `close` search did not retain a complete proof for `11:5 (in f)`
 ```
