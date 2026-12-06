@@ -27,8 +27,13 @@ int32* resize() {
     have at(statement(1).call(0).exit, p == 0) by { close(); }
     step();
     have p == statement(1).call(0).result by { close(); }
-    step();
-    fold(allocation_result(result));
+    if p != 0 {
+        step();
+        fold(allocation_result(result));
+    } else {
+        step();
+        fold(allocation_result(result));
+    }
 }
 ```
 

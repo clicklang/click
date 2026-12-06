@@ -58,6 +58,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .outcome_fact_root
             .as_ref()
             .and_then(|root| driver_proof.facts().introduced_since(root));
+        // A prefix checked before a proof partition is retained on both
+        // descendants. A later partition may use those receipts directly.
+        let checked_sources = std::cell::RefCell::new(BTreeSet::new());
         for (path_index, path) in checked.paths().iter().enumerate() {
             check_verification_deadline()?;
             let mut path_evidence = execution.evidence_for_outcome(path_index);
@@ -189,6 +192,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 &match_cases,
                 &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
+                        if let Some(source) = written
+                            && source.source_index < crate::surface::proof::SYNTHETIC_SOURCE_INDEX_BASE
+                            && source.tactic_index < crate::surface::proof::SYNTHETIC_SOURCE_INDEX_BASE
+                            && !checked_sources.borrow_mut().insert(source.source_index)
+                        {
+                            return Err(driver_proof
+                                .clone()
+                                .at_source_tactic(source.source_index)
+                                .step_error("this tactic reaches more than one function outcome. Prove each outcome inside its own arm"));
+                        }
                         let fixed = Proof::for_fixed_state(
                             context.claim_label,
                             written.map_or(context.tactic_index, |source| source.tactic_index),

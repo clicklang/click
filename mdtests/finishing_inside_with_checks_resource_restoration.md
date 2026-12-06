@@ -40,7 +40,6 @@ int32 pick(int32* p, int32 flag) {
         step();
         step();
     }
-    close();
 }
 
 int32 pick_cases(int32* p, int32 flag) {
@@ -56,7 +55,6 @@ int32 pick_cases(int32* p, int32 flag) {
         have flag == 1 by close();
         step();
     }
-    close();
 }
 
 spec enum Choice { First, Second, Third }
@@ -80,7 +78,6 @@ int32 pick_match(int32* p, int32* q, int32 flag) {
         have flag >= 0 by close();
         step();
     }
-    close();
 }
 ```
 

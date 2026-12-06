@@ -80,7 +80,6 @@ int32 later(int32 u) {
     step();
     have a[0] == at(statement(5).entry, a[0]) by { close(); }
     step();
-    close();
 }
 ```
 

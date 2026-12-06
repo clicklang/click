@@ -771,6 +771,11 @@ A fact established by every live arm carries forward if the enclosing proof
 can express it. Bindings introduced by an arm stay inside that arm.
 See [the checked return examples](https://github.com/clicklang/click/blob/master/mdtests/return_joins_keep_common_facts.md).
 
+The tactics following a split run in its one continuation. An execution arm
+that reaches function exit proves its own postconditions inside the arm.
+When all arms finish, end the script at the split. When live arms end at
+different program points, advance them to a common point before joining.
+
 ### Source branches
 
 **Form:** `branch [ensuring { ... }] { true => { ... } false => { ... } }`

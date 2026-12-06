@@ -15,11 +15,15 @@ verifying "false_exit_claim.c";
 int32 is_less(uint32 a, uint32 b) {
     ensures result == 0 or result == 1;
 } by {
-    step_until(function.exit);
-    have result == 1 by {
+    if a < b {
+        step_until(function.exit);
         close();
+    } else {
+        step_until(function.exit);
+        have result == 1 by {
+            close();
+        }
     }
-    close();
 }
 ```
 

@@ -620,8 +620,8 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
     /// rules and migrated across joins as arm deltas.
     pub(in crate::surface::proof) frontier_loop_clauses: FrontierLoopClauses,
     pub(in crate::surface::proof) finished_by_loop_guard: bool,
-    /// All arms of a written C branch have left execution.
-    pub(in crate::surface::proof) finished_by_branch: bool,
+    /// A written split has no surviving execution arm.
+    pub(in crate::surface::proof) finished_execution_split: Option<&'static str>,
     /// Outcome tactics deferred during execution, applied in order at
     /// finalization; joins carry each arm's suffix.
     pub(in crate::surface::proof) post_execution_tactics:
@@ -917,7 +917,7 @@ impl ExecutionProofState {
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
                 finished_by_loop_guard: false,
-                finished_by_branch: false,
+                finished_execution_split: None,
                 post_execution_tactics: PersistentSequence::default(),
                 deferred_value_bindings: DeferredValueBindings::default(),
                 partitioned_post_execution_tactics: PersistentSequence::default(),
