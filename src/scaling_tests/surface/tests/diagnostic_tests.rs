@@ -123,18 +123,20 @@ fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
     // Bound the change in growth between the equally spaced samples, which
     // depends on neither the fixed cost nor the cost per member. For work
     // B + k*N + a*N^2 it is 2*a*16^2, so the bound is what an added
-    // 40*N^2 scan contributes on its own: anything worse than 40*N^2 fails.
+    // 16*N^2 scan contributes on its own: anything worse than 16*N^2 fails.
     // An endpoint ratio such as work(64) <= 10/7 * work(32) also depends on
     // B and failed when an expansion became cheaper by a fixed amount.
     // The work is not strictly linear today: its change in growth is about
-    // 11k units (about 22*N^2), the same before and after the fixed cost fell.
+    // 5k units (about 10*N^2), from the loop closer's member planning. It was
+    // about 11k before loop entry joins stopped adding each declaration's
+    // whole guarded entry judgment, which lists every earlier declaration.
     let change_in_growth = |work: &[(usize, usize)]| {
         let [(_, small), (_, middle), (_, large)] = work else {
             unreachable!("three samples")
         };
         (*large as isize - *middle as isize) - (*middle as isize - *small as isize)
     };
-    let quadratic_term = |size: usize| 40 * size * size;
+    let quadratic_term = |size: usize| 16 * size * size;
     let allowed =
         (quadratic_term(64) + quadratic_term(32)) as isize - 2 * quadratic_term(48) as isize;
     let bounded = |work: &[(usize, usize)]| change_in_growth(work) < allowed;
@@ -145,7 +147,7 @@ fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
     );
     // The old observed curve was 152088/211960/507978 at 32/64/128.
     // Forty additional units per squared member made its original guard
-    // fail. Keep sensitivity to that same added quadratic scan here. This
+    // fail. Stay sensitive to a smaller, 16*N^2 added scan here. This
     // check relies on the measured work not growing more slowly than
     // linear (a change in growth of at least zero).
     let quadratic = samples
@@ -154,7 +156,7 @@ fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
         .collect::<Vec<_>>();
     assert!(
         !bounded(&quadratic),
-        "the smaller grid must detect the original quadratic crossover: {samples:?}"
+        "the smaller grid must detect an added 16*N^2 scan: {samples:?}"
     );
 }
 
