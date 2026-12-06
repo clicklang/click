@@ -1535,6 +1535,13 @@ impl Elaborator<'_> {
                 _ => {}
             }
         }
+        if crate::instrumentation::collecting_untyped_clauses()
+            && format!("{surface:?}").contains("Untyped(")
+        {
+            crate::instrumentation::record_untyped_clause(|| {
+                crate::surface::printing::source_click_proposition(proposition)
+            });
+        }
         surface
     }
 
@@ -1687,13 +1694,6 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         type_inference_failure: std::cell::RefCell::new(None),
     };
     let surface = elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&declared));
-    if crate::instrumentation::collecting_untyped_proof_clauses()
-        && format!("{surface:?}").contains("Untyped(")
-    {
-        crate::instrumentation::record_untyped_proof_clause(|| {
-            crate::surface::printing::source_click_proposition(proposition)
-        });
-    }
     ElaboratedProofClause {
         surface,
         failure: elaborator.type_inference_failure.take(),
