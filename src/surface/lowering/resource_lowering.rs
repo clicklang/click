@@ -1071,8 +1071,7 @@ fn mark_uninitialized_resource_memory(
             let state = entry_frame
                 .clone()
                 .with_function_entry_memory(memory.clone());
-            let element_width =
-                contract_segment_element_width(parameter_binding.parameters, segment);
+            let element_width = segment_cell_width(segment)?;
             let (start, span) =
                 match evaluate_requirement_segment(parameter_binding, &state, segment) {
                     Ok(evaluated) => {
@@ -1488,9 +1487,8 @@ fn materialize_access_segment_cells(
         return Ok(memory);
     }
 
-    let element_type = contract_segment_element_type(parameter_binding.parameters, &segment.source);
-    let mut element_width =
-        contract_segment_element_width(parameter_binding.parameters, &segment.source);
+    let element_type = segment_cell_type(&segment.source)?;
+    let mut element_width = segment_cell_width(&segment.source)?;
     let (mut start, mut end) = (start, end);
     // A typed element wider than the segment's stride is one cell of its
     // own width (see `ConcreteMemoryRangeSeed::with_element_cells`).
@@ -2403,13 +2401,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 ContractEnvironment::new(values, clause_parameters.array_refs()),
                 state,
                 result,
-                contract_segment_element_width_for_result_type(
-                    parameters,
-                    segment,
-                    result
-                        .and_then(FixedStateResult::pointer)
-                        .map(crate::kernel::Pointer::program_type),
-                ),
+                segment_cell_width(segment)?,
                 base_assumptions,
             )?;
             Ok(ResourceFact::view_memory(range))
@@ -2421,13 +2413,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 ContractEnvironment::new(values, clause_parameters.array_refs()),
                 state,
                 result,
-                contract_segment_element_width_for_result_type(
-                    parameters,
-                    segment,
-                    result
-                        .and_then(FixedStateResult::pointer)
-                        .map(crate::kernel::Pointer::program_type),
-                ),
+                segment_cell_width(segment)?,
                 base_assumptions,
             )?;
             Ok(ResourceFact::own_memory(range))
@@ -3351,7 +3337,7 @@ fn loadable_requirement_props(
                 .with_parameters(parameter_binding),
                 state,
                 None,
-                contract_segment_element_width(parameter_binding.parameters, segment),
+                segment_cell_width(segment)?,
                 assumptions,
             )
         });
@@ -3548,8 +3534,7 @@ pub(in crate::surface) fn concrete_loadable_block(
                     object_range_seed(segment.range.base().clone(), layout),
                 )));
             }
-            let element_width =
-                contract_segment_element_width(parameter_binding.parameters, &segment.source);
+            let element_width = segment_cell_width(&segment.source)?;
             let bytes = end
                 .checked_mul(element_width)
                 .ok_or_else(|| ClickError::new("`viewable` segment overflows byte count"))?;
@@ -3563,9 +3548,8 @@ pub(in crate::surface) fn concrete_loadable_block(
                         parameter_binding.parameters,
                         &segment.source.base,
                     ))
-                    .then(|| {
-                        contract_segment_element_type(parameter_binding.parameters, &segment.source)
-                    }),
+                    .then(|| segment_cell_type(&segment.source))
+                    .transpose()?,
                     struct_layout: contract_segment_struct_layout(
                         parameter_binding.parameters,
                         source_segment,
@@ -3627,8 +3611,7 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
             ));
             continue;
         }
-        let element_width =
-            contract_segment_element_width(parameter_binding.parameters, &segment.source);
+        let element_width = segment_cell_width(&segment.source)?;
         let element_count = end - start;
         let bytes = element_count
             .checked_mul(element_width)
@@ -3643,9 +3626,8 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
                     parameter_binding.parameters,
                     &segment.source.base,
                 ))
-                .then(|| {
-                    contract_segment_element_type(parameter_binding.parameters, &segment.source)
-                }),
+                .then(|| segment_cell_type(&segment.source))
+                .transpose()?,
                 struct_layout: contract_segment_struct_layout(
                     parameter_binding.parameters,
                     source_segment,
@@ -3766,131 +3748,25 @@ fn object_range_seed(
     }
 }
 
-/// The element of a slice type, the pointee of its data pointer; `None`
-/// for any other type.
-fn slice_element_type(slice_type: ProgramType) -> Option<ProgramType> {
-    match slice_type {
-        ProgramType::SlicePointer(element) => element.thin_pointer_type().pointee_type(),
-        _ => None,
-    }
+/// The width of the cells `segment` steps by ([`ContractSegment::cell_width`]).
+pub(in crate::surface) fn segment_cell_width(segment: &ContractSegment) -> Result<u32, ClickError> {
+    segment.cell_width().ok_or_else(|| untyped_segment(segment))
 }
 
-pub(in crate::surface) fn contract_segment_element_width(
-    parameters: &[crate::languages::interface::ImportedParameter],
+/// The type of the cells `segment` covers ([`ContractSegment::cell_type`]).
+pub(in crate::surface) fn segment_cell_type(
     segment: &ContractSegment,
-) -> u32 {
-    contract_segment_element_width_for_result_type(parameters, segment, None)
+) -> Result<ProgramType, ClickError> {
+    segment.cell_type().ok_or_else(|| untyped_segment(segment))
 }
 
-pub(in crate::surface) fn contract_segment_element_width_for_result_type(
-    parameters: &[crate::languages::interface::ImportedParameter],
-    segment: &ContractSegment,
-    result_type: Option<ProgramType>,
-) -> u32 {
-    contract_segment_element_width_with_parameter(segment, result_type, &|name| {
-        parameters
-            .iter()
-            .find(|parameter| parameter.matches_binding(name))
-    })
-}
-
-pub(in crate::surface) fn contract_segment_element_width_with_binding_and_result(
-    binding: ParameterBinding<'_>,
-    segment: &ContractSegment,
-    result_type: Option<ProgramType>,
-) -> u32 {
-    let Some(index) = binding.index else {
-        return contract_segment_element_width_for_result_type(
-            binding.parameters,
-            segment,
-            result_type,
-        );
-    };
-    contract_segment_element_width_with_parameter(segment, result_type, &|name| {
-        binding
-            .parameters
-            .get(index.position(name.source_name())?)
-            .filter(|parameter| parameter.matches_binding(name))
-    })
-}
-
-fn contract_segment_element_width_with_parameter<'a>(
-    segment: &ContractSegment,
-    result_type: Option<ProgramType>,
-    parameter: &impl Fn(
-        &crate::kernel::BindingName,
-    ) -> Option<&'a crate::languages::interface::ImportedParameter>,
-) -> u32 {
-    if matches!(
-        segment.surface,
-        ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. }
-    ) {
-        return 4;
-    }
-    if let Some(element_width) = segment.stored_element_width() {
-        return element_width;
-    }
-    if matches!(&segment.base, ProgramExpression::Variable(name)
-        if name == &crate::kernel::CONTRACT_RESULT
-            || (name.is_named("result") && !matches!(&segment.surface,
-                ContractSegmentSurface::Range { base: SyntaxTerm::ProgramBinding(_), .. })))
-        && let Some(element_width) = result_type
-            .and_then(ProgramType::pointee_type)
-            .map(ProgramType::byte_width)
-    {
-        return element_width;
-    }
-    contract_expression_element_width_with_parameter(&segment.base, parameter).unwrap_or(4)
-}
-
-/// Loop locals have frontend-declared types even before execution binds values.
-/// Preserve explicit field layouts and parameter ABI widths before consulting
-/// that index. No scalar declaration itself supplies a readable range.
-pub(in crate::surface) fn contract_segment_element_width_with_pointer_types(
-    parameters: &[crate::languages::interface::ImportedParameter],
-    segment: &ContractSegment,
-    result_type: Option<ProgramType>,
-    pointer_types: Option<&BTreeMap<String, ProgramType>>,
-) -> u32 {
-    fn local_element(
-        expression: &ProgramExpression,
-        types: &BTreeMap<String, ProgramType>,
-    ) -> Option<ProgramType> {
-        match expression {
-            ProgramExpression::Variable(name) => name
-                .program_type()
-                .and_then(|ty| ty.pointee_type().or_else(|| ty.array_element_type()))
-                .or_else(|| name.named_in(types).copied()),
-            ProgramExpression::Add(left, right) => {
-                local_element(left, types).or_else(|| local_element(right, types))
-            }
-            ProgramExpression::Subtract(left, _) => local_element(left, types),
-            ProgramExpression::SliceData(slice) => match slice.as_ref() {
-                ProgramExpression::Variable(name) => {
-                    name.program_type().and_then(slice_element_type)
-                }
-                _ => None,
-            },
-            ProgramExpression::PointerOffsetBytes { pointer, .. }
-            | ProgramExpression::Subobject { pointer, .. } => local_element(pointer, types),
-            _ => None,
-        }
-    }
-    if segment.stored_element_width().is_some()
-        || contract_expression_element_width(parameters, &segment.base).is_some()
-        || matches!(&segment.base, ProgramExpression::Variable(name)
-            if name == &crate::kernel::CONTRACT_RESULT
-                || (name.is_named("result") && !matches!(&segment.surface,
-                    ContractSegmentSurface::Range { base: SyntaxTerm::ProgramBinding(_), .. })))
-    {
-        return contract_segment_element_width_for_result_type(parameters, segment, result_type);
-    }
-    pointer_types
-        .and_then(|types| local_element(&segment.base, types))
-        .map(ProgramType::byte_width)
-        .unwrap_or_else(|| {
-            contract_segment_element_width_for_result_type(parameters, segment, result_type)
-        })
+/// A range elaboration gave no cell type: its base points to no scalar or
+/// pointer.
+fn untyped_segment(segment: &ContractSegment) -> ClickError {
+    ClickError::new(format!(
+        "`{}` has no element type: its base does not point to an integer, float or pointer",
+        crate::surface::diagnostics::describe_contract_segment(segment)
+    ))
 }
 
 pub(in crate::surface) fn set_resource_record_layout(
@@ -3927,28 +3803,29 @@ pub(in crate::surface) fn set_resource_record_layout(
 }
 
 pub(in crate::surface) fn resource_cell_layout(
-    parameters: &[crate::languages::interface::ImportedParameter],
     segment: &ContractSegment,
     plain_body: bool,
-) -> crate::kernel::ResourceCellLayout {
+) -> Result<crate::kernel::ResourceCellLayout, ClickError> {
+    let element_type = segment_cell_type(segment)?;
     let mut layout = crate::kernel::ResourceCellLayout {
-        element_type: contract_segment_element_type(parameters, segment),
+        element_type,
         field_count: declared_segment_observation_count(segment),
         fields: None,
+        // A resource body that names one integer through a pointer to it.
         plain_integer: plain_body
+            && matches!(segment.surface, ContractSegmentSurface::Range { .. })
             && matches!(
                 segment.base,
                 ProgramExpression::Variable(_) | ProgramExpression::Value(_)
             )
-            && contract_expression_element_type(parameters, &segment.base)
-                == Some(ProgramType::Int32),
+            && element_type == ProgramType::Int32,
     };
     if let Some(record) = object_segment_layout(segment)
         && record.symbolic_layout().is_none()
     {
         set_resource_record_layout(&mut layout, record);
     }
-    layout
+    Ok(layout)
 }
 
 pub(in crate::surface) fn declared_segment_observation_count(
@@ -3975,25 +3852,6 @@ pub(in crate::surface) fn declared_segment_observation_count(
         } => Some(*count),
         _ => Some(1),
     }
-}
-
-/// The element type of a contract segment's cells: a field's declared type,
-/// the type a function contract's elaboration gave its base's pointee, or
-/// the pointee of its base as this parameter list or the base's own form
-/// states it. `int32` otherwise, which is not a guess about a pointee-less
-/// base (validation refuses a `void *` or `Pointer` range) but a known gap:
-/// a struct object (`owns *obj`, `&first`) is seeded as `int32` words, and a
-/// range outside a function contract (a loop contract, a theorem, a resource
-/// body) whose base this list does not type gets no element type of its own.
-pub(in crate::surface) fn contract_segment_element_type(
-    parameters: &[crate::languages::interface::ImportedParameter],
-    segment: &ContractSegment,
-) -> ProgramType {
-    segment
-        .field_element_type()
-        .or(segment.elaborated_element_type())
-        .or_else(|| contract_expression_element_type(parameters, &segment.base))
-        .unwrap_or(ProgramType::Int32)
 }
 
 fn contract_expression_is_struct_array(
@@ -4050,155 +3908,6 @@ fn contract_segment_struct_layout<'a>(
         return None;
     }
     contract_expression_struct_layout(parameters, &segment.base)
-}
-
-fn contract_expression_element_type(
-    parameters: &[crate::languages::interface::ImportedParameter],
-    expression: &ProgramExpression,
-) -> Option<ProgramType> {
-    match expression {
-        // An indexed place becomes `&base[index]` when used as ownership.
-        // Its address still points to the base's element type.
-        ProgramExpression::AddressOf(place) => match place.as_ref() {
-            ProgramExpression::Index(base, _) => contract_expression_element_type(parameters, base),
-            _ => None,
-        },
-        ProgramExpression::Value(value) => value.program_type().pointee_type(),
-        ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
-        ProgramExpression::Variable(name) => parameters
-            .iter()
-            .find(|parameter| parameter.matches_binding(name))
-            .and_then(|parameter| parameter.interface_type().pointee_type())
-            .map(InterfaceType::to_kernel_type),
-        ProgramExpression::SliceData(slice) => match slice.as_ref() {
-            ProgramExpression::Variable(name) => slice_element_type(
-                parameters
-                    .iter()
-                    .find(|parameter| parameter.matches_binding(name))?
-                    .interface_type()
-                    .to_kernel_type(),
-            ),
-            ProgramExpression::Value(value) => slice_element_type(value.program_type()),
-            _ => None,
-        },
-        ProgramExpression::Add(left, right) => contract_expression_element_type(parameters, left)
-            .or_else(|| contract_expression_element_type(parameters, right)),
-        ProgramExpression::Subtract(left, _) => contract_expression_element_type(parameters, left),
-        ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-            ProgramType::Int32Array(_) => Some(ProgramType::Int32),
-            ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
-            ProgramType::Int8Array(_) => Some(ProgramType::Int8),
-            ProgramType::Int16Array(_) => Some(ProgramType::Int16),
-            ProgramType::UInt16Array(_) => Some(ProgramType::UInt16),
-            ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
-            ProgramType::Int64Array(_) => Some(ProgramType::Int64),
-            ProgramType::Int128Array(_) => Some(ProgramType::Int128),
-            ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
-            ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
-            value_type => value_type.pointee_type(),
-        },
-        _ => None,
-    }
-}
-
-pub(in crate::surface) fn contract_expression_element_width(
-    parameters: &[crate::languages::interface::ImportedParameter],
-    expression: &ProgramExpression,
-) -> Option<u32> {
-    contract_expression_element_width_with_parameter(expression, &|name| {
-        parameters
-            .iter()
-            .find(|parameter| parameter.matches_binding(name))
-    })
-}
-
-fn contract_expression_element_width_with_parameter<'a>(
-    expression: &ProgramExpression,
-    parameter: &impl Fn(
-        &crate::kernel::BindingName,
-    ) -> Option<&'a crate::languages::interface::ImportedParameter>,
-) -> Option<u32> {
-    match expression {
-        ProgramExpression::AddressOf(place) => match place.as_ref() {
-            ProgramExpression::Index(base, _) => {
-                contract_expression_element_width_with_parameter(base, parameter)
-            }
-            _ => None,
-        },
-        ProgramExpression::Value(value) => value
-            .program_type()
-            .pointee_type()
-            .map(ProgramType::byte_width),
-        ProgramExpression::Cast { target_type, .. } => {
-            target_type.pointee_type().map(ProgramType::byte_width)
-        }
-        // A Rust slice's data pointer points at its element
-        // (`design/rust-slice-values.md`, step 3b).
-        ProgramExpression::SliceData(slice) => match slice.as_ref() {
-            ProgramExpression::Variable(name) => match parameter(name)?.interface_type() {
-                InterfaceType::Slice(element) => element
-                    .thin_pointer_type()
-                    .pointee_type()
-                    .map(ProgramType::byte_width),
-                _ => None,
-            },
-            ProgramExpression::Value(value) => {
-                slice_element_type(value.program_type()).map(ProgramType::byte_width)
-            }
-            _ => None,
-        },
-        ProgramExpression::Variable(name) => parameter(name).and_then(|parameter| {
-            if parameter.is_struct_value() {
-                Some(4)
-            } else {
-                parameter
-                    .array_element_width()
-                    .or_else(|| match parameter.interface_type() {
-                        interface_type if interface_type.is_pointer() => interface_type
-                            .pointee_type()
-                            .map(InterfaceType::to_kernel_type)
-                            .map(ProgramType::byte_width),
-                        // Abstract values and enums use their model
-                        // width, as do the cells that hold them.
-                        InterfaceType::ParameterPointer(name) => {
-                            Some(ProgramType::Parameter(name).byte_width())
-                        }
-                        InterfaceType::Int32Array(_) => Some(4),
-                        InterfaceType::CharArray(_, _) => Some(1),
-                        InterfaceType::UInt8Array(_) => Some(1),
-                        InterfaceType::Int8Array(_) => Some(1),
-                        InterfaceType::Int16Array(_) | InterfaceType::UInt16Array(_) => Some(2),
-                        InterfaceType::UInt32Array(_) => Some(4),
-                        InterfaceType::Int64Array(_, _) | InterfaceType::UInt64Array(_, _) => {
-                            Some(8)
-                        }
-                        InterfaceType::Int128Array(_) | InterfaceType::UInt128Array(_) => Some(16),
-                        _ => None,
-                    })
-            }
-        }),
-        ProgramExpression::Add(left, right) => {
-            contract_expression_element_width_with_parameter(left, parameter)
-                .or_else(|| contract_expression_element_width_with_parameter(right, parameter))
-        }
-        ProgramExpression::Subtract(left, _) => {
-            contract_expression_element_width_with_parameter(left, parameter)
-        }
-        ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-            interface_type if interface_type.is_pointer() => {
-                interface_type.pointee_type().map(ProgramType::byte_width)
-            }
-            ProgramType::Int32Array(_) => Some(4),
-            ProgramType::UInt8Array(_) => Some(1),
-            ProgramType::Int8Array(_) => Some(1),
-            ProgramType::Int16Array(_) | ProgramType::UInt16Array(_) => Some(2),
-            ProgramType::UInt32Array(_) => Some(4),
-            ProgramType::Int64Array(_) | ProgramType::UInt64Array(_) => Some(8),
-            ProgramType::Int128Array(_) | ProgramType::UInt128Array(_) => Some(16),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 pub(in crate::surface) fn requirement_proposition_prop(
@@ -4767,5 +4476,44 @@ mod entry_cell_tests {
             work.push(cost);
         }
         assert_eq!(work, vec![work[0]; work.len()]);
+    }
+}
+
+#[cfg(test)]
+mod segment_cell_tests {
+    use super::*;
+
+    fn range(element_type: Option<ProgramType>) -> ContractSegment {
+        let base = ProgramExpression::Variable(crate::kernel::BindingName::Named("p".into()));
+        ContractSegment {
+            element_type,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: base.clone(),
+            start: crate::kernel::program_expression::int32_literal(0),
+            end: crate::kernel::program_expression::int32_literal(4),
+            surface: ContractSegmentSurface::Range {
+                base: SyntaxTerm::ProgramExpression(base),
+                start: SyntaxTerm::IntegerLiteral("0".into()),
+                end: SyntaxTerm::IntegerLiteral("4".into()),
+            },
+        }
+    }
+
+    // A range's cells come from its elaborated type alone: one elaboration
+    // left untyped is refused, not read as `int32` words.
+    #[test]
+    fn a_range_elaboration_left_untyped_has_no_cells() {
+        let untyped = range(None);
+        let width = segment_cell_width(&untyped).unwrap_err();
+        assert!(
+            width.message.contains("has no element type"),
+            "{}",
+            width.message
+        );
+        assert!(segment_cell_type(&untyped).is_err());
+        let bytes = range(Some(ProgramType::UInt8));
+        assert_eq!(segment_cell_width(&bytes).unwrap(), 1);
+        assert_eq!(segment_cell_type(&bytes).unwrap(), ProgramType::UInt8);
     }
 }

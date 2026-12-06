@@ -14801,7 +14801,7 @@ fn outcome_haves_and_folds_share_facts_and_keep_sibling_resources_isolated() {
 
 #[test]
 fn execution_entry_retains_prepared_symbolic_write_selection() {
-    let click_file = crate::surface::parse(
+    let mut click_file = crate::surface::parse(
         r#"
         void put(int32* p, int32 i, int32 n) {
             requires 1 <= i;
@@ -14813,6 +14813,12 @@ fn execution_entry_retains_prepared_symbolic_write_selection() {
     .unwrap();
     let function =
         syntax::parse_function("void put(int32* p, int32 i, int32 n) { p[i] = 7; }").unwrap();
+    // The contract's ranges carry their elaborated element types, as
+    // verification gives them before building the entry state.
+    crate::surface::lowering::elaborate_contract_range_types(
+        &mut click_file,
+        &BTreeMap::from([("put".to_string(), (String::new(), function.clone()))]),
+    );
     let (state, _, facts, _) = initial_claim_context(
         &click_file.function_blocks()[0],
         &function,

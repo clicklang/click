@@ -366,13 +366,8 @@ impl<'a> Proof<'a> {
                     .locals()
                     .resolve_binding(name);
             }
-            let element_width =
-                crate::surface::lowering::contract_segment_element_width_with_pointer_types(
-                    context.parameter_binding().parameters,
-                    &segment,
-                    None,
-                    None,
-                );
+            let element_width = crate::surface::lowering::segment_cell_width(&segment)
+                .map_err(|error| refuse(error.message))?;
             let selected =
                 crate::kernel::MemorySegment::new(segment.base, segment.start, segment.end)
                     .with_element_width(element_width);
