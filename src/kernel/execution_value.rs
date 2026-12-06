@@ -2102,11 +2102,7 @@ impl WrittenMachineProducer {
                 .ok()
                 .map(ProgramValue::UInt64);
         }
-        let (point, _, kind) = read.written_read_parts();
-        if point.read_version_id().is_none()
-            || LoadKind::of_type(carrier.program_type()) != Some(kind)
-            || !read.is_registered()
-        {
+        if !read.is_registered_at_format(carrier) {
             return None;
         }
         wrap_exact_machine_value(carrier, read.clone().into_word())
