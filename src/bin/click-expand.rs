@@ -786,7 +786,7 @@ mod tests {
     /// verification's budget, so the expansion fits only because each phase
     /// has its own budget.
     #[test]
-    #[ignore = "nightly: about a minute in a release build; a 15,000-line certificate"]
+    #[ignore = "nightly: about 7.5 minutes in the test profile (66s in release); a 15,000-line certificate"]
     fn a_large_certificate_expands_within_separate_phase_budgets() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("examples/string-get-size/string_get_size.click");
