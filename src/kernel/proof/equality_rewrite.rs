@@ -1592,7 +1592,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 );
             }
             Some(super::term_rewrite::RewriteRefusal::UnsupportedScope) => {
-                return Err("`rewrite` cannot substitute an Integer equality through an internal fold or match binder".into());
+                return Err(match rewrite.exact_binder_mention() {
+                    Some(binder) => format!(
+                        "`rewrite` cannot substitute an Integer equality that mentions {binder} inside its scope"
+                    ),
+                    None => "`rewrite` cannot substitute this Integer equality in its current scope"
+                        .to_string(),
+                }
+                .into());
             }
             None => {}
         }
@@ -4422,11 +4429,35 @@ mod tests {
         );
         let refused =
             facts.check_equality_rewrite(&integer_equality(fold.clone(), y.clone()), &cited);
+        // The fold's accumulator is `y`, which the replacement mentions.
         assert!(
             refused
                 .err()
                 .unwrap()
-                .contains("internal fold or match binder")
+                .contains("mentions the fold's accumulator")
+        );
+        // A fold whose binders the equality does not mention is entered.
+        let unrelated_fold = |body: IntegerTerm| {
+            IntegerTerm::range_fold(
+                IntegerRangeFoldIndex::Integer {
+                    start: IntegerTerm::constant_i64(0).into(),
+                    end: IntegerTerm::constant_i64(2).into(),
+                },
+                IntegerTerm::constant_i64(0),
+                Variable(193_015),
+                Variable(193_016),
+                IntegerTerm::add(IntegerTerm::var(Variable(193_015)), body),
+            )
+        };
+        assert_eq!(
+            facts
+                .check_equality_rewrite(
+                    &integer_equality(unrelated_fold(x.clone()), y.clone()),
+                    &cited
+                )
+                .unwrap()
+                .proposition(),
+            &integer_equality(unrelated_fold(y.clone()), y.clone())
         );
         // A whole fold is still a valid exact occurrence: no binder is entered.
         let fold_cited = integer_equality(fold.clone(), y.clone());

@@ -2432,10 +2432,14 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   writes it, or in the other direction.
 - A quantifier that binds a variable of `P`: that subtree is left unchanged,
   and if nothing else changes the step is refused; `intro` first.
-- An `Integer` equality under an internal fold or match binder, and an
-  integer equality with a composite left side under the binder of a `match`
-  arm: `unfold` or `match` first. An unfolded `match` the rewrite cannot
-  enter is left exactly as it was.
+- An `Integer` equality that mentions a range fold's accumulator or index, or
+  a `match` arm's binding, inside that body; an equality that mentions none
+  of them is substituted there, as under a quantifier
+  (`mdtests/rewrite_enters_a_fold_or_arm_body_whose_binders_it_does_not_mention.md`).
+  A pointer equality under such a binder, and an integer equality with a
+  composite left side under the binder of a `match` arm: `unfold` or `match`
+  first. An unfolded `match` the rewrite cannot enter is left exactly as it
+  was.
 - Rewriting a fact rather than the goal: rewrite a goal that restates it,
   then close with `close()`.
 
