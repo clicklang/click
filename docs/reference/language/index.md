@@ -4193,6 +4193,17 @@ instance's value, not a resource the proof holds
 `mdtests/at_a_point_reads_the_last_value_of_an_instance_retired_before_it.md`,
 `mdtests/at_a_point_before_an_instance_exists_names_where_it_is_introduced.md`).
 
+A bare `name.field` in a `have` reads the current point the same way: the
+instance the state holds, or, where the path has retired it, the value it last
+held. A contract's `requires` and `ensures`, a loop invariant, a `branch
+ensuring` fact and a `fold`'s field values read only held instances: in a
+postcondition a consumed instance names its value at entry, so
+`ensures b.tag == 1` over a `b` the proof rebound and retired is refused
+rather than certified against the proof's own instance
+(`mdtests/a_proof_clause_reads_a_field_of_an_instance_it_retired.md`,
+`mdtests/a_postcondition_does_not_read_a_retired_instance.md`,
+`mdtests/a_branch_ensuring_does_not_read_a_retired_instance.md`).
+
 Inside `at(point, ...)`, a resource instance name is read in the scope it had
 at `point` where it had one there, and otherwise in the scope where `at` is
 written. A name bound inside a proof block, which ends with its block, can

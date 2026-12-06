@@ -1,5 +1,9 @@
 # A caller cannot reuse a named member consumed by a checked helper
 
+After `preserve` consumes `first`, the caller can still read the value it last
+held, `first.serial`, and sees the population count drop to zero, but
+`unfold(first)` is refused: the caller no longer owns the instance.
+
 ```c filename=helper.c
 void preserve(int32* pool) {}
 int32 run() { int32 pool = 0; preserve(&pool); return 0; }
@@ -19,12 +23,12 @@ int32 run() { ensures result == 0; } by {
     let first = fold(ticket(&pool), { serial: 1 });
     step(preserve, { member: first });
     have first.serial == 1 by close();
-    have to_integer(count(ticket(&pool))) == 1 by close();
+    have to_integer(count(ticket(&pool))) == 0 by close();
     unfold(first);
     unfold(authority(ticket(&pool)));
 }
 ```
 
 ```expect
-fail: which is not held here
+fail: resource instance is not owned here
 ```
