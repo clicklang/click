@@ -8982,7 +8982,7 @@ impl SymbolicMemory {
         self.blocks.range(first..end).next().is_some()
     }
 
-    pub(in crate::kernel) fn is_read_only_block(&self, block: &AddressBase) -> bool {
+    pub(crate) fn is_read_only_block(&self, block: &AddressBase) -> bool {
         self.blocks
             .get(block)
             .is_some_and(MemoryBlock::is_read_only)

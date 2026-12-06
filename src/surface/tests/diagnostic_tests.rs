@@ -5138,3 +5138,35 @@ fn a_search_stop_reports_the_held_goal() {
         );
     }
 }
+
+/// The refusal of a claim about a read that no store can have changed, with
+/// both reports checked for a "may have changed" hint.
+fn assert_no_history_hint(c: &str, source: &str) {
+    let error = verify_c_sources(source, &[("t.c", c)]).unwrap_err();
+    for report in [error.concise_report(), error.report()] {
+        assert!(report.contains("unclosed goal"), "{report}");
+        assert!(!report.contains("may have changed"), "{report}");
+    }
+}
+
+/// A `const` table is never written by the program: the store its history
+/// records is its initializer, so a refused claim about one of its reads says
+/// nothing about that read's history.
+#[test]
+fn a_const_table_read_gets_no_may_have_changed_hint() {
+    assert_no_history_hint(
+        "const int32 values[2] = {1, 2};\nint32 g(int32 x) {\n    int32 r = 0;\n    if (0 <= x && x < 2) {\n        r = values[x];\n    }\n    return r;\n}\n",
+        "verifying \"t.c\";\nint32 g(int32 x) {\n    ensures result >= 2;\n}\n",
+    );
+}
+
+/// A step that only records initialized bytes writes nothing, so a refused
+/// claim about a read of an initialized local array says nothing about that
+/// read's history.
+#[test]
+fn an_initialized_local_array_read_gets_no_may_have_changed_hint() {
+    assert_no_history_hint(
+        "int32 f(int32 x) {\n    int32 values[4] = {0};\n    int32 r = 0;\n    if (0 <= x && x < 4) {\n        r = values[x];\n    }\n    return r;\n}\n",
+        "verifying \"t.c\";\nint32 f(int32 x) {\n    ensures result == 1;\n}\n",
+    );
+}

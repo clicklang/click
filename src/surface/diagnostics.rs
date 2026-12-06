@@ -4357,6 +4357,11 @@ pub(super) fn describe_resource_version_mismatch(
         resource_tracker::OwnedResource::Block(block) => {
             describe_block_fact_stop(block, &stop.change, parameter_binding)
         }
+        resource_tracker::OwnedResource::Cell { pointer, .. }
+            if !stop_may_write_cell(pointer, at) =>
+        {
+            return None;
+        }
         resource_tracker::OwnedResource::Cell { pointer, bytes } => describe_cell_version_stop(
             pointer,
             AccessWidths {
@@ -4535,6 +4540,33 @@ fn recorded_store_byte_width(at: Option<&resource_tracker::ProgramPoint>) -> Opt
         }
         _ => None,
     }
+}
+
+/// Whether the step that ended a cell's known stretch can have written it.
+///
+/// A read-only block (a `const` object) is never written by the program: a
+/// store the history records into it is its initializer. A step that only
+/// records initialized bytes, with no call output, writes nothing. Either
+/// way "may have changed" would be false, so the refusal says nothing about
+/// the cell's history. Both are read from the step's own retained memory:
+/// one block lookup and the step's derivation.
+fn stop_may_write_cell(pointer: &Address, at: Option<&resource_tracker::ProgramPoint>) -> bool {
+    let Some(at) = at else {
+        return true;
+    };
+    let memory = at.seen_memory();
+    if memory.is_read_only_block(&pointer.base) {
+        return false;
+    }
+    !matches!(
+        memory.derivation().as_deref(),
+        Some(
+            crate::kernel::MemoryDerivation::ObjectInitializationRecorded {
+                call_output: None,
+                ..
+            }
+        )
+    )
 }
 
 /// One cell, and the step that ended the stretch its version was known over.
