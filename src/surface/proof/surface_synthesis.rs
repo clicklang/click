@@ -8410,13 +8410,46 @@ fn bitvector_spells_uint32(
 /// opaque symbol, is spelled `old(count(R(anchor, _, ...)))`; one a lock
 /// acquired is spelled `at(<the lock's region>.exit, count(...))`. A fact the
 /// kernel records about it, such as the bound a consumed member places on
-/// it, then has a source spelling and can be cited.
+/// it, then has a source spelling and can be cited. One exact member's entry
+/// count is spelled with every argument of the member in order,
+/// `old(count(R(a, k)))`.
 fn synthesize_population_entry_count(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
     let variable = term.written_variable()?;
+    if let Some(entry) = state.population_entry_count(*variable)
+        && let Some(member) = &entry.member
+    {
+        // A member count a lock acquired is not its entry value.
+        if entry.acquired {
+            return None;
+        }
+        let arguments = member
+            .iter()
+            .map(|value| {
+                synthesize_surface_resource_argument(
+                    value.into(),
+                    parameter_binding,
+                    state,
+                    &BTreeMap::new(),
+                )
+            })
+            .collect::<Option<Vec<_>>>()?;
+        return Some(SyntaxTerm::Old(Box::new(SyntaxTerm::ResourceCount(
+            Box::new(ResourceClause::Declared {
+                type_schema: None,
+                resource_type_arguments: Vec::new(),
+                resource_arguments: Vec::new(),
+                access: ResourceAccessMode::Own,
+                kind: ResourceKind::Token,
+                name: entry.family.to_string(),
+                arguments,
+                parameter_types: Vec::new(),
+            }),
+        ))));
+    }
     let population = state.population_with_entry_count(*variable)?;
     let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))]) =
         (population.arguments()).fixed_values::<1>()
