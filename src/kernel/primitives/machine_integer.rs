@@ -67,6 +67,12 @@ impl WrittenMachineRead {
         self.cell.load().is_registered()
     }
 
+    pub(in crate::kernel) fn is_registered_at_format(&self, format: MachineIntegerType) -> bool {
+        self.point.read_version_id().is_some()
+            && super::LoadKind::of_type(format.program_type()) == Some(self.kind)
+            && self.is_registered()
+    }
+
     /// Distinguish an old read handle from a later registration of its slot.
     pub(super) fn load_payload_id(&self) -> std::num::NonZeroUsize {
         self.cell.load().payload_id()

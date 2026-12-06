@@ -7160,11 +7160,17 @@ pub(in crate::kernel) fn refresh_scalar_local_from_memory(
 }
 
 #[test]
-fn registered_uint64_call_refresh_keeps_the_call_output_in_the_local() {
+fn registered_wide_call_refresh_keeps_the_call_output_in_the_local() {
+    for ty in [ProgramType::UInt64, ProgramType::Int64] {
+        check_registered_wide_call_refresh(ty);
+    }
+}
+
+#[cfg(test)]
+fn check_registered_wide_call_refresh(ty: ProgramType) {
     let _session = crate::kernel::VerificationSession::enter();
     let name = "registered_output";
     let cell = SymbolicMemory::local_pointer(name);
-    let ty = ProgramType::UInt64;
     let kind = LoadKind::Bits64;
     let start = ExecutionState::new().begin_function_entry_memory();
     let declared = start
@@ -7205,20 +7211,46 @@ fn registered_uint64_call_refresh_keeps_the_call_output_in_the_local() {
         panic!("initialized local");
     };
     assert_eq!(*program_type, ty);
-    let ExecutionValue::Native(ProgramValue::UInt64(word)) = &**value else {
-        panic!("retained local word");
+    let root = match &**value {
+        ExecutionValue::Native(ProgramValue::UInt64(word)) if ty == ProgramType::UInt64 => {
+            word.operand_root()
+        }
+        ExecutionValue::Shared(root) if ty == ProgramType::Int64 => root,
+        _ => panic!("retained local word"),
     };
-    let root = word.operand_root();
-    let (point, address, actual_kind) = word.written_read().unwrap().written_read_parts();
+    let Some(crate::kernel::primitives::WrittenWordSlot::Read(read, cached)) =
+        root.node().written_word_slot()
+    else {
+        panic!("registered read producer");
+    };
+    let (point, address, actual_kind) = read.written_read_parts();
     assert!(point.written_read_key() == selected.written_read_key());
     assert_eq!((address, actual_kind), (&cell, kind));
     assert_eq!(
         super::memory_loads::read_access_width(point, address, kind),
         Some(8)
     );
-    assert!(matches!(root.node().written_word_slot(),
-        Some(crate::kernel::primitives::WrittenWordSlot::Read(_, cached)) if cached.get().is_none()
-    ));
+    if ty == ProgramType::Int64 {
+        let native = read.clone().into_word();
+        let name = BindingName::from(name);
+        let descriptor = read.producer(MachineIntegerType::Int64).unwrap();
+        assert!(output.locals.holds_integer(&name, (&native).into()));
+        assert_eq!(
+            output
+                .locals
+                .names_holding_integer(&native)
+                .collect::<Vec<_>>(),
+            [&name],
+        );
+        assert_eq!(
+            output
+                .locals
+                .names_holding_kernel_integer(&descriptor)
+                .collect::<Vec<_>>(),
+            [&name],
+        );
+    }
+    assert!(cached.get().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
@@ -7275,6 +7307,18 @@ fn refresh_scalar_local_binding(
         let read =
             super::memory_loads::select_exact_scalar_cell(&version, &slot, kind, kind.byte_width())
                 .written_read(kind);
+        if format == MachineIntegerType::Int64 && read.is_registered_at_format(format) {
+            state.locals.set_retained_typed_with_all_qualifiers(
+                name,
+                ExecutionValue::Shared(KernelTerm::from_owned_machine_read(format, read)),
+                program_type,
+                object_volatile,
+                object_pointee_volatile,
+                false,
+                object_pointee_constant,
+            );
+            return;
+        }
         crate::kernel::RetainedProgramValue::from_machine_read(format, read).registered_read_value()
     } else {
         crate::kernel::eval::symbolic_load_value(&state.program_point(), &slot, program_type)
