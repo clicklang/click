@@ -2008,12 +2008,13 @@ fn loop_exit_solve_expands_invariant_conjuncts_explicitly() {
         expand_c_tactic_source_at(click_source, &[("count_to_n.c", c_source)], line, column)
             .expect("loop-exit solve should expand through explicit invariant conjuncts");
 
+    // The selected conjunct is spelled in the state that selects it, just
+    // after the loop returns: `result` is the loop's exit value of `i`.
+    assert!(expanded.contains("have result <= n by"), "{expanded}");
     assert!(
-        expanded.contains("have at(loop(0).exit, i) <= at(loop(0).exit, n) by"),
-        "{expanded}"
-    );
-    assert!(
-        expanded.contains("apply(click::integer::int32_less_equal_and_not_less_than_implies_equal(at(loop(0).exit, i), at(loop(0).exit, n)));"),
+        expanded.contains(
+            "apply(click::integer::int32_less_equal_and_not_less_than_implies_equal(result, n));"
+        ),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize()"), "{expanded}");
