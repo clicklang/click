@@ -519,6 +519,19 @@ impl KernelWrittenMachine {
         }
     }
 
+    fn wide_read(&self) -> Option<&WrittenMachineRead> {
+        if self.format.format().bits() != 128 {
+            return None;
+        }
+        let WrittenMachineSource::Expression { value, .. } = &self.source else {
+            return None;
+        };
+        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = value.as_ref() else {
+            return None;
+        };
+        Some(read)
+    }
+
     pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.source {
             WrittenMachineSource::Expression { value, .. } => value.value(),
@@ -532,13 +545,36 @@ impl KernelWrittenMachine {
 }
 impl PartialEq for KernelWrittenMachine {
     fn eq(&self, other: &Self) -> bool {
-        self.identity() == other.identity()
+        match (self.wide_read(), other.wide_read()) {
+            (Some(left), Some(right)) => {
+                let (lp, la, lk) = left.written_read_parts();
+                let (rp, ra, rk) = right.written_read_parts();
+                self.format == other.format
+                    && left.load_payload_id() == right.load_payload_id()
+                    && lp.written_read_key() == rp.written_read_key()
+                    && la.shared() == ra.shared()
+                    && la.base.block_payload() == ra.base.block_payload()
+                    && lk == rk
+            }
+            (None, None) => self.identity() == other.identity(),
+            _ => false,
+        }
     }
 }
 impl Eq for KernelWrittenMachine {}
 impl Hash for KernelWrittenMachine {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.identity().hash(state);
+        if let Some(read) = self.wide_read() {
+            let (point, address, kind) = read.written_read_parts();
+            self.format.hash(state);
+            read.load_payload_id().hash(state);
+            point.written_read_key().hash(state);
+            address.shared().hash(state);
+            address.base.block_payload().hash(state);
+            kind.hash(state);
+        } else {
+            self.identity().hash(state);
+        }
     }
 }
 

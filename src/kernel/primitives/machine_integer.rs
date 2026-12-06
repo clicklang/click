@@ -67,6 +67,11 @@ impl WrittenMachineRead {
         self.cell.load().is_registered()
     }
 
+    /// Distinguish an old read handle from a later registration of its slot.
+    pub(super) fn load_payload_id(&self) -> std::num::NonZeroUsize {
+        self.cell.load().payload_id()
+    }
+
     pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
         (self.cell.load().clone(), self.kind)
     }
