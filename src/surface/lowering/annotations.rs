@@ -9682,7 +9682,10 @@ impl AnnotationLowerer<'_> {
         // `program::name` is the binding the program resolves at the point
         // read: a live local that hides a parameter of that spelling, such
         // as a Rust `let bytes = ...` shadowing a slice parameter. One lookup.
+        // A theorem's own parameter is the clause's binder, not a program
+        // name: it names the application's argument.
         if let crate::kernel::BindingName::Named(source) = &name
+            && !self.click_parameter_types.contains_key(source.as_str())
             && let Some(state) = environment.reference_state.as_ref().or(
                 if matches!(environment.current_point, SpecPoint::Current) {
                     self.local_type_state
