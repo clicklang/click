@@ -5916,13 +5916,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                     continue;
                                 }
 
-                                if matches!(tactic, ProofTactic::UnfoldProposition(_))
-                                    && !matches!(outcome, FunctionOutcome::Return { .. })
-                                {
-                                    return Err(ClickError::new(format!(
-                                        "`{proof_label}` path {path_index}, tactic {tactic_index}: predicate unfolding requires a return outcome"
-                                    )));
-                                }
                                 let step = SourceContext::PostExecution
                                     .leaf_step(tactic)
                                     .expect("a post-execution leaf converts to its checked step");
