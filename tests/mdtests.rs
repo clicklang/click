@@ -1866,7 +1866,10 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// constructor literal its field cannot hold, a generic constructor nothing
 /// fixes the type of, a cast of an Integer function's application,
 /// `to_integer` of a rigid type parameter's value and an Integer binder
-/// passed for a C parameter are refused as lowering refuses them.
+/// passed for a C parameter are refused as lowering refuses them. A C name
+/// nothing binds is unbound in an Integer position as in a native one, and a
+/// `match` over an arm binding outside its arm is refused with its
+/// scrutinee.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1892,6 +1895,9 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "a_resource_fact_over_a_pure_value_cast_is_a_type_error.md",
         "algebraic_generic_theorem_rejects_type_specific_operation.md",
         "unfold_function_integer_rejects_machine_argument.md",
+        "an_unfolded_match_names_its_arm_bindings.md",
+        "unfold_function_integer_unbound.md",
+        "loop_decreases_model_function_must_decrease.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
