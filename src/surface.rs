@@ -7699,6 +7699,37 @@ impl ProofTactic {
             _ => Vec::new(),
         }
     }
+
+    /// The proof names this tactic binds for the tactics after it in its
+    /// script. A `match` arm's field bindings are scoped to that arm and are
+    /// not listed here.
+    pub(crate) fn introduced_names(&self) -> Vec<&str> {
+        match self {
+            Self::StepBind(name) | Self::IntroAs(name) => vec![name],
+            Self::IntroBinder(binder) => binder.written().into_iter().collect(),
+            Self::StepCall(call) | Self::UserTactic(call) => call
+                .result()
+                .into_iter()
+                .chain(call.produced().iter().map(CallBinderBinding::instance))
+                .collect(),
+            Self::StepProved { step, .. } => step.introduced_names(),
+            Self::UnfoldWitnesses { names, .. } => {
+                names.iter().map(|(_, name)| name.as_str()).collect()
+            }
+            Self::LetSatisfy(binding) => binding
+                .bindings
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect(),
+            Self::Choose(choice) => vec![&choice.name],
+            Self::Induct {
+                parameter,
+                hypothesis,
+            } => vec![parameter, hypothesis],
+            Self::Synthetic(inner) => inner.introduced_names(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 impl ProofTactic {
