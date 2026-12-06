@@ -27,8 +27,9 @@ void write_other(int32 p[], int32 n, int32 i, int32 j, int32 k) {
     requires i != k;
     ensures p[j] == old(p[i]);
 } by {
+    mark entry;
     step();
-    have p[i] == at(statement(0).entry, p[i]) by {
+    have p[i] == at(entry, p[i]) by {
         have separate(memory(p[k]), memory(p[i])) by {
             apply(click::separation::separate_elements(p, k, i));
         }
@@ -37,9 +38,9 @@ void write_other(int32 p[], int32 n, int32 i, int32 j, int32 k) {
         }
         preserve(memory(p[i]), statement(0));
     }
-    have p[j] == at(statement(0).entry, p[i]) by {
+    have p[j] == at(entry, p[i]) by {
         rewrite(j, i);
-        deduce(p[i] == at(statement(0).entry, p[i]));
+        deduce(p[i] == at(entry, p[i]));
     }
 }
 ```

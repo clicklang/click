@@ -53,6 +53,7 @@ int32 caller(struct arena* arena, struct region* first, struct region* second) {
     requires second->arena == arena;
     ensures result == 0;
 } by {
+    mark m;
     step();
     have second->arena == arena by {
         close();
@@ -65,13 +66,13 @@ int32 caller(struct arena* arena, struct region* first, struct region* second) {
         rewrite(second->arena, arena);
         close();
     }
-    have second->arena->data == at(statement(0).entry, second->arena->data) by {
+    have second->arena->data == at(m, second->arena->data) by {
         close();
     }
-    have at(statement(0).entry, second->arena->data) == at(statement(0).entry, first->arena->data) by {
+    have at(m, second->arena->data) == at(m, first->arena->data) by {
         close();
     }
-    have first->arena->data == at(statement(0).entry, first->arena->data) by {
+    have first->arena->data == at(m, first->arena->data) by {
         close();
     }
 }

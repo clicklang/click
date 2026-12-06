@@ -67,6 +67,7 @@ int32 restricted(struct box* b) {
     ensures result == 0 implies st.live == 1;
 } by {
     step();
+    mark m;
     step(pick, { st: st });
     step();
     branch {
@@ -74,14 +75,14 @@ int32 restricted(struct box* b) {
             have got == 0 by {
                 close();
             }
-            have at(statement(1).entry, st.live) == 1 by {
+            have at(m, st.live) == 1 by {
                 close();
             }
             have st.live == 1 by {
                 deduce(
-                    to_integer(st.live) == to_integer(at(statement(1).entry, st.live) + got),
+                    to_integer(st.live) == to_integer(at(m, st.live) + got),
                     got == 0,
-                    at(statement(1).entry, st.live) == 1
+                    at(m, st.live) == 1
                 );
             }
             step();

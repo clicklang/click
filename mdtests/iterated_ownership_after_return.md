@@ -32,9 +32,10 @@ int32 pick_slot(uint8* data, int32* free_slots, int32 capacity) {
     requires free_slots[0] == 1;
     ensures result == 0;
 } by {
+    mark args;
     step();
     unfold(arena_slots(data, free_slots, capacity));
-    unfold(at(statement(0).entry, arena_slots(data, free_slots, capacity))[result]);
+    unfold(at(args, arena_slots(data, free_slots, capacity))[result]);
     fold(arena_slots(data, free_slots, capacity)[result]);
     fold(arena_slots(data, free_slots, capacity));
     close();
@@ -48,9 +49,10 @@ uint8* package(uint8* data, int32* free_slots, int32 capacity) {
     produces arena_slots(result, free_slots, capacity);
     ensures result == data;
 } by {
+    mark args;
     step();
     fold(arena_slots(result, free_slots, capacity)[..]);
-    unfold(at(statement(0).entry, arena_slots(data, free_slots, capacity))[..]);
+    unfold(at(args, arena_slots(data, free_slots, capacity))[..]);
     fold(arena_slots(result, free_slots, capacity)[..]);
     fold(arena_slots(result, free_slots, capacity));
     close();

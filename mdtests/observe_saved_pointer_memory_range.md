@@ -44,10 +44,11 @@ int32 update_bounds(struct box* box, int32 n) {
 } by {
     step();
     step();
+    mark saved;
     step();
     step_until(function.exit);
-    have at(statement(2).entry, count) == n by { close(); }
-    observe(at(statement(2).entry, memory(box->data[0..count])));
+    have at(saved, count) == n by { close(); }
+    observe(at(saved, memory(box->data[0..count])));
     have viewable(at(function.entry, memory(box->data[0..n]))) by { close(); }
     close();
 }

@@ -139,7 +139,7 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
         initialize by { close(); }
         maintain by {
             observe(visited[0..n]);
-            let iter = statement(1).statement(0).entry;
+            mark iter;
             let previous = obtain(exists (previous: Nat) { walk(next, from, previous) == cur });
             have at(iter, forall (k: int32) {
                 0 <= k and k < n implies 0 <= next[k] and next[k] < n
