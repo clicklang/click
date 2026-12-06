@@ -337,8 +337,40 @@ impl SpecValue {
                 op != ComparisonOperator::NotEqual,
             )));
         }
-        if let (Some((format, left)), Some((right_format, right))) =
-            (self.machine(), right.machine())
+        // Compare an unsuffixed literal with a retained UInt64 through the
+        // same unsigned promotion as the native comparison. The wider operand
+        // may contain a logical read that has no public UInt64 admission.
+        let promoted_literal =
+            |wide: &Self, literal: Option<(MachineIntegerType, MachineOperandView<'_>)>| {
+                if wide.shared().is_none()
+                    || wide.program_type() != ProgramType::UInt64
+                    || wide.is_pointer_integer()
+                {
+                    return None;
+                }
+                let (MachineIntegerType::Int32, literal) = literal? else {
+                    return None;
+                };
+                let (MachineIntegerType::Int32, bits) = literal.written_literal_bits()? else {
+                    return None;
+                };
+                Some(OldMachineTerm::uint64_from_int32(OldMachineTerm::constant(
+                    bits as u32,
+                )))
+            };
+        let left_operand = self.machine();
+        let right_operand = right.machine();
+        let promoted_left = promoted_literal(right, left_operand);
+        let promoted_right = promoted_literal(self, right_operand);
+        let left_operand = promoted_left
+            .as_ref()
+            .map(|word| (MachineIntegerType::UInt64, MachineOperandView::Old(word)))
+            .or(left_operand);
+        let right_operand = promoted_right
+            .as_ref()
+            .map(|word| (MachineIntegerType::UInt64, MachineOperandView::Old(word)))
+            .or(right_operand);
+        if let (Some((format, left)), Some((right_format, right))) = (left_operand, right_operand)
             && format == right_format
             && (matches!(
                 format,
