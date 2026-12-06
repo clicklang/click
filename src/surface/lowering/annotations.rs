@@ -2863,6 +2863,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     expression: &SyntaxTerm,
     array_element_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
+    current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
@@ -2885,6 +2886,8 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
         opaque_click_functions,
         pointer_element_widths,
     );
+    // Arguments resolve names in the scope a goal at this point does.
+    lowerer.local_type_state = current_state;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     lowerer.capture_referenced_names =
@@ -2900,6 +2903,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
     expression: &SyntaxTerm,
     array_element_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
+    current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     result: Option<FixedStateResult<'_>>,
@@ -2911,6 +2915,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression(
         expression,
         array_element_types,
         entry_state,
+        current_state,
         entry_values,
         current_values,
         &PersistentBinderMap::default(),
@@ -2933,6 +2938,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
     expression: &SyntaxTerm,
     array_element_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
+    current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -2955,6 +2961,8 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
         opaque_click_functions,
         pointer_element_widths,
     );
+    // Arguments resolve names in the scope a goal at this point does.
+    lowerer.local_type_state = current_state;
     let mut context = context;
     let mut referenced_names = BinderSet::new();
     crate::surface::lowering::collect_contract_expression_referenced_binders(
@@ -3061,6 +3069,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
     expression: &SyntaxTerm,
     array_element_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
+    current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     result: Option<FixedStateResult<'_>>,
@@ -3073,6 +3082,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression(
         expression,
         array_element_types,
         entry_state,
+        current_state,
         entry_values,
         current_values,
         Default::default(),
@@ -3089,6 +3099,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
     expression: &SyntaxTerm,
     array_element_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
+    current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
@@ -3102,6 +3113,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
         expression,
         array_element_types,
         entry_state,
+        current_state,
         entry_values,
         current_values,
         algebraic_values,
@@ -3119,6 +3131,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     expression: &SyntaxTerm,
     array_element_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
+    current_state: Option<&ExecutionState>,
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
@@ -3141,6 +3154,8 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
         opaque_click_functions,
         pointer_element_widths,
     );
+    // Arguments resolve names in the scope a goal at this point does.
+    lowerer.local_type_state = current_state;
     context.algebraic_values = algebraic_values;
     // Capture only bindings mentioned by this argument. Reserve their Integer
     // identities before a nested fold or function allocates fresh binders.
