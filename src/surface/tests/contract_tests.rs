@@ -3558,6 +3558,41 @@ fn a_member_entry_count_raises_with_its_arguments() {
     }
 }
 
+/// A generic predicate's instance raises by its source name, as a generic
+/// function call does: unfolding `same(value, value)` holds
+/// `same::<int32>(value, value)`, which raises as `same(value, value)` and
+/// lowers back. The raiser used to spell the instance name, which Surface
+/// cannot parse ("unknown predicate `same::<int32>`").
+#[test]
+fn a_generic_predicate_instance_raises_by_its_source_name() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/algebraic_generic_functions.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let instances = lines
+        .iter()
+        .filter(|line| line.contains("same::<int32>(value, value)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !instances.is_empty(),
+        "the predicate instance is audited: {lines:#?}"
+    );
+    for line in &instances {
+        let raised = line.split('\t').nth(7).unwrap_or_default();
+        assert!(
+            line.starts_with("same\t")
+                && raised.contains("same(value, value)")
+                && !raised.contains("::<"),
+            "the predicate instance round-trips by its source name: {line}"
+        );
+    }
+}
+
 /// A fact that raised keeps no reason from a raising route it did not need.
 /// The segment copy's invariant goal raises `old(*&src[..])` after the
 /// pointer route for `src + i` gave up, and its audit row used to carry that
