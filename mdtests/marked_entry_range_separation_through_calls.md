@@ -43,7 +43,6 @@ uint64 probe(struct Slice dst, const uint8* src, uint64 n) {
     views src[0..n];
     ensures result == old(dst.size);
 } by {
-    mark inputs;
     step_until(call(length, 0).entry);
     step();
     have separate(memory(at(call(data, 0).exit, call(data, 0).result)[0u64..call(length, 0).result]), memory(src[0..n])) by {

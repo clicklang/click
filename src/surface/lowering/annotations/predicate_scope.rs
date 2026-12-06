@@ -90,6 +90,9 @@ impl TypeScope for PredicateScope<'_> {
             .to_kernel_type();
         matches!(ty, ProgramType::Parameter(_)).then_some(ty)
     }
+    fn binds_value(&self, _: &dyn crate::surface::binders::BinderKey) -> bool {
+        false
+    }
     fn program_binding_click_type(
         &self,
         name: &dyn crate::surface::binders::BinderKey,

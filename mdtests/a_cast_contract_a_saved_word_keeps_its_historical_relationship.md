@@ -17,12 +17,11 @@ int32 read_packed(unsigned long* slot, struct node* p) {
     owns *slot;
     views p->value;
 } by {
-    mark before;
     step();
     have separate(statement(0).region(0).footprint, memory(*slot)) by {
         deduce();
     }
-    have *(slot as (int32 **)) == at(before, *(slot as (int32 **))) by {
+    have *(slot as (int32 **)) == at(statement(0).entry, *(slot as (int32 **))) by {
         preserve(memory(*slot), statement(0).region(0));
     }
     have ((*slot & ~1) as (struct node *)) == p by {

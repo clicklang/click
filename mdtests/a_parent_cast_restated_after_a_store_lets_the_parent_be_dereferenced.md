@@ -112,36 +112,34 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
                     unfold(n);
                     unfold(u);
                     have separate(memory(o->__rb_parent_color), memory(g->__rb_parent_color)) by { close(); }
-                    mark before_store;
                     step();
                     have separate(statement(0).footprint, memory(g->__rb_parent_color)) by {
                         deduce(separate(memory(o->__rb_parent_color), memory(g->__rb_parent_color)));
                     }
-                    have *((&g->__rb_parent_color) as (int32 **)) == at(before_store, *((&g->__rb_parent_color) as (int32 **))) by {
+                    have *((&g->__rb_parent_color) as (int32 **)) == at(statement(0).entry, *((&g->__rb_parent_color) as (int32 **))) by {
                         preserve(memory(g->__rb_parent_color), statement(0));
                     }
                     have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == xid by {
-                        have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(before_store, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
-                            rewrite(g->__rb_parent_color, at(before_store, g->__rb_parent_color));
+                        have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(statement(0).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
+                            rewrite(g->__rb_parent_color, at(statement(0).entry, g->__rb_parent_color));
                             close();
                         }
-                        rewrite(((g->__rb_parent_color & ~3) as (struct rb_node *)), at(before_store, ((g->__rb_parent_color & ~3) as (struct rb_node *))));
+                        rewrite(((g->__rb_parent_color & ~3) as (struct rb_node *)), at(statement(0).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))));
                         close();
                     }
-                    mark before_local;
                     step();
                     have separate(statement(1).region(0).footprint, memory(g->__rb_parent_color)) by {
                         deduce();
                     }
-                    have *((&g->__rb_parent_color) as (int32 **)) == at(before_local, *((&g->__rb_parent_color) as (int32 **))) by {
+                    have *((&g->__rb_parent_color) as (int32 **)) == at(statement(1).entry, *((&g->__rb_parent_color) as (int32 **))) by {
                         preserve(memory(g->__rb_parent_color), statement(1).region(0));
                     }
                     have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == xid by {
-                        have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(before_local, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
-                            rewrite(g->__rb_parent_color, at(before_local, g->__rb_parent_color));
+                        have ((g->__rb_parent_color & ~3) as (struct rb_node *)) == at(statement(1).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))) by {
+                            rewrite(g->__rb_parent_color, at(statement(1).entry, g->__rb_parent_color));
                             close();
                         }
-                        rewrite(((g->__rb_parent_color & ~3) as (struct rb_node *)), at(before_local, ((g->__rb_parent_color & ~3) as (struct rb_node *))));
+                        rewrite(((g->__rb_parent_color & ~3) as (struct rb_node *)), at(statement(1).entry, ((g->__rb_parent_color & ~3) as (struct rb_node *))));
                         close();
                     }
                     step();

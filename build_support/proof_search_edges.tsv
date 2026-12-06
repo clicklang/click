@@ -581,8 +581,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_fo
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_forall_solve_closure	try_solve_closure_with_surfaces	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_or_solve_closure	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_or_solve_closure	try_solve_closure_with_surfaces	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_predicate_solve_closure	driver	2
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_predicate_solve_closure	try_solve_closure_with_surfaces	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_predicate_solve_closure	driver	6
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_predicate_solve_closure	try_solve_closure_with_surfaces	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_solve_closure_with_surfaces	try_constructor_witness_exists_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_solve_closure_with_surfaces	try_implication_solve_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_structural_solve_closure_with_surfaces	try_structural_and_solve_closure	1

@@ -30,7 +30,10 @@ int32 byte_slice_range_predicates(uint8 p[], int32 n) {
         let found = obtain(exists (found: uint64) {
             0u64 <= found and found < n as uint64 and p[found] == 'x'
         });
-        witness(found);
+        have (0u64..n as uint64).any(|k| { p[k] == 'x' }) by {
+            witness(found);
+            close();
+        }
         close();
     }
 

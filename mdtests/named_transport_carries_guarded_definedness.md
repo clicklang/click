@@ -19,7 +19,6 @@ void fill_t(uint8* dst) {
     ensures bytes::all_equal(dst, 0u64, 4u64, 7u8);
 } by {
     step();
-    mark filled;
     step(); step();
     have (0u64..4u64).all(|k| { defined(dst[k]) and dst[k] == 7 }) by {
         intro() {
@@ -29,10 +28,10 @@ void fill_t(uint8* dst) {
             have separate(statement(1).footprint, memory(dst[k])) by {
                 deduce(separate(memory(dst[4u64]), memory(dst[k])));
             }
-            have at(statement(1).exit, dst[k]) == at(filled, dst[k]) by {
+            have at(statement(1).exit, dst[k]) == at(statement(1).entry, dst[k]) by {
                 preserve(memory(dst[k]), statement(1));
             }
-            instantiate(at(filled,
+            instantiate(at(statement(1).entry,
                 (0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 })), k);
             have at(statement(1).exit, defined(dst[k])) by {
                 preserve(memory(dst[k]), statement(1));
@@ -44,10 +43,13 @@ void fill_t(uint8* dst) {
     }
     have bytes::all_equal(dst, 0u64, 4u64, 7u8) by {
         unfold(bytes::all_equal(dst, 0u64, 4u64, 7u8));
-        intro() {
-            instantiate((0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 }), k);
-            close();
+        have (0u64..4u64).all(|k| { dst[k] == 7u8 }) by {
+            intro() {
+                instantiate((0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 }), k);
+                close();
+            }
         }
+        close();
     }
     close();
 }

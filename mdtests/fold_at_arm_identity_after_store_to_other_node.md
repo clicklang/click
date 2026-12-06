@@ -61,18 +61,17 @@ void roundtrip(struct node* p, struct node* q) {
             let { left: l, right: r } = unfold(t);
             have separate(memory((&q->tag)[0..1]), memory(id->left));
             have separate(memory((&q->tag)[0..1]), memory(id->right));
-            mark before_store;
             step();
             have separate(statement(0).footprint, memory(id->left)) by {
                 deduce(separate(memory((&q->tag)[0..1]), memory(id->left)));
             }
-            have id->left == at(before_store, id->left) by {
+            have id->left == at(statement(0).entry, id->left) by {
                 preserve(memory(id->left), statement(0));
             }
             have separate(statement(0).footprint, memory(id->right)) by {
                 deduce(separate(memory((&q->tag)[0..1]), memory(id->right)));
             }
-            have id->right == at(before_store, id->right) by {
+            have id->right == at(statement(0).entry, id->right) by {
                 preserve(memory(id->right), statement(0));
             }
             let t = fold(tree(id), { model: Tree::Node(id, lm, rm), left: l, right: r });

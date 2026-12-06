@@ -97,7 +97,7 @@ impl ConditionFacts {
         truth: bool,
     ) -> Option<Proposition> {
         let (source, value) = self.admitted_condition(query)?;
-        (value == truth).then(|| Proposition::ConditionIs(source.clone(), truth))
+        (value == truth).then(|| Proposition::condition_is(source.clone(), truth))
     }
 
     fn atomic_fact(&self, identity: ConditionIdentity<'_>) -> Option<(&StoredConditionTerm, bool)> {

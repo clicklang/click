@@ -90,9 +90,8 @@ void recycle(int32* data, int32* occupied, int32 capacity, int32 a, int32 b) {
         deduce(to_integer(a + 1) < to_integer(b), to_integer(a + 1) == to_integer(a) + 1);
     }
     apply(separation::separate_elements(occupied, a, b));
-    mark write;
     step();
-    have at(write, separate(statement(1).footprint, memory(occupied[b]))) by {
+    have at(statement(1).entry, separate(statement(1).footprint, memory(occupied[b]))) by {
         close();
     }
     have occupied[b] == at(statement(1).entry, occupied[b]) by {

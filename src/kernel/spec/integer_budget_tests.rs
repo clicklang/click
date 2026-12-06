@@ -603,6 +603,7 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
         exact: false,
     }));
     let expression = SpecIntegerExpression::RangeFold {
+        names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
             start: Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(4),
@@ -668,6 +669,7 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
         exact: false,
     }));
     let expression = SpecIntegerExpression::RangeFold {
+        names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
             start: Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(0),

@@ -449,7 +449,14 @@ fn validate_scoped_integer_proposition_one(
                     );
             let has_lambda = contains_scoped_expression_shape(left, ScopedExpressionShape::Lambda)
                 || contains_scoped_expression_shape(right, ScopedExpressionShape::Lambda);
+            // The kind scan gives a conditional with a C-valued branch no
+            // kind, so it cannot tell an Integer branch beside a C one;
+            // the scoped pass types each branch and refuses that mix.
+            let has_untyped_conditional = (left_kind.is_none() || right_kind.is_none())
+                && (contains_scoped_expression_shape(left, ScopedExpressionShape::Conditional)
+                    || contains_scoped_expression_shape(right, ScopedExpressionShape::Conditional));
             if !has_lambda
+                && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
                 && (!check_operands || has_algebraic_match)
             {
@@ -887,6 +894,7 @@ enum ScopedExpressionShape {
     Lambda,
     RangeFold,
     AlgebraicMatch,
+    Conditional,
 }
 
 fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpressionShape) -> bool {
@@ -983,7 +991,8 @@ fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpres
             else_branch,
             ..
         } => {
-            contains_scoped_expression_shape(then_branch, shape)
+            shape == ScopedExpressionShape::Conditional
+                || contains_scoped_expression_shape(then_branch, shape)
                 || contains_scoped_expression_shape(else_branch, shape)
         }
         SyntaxTerm::Let { value, body, .. } => {
@@ -4082,6 +4091,24 @@ pub(super) fn infer_contract_expression_type(
         )),
         SyntaxTerm::MemoryLoad { value_type, .. } => Ok((*value_type != ProgramType::Void)
             .then(|| generics::interface_type_from_program_type(*value_type))),
+        // A cast of an operand with no C form, such as a recorded call
+        // result, has no C operand to check here. A scalar cast has its
+        // target's type; a pointer cast's operand checks need a C operand.
+        SyntaxTerm::CUnary {
+            operand,
+            lowered: ProgramExpression::Cast { target_type, .. },
+        } if crate::surface::lowering::contract_expression_as_program_expression(operand)
+            .is_none() =>
+        {
+            if target_type.is_pointer() {
+                return Err(ClickError::new(format!(
+                    "a pointer cast in {context} checks its operand as a C expression, and `{}` has none",
+                    crate::surface::diagnostics::describe_contract_expression(operand)
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+            Ok(interface_type_from_program_type(target_type))
+        }
         SyntaxTerm::QualifiedC {
             lowered: expression,
             ..

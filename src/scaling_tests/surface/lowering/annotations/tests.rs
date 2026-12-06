@@ -64,6 +64,11 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
             "used".into(),
         ))))),
     );
+    // The current locals' declared types, as a proof's current state gives
+    // them.
+    let current_type_state = ExecutionState::new()
+        .with_local("used", int32(9))
+        .with_local("late", int32(3));
     let mut costs = Vec::new();
     for size in [16, 64, 256, 1024] {
         let mut state = ExecutionState::new().with_local("used", int32(2));
@@ -84,6 +89,7 @@ fn proposition_state_selection_matches_full_context_without_unrelated_bindings()
             BTreeSet::new(),
             BTreeMap::new(),
         );
+        lowerer.local_type_state = Some(&current_type_state);
         let reference = lowerer
             .click_proposition_to_spec_proposition(&proposition, &context)
             .unwrap();
@@ -255,5 +261,103 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
             }
         }
         assert!(costs.iter().max().unwrap() <= &64);
+    }
+}
+
+/// A bare `b.f` in a fixed-state proof clause, where the current state no
+/// longer holds `b` but the path retired it, reads the value `b` last held:
+/// one held lookup and one retired lookup, flat as the state holds and
+/// retires more unrelated instances. A held instance keeps its projection.
+#[test]
+fn a_bare_read_of_a_retired_instance_ignores_other_held_and_retired_instances() {
+    use crate::kernel::{
+        Address, AddressBase, AddressOffset, InstanceId, OldMachineTerm, PureFactContext, Resource,
+        ResourceContext, ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+    };
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let schema = ResourceFieldSchema::new(vec![(
+        "value".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let instance = |identity: u64, value: u32| {
+        let pointer = Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(identity + 50_000)), 4),
+        );
+        ResourceInstance::new(
+            InstanceId::from_variable(Variable(identity)),
+            "cell".into(),
+            vec![ProgramValue::pointer(pointer).into()].into(),
+            schema.clone(),
+            vec![int32(value).into()].into(),
+        )
+        .unwrap()
+    };
+    let access = |identity: u64| ResourceFieldAccess {
+        owner: "b".into(),
+        resource_name: "cell".into(),
+        identity: InstanceId::from_variable(Variable(identity)).into(),
+        children: vec![],
+        field: "value".into(),
+        field_index: 0,
+        click_type: Some(ClickType::Program(InterfaceType::Int32)),
+        point_scope: crate::surface::PointScope::Lexical,
+    };
+    let assumptions = PureFactContext::new();
+    let entry = ExecutionState::new();
+    let retained_states = RecordedStates::new();
+    let mut samples = Vec::new();
+    for size in [16, 32, 64, 128] {
+        let mut resources = ResourceContext::new();
+        for identity in 10_000..10_000 + size {
+            let retired = ResourceFact::own(Resource::Instance(instance(identity, 1)));
+            resources = resources
+                .unchecked_with_fact(retired.clone())
+                .without_fact_incrementally(&retired, &assumptions)
+                .unwrap();
+            resources = resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(
+                instance(identity + size, 2),
+            )));
+        }
+        let target = ResourceFact::own(Resource::Instance(instance(1, 7)));
+        resources = resources
+            .unchecked_with_fact(target.clone())
+            .without_fact_incrementally(&target, &assumptions)
+            .unwrap();
+        let state = ExecutionState::new().with_resource_context(resources);
+        let (mut lowerer, context) = fixed_state_elaboration(
+            BTreeMap::new(),
+            BTreeMap::new(),
+            &entry,
+            ProgramValueBindings::default(),
+            ProgramValueBindings::default(),
+            None,
+            &retained_states,
+            SpecDefinitions::new(&predicates, &functions),
+            BTreeSet::new(),
+            BTreeMap::new(),
+        );
+        lowerer.local_type_state = Some(&state);
+        let held = access(10_000 + size);
+        assert!(
+            lowerer
+                .retired_bare_resource_field(held.identity, &held, &context)
+                .is_none(),
+            "a held instance keeps its projection"
+        );
+        let retired = access(1);
+        let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
+            lowerer.retired_bare_resource_field(retired.identity, &retired, &context)
+        });
+        assert!(
+            matches!(value, Some(AlgebraicValue::Program(value)) if value == int32(7)),
+            "the retired instance's last value"
+        );
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] + 16, "{samples:?}");
     }
 }

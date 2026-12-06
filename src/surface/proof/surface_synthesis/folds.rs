@@ -164,8 +164,10 @@ pub(in crate::surface::proof) fn raise_fold(
         fold.result_type() == &KernelType::Integer,
         fold.accumulator,
         fold.item,
+        [fold.names[0].as_str(), fold.names[1].as_str()],
         fold.arguments.each_ref(),
         |term| raise_kernel_term(term, parameter_binding, state, bound_variables),
+        |name| super::written_binder_name_is_free(name, parameter_binding, state, bound_variables),
     )
 }
 
@@ -184,8 +186,10 @@ fn raise_parts<T>(
     integer_result: bool,
     accumulator_id: Variable,
     item_id: Variable,
+    written: [Option<&str>; 2],
     arguments: [&T; 4],
     recurse: impl Fn(&T) -> Option<SyntaxTerm>,
+    name_is_free: impl Fn(&str) -> bool,
 ) -> Option<SyntaxTerm> {
     scope(|| {
         let [start, end, initial, body] = arguments;
@@ -197,8 +201,10 @@ fn raise_parts<T>(
         } else {
             initial
         };
-        let accumulator = marker();
-        let item = marker();
+        let accumulator = written_or_fresh(written[0], &name_is_free);
+        let item = written_or_fresh(written[1], |name| {
+            name_is_free(name) && accumulator.written() != Some(name)
+        });
         let body = {
             let _acc = Binding::enter(
                 (

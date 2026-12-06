@@ -732,7 +732,6 @@ struct rb_root* root, int32 color) {
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color)); close();
             }
-            mark words;
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
@@ -781,7 +780,6 @@ struct rb_root* root, int32 color) {
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color)); close();
             }
-            mark words;
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
@@ -835,7 +833,6 @@ struct rb_root* root, int32 color) {
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color)); close();
             }
-            mark words;
             have ctx_node_is(d.model, parent) == 1;
             let { links: incoming, frame: outer_frame } = detach_erase_links(old, parent, root, { before: d });
             let { updated: linked } = step(__rb_change_child, { links: incoming });
@@ -1364,7 +1361,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
         invariant rb_inorder(plug(c.model, t.model)) == rb_inorder(plug(old(c.model), RbTree::Empty));
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(1).statement(0).entry;
             match c.model {
                 Context::Top => { close(); },
                 Context::Right(id, above, pc, sm, um) => {
@@ -1475,10 +1472,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), srm); close(); }
                                                     apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                     let { right: cl, left: cr } = unfold(sr);
-                                                    mark black_child_guard;
                                                     step(); // The owned black child's tag satisfies the guard.
-                                                    have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                    have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                    have tmp1->rb_left == at(statement(1).statement(1).statement(14).entry, tmp1->rb_left) by close();
+                                                    have tmp1->rb_right == at(statement(1).statement(1).statement(14).entry, tmp1->rb_right) by close();
                                                     let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, crm, clm), right: cl, left: cr });
                                                     have rs.model == srm by { rewrite(srm, RbTree::Node(cid, cp, cc, crm, clm)); close(); }
                                                 },
@@ -1500,10 +1496,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), slm); close(); }
                                                     apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                     let { right: cl, left: cr } = unfold(sl);
-                                                    mark black_child_guard;
                                                     step(); // The owned black child's tag satisfies the guard.
-                                                    have tmp2->rb_left == at(black_child_guard, tmp2->rb_left) by close();
-                                                    have tmp2->rb_right == at(black_child_guard, tmp2->rb_right) by close();
+                                                    have tmp2->rb_left == at(statement(1).statement(1).statement(14).statement(1).entry, tmp2->rb_left) by close();
+                                                    have tmp2->rb_right == at(statement(1).statement(1).statement(14).statement(1).entry, tmp2->rb_right) by close();
                                                     let ls = fold(rb_at(tmp2), { model: RbTree::Node(cid, cp, cc, crm, clm), right: cl, left: cr });
                                                     have ls.model == slm by { rewrite(slm, RbTree::Node(cid, cp, cc, crm, clm)); close(); }
                                                 },
@@ -1526,7 +1521,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             }
                                             have id->rb_left == sid by close();
                                             have id->rb_right == node by close();
-                                            mark before_sibling_flip;
                                             step(); // Recolor the sibling red, preserving its parent.
                                             unfold(saved_parent_tag);
                                             have parent->__rb_parent_color == id->__rb_parent_color by { rewrite(parent, id); close(); }
@@ -1553,7 +1547,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have parent->__rb_parent_color == address(above) by {
                                                         rewrite(parent->__rb_parent_color, address(above) + (parent->__rb_parent_color & 1)); rewrite((parent->__rb_parent_color & 1), 0); close();
                                                     }
-                                                    mark red_flip;
+                                                    let red_flip = statement(1).statement(1).statement(14).statement(1).statement(1).entry;
                                                     have at(red_flip, parent->__rb_parent_color) == address(above) by close();
                                                     have parent->__rb_parent_color == id->__rb_parent_color by { rewrite(parent, id); close(); }
                                                     have (id->__rb_parent_color & 1) == 0 by {
@@ -1666,15 +1660,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     unfold(moving_parent_tag);
                                                     have node == id by close();
                                                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
-                                                    mark decode_parent;
                                                     step(); step(); // Decode and assign the new parent.
-                                                    have parent == at(decode_parent, ((node->__rb_parent_color & ~3) as (struct rb_node *))) by deduce(parent == at(decode_parent, ((node->__rb_parent_color & ~3) as (struct rb_node *))));
+                                                    have parent == at(statement(1).statement(1).statement(14).statement(1).statement(1).statement(2).entry, ((node->__rb_parent_color & ~3) as (struct rb_node *))) by deduce(parent == at(statement(1).statement(1).statement(14).statement(1).statement(1).statement(2).entry, ((node->__rb_parent_color & ~3) as (struct rb_node *))));
                                                     have node == id;
                                                     have parent == above;
                                                     have id->__rb_parent_color == address(above) + (id->__rb_parent_color & 1) by {
                                                         rewrite((id->__rb_parent_color & 1), color_bit(Color::Black)); unfold(color_bit(Color::Black)); close();
                                                     }
-                                                    mark parent_fold;
+                                                    let parent_fold = statement(1).statement(1).statement(14).statement(1).statement(1).statement(3).entry;
                                                     have at(parent_fold, nt.model) == nt.model by close();
                                                     let sub = fold(rb_at(id), { model: RbTree::Node(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), nt.model), right: nt, left: sn });
                                                     have sub.model == RbTree::Node(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), at(parent_fold, nt.model)) by close();
@@ -1765,10 +1758,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), srm); close(); }
                                                     apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                     let { right: cl, left: cr } = unfold(sr);
-                                                    mark black_child_guard;
                                                     step(); // The owned black child's tag satisfies the guard.
-                                                    have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                    have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                    have tmp1->rb_left == at(statement(1).statement(1).statement(14).entry, tmp1->rb_left) by close();
+                                                    have tmp1->rb_right == at(statement(1).statement(1).statement(14).entry, tmp1->rb_right) by close();
                                                     let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, crm, clm), right: cl, left: cr });
                                                     have rs.model == srm by { rewrite(srm, RbTree::Node(cid, cp, cc, crm, clm)); close(); }
                                                 },
@@ -1958,7 +1950,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     unfold(callback_near_right);
                                                     unfold(callback_new_sibling_link);
                                                     have sid->rb_left == at(inner_inputs, sid->rb_left) by close();
-                                                    mark outer_inputs;
                                                     let outer_parent_right = fold(rb_saved_link(&parent->rb_right), { model: RbSavedLink::Link(node) });
                                                     let outer_sibling_left = fold(rb_saved_link(&sid->rb_left), { model: RbSavedLink::Link(at(inner_inputs, sid->rb_left)) });
                                                     let outer_near_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(sid) });
@@ -2010,7 +2001,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     }
                                                     have ((sid->__rb_parent_color & ~3) as (struct rb_node *)) == iid by close();
                                                     let kept_far_tag = fold(rb_context_tag(sid, iid), { color: Color::Black });
-                                                    mark near_update;
                                                     match ir.model ensuring {
                                                         owns near: rb_at(tmp2);
                                                         owns iid->rb_left;
@@ -2039,7 +2029,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have separate(memory(sibling->rb_right), memory(tmp2->__rb_parent_color));
                                                             have separate(memory(iid->rb_right), memory(tmp2->__rb_parent_color)) by { rewrite(iid, sibling); close(); }
                                                             have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                            mark near_tag;
                                                             step(); // Select the nonempty near-child parent update.
                                                             have separate(memory(parent->__rb_parent_color), memory(tmp2->__rb_parent_color));
                                                             let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(sid) });
@@ -2054,7 +2043,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                                                 deduce(aligned(parent, 8), aligned(parent, 8) implies ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent);
                                                             }
-                                                            have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(near_tag, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(near_tag, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
+                                                            have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(statement(1).statement(1).statement(19).entry, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(statement(1).statement(1).statement(19).entry, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
                                                             apply(aligned_parent_color_word(parent, nc));
                                                             have tmp2->__rb_parent_color == address(parent) + color_bit(nc) by {
                                                                 rewrite(tmp2->__rb_parent_color, (color_bit(nc) | address(parent))); close();
@@ -2098,7 +2087,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     apply(rb_parent_is_node_of(sid, iid, Color::Black, srm, rb_reparent(ilm, sid)));
                                                     fold(rb_child_links(iid, sid, parent));
                                                     fold(rb_child_links(parent, tmp2, node));
-                                                    mark outer_rotation;
+                                                    let outer_rotation = statement(1).statement(1).statement(20).entry;
                                                     apply(ctx_node_is_identity(u.model, above));
                                                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                                     let { after: u } = step(__rb_rotate_set_parents, { c: u });
@@ -2191,7 +2180,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 let direct_far_left = fold(rb_saved_link(&rid->rb_left), { model: RbSavedLink::Link(rid->rb_left) });
                                                 let direct_far_right = fold(rb_saved_link(&rid->rb_right), { model: RbSavedLink::Link(rid->rb_right) });
                                                 have sid->rb_right == sibling->rb_right by { rewrite(sid, sibling); close(); }
-                                                mark outer_inputs;
+                                                let outer_inputs = statement(1).statement(1).statement(14).entry;
                                                 let direct_parent_tag = fold(rb_context_tag(parent, above), { color: pc });
                                                 let direct_parent_right = fold(rb_saved_link(&parent->rb_right), { model: RbSavedLink::Link(node) });
                                                 let direct_sibling_left = fold(rb_saved_link(&sid->rb_left), { model: RbSavedLink::Link(rid) });
@@ -2229,7 +2218,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 have sibling->rb_right == parent by close();
                                                 have sid->rb_right == parent by { rewrite(sid, sibling); close(); }
                                                 let direct_sibling_right = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(parent) });
-                                                mark near_update;
                                                 match sl.model ensuring {
                                                     owns near: rb_at(tmp2);
                                                     fact near.model == rb_reparent(slm, parent);
@@ -2248,7 +2236,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         have tmp2 == nid;
                                                         have tmp2 != 0;
                                                         have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                        mark near_tag;
                                                         step(); // Select the nonempty near-child parent update.
                                                         step(rb_set_parent);
                                                         have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
@@ -2282,16 +2269,15 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 apply(rb_parent_is_node_of(rid, sid, Color::Black, rlm, rrm));
                                                 fold(rb_child_links(sid, rid, parent));
                                                 fold(rb_child_links(parent, tmp2, node));
-                                                mark outer_rotation;
                                                 apply(ctx_node_is_identity(u.model, above));
                                                 let { after: u } = step(__rb_rotate_set_parents, { c: u });
                                                 have parent->__rb_parent_color == (address(sibling) + 1) by deduce(parent->__rb_parent_color == (address(sibling) + 1));
                                                 step(); // The augmentation callback preserves the tree resources.
                                                 unfold(rb_child_links(sid, rid, parent));
                                                 unfold(rb_child_links(parent, tmp2, node));
-                                                have sibling->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                have sibling->__rb_parent_color == at(statement(1).statement(1).statement(20).entry, parent->__rb_parent_color);
                                                 have sid->__rb_parent_color == sibling->__rb_parent_color by { close(); }
-                                                have sid->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                have sid->__rb_parent_color == at(statement(1).statement(1).statement(20).entry, parent->__rb_parent_color);
                                                 have sid->__rb_parent_color == address(above) + color_bit(pc);
                                                 have (sid->__rb_parent_color & 1) == color_bit(pc) by {
                                                     rewrite(sid->__rb_parent_color, address(above) + color_bit(pc));
@@ -2440,7 +2426,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have sid->rb_left == parent->rb_left->rb_left by close();
                                             let far_link = fold(rb_saved_link(&sid->rb_left), { model: RbSavedLink::Link(parent->rb_left->rb_left) });
                                             have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
-                                            mark red_inputs;
                                             let red_parent_tag = fold(rb_context_tag(parent, above), { color: Color::Black });
                                             let red_parent_right = fold(rb_saved_link(&parent->rb_right), { model: RbSavedLink::Link(node) });
                                             step(); // Enter case 1 for the red sibling.
@@ -2455,18 +2440,17 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have tmp1 == zid by close();
                                             have separate(memory(tmp1->__rb_parent_color), memory(tmp1->rb_left)) by close();
                                             have separate(memory(tmp1->__rb_parent_color), memory(tmp1->rb_right)) by close();
-                                            mark near_color;
                                             step(rb_set_parent_color); // Set the near child's black parent word.
                                             have separate(statement(1).statement(1).statement(12).statement(3).footprint, memory(tmp1->rb_left)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_left == at(near_color, tmp1->rb_left) by {
+                                            have tmp1->rb_left == at(statement(1).statement(1).statement(12).statement(3).entry, tmp1->rb_left) by {
                                                 preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(12).statement(3));
                                             }
                                             have separate(statement(1).statement(1).statement(12).statement(3).footprint, memory(tmp1->rb_right)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_right == at(near_color, tmp1->rb_right) by {
+                                            have tmp1->rb_right == at(statement(1).statement(1).statement(12).statement(3).entry, tmp1->rb_right) by {
                                                 preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(3));
                                             }
                                             have tmp1 == zid by { close(); }
@@ -2501,7 +2485,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have separate(u, memory(tmp1->rb_right)) by close();
                                             have separate(memory(parent->__rb_parent_color), memory(tmp1->rb_right)) by close();
                                             have separate(memory(sibling->__rb_parent_color), memory(tmp1->rb_right)) by close();
-                                            mark red_rotation;
+                                            let red_rotation = statement(1).statement(1).statement(12).statement(4).entry;
                                             have separate(memory(at(iteration, id->rb_left as (uint64 *))[0]), memory(tmp1->rb_left)) by close();
                                             have separate(memory(at(iteration, id->rb_left as (uint64 *))[0]), memory(tmp1->rb_right)) by close();
                                             apply(ctx_node_is_identity(u.model, above));
@@ -2524,10 +2508,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have tmp1->rb_right == at(red_rotation, tmp1->rb_right) by {
                                                 preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(4));
                                             }
-                                            mark red_callback;
                                             step(); // The callback preserves all tree resources.
-                                            have tmp1->rb_left == at(red_callback, tmp1->rb_left) by close();
-                                            have tmp1->rb_right == at(red_callback, tmp1->rb_right) by close();
+                                            have tmp1->rb_left == at(statement(1).statement(1).statement(12).statement(5).entry, tmp1->rb_left) by close();
+                                            have tmp1->rb_right == at(statement(1).statement(1).statement(12).statement(5).entry, tmp1->rb_right) by close();
                                             unfold(far_link);
                                             unfold(rb_written_right_link(sid, parent));
                                             unfold(rb_child_links(parent, zid, node));
@@ -2544,44 +2527,41 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have (parent->__rb_parent_color & 1) == color_bit(Color::Red) by { unfold(color_bit(Color::Red)); close(); }
                                             have parent->__rb_parent_color == address(sid) + (parent->__rb_parent_color & 1) by { rewrite((parent->__rb_parent_color & 1), 0); close(); }
                                             have sid->rb_right == parent by { close(); }
-                                            have sid->rb_left == at(red_inputs, parent->rb_left->rb_left) by close();
+                                            have sid->rb_left == at(statement(1).statement(1).statement(12).entry, parent->rb_left->rb_left) by close();
                                             let red_up = fold(ctx_at(parent, root), { model: Context::Right(sid, above, Color::Black, srm, um), sibling: sr, up: u_after });
                                             have ctx_node_is(Context::Right(sid, above, Color::Black, srm, um), sid) == 1 by { unfold(ctx_node_is(Context::Right(sid, above, Color::Black, srm, um), sid)); close(); }
                                             apply(ctx_reroot_fixed(Context::Right(sid, above, Color::Black, srm, um), sid));
                                             have separate(memory(*(&sibling)), memory(tmp1->rb_left)) by close();
                                             have separate(memory(*(&sibling)), memory(tmp1->rb_right)) by close();
-                                            mark red_sibling;
                                             step(); // The near node becomes the new sibling.
                                             have separate(statement(1).statement(1).statement(12).statement(6).footprint, memory(tmp1->rb_left)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_left == at(red_sibling, tmp1->rb_left) by {
+                                            have tmp1->rb_left == at(statement(1).statement(1).statement(12).statement(6).entry, tmp1->rb_left) by {
                                                 preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(12).statement(6));
                                             }
                                             have separate(statement(1).statement(1).statement(12).statement(6).footprint, memory(tmp1->rb_right)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_right == at(red_sibling, tmp1->rb_right) by {
+                                            have tmp1->rb_right == at(statement(1).statement(1).statement(12).statement(6).entry, tmp1->rb_right) by {
                                                 preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(6));
                                             }
                                             have sibling == zid by { close(); }
                                             let red_deficit_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
-                                            mark near_children;
                                             unfold(kept_near_tag);
                                             have separate(memory(*(&tmp1)), memory(sibling->rb_left)) by close();
                                             have separate(memory(*(&tmp1)), memory(sibling->rb_right)) by close();
-                                            mark far_read;
                                             step(); // Read the new sibling's far child.
                                             have separate(statement(1).statement(1).statement(13).footprint, memory(sibling->rb_left)) by {
                                                 close();
                                             }
-                                            have sibling->rb_left == at(far_read, sibling->rb_left) by {
+                                            have sibling->rb_left == at(statement(1).statement(1).statement(13).entry, sibling->rb_left) by {
                                                 preserve(memory(sibling->rb_left), statement(1).statement(1).statement(13));
                                             }
                                             have separate(statement(1).statement(1).statement(13).footprint, memory(sibling->rb_right)) by {
                                                 close();
                                             }
-                                            have sibling->rb_right == at(far_read, sibling->rb_right) by {
+                                            have sibling->rb_right == at(statement(1).statement(1).statement(13).entry, sibling->rb_right) by {
                                                 preserve(memory(sibling->rb_right), statement(1).statement(1).statement(13));
                                             }
                                             if rb_root_black(zlm) == 1 {
@@ -2605,10 +2585,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), zlm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                             let { right: cl, left: cr } = unfold(zl);
-                                                            mark black_child_guard;
                                                             step(); // The owned black child's tag satisfies the guard.
-                                                            have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                            have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                            have tmp1->rb_left == at(statement(1).statement(1).statement(14).entry, tmp1->rb_left) by close();
+                                                            have tmp1->rb_right == at(statement(1).statement(1).statement(14).entry, tmp1->rb_right) by close();
                                                             let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, crm, clm), right: cl, left: cr });
                                                             have rs.model == zlm by { rewrite(zlm, RbTree::Node(cid, cp, cc, crm, clm)); close(); }
                                                         },
@@ -2616,18 +2595,17 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     // Before initialization, frame all eight bytes of the C pointer slot.
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_left)) by close();
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_right)) by close();
-                                                    mark near_read;
                                                     step(); // Read the sibling's right child.
                                                     have separate(statement(1).statement(1).statement(14).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_left == at(near_read, sibling->rb_left) by {
+                                                    have sibling->rb_left == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_left) by {
                                                         preserve(memory(sibling->rb_left), statement(1).statement(1).statement(14).statement(0));
                                                     }
                                                     have separate(statement(1).statement(1).statement(14).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_right == at(near_read, sibling->rb_right) by {
+                                                    have sibling->rb_right == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_right) by {
                                                         preserve(memory(sibling->rb_right), statement(1).statement(1).statement(14).statement(0));
                                                     }
                                                     match zr.model ensuring {
@@ -2646,28 +2624,26 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), zrm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                             let { right: cl, left: cr } = unfold(zr);
-                                                            mark black_child_guard;
                                                             step(); // The owned black child's tag satisfies the guard.
-                                                            have tmp2->rb_left == at(black_child_guard, tmp2->rb_left) by close();
-                                                            have tmp2->rb_right == at(black_child_guard, tmp2->rb_right) by close();
+                                                            have tmp2->rb_left == at(statement(1).statement(1).statement(14).statement(1).entry, tmp2->rb_left) by close();
+                                                            have tmp2->rb_right == at(statement(1).statement(1).statement(14).statement(1).entry, tmp2->rb_right) by close();
                                                             let ls = fold(rb_at(tmp2), { model: RbTree::Node(cid, cp, cc, crm, clm), right: cl, left: cr });
                                                             have ls.model == zrm by { rewrite(zrm, RbTree::Node(cid, cp, cc, crm, clm)); close(); }
                                                         },
                                                     }
                                                     have separate(memory(sibling->__rb_parent_color), memory(sibling->rb_left)) by close();
                                                     have separate(memory(sibling->__rb_parent_color), memory(sibling->rb_right)) by close();
-                                                    mark near_flip;
                                                     step(); // Recolor the sibling red, preserving its parent.
                                                     have separate(statement(1).statement(1).statement(14).statement(1).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_left == at(near_flip, sibling->rb_left) by {
+                                                    have sibling->rb_left == at(statement(1).statement(1).statement(14).statement(1).statement(0).entry, sibling->rb_left) by {
                                                         preserve(memory(sibling->rb_left), statement(1).statement(1).statement(14).statement(1).statement(0));
                                                     }
                                                     have separate(statement(1).statement(1).statement(14).statement(1).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_right == at(near_flip, sibling->rb_right) by {
+                                                    have sibling->rb_right == at(statement(1).statement(1).statement(14).statement(1).statement(0).entry, sibling->rb_right) by {
                                                         preserve(memory(sibling->rb_right), statement(1).statement(1).statement(14).statement(1).statement(0));
                                                     }
                                                     have zid->__rb_parent_color == address(id) by { rewrite(id, parent); close(); }
@@ -2680,7 +2656,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     unfold(rb_red_parent_tag(parent, sid));
                                                     have parent->__rb_parent_color == address(sid) by { close(); }
                                                     have (parent->__rb_parent_color & 1) == 0 by { rewrite(parent->__rb_parent_color, address(sid)); deduce(aligned(sid, 8)); }
-                                                    mark red_flip;
+                                                    let red_flip = statement(1).statement(1).statement(14).statement(1).statement(1).entry;
                                                     have at(red_flip, parent->__rb_parent_color) == address(sid) by close();
                                                     have separate(memory(parent->__rb_parent_color), memory(parent->rb_left)) by close();
                                                     have separate(memory(parent->__rb_parent_color), memory(parent->rb_right)) by close();
@@ -2753,28 +2729,26 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), zlm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                             let { right: cl, left: cr } = unfold(zl);
-                                                            mark black_child_guard;
                                                             step(); // The owned black child's tag satisfies the guard.
-                                                            have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                            have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                            have tmp1->rb_left == at(statement(1).statement(1).statement(14).entry, tmp1->rb_left) by close();
+                                                            have tmp1->rb_right == at(statement(1).statement(1).statement(14).entry, tmp1->rb_right) by close();
                                                             let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, crm, clm), right: cl, left: cr });
                                                             have rs.model == zlm by { rewrite(zlm, RbTree::Node(cid, cp, cc, crm, clm)); close(); }
                                                         },
                                                     }
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_left)) by close();
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_right)) by close();
-                                                    mark near_read;
                                                     step(); // Read the sibling's right child.
                                                     have separate(statement(1).statement(1).statement(14).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_left == at(near_read, sibling->rb_left) by {
+                                                    have sibling->rb_left == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_left) by {
                                                         preserve(memory(sibling->rb_left), statement(1).statement(1).statement(14).statement(0));
                                                     }
                                                     have separate(statement(1).statement(1).statement(14).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_right == at(near_read, sibling->rb_right) by {
+                                                    have sibling->rb_right == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_right) by {
                                                         preserve(memory(sibling->rb_right), statement(1).statement(1).statement(14).statement(0));
                                                     }
                                                     match zr.model {
@@ -2933,7 +2907,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             unfold(callback_near_right);
                                                             unfold(callback_new_sibling_link);
                                                             have zid->rb_left == at(inner_inputs, zid->rb_left) by close();
-                                                            mark outer_inputs;
                                                             let outer_parent_right = fold(rb_saved_link(&parent->rb_right), { model: RbSavedLink::Link(node) });
 
                                                             let outer_near_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(zid) });
@@ -2986,7 +2959,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             }
                                                             have ((zid->__rb_parent_color & ~3) as (struct rb_node *)) == sibling by close();
                                                             let kept_far_tag = fold(rb_context_tag(zid, iid), { color: Color::Black });
-                                                            mark near_update;
                                                             match ir.model ensuring {
                                                                 owns near: rb_at(tmp2);
                                                                 owns iid->rb_left;
@@ -3015,7 +2987,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     have separate(memory(iid->rb_right), memory(tmp2->__rb_parent_color));
                                                                     have separate(memory(iid->rb_right), memory(tmp2->__rb_parent_color)) by close();
                                                                     have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                                    mark near_tag;
                                                                     step(); // Select the nonempty near-child parent update.
                                                                     have separate(memory(parent->__rb_parent_color), memory(tmp2->__rb_parent_color));
                                                                     let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(iid->rb_left) });
@@ -3030,7 +3001,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                                                         deduce(aligned(parent, 8), aligned(parent, 8) implies ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent);
                                                                     }
-                                                                    have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(near_tag, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(near_tag, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
+                                                                    have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(statement(1).statement(1).statement(19).entry, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(statement(1).statement(1).statement(19).entry, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
                                                                     apply(aligned_parent_color_word(parent, nc));
                                                                     have tmp2->__rb_parent_color == address(parent) + color_bit(nc) by {
                                                                         rewrite(tmp2->__rb_parent_color, (color_bit(nc) | address(parent))); close();
@@ -3074,7 +3045,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             apply(rb_parent_is_node_of(zid, iid, Color::Black, zlm, rb_reparent(ilm, zid)));
                                                             fold(rb_child_links(iid, zid, parent));
                                                             fold(rb_child_links(parent, tmp2, node));
-                                                            mark outer_rotation;
+                                                            let outer_rotation = statement(1).statement(1).statement(20).entry;
                                                             apply(ctx_node_is_identity(red_up.model, sid));
                                                             have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == sid by close();
                                                             let { after: red_up } = step(__rb_rotate_set_parents, { c: red_up });
@@ -3147,7 +3118,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         have ctx_rb(Context::Right(id, sid, Color::Red, RbTree::Node(zid, id, Color::Black, RbTree::Node(rid, zid, Color::Red, rlm, rrm), zrm), Context::Right(sid, above, Color::Black, srm, um)), Nat::Succ(black_height(nt.model)), Color::Black) == 1 by { rewrite(RbTree::Node(rid, zid, Color::Red, rlm, rrm), zlm); close(); }
                                                         have rb_parent_consistent(plug(Context::Right(id, sid, Color::Red, RbTree::Node(zid, id, Color::Black, RbTree::Node(rid, zid, Color::Red, rlm, rrm), zrm), Context::Right(sid, above, Color::Black, srm, um)), nt.model), 0) == 1 by { rewrite(RbTree::Node(rid, zid, Color::Red, rlm, rrm), zlm); close(); }
                                                         apply(ctx_erase_case4_right_exit(sid, id, Color::Red, zid, rid, nt.model, zrm, rlm, rrm, Context::Right(sid, above, Color::Black, srm, um)));
-                                                        mark direct_inputs;
+                                                        let direct_inputs = statement(1).statement(1).statement(14).entry;
                                                         let { left: rl, right: rr } = unfold(zl);
                                                         have tmp1 == rid;
                                                         have sibling == zid;
@@ -3160,7 +3131,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         have rid->rb_right == tmp1->rb_right by { rewrite(rid, tmp1); close(); }
                                                         let direct_far_left = fold(rb_saved_link(&rid->rb_left), { model: RbSavedLink::Link(rid->rb_left) });
                                                         let direct_far_right = fold(rb_saved_link(&rid->rb_right), { model: RbSavedLink::Link(rid->rb_right) });
-                                                        mark outer_inputs;
                                                         let direct_parent_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
                                                         let direct_parent_right = fold(rb_saved_link(&parent->rb_right), { model: RbSavedLink::Link(node) });
                                                         let direct_sibling_left = fold(rb_saved_link(&at(direct_inputs, sibling)->rb_left), { model: RbSavedLink::Link(rid) });
@@ -3194,7 +3164,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         unfold(direct_far_left);
                                                         unfold(direct_far_right);
                                                         let far_tree = fold(rb_at(rid), { model: RbTree::Node(rid, zid, Color::Black, rlm, rrm), left: rl, right: rr });
-                                                        mark near_update;
                                                         match zr.model ensuring {
                                                             owns near: rb_at(tmp2);
                                                             fact near.model == rb_reparent(zrm, parent);
@@ -3213,7 +3182,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                 have tmp2 == nid;
                                                                 have tmp2 != 0;
                                                                 have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                                mark near_tag;
                                                                 step(); // Select the nonempty near-child parent update.
                                                                 step(rb_set_parent);
                                                                 have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
@@ -3247,15 +3215,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         apply(rb_parent_is_node_of(rid, zid, Color::Black, rlm, rrm));
                                                         fold(rb_child_links(zid, rid, parent));
                                                         fold(rb_child_links(parent, tmp2, node));
-                                                        mark outer_rotation;
                                                         apply(ctx_node_is_identity(red_up.model, sid));
                                                         let { after: red_up } = step(__rb_rotate_set_parents, { c: red_up });
                                                         step(); // The augmentation callback preserves the tree resources.
                                                         unfold(rb_child_links(zid, rid, parent));
                                                         unfold(rb_child_links(parent, tmp2, node));
-                                                        have sibling->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                        have sibling->__rb_parent_color == at(statement(1).statement(1).statement(20).entry, parent->__rb_parent_color);
                                                         have at(direct_inputs, sibling)->__rb_parent_color == sibling->__rb_parent_color by { close(); }
-                                                        have at(direct_inputs, sibling)->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                        have at(direct_inputs, sibling)->__rb_parent_color == at(statement(1).statement(1).statement(20).entry, parent->__rb_parent_color);
                                                         have at(direct_inputs, sibling)->__rb_parent_color == address(sid) + color_bit(Color::Red);
                                                         have (at(direct_inputs, sibling)->__rb_parent_color & 1) == color_bit(Color::Red) by {
                                                             rewrite(at(direct_inputs, sibling)->__rb_parent_color, address(sid) + color_bit(Color::Red));
@@ -3402,10 +3369,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), srm); close(); }
                                                     apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                     let { left: cl, right: cr } = unfold(sr);
-                                                    mark black_child_guard;
                                                     step(); // The owned black child's tag satisfies the guard.
-                                                    have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                    have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                    have tmp1->rb_left == at(statement(1).statement(1).statement(2).entry, tmp1->rb_left) by close();
+                                                    have tmp1->rb_right == at(statement(1).statement(1).statement(2).entry, tmp1->rb_right) by close();
                                                     let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, clm, crm), left: cl, right: cr });
                                                     have rs.model == srm by { rewrite(srm, RbTree::Node(cid, cp, cc, clm, crm)); close(); }
                                                 },
@@ -3427,10 +3393,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), slm); close(); }
                                                     apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                     let { left: cl, right: cr } = unfold(sl);
-                                                    mark black_child_guard;
                                                     step(); // The owned black child's tag satisfies the guard.
-                                                    have tmp2->rb_left == at(black_child_guard, tmp2->rb_left) by close();
-                                                    have tmp2->rb_right == at(black_child_guard, tmp2->rb_right) by close();
+                                                    have tmp2->rb_left == at(statement(1).statement(1).statement(2).statement(1).entry, tmp2->rb_left) by close();
+                                                    have tmp2->rb_right == at(statement(1).statement(1).statement(2).statement(1).entry, tmp2->rb_right) by close();
                                                     let ls = fold(rb_at(tmp2), { model: RbTree::Node(cid, cp, cc, clm, crm), left: cl, right: cr });
                                                     have ls.model == slm by { rewrite(slm, RbTree::Node(cid, cp, cc, clm, crm)); close(); }
                                                 },
@@ -3453,7 +3418,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             }
                                             have id->rb_right == sid by close();
                                             have id->rb_left == node by close();
-                                            mark before_sibling_flip;
                                             step(); // Recolor the sibling red, preserving its parent.
                                             unfold(saved_parent_tag);
                                             have parent->__rb_parent_color == id->__rb_parent_color by { rewrite(parent, id); close(); }
@@ -3480,7 +3444,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have parent->__rb_parent_color == address(above) by {
                                                         rewrite(parent->__rb_parent_color, address(above) + (parent->__rb_parent_color & 1)); rewrite((parent->__rb_parent_color & 1), 0); close();
                                                     }
-                                                    mark red_flip;
+                                                    let red_flip = statement(1).statement(1).statement(2).statement(1).statement(1).entry;
                                                     have at(red_flip, parent->__rb_parent_color) == address(above) by close();
                                                     have parent->__rb_parent_color == id->__rb_parent_color by { rewrite(parent, id); close(); }
                                                     have (id->__rb_parent_color & 1) == 0 by {
@@ -3575,15 +3539,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     unfold(moving_parent_tag);
                                                     have node == id by close();
                                                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
-                                                    mark decode_parent;
                                                     step(); step(); // Decode and assign the new parent.
-                                                    have parent == at(decode_parent, ((node->__rb_parent_color & ~3) as (struct rb_node *))) by deduce(parent == at(decode_parent, ((node->__rb_parent_color & ~3) as (struct rb_node *))));
+                                                    have parent == at(statement(1).statement(1).statement(2).statement(1).statement(1).statement(2).entry, ((node->__rb_parent_color & ~3) as (struct rb_node *))) by deduce(parent == at(statement(1).statement(1).statement(2).statement(1).statement(1).statement(2).entry, ((node->__rb_parent_color & ~3) as (struct rb_node *))));
                                                     have node == id;
                                                     have parent == above;
                                                     have id->__rb_parent_color == address(above) + (id->__rb_parent_color & 1) by {
                                                         rewrite((id->__rb_parent_color & 1), color_bit(Color::Black)); unfold(color_bit(Color::Black)); close();
                                                     }
-                                                    mark parent_fold;
+                                                    let parent_fold = statement(1).statement(1).statement(2).statement(1).statement(1).statement(3).entry;
                                                     have at(parent_fold, nt.model) == nt.model by close();
                                                     let sub = fold(rb_at(id), { model: RbTree::Node(id, above, Color::Black, nt.model, RbTree::Node(sid, id, Color::Red, slm, srm)), left: nt, right: sn });
                                                     have sub.model == RbTree::Node(id, above, Color::Black, at(parent_fold, nt.model), RbTree::Node(sid, id, Color::Red, slm, srm)) by close();
@@ -3674,10 +3637,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), srm); close(); }
                                                     apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                     let { left: cl, right: cr } = unfold(sr);
-                                                    mark black_child_guard;
                                                     step(); // The owned black child's tag satisfies the guard.
-                                                    have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                    have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                    have tmp1->rb_left == at(statement(1).statement(1).statement(2).entry, tmp1->rb_left) by close();
+                                                    have tmp1->rb_right == at(statement(1).statement(1).statement(2).entry, tmp1->rb_right) by close();
                                                     let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, clm, crm), left: cl, right: cr });
                                                     have rs.model == srm by { rewrite(srm, RbTree::Node(cid, cp, cc, clm, crm)); close(); }
                                                 },
@@ -3869,7 +3831,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     unfold(callback_near_left);
                                                     unfold(callback_new_sibling_link);
                                                     have sid->rb_right == at(inner_inputs, sid->rb_right) by close();
-                                                    mark outer_inputs;
                                                     let outer_parent_left = fold(rb_saved_link(&parent->rb_left), { model: RbSavedLink::Link(node) });
                                                     let outer_sibling_right = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(at(inner_inputs, sid->rb_right)) });
                                                     let outer_near_right = fold(rb_saved_link(&iid->rb_right), { model: RbSavedLink::Link(sid) });
@@ -3921,7 +3882,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     }
                                                     have ((sid->__rb_parent_color & ~3) as (struct rb_node *)) == iid by close();
                                                     let kept_far_tag = fold(rb_context_tag(sid, iid), { color: Color::Black });
-                                                    mark near_update;
                                                     match il.model ensuring {
                                                         owns near: rb_at(tmp2);
                                                         owns iid->rb_left;
@@ -3950,7 +3910,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have separate(memory(sibling->rb_left), memory(tmp2->__rb_parent_color));
                                                             have separate(memory(iid->rb_left), memory(tmp2->__rb_parent_color)) by { rewrite(iid, sibling); close(); }
                                                             have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                            mark near_tag;
                                                             step(); // Select the nonempty near-child parent update.
                                                             have separate(memory(parent->__rb_parent_color), memory(tmp2->__rb_parent_color));
                                                             let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(parent) });
@@ -3965,7 +3924,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                                                 deduce(aligned(parent, 8), aligned(parent, 8) implies ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent);
                                                             }
-                                                            have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(near_tag, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(near_tag, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
+                                                            have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(statement(1).statement(1).statement(7).entry, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(statement(1).statement(1).statement(7).entry, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
                                                             apply(aligned_parent_color_word(parent, nc));
                                                             have tmp2->__rb_parent_color == address(parent) + color_bit(nc) by {
                                                                 rewrite(tmp2->__rb_parent_color, (color_bit(nc) | address(parent))); close();
@@ -4009,7 +3968,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     apply(rb_parent_is_node_of(sid, iid, Color::Black, rb_reparent(irm, sid), srm));
                                                     fold(rb_child_links(iid, parent, sid));
                                                     fold(rb_child_links(parent, node, tmp2));
-                                                    mark outer_rotation;
+                                                    let outer_rotation = statement(1).statement(1).statement(8).entry;
                                                     apply(ctx_node_is_identity(u.model, above));
                                                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                                     let { after: u } = step(__rb_rotate_set_parents, { c: u });
@@ -4102,7 +4061,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 let direct_far_right = fold(rb_saved_link(&rid->rb_right), { model: RbSavedLink::Link(rid->rb_right) });
                                                 let direct_far_left = fold(rb_saved_link(&rid->rb_left), { model: RbSavedLink::Link(rid->rb_left) });
                                                 have sid->rb_left == sibling->rb_left by { rewrite(sid, sibling); close(); }
-                                                mark outer_inputs;
+                                                let outer_inputs = statement(1).statement(1).statement(2).entry;
                                                 let direct_parent_tag = fold(rb_context_tag(parent, above), { color: pc });
                                                 let direct_parent_left = fold(rb_saved_link(&parent->rb_left), { model: RbSavedLink::Link(node) });
                                                 let direct_sibling_right = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(rid) });
@@ -4138,7 +4097,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 unfold(direct_far_left);
                                                 let far_tree = fold(rb_at(rid), { model: RbTree::Node(rid, sid, Color::Black, rlm, rrm), right: rr, left: rl });
                                                 let direct_sibling_left = fold(rb_saved_link(&sid->rb_left), { model: RbSavedLink::Link(parent) });
-                                                mark near_update;
                                                 match sl.model ensuring {
                                                     owns near: rb_at(tmp2);
                                                     fact near.model == rb_reparent(slm, parent);
@@ -4157,7 +4115,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         have tmp2 == nid;
                                                         have tmp2 != 0;
                                                         have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                        mark near_tag;
                                                         step(); // Select the nonempty near-child parent update.
                                                         step(rb_set_parent);
                                                         have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
@@ -4191,16 +4148,15 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 apply(rb_parent_is_node_of(rid, sid, Color::Black, rlm, rrm));
                                                 fold(rb_child_links(sid, parent, rid));
                                                 fold(rb_child_links(parent, node, tmp2));
-                                                mark outer_rotation;
                                                 apply(ctx_node_is_identity(u.model, above));
                                                 let { after: u } = step(__rb_rotate_set_parents, { c: u });
                                                 have parent->__rb_parent_color == (address(sibling) + 1) by deduce(parent->__rb_parent_color == (address(sibling) + 1));
                                                 step(); // The augmentation callback preserves the tree resources.
                                                 unfold(rb_child_links(sid, parent, rid));
                                                 unfold(rb_child_links(parent, node, tmp2));
-                                                have sibling->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                have sibling->__rb_parent_color == at(statement(1).statement(1).statement(8).entry, parent->__rb_parent_color);
                                                 have sid->__rb_parent_color == sibling->__rb_parent_color by { close(); }
-                                                have sid->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                have sid->__rb_parent_color == at(statement(1).statement(1).statement(8).entry, parent->__rb_parent_color);
                                                 have sid->__rb_parent_color == address(above) + color_bit(pc);
                                                 have (sid->__rb_parent_color & 1) == color_bit(pc) by {
                                                     rewrite(sid->__rb_parent_color, address(above) + color_bit(pc));
@@ -4347,7 +4303,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have sid->rb_right == parent->rb_right->rb_right by close();
                                             let far_link = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(parent->rb_right->rb_right) });
                                             have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
-                                            mark red_inputs;
                                             let red_parent_tag = fold(rb_context_tag(parent, above), { color: Color::Black });
                                             let red_parent_left = fold(rb_saved_link(&parent->rb_left), { model: RbSavedLink::Link(node) });
                                             step(); // Enter case 1 for the red sibling.
@@ -4362,18 +4317,17 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have tmp1 == zid by close();
                                             have separate(memory(tmp1->__rb_parent_color), memory(tmp1->rb_right)) by close();
                                             have separate(memory(tmp1->__rb_parent_color), memory(tmp1->rb_left)) by close();
-                                            mark near_color;
                                             step(rb_set_parent_color); // Set the near child's black parent word.
                                             have separate(statement(1).statement(1).statement(0).statement(3).footprint, memory(tmp1->rb_right)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_right == at(near_color, tmp1->rb_right) by {
+                                            have tmp1->rb_right == at(statement(1).statement(1).statement(0).statement(3).entry, tmp1->rb_right) by {
                                                 preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(0).statement(3));
                                             }
                                             have separate(statement(1).statement(1).statement(0).statement(3).footprint, memory(tmp1->rb_left)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_left == at(near_color, tmp1->rb_left) by {
+                                            have tmp1->rb_left == at(statement(1).statement(1).statement(0).statement(3).entry, tmp1->rb_left) by {
                                                 preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(3));
                                             }
                                             have tmp1 == zid by { close(); }
@@ -4408,7 +4362,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have separate(u, memory(tmp1->rb_left)) by close();
                                             have separate(memory(parent->__rb_parent_color), memory(tmp1->rb_left)) by close();
                                             have separate(memory(sibling->__rb_parent_color), memory(tmp1->rb_left)) by close();
-                                            mark red_rotation;
+                                            let red_rotation = statement(1).statement(1).statement(0).statement(4).entry;
                                             have separate(memory(at(iteration, id->rb_right as (uint64 *))[0]), memory(tmp1->rb_right)) by close();
                                             have separate(memory(at(iteration, id->rb_right as (uint64 *))[0]), memory(tmp1->rb_left)) by close();
                                             apply(ctx_node_is_identity(u.model, above));
@@ -4431,10 +4385,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have tmp1->rb_left == at(red_rotation, tmp1->rb_left) by {
                                                 preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(4));
                                             }
-                                            mark red_callback;
                                             step(); // The callback preserves all tree resources.
-                                            have tmp1->rb_right == at(red_callback, tmp1->rb_right) by close();
-                                            have tmp1->rb_left == at(red_callback, tmp1->rb_left) by close();
+                                            have tmp1->rb_right == at(statement(1).statement(1).statement(0).statement(5).entry, tmp1->rb_right) by close();
+                                            have tmp1->rb_left == at(statement(1).statement(1).statement(0).statement(5).entry, tmp1->rb_left) by close();
                                             unfold(far_link);
                                             unfold(rb_written_left_link(sid, parent));
                                             unfold(rb_child_links(parent, node, zid));
@@ -4451,44 +4404,41 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have (parent->__rb_parent_color & 1) == color_bit(Color::Red) by { unfold(color_bit(Color::Red)); close(); }
                                             have parent->__rb_parent_color == address(sid) + (parent->__rb_parent_color & 1) by { rewrite((parent->__rb_parent_color & 1), 0); close(); }
                                             have sid->rb_left == parent by { close(); }
-                                            have sid->rb_right == at(red_inputs, parent->rb_right->rb_right) by close();
+                                            have sid->rb_right == at(statement(1).statement(1).statement(0).entry, parent->rb_right->rb_right) by close();
                                             let red_up = fold(ctx_at(parent, root), { model: Context::Left(sid, above, Color::Black, srm, um), sibling: sr, up: u_after });
                                             have ctx_node_is(Context::Left(sid, above, Color::Black, srm, um), sid) == 1 by { unfold(ctx_node_is(Context::Left(sid, above, Color::Black, srm, um), sid)); close(); }
                                             apply(ctx_reroot_fixed(Context::Left(sid, above, Color::Black, srm, um), sid));
                                             have separate(memory(*(&sibling)), memory(tmp1->rb_right)) by close();
                                             have separate(memory(*(&sibling)), memory(tmp1->rb_left)) by close();
-                                            mark red_sibling;
                                             step(); // The near node becomes the new sibling.
                                             have separate(statement(1).statement(1).statement(0).statement(6).footprint, memory(tmp1->rb_right)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_right == at(red_sibling, tmp1->rb_right) by {
+                                            have tmp1->rb_right == at(statement(1).statement(1).statement(0).statement(6).entry, tmp1->rb_right) by {
                                                 preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(0).statement(6));
                                             }
                                             have separate(statement(1).statement(1).statement(0).statement(6).footprint, memory(tmp1->rb_left)) by {
                                                 close();
                                             }
-                                            have tmp1->rb_left == at(red_sibling, tmp1->rb_left) by {
+                                            have tmp1->rb_left == at(statement(1).statement(1).statement(0).statement(6).entry, tmp1->rb_left) by {
                                                 preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(6));
                                             }
                                             have sibling == zid by { close(); }
                                             let red_deficit_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
-                                            mark near_children;
                                             unfold(kept_near_tag);
                                             have separate(memory(*(&tmp1)), memory(sibling->rb_right)) by close();
                                             have separate(memory(*(&tmp1)), memory(sibling->rb_left)) by close();
-                                            mark far_read;
                                             step(); // Read the new sibling's far child.
                                             have separate(statement(1).statement(1).statement(1).footprint, memory(sibling->rb_right)) by {
                                                 close();
                                             }
-                                            have sibling->rb_right == at(far_read, sibling->rb_right) by {
+                                            have sibling->rb_right == at(statement(1).statement(1).statement(1).entry, sibling->rb_right) by {
                                                 preserve(memory(sibling->rb_right), statement(1).statement(1).statement(1));
                                             }
                                             have separate(statement(1).statement(1).statement(1).footprint, memory(sibling->rb_left)) by {
                                                 close();
                                             }
-                                            have sibling->rb_left == at(far_read, sibling->rb_left) by {
+                                            have sibling->rb_left == at(statement(1).statement(1).statement(1).entry, sibling->rb_left) by {
                                                 preserve(memory(sibling->rb_left), statement(1).statement(1).statement(1));
                                             }
                                             if rb_root_black(zrm) == 1 {
@@ -4512,28 +4462,26 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), zrm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                             let { left: cl, right: cr } = unfold(zr);
-                                                            mark black_child_guard;
                                                             step(); // The owned black child's tag satisfies the guard.
-                                                            have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                            have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                            have tmp1->rb_left == at(statement(1).statement(1).statement(2).entry, tmp1->rb_left) by close();
+                                                            have tmp1->rb_right == at(statement(1).statement(1).statement(2).entry, tmp1->rb_right) by close();
                                                             let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, clm, crm), left: cl, right: cr });
                                                             have rs.model == zrm by { rewrite(zrm, RbTree::Node(cid, cp, cc, clm, crm)); close(); }
                                                         },
                                                     }
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_right)) by close();
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_left)) by close();
-                                                    mark near_read;
                                                     step(); // Read the sibling's left child.
                                                     have separate(statement(1).statement(1).statement(2).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_right == at(near_read, sibling->rb_right) by {
+                                                    have sibling->rb_right == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_right) by {
                                                         preserve(memory(sibling->rb_right), statement(1).statement(1).statement(2).statement(0));
                                                     }
                                                     have separate(statement(1).statement(1).statement(2).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_left == at(near_read, sibling->rb_left) by {
+                                                    have sibling->rb_left == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_left) by {
                                                         preserve(memory(sibling->rb_left), statement(1).statement(1).statement(2).statement(0));
                                                     }
                                                     match zl.model ensuring {
@@ -4552,28 +4500,26 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), zlm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                             let { left: cl, right: cr } = unfold(zl);
-                                                            mark black_child_guard;
                                                             step(); // The owned black child's tag satisfies the guard.
-                                                            have tmp2->rb_left == at(black_child_guard, tmp2->rb_left) by close();
-                                                            have tmp2->rb_right == at(black_child_guard, tmp2->rb_right) by close();
+                                                            have tmp2->rb_left == at(statement(1).statement(1).statement(2).statement(1).entry, tmp2->rb_left) by close();
+                                                            have tmp2->rb_right == at(statement(1).statement(1).statement(2).statement(1).entry, tmp2->rb_right) by close();
                                                             let ls = fold(rb_at(tmp2), { model: RbTree::Node(cid, cp, cc, clm, crm), left: cl, right: cr });
                                                             have ls.model == zlm by { rewrite(zlm, RbTree::Node(cid, cp, cc, clm, crm)); close(); }
                                                         },
                                                     }
                                                     have separate(memory(sibling->__rb_parent_color), memory(sibling->rb_right)) by close();
                                                     have separate(memory(sibling->__rb_parent_color), memory(sibling->rb_left)) by close();
-                                                    mark near_flip;
                                                     step(); // Recolor the sibling red, preserving its parent.
                                                     have separate(statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_right == at(near_flip, sibling->rb_right) by {
+                                                    have sibling->rb_right == at(statement(1).statement(1).statement(2).statement(1).statement(0).entry, sibling->rb_right) by {
                                                         preserve(memory(sibling->rb_right), statement(1).statement(1).statement(2).statement(1).statement(0));
                                                     }
                                                     have separate(statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_left == at(near_flip, sibling->rb_left) by {
+                                                    have sibling->rb_left == at(statement(1).statement(1).statement(2).statement(1).statement(0).entry, sibling->rb_left) by {
                                                         preserve(memory(sibling->rb_left), statement(1).statement(1).statement(2).statement(1).statement(0));
                                                     }
                                                     have zid->__rb_parent_color == address(id) by { rewrite(id, parent); close(); }
@@ -4586,7 +4532,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     unfold(rb_red_parent_tag(parent, sid));
                                                     have parent->__rb_parent_color == address(sid) by { close(); }
                                                     have (parent->__rb_parent_color & 1) == 0 by { rewrite(parent->__rb_parent_color, address(sid)); deduce(aligned(sid, 8)); }
-                                                    mark red_flip;
+                                                    let red_flip = statement(1).statement(1).statement(2).statement(1).statement(1).entry;
                                                     have at(red_flip, parent->__rb_parent_color) == address(sid) by close();
                                                     have separate(memory(parent->__rb_parent_color), memory(parent->rb_right)) by close();
                                                     have separate(memory(parent->__rb_parent_color), memory(parent->rb_left)) by close();
@@ -4659,28 +4605,26 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), zrm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                             let { left: cl, right: cr } = unfold(zr);
-                                                            mark black_child_guard;
                                                             step(); // The owned black child's tag satisfies the guard.
-                                                            have tmp1->rb_left == at(black_child_guard, tmp1->rb_left) by close();
-                                                            have tmp1->rb_right == at(black_child_guard, tmp1->rb_right) by close();
+                                                            have tmp1->rb_left == at(statement(1).statement(1).statement(2).entry, tmp1->rb_left) by close();
+                                                            have tmp1->rb_right == at(statement(1).statement(1).statement(2).entry, tmp1->rb_right) by close();
                                                             let rs = fold(rb_at(tmp1), { model: RbTree::Node(cid, cp, cc, clm, crm), left: cl, right: cr });
                                                             have rs.model == zrm by { rewrite(zrm, RbTree::Node(cid, cp, cc, clm, crm)); close(); }
                                                         },
                                                     }
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_right)) by close();
                                                     have separate(memory(((&tmp2) as (uint8 *))[0..8]), memory(sibling->rb_left)) by close();
-                                                    mark near_read;
                                                     step(); // Read the sibling's left child.
                                                     have separate(statement(1).statement(1).statement(2).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_right == at(near_read, sibling->rb_right) by {
+                                                    have sibling->rb_right == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_right) by {
                                                         preserve(memory(sibling->rb_right), statement(1).statement(1).statement(2).statement(0));
                                                     }
                                                     have separate(statement(1).statement(1).statement(2).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
-                                                    have sibling->rb_left == at(near_read, sibling->rb_left) by {
+                                                    have sibling->rb_left == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_left) by {
                                                         preserve(memory(sibling->rb_left), statement(1).statement(1).statement(2).statement(0));
                                                     }
                                                     match zl.model {
@@ -4839,7 +4783,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             unfold(callback_near_left);
                                                             unfold(callback_new_sibling_link);
                                                             have zid->rb_right == at(inner_inputs, zid->rb_right) by close();
-                                                            mark outer_inputs;
                                                             let outer_parent_left = fold(rb_saved_link(&parent->rb_left), { model: RbSavedLink::Link(node) });
 
                                                             let outer_near_right = fold(rb_saved_link(&iid->rb_right), { model: RbSavedLink::Link(zid) });
@@ -4892,7 +4835,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             }
                                                             have ((zid->__rb_parent_color & ~3) as (struct rb_node *)) == sibling by close();
                                                             let kept_far_tag = fold(rb_context_tag(zid, iid), { color: Color::Black });
-                                                            mark near_update;
                                                             match il.model ensuring {
                                                                 owns near: rb_at(tmp2);
                                                                 owns iid->rb_left;
@@ -4921,7 +4863,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     have separate(memory(iid->rb_left), memory(tmp2->__rb_parent_color));
                                                                     have separate(memory(iid->rb_left), memory(tmp2->__rb_parent_color)) by close();
                                                                     have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                                    mark near_tag;
                                                                     step(); // Select the nonempty near-child parent update.
                                                                     have separate(memory(parent->__rb_parent_color), memory(tmp2->__rb_parent_color));
                                                                     let near_call_left = fold(rb_saved_link(&iid->rb_left), { model: RbSavedLink::Link(parent) });
@@ -4936,7 +4877,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                     have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                                                         deduce(aligned(parent, 8), aligned(parent, 8) implies ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent);
                                                                     }
-                                                                    have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(near_tag, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(near_tag, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
+                                                                    have tmp2->__rb_parent_color == (color_bit(nc) | address(parent)) by { rewrite(tmp2->__rb_parent_color, ((at(statement(1).statement(1).statement(7).entry, tmp2->__rb_parent_color) & 1) | address(parent))); rewrite((at(statement(1).statement(1).statement(7).entry, tmp2->__rb_parent_color) & 1), color_bit(nc)); close(); }
                                                                     apply(aligned_parent_color_word(parent, nc));
                                                                     have tmp2->__rb_parent_color == address(parent) + color_bit(nc) by {
                                                                         rewrite(tmp2->__rb_parent_color, (color_bit(nc) | address(parent))); close();
@@ -4980,7 +4921,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             apply(rb_parent_is_node_of(zid, iid, Color::Black, rb_reparent(irm, zid), zrm));
                                                             fold(rb_child_links(iid, parent, zid));
                                                             fold(rb_child_links(parent, node, tmp2));
-                                                            mark outer_rotation;
+                                                            let outer_rotation = statement(1).statement(1).statement(8).entry;
                                                             apply(ctx_node_is_identity(red_up.model, sid));
                                                             have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == sid by close();
                                                             let { after: red_up } = step(__rb_rotate_set_parents, { c: red_up });
@@ -5053,7 +4994,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         have ctx_rb(Context::Left(id, sid, Color::Red, RbTree::Node(zid, id, Color::Black, zlm, RbTree::Node(rid, zid, Color::Red, rlm, rrm)), Context::Left(sid, above, Color::Black, srm, um)), Nat::Succ(black_height(nt.model)), Color::Black) == 1 by { rewrite(RbTree::Node(rid, zid, Color::Red, rlm, rrm), zrm); close(); }
                                                         have rb_parent_consistent(plug(Context::Left(id, sid, Color::Red, RbTree::Node(zid, id, Color::Black, zlm, RbTree::Node(rid, zid, Color::Red, rlm, rrm)), Context::Left(sid, above, Color::Black, srm, um)), nt.model), 0) == 1 by { rewrite(RbTree::Node(rid, zid, Color::Red, rlm, rrm), zrm); close(); }
                                                         apply(ctx_erase_case4_left_exit(sid, id, Color::Red, zid, rid, nt.model, zlm, rlm, rrm, Context::Left(sid, above, Color::Black, srm, um)));
-                                                        mark direct_inputs;
+                                                        let direct_inputs = statement(1).statement(1).statement(2).entry;
                                                         let { right: rr, left: rl } = unfold(zr);
                                                         have tmp1 == rid;
                                                         have sibling == zid;
@@ -5066,7 +5007,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         have rid->rb_left == tmp1->rb_left by { rewrite(rid, tmp1); close(); }
                                                         let direct_far_right = fold(rb_saved_link(&rid->rb_right), { model: RbSavedLink::Link(rid->rb_right) });
                                                         let direct_far_left = fold(rb_saved_link(&rid->rb_left), { model: RbSavedLink::Link(rid->rb_left) });
-                                                        mark outer_inputs;
                                                         let direct_parent_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
                                                         let direct_parent_left = fold(rb_saved_link(&parent->rb_left), { model: RbSavedLink::Link(node) });
                                                         let direct_sibling_right = fold(rb_saved_link(&at(direct_inputs, sibling)->rb_right), { model: RbSavedLink::Link(rid) });
@@ -5100,7 +5040,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         unfold(direct_far_right);
                                                         unfold(direct_far_left);
                                                         let far_tree = fold(rb_at(rid), { model: RbTree::Node(rid, zid, Color::Black, rlm, rrm), right: rr, left: rl });
-                                                        mark near_update;
                                                         match zl.model ensuring {
                                                             owns near: rb_at(tmp2);
                                                             fact near.model == rb_reparent(zlm, parent);
@@ -5119,7 +5058,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                                 have tmp2 == nid;
                                                                 have tmp2 != 0;
                                                                 have (tmp2->__rb_parent_color & 1) == color_bit(nc);
-                                                                mark near_tag;
                                                                 step(); // Select the nonempty near-child parent update.
                                                                 step(rb_set_parent);
                                                                 have ((tmp2->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
@@ -5153,15 +5091,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         apply(rb_parent_is_node_of(rid, zid, Color::Black, rlm, rrm));
                                                         fold(rb_child_links(zid, parent, rid));
                                                         fold(rb_child_links(parent, node, tmp2));
-                                                        mark outer_rotation;
                                                         apply(ctx_node_is_identity(red_up.model, sid));
                                                         let { after: red_up } = step(__rb_rotate_set_parents, { c: red_up });
                                                         step(); // The augmentation callback preserves the tree resources.
                                                         unfold(rb_child_links(zid, parent, rid));
                                                         unfold(rb_child_links(parent, node, tmp2));
-                                                        have sibling->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                        have sibling->__rb_parent_color == at(statement(1).statement(1).statement(8).entry, parent->__rb_parent_color);
                                                         have at(direct_inputs, sibling)->__rb_parent_color == sibling->__rb_parent_color by { close(); }
-                                                        have at(direct_inputs, sibling)->__rb_parent_color == at(outer_rotation, parent->__rb_parent_color);
+                                                        have at(direct_inputs, sibling)->__rb_parent_color == at(statement(1).statement(1).statement(8).entry, parent->__rb_parent_color);
                                                         have at(direct_inputs, sibling)->__rb_parent_color == address(sid) + color_bit(Color::Red);
                                                         have (at(direct_inputs, sibling)->__rb_parent_color & 1) == color_bit(Color::Red) by {
                                                             rewrite(at(direct_inputs, sibling)->__rb_parent_color, address(sid) + color_bit(Color::Red));
@@ -5204,10 +5141,9 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
             }
         }
     }
-    mark refold;
     let { whole: whole } = refold_to_root(node, root, { c: c, t: t });
-    have whole.model == erase_flips_red_all_result(old(c.model), RbTree::Empty) by { rewrite(whole.model, at(refold, plug(c.model, t.model))); close(); }
-    have is_rb_root(whole.model) == 1 by { rewrite(whole.model, at(refold, plug(c.model, t.model))); close(); }
-    have rb_tree_parent_consistent(whole.model) == 1 by { rewrite(whole.model, at(refold, plug(c.model, t.model))); close(); }
-    have rb_inorder(whole.model) == rb_inorder(plug(old(c.model), RbTree::Empty)) by { rewrite(whole.model, at(refold, plug(c.model, t.model))); close(); }
+    have whole.model == erase_flips_red_all_result(old(c.model), RbTree::Empty) by { rewrite(whole.model, at(region(99).entry, plug(c.model, t.model))); close(); }
+    have is_rb_root(whole.model) == 1 by { rewrite(whole.model, at(region(99).entry, plug(c.model, t.model))); close(); }
+    have rb_tree_parent_consistent(whole.model) == 1 by { rewrite(whole.model, at(region(99).entry, plug(c.model, t.model))); close(); }
+    have rb_inorder(whole.model) == rb_inorder(plug(old(c.model), RbTree::Empty)) by { rewrite(whole.model, at(region(99).entry, plug(c.model, t.model))); close(); }
 }

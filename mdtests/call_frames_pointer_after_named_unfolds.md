@@ -40,18 +40,17 @@ void call(struct node* p, struct node* q, int32* anchor) {
     have separate(memory(p->left), memory(q->left)) by close();
     step(); step();
     have p->left == 0;
-    mark before;
     let { b: after } = step(retarget, { a: c });
-    have separate(at(before, c) * memory(p->tag) * memory(q->tag), memory(p->left)) by close();
-    have contains(at(before, c) * memory(p->tag) * memory(q->tag), statement(2).footprint) by close();
+    have separate(at(statement(2).entry, c) * memory(p->tag) * memory(q->tag), memory(p->left)) by close();
+    have contains(at(statement(2).entry, c) * memory(p->tag) * memory(q->tag), statement(2).footprint) by close();
     apply(separation::contains_refl(memory(p->left)));
-    apply(separation::separate_restrict(at(before, c) * memory(p->tag) * memory(q->tag),
+    apply(separation::separate_restrict(at(statement(2).entry, c) * memory(p->tag) * memory(q->tag),
         memory(p->left), statement(2).footprint, memory(p->left)));
-    have p->left == at(before, p->left) by {
+    have p->left == at(statement(2).entry, p->left) by {
         preserve(memory(p->left), statement(2));
     }
     have p->left == 0 by {
-        rewrite(p->left, at(before, p->left));
+        rewrite(p->left, at(statement(2).entry, p->left));
         close();
     }
     unfold(after);

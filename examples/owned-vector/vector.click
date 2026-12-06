@@ -589,20 +589,18 @@ int32 allocated_vector_push(struct vector* owner, int32 value) {
             }
             step();
         }
-        mark before_grow;
         step();
-        mark after_grow;
         step();
         have separate(memory(grown), memory(owner->data)) by { close(); }
         have separate(statement(2).statement(0).assignment(grown, 0).footprint, memory(owner->data)) by {
             deduce(separate(memory(grown), memory(owner->data)));
         }
-        have owner->data == at(after_grow, owner->data) by {
+        have owner->data == at(statement(2).statement(0).region(1).entry, owner->data) by {
             preserve(memory(owner->data), statement(2).statement(0).assignment(grown, 0));
         }
-        have program::grown == 0 implies owner->data == at(before_grow, owner->data) by {
+        have program::grown == 0 implies owner->data == at(statement(2).statement(0).entry, owner->data) by {
             intro() {
-                have at(after_grow, owner->data) == at(before_grow, owner->data);
+                have at(statement(2).statement(0).region(1).entry, owner->data) == at(statement(2).statement(0).entry, owner->data);
                 close();
             }
         }
@@ -1037,7 +1035,7 @@ int32 vector_fill(struct vector* owner, int32 value) {
         owns owner->data[0..owner->len];
         initialize by close();
         maintain by {
-            mark before_fill;
+            let before_fill = statement(2).statement(0).entry;
             have i < owner->cap;
             have contains(memory(*owner), memory(owner->data)) by { close(); }
             have separate(memory(owner->data), memory(owner->data[i])) by {

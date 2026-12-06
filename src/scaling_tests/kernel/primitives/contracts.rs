@@ -192,3 +192,27 @@ fn a_loadability_fact_quotes_its_point_state_under_stacked_views() {
     }
     assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
 }
+
+#[test]
+fn a_clause_identity_lookup_ignores_other_clauses_with_equal_bodies() {
+    // Every other clause is written as the registered body, the case a
+    // comparison against registered bodies would have to visit.
+    for clauses in [16_usize, 64, 256, 1024] {
+        let function = super::super::predicate_unfolding_clause_tests::function_with_body_copies(
+            clauses,
+            clauses - 1,
+        );
+        let ((written, registered), work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                (
+                    function.ensure_unfolding(0).is_some(),
+                    function
+                        .ensure_unfolding(clauses - 1)
+                        .map(PredicateUnfolding::clause),
+                )
+            });
+        assert!(!written);
+        assert_eq!(registered, Some(PredicateClause::Ensure(clauses - 1)));
+        assert_eq!(work, 2, "{clauses} clauses: {work} work");
+    }
+}

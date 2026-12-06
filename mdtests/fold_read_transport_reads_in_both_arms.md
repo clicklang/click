@@ -57,8 +57,7 @@ void set_end(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures weighted(v, 0, i) == old(weighted(v, 0, i));
 } by {
-    mark entry;
-    have weighted(at(entry, v), 0, i) == weighted(at(entry, v), 0, i) by close();
+    have weighted(at(statement(0).entry, v), 0, i) == weighted(at(statement(0).entry, v), 0, i) by close();
     have 0 <= 0 by { close(); }
     have 0 <= i by { close(); }
     have i <= n by { close(); }
@@ -70,8 +69,8 @@ void set_end(int32 *v, int32 i, int32 n) {
         apply(click::separation::viewable_restrict(memory(v[0..n]), memory(v[0..i])));
     }
     step();
-    have weighted(at(entry, v), 0, i) == weighted(v, 0, i) by {
-        have forall (k: int32) { 0 <= k and k < i implies v[k] == at(entry, v[k]) } by {
+    have weighted(at(statement(0).entry, v), 0, i) == weighted(v, 0, i) by {
+        have forall (k: int32) { 0 <= k and k < i implies v[k] == at(statement(0).entry, v[k]) } by {
             intro() {
                 intro() {
                     have i != k by { close(); }
@@ -90,7 +89,7 @@ void set_end(int32 *v, int32 i, int32 n) {
             apply(click::separation::viewable_restrict(memory(v[0..n]), memory(v[0..i])));
         }
         have i <= 1073741823 by { close(); }
-        apply(same_weighted(v, at(entry, v), 0, i, i));
+        apply(same_weighted(v, at(statement(0).entry, v), 0, i, i));
         close();
     }
 }

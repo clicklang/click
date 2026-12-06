@@ -78,7 +78,7 @@ void clear_run(struct region* region) {
         maintain by {
             have 0 <= i;
             have i < arena->capacity by close();
-            mark opened;
+            let opened = statement(4).statement(0).entry;
             have contains(memory(*arena), memory(arena->occupied)) by close();
             have separate(memory(arena->occupied), memory(arena->occupied[i])) by {
                 apply(selected_array_cell(memory(*arena), memory(arena->occupied), arena->occupied, arena->capacity, i));

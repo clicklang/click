@@ -124,9 +124,8 @@ void inspect(struct node* parent) {
                             have pid->right == at(split, parent->right);
                             have separate(memory(sibling->right), memory(pid->left));
                             have separate(memory(sibling->right), memory(pid->right));
-                            mark before_store;
+                            let before_store = statement(3).statement(2).entry;
                             step();
-                            mark after_store;
                             have pid->left == at(before_store, pid->left) by {
                                 have at(before_store, separate(loop(0).statement(2).footprint, memory(pid->left))) by {
                                     close();

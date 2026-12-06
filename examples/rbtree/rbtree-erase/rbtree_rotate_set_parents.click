@@ -34,15 +34,14 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             }
             unfold(before);
             have separate(memory(root->rb_node), memory(old->__rb_parent_color)) by { close(); }
-            mark before_parent_store;
             step_until(function.exit);
             have separate(statement(0).statement(1).footprint, memory(old->__rb_parent_color)) by {
-                deduce(at(before_parent_store, separate(memory(root->rb_node), memory(old->__rb_parent_color))));
+                deduce(at(statement(0).entry, separate(memory(root->rb_node), memory(old->__rb_parent_color))));
             }
-            have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
+            have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(1));
             }
-            have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
+            have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(1));
             }
             let after = fold(ctx_at(new, root), { model: Context::Top });
@@ -64,28 +63,26 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 }
             }
             let { sibling: sibling, up: outer } = unfold(before);
-            mark before_link_write;
             have separate(memory(parent->rb_left), memory(identity->__rb_parent_color)) by {
                 rewrite(parent, identity); close();
             }
             have separate(memory(parent->rb_left), memory(old->__rb_parent_color)) by { close(); }
-            mark before_parent_store;
             step_until(function.exit);
             have separate(statement(0).statement(0).statement(0).footprint, memory(old->__rb_parent_color)) by {
-                deduce(at(before_parent_store, separate(memory(parent->rb_left), memory(old->__rb_parent_color))));
+                deduce(at(statement(0).entry, separate(memory(parent->rb_left), memory(old->__rb_parent_color))));
             }
-            have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
+            have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
             }
-            have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
+            have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
             }
             have separate(statement(0).statement(0).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
-            have identity->__rb_parent_color == at(before_link_write, identity->__rb_parent_color) by {
+            have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
                 preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0));
             }
             have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
-                rewrite(identity->__rb_parent_color, at(before_link_write, identity->__rb_parent_color)); close();
+                rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color)); close();
             }
             let after = fold(ctx_at(new, root), {
                 model: Context::Left(identity, grandparent, color, sibling_model, outer_model),
@@ -123,34 +120,32 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         } else { close(); }
                     }
                     let sibling = fold(rb_at(0), { model: RbTree::Empty });
-                    mark before_link_write;
                     have separate(memory(parent->rb_right), memory(identity->__rb_parent_color)) by {
                         rewrite(parent, identity); close();
                     }
                     have separate(memory(parent->rb_right), memory(old->__rb_parent_color)) by { close(); }
-                    mark before_parent_store;
                     step_until(function.exit);
                     have separate(statement(0).statement(0).statement(1).footprint, memory(old->__rb_parent_color)) by {
-                        deduce(at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
+                        deduce(at(statement(0).entry, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
-                    have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
+                    have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
-                    have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
+                    have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
-                    have identity->__rb_parent_color == at(before_link_write, identity->__rb_parent_color) by {
+                    have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
                         preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
                     have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
-                        rewrite(identity->__rb_parent_color, at(before_link_write, identity->__rb_parent_color)); close();
+                        rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color)); close();
                     }
                     have separate(memory(parent->rb_right), memory(identity->rb_left)) by {
                         rewrite(parent, identity); close();
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->rb_left)) by close();
-                    have identity->rb_left == at(before_link_write, identity->rb_left) by {
+                    have identity->rb_left == at(statement(0).entry, identity->rb_left) by {
                         preserve(memory(identity->rb_left), statement(0).statement(0).statement(1));
                     }
                     let after = fold(ctx_at(new, root), {
@@ -169,34 +164,32 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         model: RbTree::Node(sid, sp, sc, sl, sr),
                         left: left, right: right
                     });
-                    mark before_link_write;
                     have separate(memory(parent->rb_right), memory(identity->__rb_parent_color)) by {
                         rewrite(parent, identity); close();
                     }
                     have separate(memory(parent->rb_right), memory(old->__rb_parent_color)) by { close(); }
-                    mark before_parent_store;
                     step_until(function.exit);
                     have separate(statement(0).statement(0).statement(1).footprint, memory(old->__rb_parent_color)) by {
-                        deduce(at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
+                        deduce(at(statement(0).entry, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
-                    have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
+                    have old->__rb_parent_color == at(statement(0).entry, old->__rb_parent_color) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
-                    have load<uint64 *>(old) == at(before_parent_store, load<uint64 *>(old)) by {
+                    have load<uint64 *>(old) == at(statement(0).entry, load<uint64 *>(old)) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
-                    have identity->__rb_parent_color == at(before_link_write, identity->__rb_parent_color) by {
+                    have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
                         preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
                     }
                     have ((identity->__rb_parent_color & ~3) as (struct rb_node *)) == grandparent by {
-                        rewrite(identity->__rb_parent_color, at(before_link_write, identity->__rb_parent_color)); close();
+                        rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color)); close();
                     }
                     have separate(memory(parent->rb_right), memory(identity->rb_left)) by {
                         rewrite(parent, identity); close();
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->rb_left)) by close();
-                    have identity->rb_left == at(before_link_write, identity->rb_left) by {
+                    have identity->rb_left == at(statement(0).entry, identity->rb_left) by {
                         preserve(memory(identity->rb_left), statement(0).statement(0).statement(1));
                     }
                     let after = fold(ctx_at(new, root), {
@@ -277,12 +270,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     close();
                 }
             }
-            mark words;
-            have at(words, old->__rb_parent_color) == address(new) + color by close();
+            have at(statement(3).entry, old->__rb_parent_color) == address(new) + color by close();
             let { after: after } = step(__rb_change_child, { before: d });
             have old->__rb_parent_color == address(new) + color by {
-                have old->__rb_parent_color == at(words, old->__rb_parent_color);
-                rewrite(old->__rb_parent_color, at(words, old->__rb_parent_color)); close();
+                have old->__rb_parent_color == at(statement(3).entry, old->__rb_parent_color);
+                rewrite(old->__rb_parent_color, at(statement(3).entry, old->__rb_parent_color)); close();
             }
             step_until(function.exit);
             have new->__rb_parent_color == old(old->__rb_parent_color) by close();
@@ -330,12 +322,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     close();
                 }
             }
-            mark words;
-            have at(words, old->__rb_parent_color) == address(new) + color by close();
+            have at(statement(3).entry, old->__rb_parent_color) == address(new) + color by close();
             let { after: after } = step(__rb_change_child, { before: d });
             have old->__rb_parent_color == address(new) + color by {
-                have old->__rb_parent_color == at(words, old->__rb_parent_color);
-                rewrite(old->__rb_parent_color, at(words, old->__rb_parent_color)); close();
+                have old->__rb_parent_color == at(statement(3).entry, old->__rb_parent_color);
+                rewrite(old->__rb_parent_color, at(statement(3).entry, old->__rb_parent_color)); close();
             }
             step_until(function.exit);
             have new->__rb_parent_color == old(old->__rb_parent_color) by close();
@@ -383,12 +374,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     close();
                 }
             }
-            mark words;
-            have at(words, old->__rb_parent_color) == address(new) + color by close();
+            have at(statement(3).entry, old->__rb_parent_color) == address(new) + color by close();
             let { after: after } = step(__rb_change_child, { before: d });
             have old->__rb_parent_color == address(new) + color by {
-                have old->__rb_parent_color == at(words, old->__rb_parent_color);
-                rewrite(old->__rb_parent_color, at(words, old->__rb_parent_color)); close();
+                have old->__rb_parent_color == at(statement(3).entry, old->__rb_parent_color);
+                rewrite(old->__rb_parent_color, at(statement(3).entry, old->__rb_parent_color)); close();
             }
             step_until(function.exit);
             have new->__rb_parent_color == old(old->__rb_parent_color) by close();

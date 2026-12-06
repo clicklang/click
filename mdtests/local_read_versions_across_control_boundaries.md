@@ -53,12 +53,11 @@ int32 joined(int32 value, int32 selector) {
     ensures result == value;
 } by {
     step(); step();
-    mark saved;
     branch ensuring { fact 1 == 1; } {
         true => { step(); }
         false => { step(); }
     }
-    have box.left == at(saved, box.left) by close();
+    have box.left == at(statement(2).entry, box.left) by close();
     step();
     close();
 }
@@ -67,9 +66,8 @@ int32 called(int32 value) {
     ensures result == value;
 } by {
     step(); step(); step(); step();
-    mark saved;
     step();
-    have box.left == at(saved, box.left) by close();
+    have box.left == at(statement(4).entry, box.left) by close();
     step();
     close();
 }
@@ -78,17 +76,16 @@ int32 looped(int32 value, int32 selector) {
     ensures result == value;
 } by {
     step(); step(); step();
-    mark saved;
     loop {
         decreases 0;
         invariant box.left == value;
         initialize by close();
         maintain by {
-            have box.left == at(saved, box.left) by close();
+            have box.left == at(statement(3).entry, box.left) by close();
             step(); step();
         }
     }
-    have box.left == at(saved, box.left) by close();
+    have box.left == at(statement(3).entry, box.left) by close();
     step();
     close();
 }

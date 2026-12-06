@@ -33,7 +33,7 @@ void f(int32* p, uint64 end, uint64 count, uint64 k) {
             }
         }
         maintain by {
-            mark iteration;
+            let iteration = statement(1).statement(0).entry;
             have at(iteration, k) < start by close();
             have forall (x: uint64) { x < start implies p[x] == old(p[x]) } by {
                 intro() {

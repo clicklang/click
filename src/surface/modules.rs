@@ -220,6 +220,7 @@ pub(in crate::surface) fn resolve_click_project_with_layouts(
                     .located_by_ambient_declaration()
             },
         )?;
+        lowering::elaborate_definition_range_types(&mut combined);
         crate::surface::clear_ambient_proof_source();
         validation::validate_click_definitions(&combined).map_err(|error| {
             error

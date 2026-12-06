@@ -38,7 +38,7 @@ void sweep(int32 visited[], int32 n) {
         owns visited[0..n];
         initialize by { close(); }
         maintain by {
-            mark iter;
+            let iter = statement(0).statement(0).entry;
             have i < 1073741823 by {
                 deduce(i < n, n <= 1073741823);
             }

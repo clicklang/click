@@ -210,16 +210,15 @@ void give_back(struct pool* pool, struct payload* p) {
         have separate(memory(p->value), memory(pool->checked_out));
         have p->value == old(p->value) by close();
         apply(integer::int32_subtract_to_integer(pool->checked_out, 1));
-        mark before_decrement;
         step();
         have separate(statement(0).footprint, memory(p->value)) by {
             deduce(separate(memory(p->value), memory(pool->checked_out)));
         }
-        have p->value == at(before_decrement, p->value) by {
+        have p->value == at(statement(0).entry, p->value) by {
             preserve(memory(p->value), statement(0));
         }
         have p->value == old(p->value) by {
-            rewrite(p->value, at(before_decrement, p->value)); close();
+            rewrite(p->value, at(statement(0).entry, p->value)); close();
         }
         fold(slot(pool));
         have 0 <= pool->checked_out by {
@@ -383,16 +382,15 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
         // Keep both payload cells visible so the second store's frame is explicit.
         with(item(pool, second)) {
             have separate(memory(first->value), memory(second->value)) by { close(); }
-            mark before_second;
             step();
             have separate(statement(4).footprint, memory(first->value)) by {
                 deduce(separate(memory(first->value), memory(second->value)));
             }
-            have first->value == at(before_second, first->value) by {
+            have first->value == at(statement(4).entry, first->value) by {
                 preserve(memory(first->value), statement(4));
             }
             have first->value == 11 by {
-                rewrite(first->value, at(before_second, first->value));
+                rewrite(first->value, at(statement(4).entry, first->value));
                 close();
             }
             have second->value == 22 by { close(); }
@@ -412,17 +410,16 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
     have separate(control(pool), memory(second->value)) by { close(); }
     have separate(item(pool, first), memory(second->value)) by { close(); }
     apply(separation::separate_star(control(pool), item(pool, first), memory(second->value)));
-    mark before_first_return;
     step();
-    have contains(at(before_first_return, control(pool) * item(pool, first)), statement(6).footprint) by { close(); }
+    have contains(at(statement(6).entry, control(pool) * item(pool, first)), statement(6).footprint) by { close(); }
     apply(separation::contains_refl(memory(second->value)));
-    apply(separation::separate_restrict(at(before_first_return, control(pool) * item(pool, first)), memory(second->value), statement(6).footprint, memory(second->value)));
+    apply(separation::separate_restrict(at(statement(6).entry, control(pool) * item(pool, first)), memory(second->value), statement(6).footprint, memory(second->value)));
     have first->value == 11 by { close(); }
-    have second->value == at(before_first_return, second->value) by {
+    have second->value == at(statement(6).entry, second->value) by {
         preserve(memory(second->value), statement(6));
     }
     have second->value == 22 by {
-        rewrite(second->value, at(before_first_return, second->value));
+        rewrite(second->value, at(statement(6).entry, second->value));
         close();
     }
     step();

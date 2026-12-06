@@ -172,7 +172,7 @@ void release_run(struct arena* arena, int32 start, int32 end) {
             have separate(memory(arena->occupied[i]), memory(*arena)) by {
                 apply(separation::separate_restrict(memory(arena->occupied[0..arena->capacity]), memory(*arena), memory(arena->occupied[i]), memory(*arena)));
             }
-            mark opened;
+            let opened = statement(2).statement(0).entry;
             step();
             have at(opened, separate(loop(0).statement(0).footprint, memory(arena->data))) by {
                 close();

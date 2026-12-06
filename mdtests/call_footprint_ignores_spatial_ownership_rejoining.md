@@ -14,12 +14,11 @@ void caller(struct box *q) {
     ensures q->data == old(q->data);
 } by {
     have separate(memory(q->tag), memory(q->data));
-    mark before;
     step();
     have separate(statement(0).footprint, memory(q->data)) by {
         deduce(separate(memory(q->tag), memory(q->data)));
     }
-    have q->data == at(before, q->data) by {
+    have q->data == at(statement(0).entry, q->data) by {
         preserve(memory(q->data), statement(0));
     }
     step();

@@ -273,6 +273,7 @@ impl Gen {
                 arguments: vec![self.arg(d)],
             },
             6 => SpecIntegerExpression::RangeFold {
+                names: Default::default(),
                 index: match self.pick(2) {
                     0 => SpecIntegerRangeFoldIndex::Int32 {
                         start: Box::new(self.expr(d)),

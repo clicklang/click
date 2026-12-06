@@ -22,7 +22,6 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
     requires n <= 1073741823;
     owns a[0..n];
 } by {
-    mark entry;
     step();
     have separate(memory(a[i]), memory(a[m])) by {
         apply(click::separation::separate_elements(a, i, m));
@@ -30,7 +29,7 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
     have separate(statement(0).footprint, memory(a[m])) by {
         deduce(separate(memory(a[i]), memory(a[m])));
     }
-    have a[m] == at(entry, a[m]) by {
+    have a[m] == at(statement(0).entry, a[m]) by {
         preserve(memory(a[m]), statement(0));
     }
 }

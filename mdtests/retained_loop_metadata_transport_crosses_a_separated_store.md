@@ -60,12 +60,11 @@ void clear(struct region* region) {
             have separate(memory(region->start), memory(arena->occupied[i])) by {
                 apply(click::separation::separate_restrict(memory(*region), memory(arena->occupied[0..arena->capacity]), memory(region->start), memory(arena->occupied[i])));
             }
-            mark opened;
             step();
             have separate(loop(0).statement(0).footprint, memory(region->start)) by {
-                deduce(at(opened, separate(memory(region->start), memory(arena->occupied[i]))));
+                deduce(at(statement(2).statement(0).entry, separate(memory(region->start), memory(arena->occupied[i]))));
             }
-            have region->start == at(opened, region->start) by {
+            have region->start == at(statement(2).statement(0).entry, region->start) by {
                 preserve(memory(region->start), loop(0).statement(0));
             }
             step();

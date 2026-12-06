@@ -124,10 +124,9 @@ int relink(Node* first, Node* second) {
     let empty = fold(list_at(first->next), { items: List<int32>::Nil });
     step_until(call(first_or, 0).entry);
     have first->next == second;
-    mark before_first_or;
     step_until(function.exit);
-    have separate(memory(first->next), at(before_first_or, empty)) by { close(); }
-    have contains(at(before_first_or, empty), call(first_or, 0).footprint) by { close(); }
+    have separate(memory(first->next), at(call(first_or, 0).entry, empty)) by { close(); }
+    have contains(at(call(first_or, 0).entry, empty), call(first_or, 0).footprint) by { close(); }
     have separate(memory(first->next), call(first_or, 0).footprint) by { close(); }
     have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
         preserve(memory(first->next), region(11));

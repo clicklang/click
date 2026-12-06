@@ -882,7 +882,6 @@ fn closed_integer_conditional_lowering_ignores_ambient_bounds() {
                 &expression,
                 &facts,
                 &mut SpecEvaluation::logical(&mut execution),
-                false,
             )
             .unwrap()
             .remove(0)

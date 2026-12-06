@@ -36,7 +36,6 @@ int32 read_first(int32 m) {
     } else {
         step_until(statement(3).entry);
         have q[0] == 7 by close();
-        mark before_store;
         step();
         have defined(m - 1) by close();
         have ((m - 1) as int32) != 0 by close();
@@ -46,7 +45,7 @@ int32 read_first(int32 m) {
         have separate(statement(3).footprint, memory(q[0])) by {
             deduce(separate(memory(q[m - 1]), memory(q[0])));
         }
-        have q[0] == at(before_store, q[0]) by {
+        have q[0] == at(statement(3).entry, q[0]) by {
             preserve(memory(q[0]), statement(3));
         }
         have q[0] == 7 by close();

@@ -9734,10 +9734,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 surface_goal,
                 introduced_surfaces,
             ),
-            // A predicate-call goal unfolds to its body, which the
-            // structural arms and logical closers then work over. Repeat
-            // unfolds are refused so recursive predicate bodies cannot loop
-            // the search.
+            // A predicate goal can follow from a separate proof of its
+            // body. Search guards against revisiting the same definition.
             (SyntaxProposition::PredicateCall { name, .. }, _) => {
                 crate::kernel::search::ProofSearch::try_structural_predicate_solve_closure(
                     search_input,
@@ -9998,8 +9996,48 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        if let Some(closed) = Self::try_solve_closure_with_surfaces(&unfolded, introduced_surfaces)?
-        {
+        let Some(equivalence @ Proposition::And(_, reverse)) = unfolded.added_facts().first()
+        else {
+            return Ok(None);
+        };
+        let Proposition::Implies(body, _) = reverse.as_ref() else {
+            return Ok(None);
+        };
+        let Some(SyntaxProposition::And(_, implication)) =
+            unfolded.unfolded_predicate_equivalence(equivalence)
+        else {
+            return Ok(None);
+        };
+        let SyntaxProposition::Implies(body_surface, _) = implication.as_ref() else {
+            return Ok(None);
+        };
+        let prove_body = |proof: &Proof<'a>| {
+            let Some(scope) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .open_have_kernel(body.as_ref().clone(), body_surface.as_ref().clone()),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(closed) = scope
+                .driver()
+                .try_solve_closure_with_surfaces(introduced_surfaces)?
+            else {
+                return Ok(None);
+            };
+            let proof = closed.join()?;
+            let Some(applied) = attempt::candidate_outcome(
+                proof
+                    .driver()
+                    .apply_step(ProofStep::ApplyFact(implication.as_ref().clone())),
+            )?
+            else {
+                return Ok(None);
+            };
+            attempt::candidate_outcome(applied.driver().apply_step(ProofStep::CloseByFact))
+        };
+        if let Some(closed) = prove_body(&unfolded)? {
             return Ok(Some(closed));
         }
         // A premise at another snapshot is a separate application. Open it
@@ -10024,9 +10062,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 continue;
             };
-            if let Some(closed) =
-                Self::try_solve_closure_with_surfaces(&opened, introduced_surfaces)?
-            {
+            if let Some(closed) = prove_body(&opened)? {
                 return Ok(Some(closed));
             }
         }
@@ -11048,6 +11084,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     if source_is_literal {
                         continue;
                     }
+                }
+                // A null-pointer source would not replay (a round-trip gap
+                // on the pointer list); see `rewrite_source_is_null_pointer`.
+                if crate::kernel::proof::equality_rewrite::rewrite_source_is_null_pointer(
+                    &oriented_kernel,
+                ) {
+                    continue;
                 }
                 // Each candidate is one checked rewrite and a direct closer.
                 // Observe the tactic's deadline and work budget between

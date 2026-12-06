@@ -22,9 +22,8 @@ int32 step(int32* a, int32 i) {
     views a[0..4];
 } by {
     step_until(assignment(i, 0).entry);
-    mark start;
     step();
-    have at(start, p) == at(start, a + i);
+    have at(statement(1).entry, p) == at(statement(1).entry, a + i);
 }
 ```
 

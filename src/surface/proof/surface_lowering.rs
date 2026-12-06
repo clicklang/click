@@ -241,6 +241,7 @@ impl<'a> Proof<'a> {
             algebraic_values,
             view.fixed_state.result.is_some(),
             Some(view.fixed_state.recorded_states),
+            None,
             view.spec_definitions,
         )
     }
@@ -264,6 +265,7 @@ impl<'a> Proof<'a> {
             algebraic_values,
             context.fixed_state.result.is_some(),
             Some(context.fixed_state.recorded_states),
+            None,
             context.spec_definitions,
         ))
     }
@@ -281,6 +283,7 @@ impl<'a> Proof<'a> {
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
         result_in_scope: bool,
         recorded_states: &RecordedStates,
+        current_state: &ExecutionState,
         spec_definitions: SpecDefinitions<'_>,
     ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
         crate::surface::lowering::elaborate_proof_clause(
@@ -298,8 +301,67 @@ impl<'a> Proof<'a> {
             algebraic_values,
             result_in_scope,
             Some(recorded_states),
+            Some(current_state),
             spec_definitions,
         )
+    }
+
+    /// `resource`, a proof script's resource clause, with each plain range
+    /// typed where the proof states it, from the same declarations a proof
+    /// proposition there elaborates against.
+    pub(in crate::surface::proof) fn typed_proof_resource(
+        &self,
+        resource: &ResourceClause,
+    ) -> ResourceClause {
+        let mut resource = resource.clone();
+        match self.context.as_ref() {
+            ProofContext::Pure(_) => {}
+            ProofContext::FixedState(context) => {
+                if let Some(scope) = context.clause_scope {
+                    crate::surface::lowering::elaborate_proof_resource_range_types(
+                        &mut resource,
+                        scope.function,
+                        scope.bindings,
+                        context.fixed_state.result.is_some(),
+                        Some(context.fixed_state.recorded_states),
+                        None,
+                        context.spec_definitions,
+                    );
+                }
+            }
+            ProofContext::Execution(context) if self.focused_outcome_data().is_some() => {
+                if let Some(view) = self.outcome_fixed_state_view() {
+                    crate::surface::lowering::elaborate_proof_resource_range_types(
+                        &mut resource,
+                        context.parsed_function,
+                        context.parsed_function.parameter_scope(),
+                        view.fixed_state.result.is_some(),
+                        Some(view.fixed_state.recorded_states),
+                        None,
+                        view.spec_definitions,
+                    );
+                }
+            }
+            ProofContext::Execution(context) => {
+                if let Some(execution) = self.execution() {
+                    let next = execution.core.frontier.next_statement_index;
+                    crate::surface::lowering::elaborate_proof_resource_range_types(
+                        &mut resource,
+                        context.parsed_function,
+                        context.constants.source_layout.site(next).map_or_else(
+                            || context.parsed_function.body_end_scope(),
+                            |site| site.scope(),
+                        ),
+                        super::proof_object::frontier_returned_value(&execution.core.frontier)
+                            .is_some(),
+                        Some(&execution.presentation.recorded_states),
+                        Some(&execution.core.state),
+                        context.spec_definitions,
+                    );
+                }
+            }
+        }
+        resource
     }
 
     pub(in crate::surface::proof) fn lower_surface_proposition(
@@ -468,6 +530,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     returned.is_some(),
                     &execution.presentation.recorded_states,
+                    &execution.core.state,
                     context.spec_definitions,
                 );
                 lower_fixed_state_proposition_with_algebraic_values(
@@ -655,6 +718,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     returned.is_some(),
                     &execution.presentation.recorded_states,
+                    &execution.core.state,
                     context.spec_definitions,
                 );
                 lower_fixed_state_proposition_with_proof_locals(
@@ -1119,7 +1183,9 @@ impl<'a> Proof<'a> {
         &self,
         resource: &ResourceClause,
     ) -> Result<ResourceClause, ClickError> {
-        let mut resource = self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
+        let mut resource = self.typed_proof_resource(
+            &self.substitute_fixed_state_locals_in_resource_arguments(resource)?,
+        );
         let Some(view) = self
             .outcome_fixed_state_view()
             .or_else(|| self.execution_fixed_state_view())

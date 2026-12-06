@@ -127,7 +127,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 invariant parent == sized_mirrored_flip_parent(state.phase);
                 initialize by close();
                 maintain by {
-                    mark iteration;
+                    let iteration = statement(1).statement(0).entry;
                     match state.phase {
                         SizedMirroredFlipPhase::Done(x, y, z) => {
                             have not (sized_mirrored_flip_running(state.phase) == 1) by {

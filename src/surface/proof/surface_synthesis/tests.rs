@@ -6666,6 +6666,43 @@ fn range_fold_surface_preserves_scope_and_alpha_identity() {
 }
 
 #[test]
+fn range_fold_surface_keeps_written_binder_names() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new()
+        .with_local(
+            "n",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(710007))),
+        )
+        .with_local(
+            "total",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(710008))),
+        );
+    // The second fold's accumulator name is a local in scope, so it is
+    // spelled fresh; its item keeps its name.
+    for (expression, binders) in [
+        ("(0..n).fold(0, |acc, item| { acc })", "|acc, item|"),
+        ("(0..n).fold(to_integer(0), |sum, k| { sum })", "|sum, k|"),
+        ("(0..n).fold(0, |total, k| { total })", ", k|"),
+    ] {
+        let source = format!(
+            "theorem probe(n: int32, total: int32) {{ requires {expression} == 0; ensures true; }}"
+        );
+        let parsed = parser::parse(&source).unwrap();
+        let Requirement::Proposition(written) = &parsed.theorem_definitions()[0].requires()[0]
+        else {
+            panic!()
+        };
+        let lowered = relower_written_proposition(written, &state)
+            .unwrap_or_else(|error| panic!("{expression}: {error}"));
+        let spelled = synthesize_surface_proposition(&lowered, ParameterBinding::default(), &state)
+            .unwrap_or_else(|| panic!("cannot spell {expression}"));
+        let text = crate::surface::printing::source_click_proposition(&spelled);
+        assert!(text.contains(binders), "{expression}: {text}");
+        assert!(!text.contains("|total"), "{expression}: {text}");
+    }
+}
+
+#[test]
 fn range_fold_surface_separates_integer_and_machine_binder_ids() {
     use crate::kernel::{IntegerRangeFoldIndex, IntegerTerm, SharedIntegerRangeEndpoint};
     let _session = crate::kernel::VerificationSession::enter();
@@ -12946,11 +12983,14 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
         .map(|(proposition, _, _, _)| proposition)
     };
     let original = lower(written).unwrap();
-    let Proposition::ConditionIs(field, true) = &original else {
+    let Proposition::Equal(
+        crate::kernel::Term::Algebraic(left),
+        crate::kernel::Term::Algebraic(right),
+    ) = &original
+    else {
         panic!("generic value equality: {original:?}");
     };
-    let [left, right] = field.operand_view().written_algebraic_equality().unwrap();
-    for term in [left, right] {
+    for term in [left.old_form(), right.old_form()] {
         assert!(matches!(
             &term.node,
             AlgebraicTermNode::MemoryLoad { point, .. }

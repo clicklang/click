@@ -33,5 +33,5 @@ int32 f(int32 p[2], int32 i) {
 ```
 
 ```expect
-fail: could not establish `forall
+fail: `ensures allpos(p, i)` failed for `11:5 (in f)` path 0: unclosed goal: allpos(p, i)
 ```

@@ -272,7 +272,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have sized_context_parent_word(link.model, g->__rb_parent_color) == 1 by {
                         apply(sized_context_parent_word_black(link.model, above, g->__rb_parent_color));
                     }
-                    mark before_parent_update;
+                    let before_parent_update = statement(1).statement(4).statement(6).entry;
                     have ((g->__rb_parent_color & ~3) as (struct rb_node*)) == above by close();
                     have ((g->__rb_parent_color & ~3) as (struct rb_node*)) == sized_context_parent(link.model, 0) by {
                         rewrite(sized_context_parent(link.model, 0), above); close();
@@ -392,11 +392,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(sized_context_parent(old(state.context), 0), above);
                         close();
                     }
-                    mark before_restore;
                     let { whole: whole } = restore_sized_context(p, root->rb_node, 0, gv, { path: path, sub: checked });
-                    have whole.model == sized_plug(old(state.context), at(before_restore, checked.model)) by { close(); }
+                    have whole.model == sized_plug(old(state.context), at(region(46).entry, checked.model)) by { close(); }
                     let state = fold(sized_insert_context_middle_at(node, root), {
-                        phase: SizedInsertContextMiddlePhase::After(g, p, m, above, nv, pv, gv, left, right), model: at(before_restore, checked.model), context: old(state.context), whole_model: whole.model,
+                        phase: SizedInsertContextMiddlePhase::After(g, p, m, above, nv, pv, gv, left, right), model: at(region(46).entry, checked.model), context: old(state.context), whole_model: whole.model,
                         whole: whole
                     });
                     have state.context == old(state.context) by { close(); }

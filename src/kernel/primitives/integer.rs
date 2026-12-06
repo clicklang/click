@@ -2994,6 +2994,7 @@ impl IntegerTerm {
                     initial.mathematical_root()?.clone(),
                     body.mathematical_root()?.clone(),
                 ],
+                names: FoldBinderNames::default(),
             }),
             _ => return None,
         };

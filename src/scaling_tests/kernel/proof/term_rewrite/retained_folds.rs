@@ -474,3 +474,84 @@ fn mixed_integer_call_replay_scales_with_ordered_slots() {
         assert!(pair[0] < pair[1] && pair[1] <= 5 * pair[0], "{work:?}");
     }
 }
+
+/// `fold(0..2, 0, |acc, k| acc + match s { Arm(v) => <inner> })`, nested
+/// `depth` times around `x`, with fresh binders at each level.
+fn nested_fold_and_arm(depth: usize, x: &IntegerTerm) -> IntegerTerm {
+    let mut body = x.clone();
+    for level in 0..depth as u64 {
+        let binding = Variable(975_000 + 3 * level);
+        let accumulator = Variable(975_001 + 3 * level);
+        let item = Variable(975_002 + 3 * level);
+        let matched = IntegerTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Integer,
+            ])),
+            arms: vec![AlgebraicIntegerMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![AlgebraicValue::Integer(IntegerTerm::var(binding))],
+                binding_names: Default::default(),
+                body: IntegerTerm::add(IntegerTerm::var(binding), body).into(),
+            }],
+        };
+        body = IntegerTerm::range_fold(
+            IntegerRangeFoldIndex::Integer {
+                start: IntegerTerm::constant_i64(0).into(),
+                end: IntegerTerm::constant_i64(2).into(),
+            },
+            IntegerTerm::constant_i64(0),
+            accumulator,
+            item,
+            IntegerTerm::add(IntegerTerm::var(accumulator), matched),
+        );
+    }
+    body
+}
+
+/// The work of rewriting `x` to `to` at the innermost body.
+fn exact_rewrite_work(depth: usize, to: &IntegerTerm) -> usize {
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = IntegerTerm::var(Variable(974_999));
+    let term = nested_fold_and_arm(depth, &x);
+    let expected = nested_fold_and_arm(depth, to);
+    let from: SharedIntegerTerm = x.into();
+    let to: SharedIntegerTerm = to.clone().into();
+    let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+    let (rewritten, work) =
+        crate::instrumentation::measure_deterministic_work(|| rewrite.integer(&term));
+    assert_eq!(rewrite.refusal(), None, "depth {depth}");
+    assert_eq!(rewritten, expected, "depth {depth}");
+    work
+}
+
+/// A sum of `size` distinct variables, none of them a binder.
+fn wide_replacement(size: usize) -> IntegerTerm {
+    (1..size as u64).fold(IntegerTerm::var(Variable(976_000)), |sum, offset| {
+        IntegerTerm::add(sum, IntegerTerm::var(Variable(976_000 + offset)))
+    })
+}
+
+#[test]
+fn an_exact_rewrite_through_nested_fold_and_arm_scopes_is_linear_in_depth() {
+    let to = IntegerTerm::var(Variable(974_998));
+    let costs = [4, 16, 64].map(|depth| exact_rewrite_work(depth, &to));
+    // Each depth is 4 times the last.
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "nested scopes: superlinear work {costs:?}"
+    );
+}
+
+#[test]
+fn the_binder_check_per_scope_does_not_grow_with_the_equality() {
+    // The equality's variables are collected once: entering 48 more scopes
+    // costs the same whether the replacement has 4 or 64 variables.
+    let per_scopes = [4, 64].map(|size| {
+        let to = wide_replacement(size);
+        exact_rewrite_work(64, &to) - exact_rewrite_work(16, &to)
+    });
+    assert_eq!(
+        per_scopes[0], per_scopes[1],
+        "binder checks grew with the equality: {per_scopes:?}"
+    );
+}

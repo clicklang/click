@@ -344,7 +344,6 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                 }
             }
-            mark stopped;
             match state.model {
                 SizedTree::Empty => { unfold(state); close(); },
                 SizedTree::Node(stopped_node, stopped_parent, stopped_shade, stopped_value, stopped_left, stopped_right) => {
@@ -364,8 +363,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                         close();
                     }
                     have sized_plug(path.model, focus.model) == sized_flip_result(old(state.chain), old(state.model)) by {
-                        rewrite(path.model, at(stopped, state.context));
-                        rewrite(focus.model, at(stopped, state.model));
+                        rewrite(path.model, at(region(78).entry, state.context));
+                        rewrite(focus.model, at(region(78).entry, state.model));
                         close();
                     }
                     let root_link = fold(flip_boundary_root_link(root), { node: old(root->rb_node) });

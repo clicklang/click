@@ -703,9 +703,12 @@ falls back to a local lowering.
 
 There is one lowering. A claim goal is the contract's elaborated ensure
 lowered by the kernel at the path's outcome (`FunctionEnsureGoalContext::goals`); a
-registered predicate ensure is the predicate identity, which the proof
-unfolds on the goal, and an explicit closer also tries the unfolded body
-when the proof unfolded that predicate. Every proposition a proof states,
+registered predicate ensure keeps its predicate identity. That identity is
+recorded by clause (`PredicateClause`, the clause's position in the
+contract): a written clause whose lowered term equals a registered body
+stays the written clause. Unfolding adds
+its definition equivalence to the facts. The closer can prove the body
+in a separate scope and apply the reverse implication. Every proposition a proof states,
 a `have`, a `rewrite` equality, a `frame using` premise, a resource witness,
 goes the same way: elaborated into the kernel's spec form exactly as a
 contract clause is (`elaborate_fixed_state_proposition`, with the proof's

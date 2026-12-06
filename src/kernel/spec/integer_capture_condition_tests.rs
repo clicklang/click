@@ -23,6 +23,7 @@ fn fold(
     body: SpecIntegerExpression,
 ) -> SpecIntegerExpression {
     SpecIntegerExpression::RangeFold {
+        names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
             start: Box::new(start),
             end: Box::new(end),

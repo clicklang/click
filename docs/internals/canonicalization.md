@@ -227,6 +227,15 @@ refers to one through a state form such as `at(region(3).entry, x)` or
   load variable for it are therefore one vertex, one affine atom, one bound
   entry, and one fact. This keying is deterministic and assumption-free, so
   exact checking is unaffected.
+- Surface lowering numbers a proposition's quantifier, fold and `match`
+  binders by binding depth (`binder_scope` in
+  `src/surface/lowering/annotations.rs`): a nested scope hands its level back
+  when it ends, so sibling scopes reuse identities and one written term lowers
+  to one interned term at the same depth. The equality graph keeps a fold or
+  match by that identity, so `close()` proves such a term equal to its copy
+  (`mdtests/a_written_term_with_a_fold_or_match_equals_its_copy.md`). The
+  outermost scope, a whole clause, ends at the highest level it reached, so
+  a context's later clauses bind above every identity an earlier clause used.
 - The quantified-fact index uses an alpha-canonical structural key: logical
   binder identities and the accumulator/item binders inside a `range_fold`
   body are assigned deterministic ordinals while the key is built. Universal

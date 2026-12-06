@@ -33,8 +33,7 @@ void caller(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures zeros(v, 0, i) == old(zeros(v, 0, i));
 } by {
-    mark entry;
-    have zeros(at(entry, v), 0, i) == zeros(at(entry, v), 0, i) by close();
+    have zeros(at(statement(0).entry, v), 0, i) == zeros(at(statement(0).entry, v), 0, i) by close();
     have i <= n by { deduce(i < n); }
     have 0 <= 0 by { close(); }
     have viewable(v[0..n]) by { observe(v[0..n]); close(); }
@@ -47,8 +46,8 @@ void caller(int32 *v, int32 i, int32 n) {
     have 0 <= to_integer(n - i) by { close(); }
     have to_integer(n - i) <= 1073741823 by { close(); }
     step();
-    have zeros(v, 0, i) == zeros(at(entry, v), 0, i) by {
-        have forall (k: int32) { 0 <= k and k < i implies at(entry, v[k]) == v[k] } by {
+    have zeros(v, 0, i) == zeros(at(statement(0).entry, v), 0, i) by {
+        have forall (k: int32) { 0 <= k and k < i implies at(statement(0).entry, v[k]) == v[k] } by {
             intro() {
                 intro() {
                     have separate(memory(v[0..i]), memory(v[i..n])) by {
@@ -78,7 +77,7 @@ void caller(int32 *v, int32 i, int32 n) {
         }
         have viewable(v[0..i]) by { observe(v[0..i]); close(); }
         have i <= 1073741823 by { close(); }
-        apply(same_zeros(at(entry, v), v, 0, i, i));
+        apply(same_zeros(at(statement(0).entry, v), v, 0, i, i));
         close();
     }
 }

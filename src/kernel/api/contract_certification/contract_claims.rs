@@ -1714,15 +1714,20 @@ fn function_claim_holds_on_prepared_path(
             let (Some(post_state), Some(post_resources)) = (post_state, post_resources) else {
                 return true;
             };
-            let ensure = match (claim.target(), outcome) {
+            // The registered predicate identity is the unfolding lowered
+            // from this clause; exceptional postconditions register none.
+            let (ensure, registered_identity) = match (claim.target(), outcome) {
                 (
                     FunctionContractClaimTarget::EnsureProposition(index),
                     FunctionOutcome::Return { .. },
-                ) => function.contract_ensures().get(*index),
+                ) => (
+                    function.contract_ensures().get(*index),
+                    function.ensure_unfolding(*index),
+                ),
                 (
                     FunctionContractClaimTarget::ExceptionalEnsureProposition(index),
                     FunctionOutcome::Throw { .. },
-                ) => function.exceptional_ensures().get(*index),
+                ) => (function.exceptional_ensures().get(*index), None),
                 (FunctionContractClaimTarget::EnsureProposition(_), _)
                 | (FunctionContractClaimTarget::ExceptionalEnsureProposition(_), _) => {
                     return true;
@@ -1867,34 +1872,30 @@ fn function_claim_holds_on_prepared_path(
             if claim_completion_certifies() {
                 return true;
             }
-            let registered_predicate_ensure_holds = function
-                .predicate_unfoldings()
-                .iter()
-                .filter(|unfolding| unfolding.body() == ensure)
-                .any(|unfolding| {
-                    let Some((predicate, predicate_obligations, _, _)) =
-                        instantiate_contract_predicate_unfolding_with_obligations(
+            let registered_predicate_ensure_holds = registered_identity.is_some_and(|unfolding| {
+                let Some((predicate, predicate_obligations, _, _)) =
+                    instantiate_contract_predicate_unfolding_with_obligations(
+                        post_state,
+                        Some(entry_state),
+                        unfolding,
+                        assumptions,
+                        &mut budget,
+                    )
+                else {
+                    return false;
+                };
+                predicate_obligations.iter().all(|obligation| {
+                    assumptions.proves_exact(obligation)
+                        || contract_endpoints_certify_loadability(
+                            entry_state,
+                            entry_resources,
                             post_state,
-                            Some(entry_state),
-                            unfolding,
+                            post_resources,
+                            obligation,
                             assumptions,
-                            &mut budget,
                         )
-                    else {
-                        return false;
-                    };
-                    predicate_obligations.iter().all(|obligation| {
-                        assumptions.proves_exact(obligation)
-                            || contract_endpoints_certify_loadability(
-                                entry_state,
-                                entry_resources,
-                                post_state,
-                                post_resources,
-                                obligation,
-                                assumptions,
-                            )
-                    }) && assumptions.proves_exact(&predicate)
-                });
+                }) && assumptions.proves_exact(&predicate)
+            });
             if registered_predicate_ensure_holds {
                 return true;
             }
@@ -2351,9 +2352,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
             .get(contract_index)
             .ok_or(EnsureGoalRefusal::MissingClause(contract_index))?;
         let ensure = function
-            .predicate_unfoldings()
-            .iter()
-            .find(|unfolding| unfolding.body() == ensure)
+            .ensure_unfolding(contract_index)
             .map_or(ensure, PredicateUnfolding::predicate);
         let lowering_assumptions = assumptions
             .clone()

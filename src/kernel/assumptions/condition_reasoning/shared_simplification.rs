@@ -122,6 +122,7 @@ impl PureFactContext {
                             accumulator: fold.accumulator,
                             item: fold.item,
                             arguments,
+                            names: fold.names.clone(),
                         };
                         retain(fold.simplify_machine().unwrap_or_else(|| fold.into_term()))
                     }

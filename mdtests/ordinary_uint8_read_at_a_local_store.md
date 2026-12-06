@@ -22,10 +22,9 @@ uint8 read(uint8 value) {
     ensures result == value;
 } by {
     step_until(statement(5).entry);
-    mark written;
     step();
     have *p == value by close();
-    have *p == at(written, *p) by close();
+    have *p == at(statement(5).entry, *p) by close();
     step_until(function.exit);
     close();
 }

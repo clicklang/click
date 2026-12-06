@@ -270,30 +270,28 @@ template<class T> Stack<T>::~Stack() {
                         length(List::Cons(value, rest)) == length(rest) + 1,
                         tail.items == rest
                     );
-                    mark before_node;
                     step();
                     have separate(region(1).footprint, memory(this->head)) by { deduce(); }
-                    have this->head == at(before_node, this->head) by {
+                    have this->head == at(region(1).entry, this->head) by {
                         preserve(memory(this->head), region(1));
                     }
                     have separate(region(1).footprint, memory(this->head->next)) by { deduce(); }
-                    have this->head->next == at(before_node, this->head->next) by {
+                    have this->head->next == at(region(1).entry, this->head->next) by {
                         preserve(memory(this->head->next), region(1));
                     }
                     have node == this->head by { close(); }
                     step();
-                    have this->head == at(before_node, this->head->next) by { close(); }
+                    have this->head == at(region(1).entry, this->head->next) by { close(); }
                     // Delete affects the whole typed node, not just its first scalar cell.
                     have at(region(1).exit, separate(memory(*this->head), memory(this->head))) by { close(); }
-                    mark before_delete;
                     step();
                     have separate(region(3).footprint, memory(this->head)) by {
                         deduce(at(region(1).exit, separate(memory(*this->head), memory(this->head))));
                     }
-                    have this->head == at(before_delete, this->head) by {
+                    have this->head == at(region(3).entry, this->head) by {
                         preserve(memory(this->head), region(3));
                     }
-                    have this->head == at(before_node, this->head->next) by { close(); }
+                    have this->head == at(region(1).entry, this->head->next) by { close(); }
                 },
             }
         }

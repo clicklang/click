@@ -56,7 +56,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
         invariant rb_subtree_size(sized_shape(sized_walk_tree(walk.model))) <= 2147483647;
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(0).statement(0).entry;
             match walk.model {
                 SizedWalk::Done(result_model) => {
                     have sized_walk_pending(walk.model) == 0 by {
@@ -98,7 +98,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                     let { focus: dirty, path: path } = unfold(walk);
                     let { prepared: dirty } = prepare_sized_focus(rb, { tree: dirty });
                     step_until(loop(0).statement(1).entry);
-                    mark before_recompute;
+                    let before_recompute = statement(0).statement(1).entry;
                     let { result: status, checked: repaired } = step(RecomputeTree, { tree: dirty });
                     apply(sized_parent_is_shape(sub_model, sized_context_parent(sized_path_context(path_model), stop)));
                     apply(sized_parent_is_shape(repaired.model, sized_context_parent(sized_path_context(path_model), stop)));
@@ -188,14 +188,13 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
             }
         }
     }
-    mark completed_walk;
     let { whole: whole } = finish_sized_walk(rb, stop, { walk: walk });
     have sized_result_root(whole.model) == sized_walk_root(old(walk.model)) by {
-        rewrite(sized_result_root(whole.model), sized_walk_root(at(completed_walk, walk.model)));
+        rewrite(sized_result_root(whole.model), sized_walk_root(at(region(13).entry, walk.model)));
         close();
     }
     have sized_shape(sized_result_tree(whole.model)) == sized_shape(sized_walk_tree(old(walk.model))) by {
-        rewrite(sized_result_tree(whole.model), sized_walk_tree(at(completed_walk, walk.model)));
+        rewrite(sized_result_tree(whole.model), sized_walk_tree(at(region(13).entry, walk.model)));
         close();
     }
     step_until(function.exit);

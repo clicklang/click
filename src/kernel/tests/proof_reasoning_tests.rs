@@ -446,13 +446,11 @@ fn algebraic_conditions_decide_from_condition_facts_and_keep_checked_polarity() 
         };
         let facts = PureFactContext::new().assume_proposition(premise.clone());
         let condition_fact = Proposition::condition_is(condition.clone(), expected);
-        // Checked positive model equalities now enter the shared graph, so
-        // the raw equality also decides its condition spelling. A raw
-        // disequality remains an explicit proposition, not a negative graph
-        // edge; its polarity conversion is checked below.
+        // A model equation or disequality is also its condition, filed in
+        // the truth index, so either polarity decides its condition spelling.
         assert_eq!(
             facts.decide_boolean_operand(condition.operand_view()),
-            expected.then_some(true)
+            Some(expected)
         );
         assert_eq!(
             PureFactContext::new()
@@ -516,13 +514,16 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
         &mut variables,
     );
     assert_eq!(variables, BTreeSet::from([variable]));
-    let Proposition::ConditionIs(rewritten, true) = substitute_bitvector_variable_in_proposition(
-        &Proposition::condition_is(condition.clone(), true),
-        variable,
-        &OldMachineTerm::constant(0),
-    ) else {
+    let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) =
+        substitute_bitvector_variable_in_proposition(
+            &Proposition::condition_is(condition.clone(), true),
+            variable,
+            &OldMachineTerm::constant(0),
+        )
+    else {
         panic!("expected the substituted equality");
     };
+    let rewritten = crate::kernel::StoredConditionTerm::algebraic_equation(&left, &right);
     let substituted = crate::kernel::StoredConditionTerm::algebraic_equal(
         &maybe_constructor(
             &ty,

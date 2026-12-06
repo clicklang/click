@@ -1071,6 +1071,16 @@ fn reduce_contract_binary_expression(
 /// descriptor whatever its bounds: a base spelled at a point (`at`, `old`)
 /// or a recorded pointer source. A current base reads back only with
 /// current bounds.
+/// Whether a written cast of `operand` reads a value at another point: an
+/// `old(...)` anywhere in it, or an `at(...)` other than of a recorded call
+/// result or allocation. The parser refuses such an operand under a pointer
+/// cast, so raising never spells one there.
+pub(in crate::surface) fn cast_operand_reads_another_point(operand: &SyntaxTerm) -> bool {
+    crate::surface::validation::contains_old_expression(operand)
+        || (!Parser::is_recorded_pointer_source(operand)
+            && crate::surface::validation::contains_at_expression(operand))
+}
+
 pub(in crate::surface) fn saved_memory_base_reads_back(base: &SyntaxTerm) -> bool {
     matches!(base, SyntaxTerm::At { .. } | SyntaxTerm::Old(_))
         || Parser::is_recorded_pointer_source(base)
@@ -1119,8 +1129,6 @@ struct Parser {
     /// recognizes their spelling; lowering and proof checking still enforce
     /// their availability at the point of use.
     loop_proof_value_names: crate::persistent::PersistentSet<String>,
-    /// A predicate goal may introduce its declared quantifiers when unfolded.
-    loop_predicate_bodies: BTreeMap<String, SyntaxProposition>,
     resource_parameters: BTreeMap<String, usize>,
     program_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
@@ -2396,7 +2404,6 @@ impl Parser {
             union_layouts,
             loop_name_context: None,
             loop_proof_value_names: Default::default(),
-            loop_predicate_bodies: BTreeMap::new(),
             reference_binding_functions: BTreeMap::new(),
             reference_binding_layouts: BTreeMap::new(),
             rust_binding_conversions: Default::default(),
@@ -2462,6 +2469,7 @@ impl Parser {
                     .with_kind(ClickErrorKind::Type)
                     .located_by_ambient_declaration()
             })?;
+        super::lowering::elaborate_definition_range_types(&mut file);
         super::validation::validate_click_definitions(&file).map_err(|error| {
             error
                 .with_kind(ClickErrorKind::Type)
@@ -3935,8 +3943,6 @@ impl Parser {
         self.names
             .replace(NameKind::TypeParameter, previous_type_parameters);
         self.expect(Token::RBrace)?;
-        self.loop_predicate_bodies
-            .insert(name.clone(), body.clone());
         Ok(PredicateDefinition {
             name,
             type_parameters,
@@ -4342,7 +4348,7 @@ impl Parser {
                 field: hidden_name.clone(),
                 field_index: fields.len(),
                 click_type: Some(child_field.click_type.clone()),
-                point_scoped: false,
+                point_scope: crate::surface::PointScope::Lexical,
             };
             fields.push(ResourceFieldDefinition {
                 name: hidden_name,
@@ -4357,7 +4363,7 @@ impl Parser {
                     field: child_field.name.clone(),
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }),
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ResourceField(hidden.clone()),
@@ -4406,7 +4412,7 @@ impl Parser {
                             field: field.name.clone(),
                             field_index,
                             click_type: Some(field.click_type.clone()),
-                            point_scoped: false,
+                            point_scope: crate::surface::PointScope::Lexical,
                         },
                     )
                 })
@@ -11302,16 +11308,8 @@ impl Parser {
             return;
         }
         let mut pending = vec![proposition];
-        let mut predicates = BTreeSet::new();
         while let Some(proposition) = pending.pop() {
             match proposition {
-                SyntaxProposition::PredicateCall { name, .. } => {
-                    if predicates.insert(name)
-                        && let Some(body) = self.loop_predicate_bodies.get(name)
-                    {
-                        pending.push(body);
-                    }
-                }
                 SyntaxProposition::ForAll {
                     name,
                     written_name,
@@ -11989,7 +11987,7 @@ impl Parser {
                     field: child_field.to_string(),
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }),
             ));
         }
@@ -16329,9 +16327,7 @@ impl Parser {
         operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
         let recorded_pointer_source = Self::is_recorded_pointer_source(&operand);
-        let historical = crate::surface::validation::contains_old_expression(&operand)
-            || (!recorded_pointer_source
-                && crate::surface::validation::contains_at_expression(&operand));
+        let historical = cast_operand_reads_another_point(&operand);
         // Numeric casts consume the value observed by their operand.
         // Pointer casts retain their current-expression validation.
         let numeric_target = matches!(
@@ -17111,6 +17107,13 @@ impl Parser {
                             .clone()
                             .or_else(|| self.names.resource_bindings.get(owner).cloned())
                     {
+                        let point_scope = if point_scoped.is_some() {
+                            crate::surface::PointScope::PointOnly
+                        } else if self.at_depth > 0 {
+                            crate::surface::PointScope::PointThenLexical
+                        } else {
+                            crate::surface::PointScope::Lexical
+                        };
                         if self.peek() != Some(&Token::Dot) {
                             return Err(self.error("resource fields use `.`, not `->`"));
                         }
@@ -17132,7 +17135,7 @@ impl Parser {
                             field,
                             field_index: 0,
                             click_type: None,
-                            point_scoped: point_scoped.is_some(),
+                            point_scope,
                         });
                         continue;
                     }
@@ -18336,7 +18339,7 @@ impl Parser {
                     field,
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }));
             }
         }
@@ -18408,7 +18411,7 @@ impl Parser {
                     field: path.join("."),
                     field_index: 0,
                     click_type: None,
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }));
             }
             return Ok(call);
@@ -21095,8 +21098,18 @@ mod loop_name_tests {
     }
 
     #[test]
-    fn loop_phase_proofs_recognize_binders_from_predicate_goals() {
-        parse_loop("invariant alias(); initialize by { intro() { have introduced == introduced; } } maintain by { have alias() by { intro() { have introduced == introduced; } } }").unwrap();
+    fn loop_phase_proofs_require_a_quantified_goal_to_recognize_its_binder() {
+        let error = parse_loop(
+            "invariant alias(); initialize by { unfold(alias()); intro() { have introduced == introduced; } }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("unknown name `introduced` in loop initialize clause"),
+            "{error}"
+        );
+        parse_loop("invariant alias(); initialize by { unfold(alias()); have forall (introduced: int32) { introduced == introduced } by { intro() { have introduced == introduced; } } }").unwrap();
     }
 
     #[test]

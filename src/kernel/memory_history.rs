@@ -2942,15 +2942,60 @@ pub(in crate::kernel) fn touch_load_equality(
             return Some(AtomicMemoryLoadEqualityEvidence::VersionIsState { swapped });
         }
     }
-    let shown = |point: &ProgramPoint| {
-        let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-        crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
-            .and_then(|value| kind.read_cell(&value.native()))
-    };
+    let shown = |point| shown_cell_value(point, pointer, kind);
     let left_value = shown(left);
     let right_value = shown(right);
     (left_value.is_some() && left_value == right_value)
         .then_some(AtomicMemoryLoadEqualityEvidence::ShownValue)
+}
+
+#[derive(PartialEq, Eq)]
+enum ShownCellValue {
+    NarrowRead(Load, LoadKind),
+    Decoded(ProgramValue),
+}
+
+fn shown_cell_value(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> Option<ShownCellValue> {
+    use crate::kernel::MachineOperandView;
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
+    let narrow = kind
+        .written_integer_format()
+        .filter(|carrier| carrier.format().bits() <= 32);
+    crate::kernel::eval::with_memory_shown_cell(
+        point,
+        pointer,
+        bytes,
+        |stored| {
+            let carrier = narrow?;
+            let read = stored.written_machine_read()?;
+            if stored.byte_width() != bytes || stored.narrow_read_carrier(read) != Some(carrier) {
+                return None;
+            }
+            let (load, kind) = read.identity();
+            Some(Some(ShownCellValue::NarrowRead(load, kind)))
+        },
+        |stored| {
+            let decoded = kind.read_cell(&stored.native())?;
+            // A mixed pair must compare by the same key as two held reads.
+            // MemoryLoad equality compares the load and kind, independent
+            // of which spelling of the selected point the producer kept.
+            if let Some(carrier) = narrow
+                && let Some((
+                    outer,
+                    MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, kind)),
+                )) = decoded.written_integer_operand()
+                && outer == carrier
+            {
+                return Some(ShownCellValue::NarrowRead(cell.load().clone(), *kind));
+            }
+            Some(ShownCellValue::Decoded(decoded))
+        },
+    )
+    .flatten()
 }
 
 pub(crate) fn explicit_atomic_equality_from_memory_derivations(

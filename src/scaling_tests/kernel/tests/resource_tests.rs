@@ -5131,3 +5131,47 @@ fn symbolic_object_from_its_pieces_costs_its_fields_not_the_context() {
     assert!(work(2, 256) <= work(2, 8) * 5 / 4 + 4, "{samples:?}");
     assert!(work(8, 8) <= work(2, 8) * 8 + 64, "{samples:?}");
 }
+
+/// Retiring an instance files its last value under its identity, and a point
+/// read takes it back with one lookup: neither costs more as the path
+/// retires more unrelated instances.
+#[test]
+fn retiring_an_instance_and_reading_it_back_ignore_other_retired_instances() {
+    let (instance, _, _) = instance_memory_fixture();
+    let assumptions = PureFactContext::new();
+    let mut retire_samples = Vec::new();
+    let mut read_samples = Vec::new();
+    for size in [16, 32, 64, 128] {
+        let mut resources = ResourceContext::new();
+        for identity in 10_000..10_000 + size {
+            let mut unrelated = instance.clone();
+            unrelated.identity = InstanceId::from_variable(Variable(identity));
+            let fact = ResourceFact::own(Resource::Instance(unrelated));
+            resources = resources
+                .unchecked_with_fact(fact.clone())
+                .without_fact_incrementally(&fact, &assumptions)
+                .unwrap();
+        }
+        let fact = ResourceFact::own(Resource::Instance(instance.clone()));
+        let held = resources.unchecked_with_fact(fact.clone());
+        let (retired, work) = crate::instrumentation::measure_deterministic_work(|| {
+            held.without_fact_incrementally(&fact, &assumptions)
+                .unwrap()
+        });
+        retire_samples.push(work);
+        let state = ExecutionState::new().with_resource_context(retired);
+        assert!(state.owned_resource_instance(instance.identity()).is_none());
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            state
+                .retired_resource_instance(instance.identity())
+                .cloned()
+        });
+        assert!(found.unwrap().is_same_value(&instance));
+        read_samples.push(work);
+    }
+    for samples in [&retire_samples, &read_samples] {
+        for pair in samples.windows(2) {
+            assert!(pair[1] <= pair[0] + 16, "{samples:?}");
+        }
+    }
+}

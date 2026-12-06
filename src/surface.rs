@@ -2496,10 +2496,23 @@ pub struct ResourceFieldAccess {
     field: String,
     field_index: usize,
     click_type: Option<ClickType>,
-    /// Written inside `at(point, ..)` with an owner name whose block had
-    /// ended: lowering takes the instance from the names in scope at the
-    /// point, and `identity` is the parser's placeholder of the same resource.
-    point_scoped: bool,
+    /// Which names `owner` is read in.
+    point_scope: PointScope,
+}
+
+/// The names a resource field's owner is read in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) enum PointScope {
+    /// Outside `at(point, ..)`: the lexical binding, `identity`.
+    Lexical,
+    /// Inside `at(point, ..)`, with an owner name bound here: the instance
+    /// the name named in the proof scope at the point, if it named one
+    /// there, else the lexical binding, `identity`.
+    PointThenLexical,
+    /// Inside `at(point, ..)`, with an owner name whose block had ended:
+    /// only the names in scope at the point; `identity` is the parser's
+    /// placeholder of the same resource.
+    PointOnly,
 }
 
 impl ResourceFieldAccess {
@@ -3992,6 +4005,13 @@ struct EntrySeparationSources {
     ranges: BTreeMap<MemoryRange, ContractSegment>,
 }
 
+/// Why a branch join dropped a point its arms recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JoinDroppedPoint {
+    OneArm,
+    ArmsDiffer,
+}
+
 #[derive(Clone)]
 struct RecordedStates {
     /// Source ranges from the contract's checked incoming resource section.
@@ -4085,6 +4105,10 @@ struct RecordedStates {
     /// and its number of leaving paths: each path recorded the point at its
     /// own state, so after the loop the name has no one state.
     ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
+    /// The points a branch join dropped, by why: recorded on one arm only,
+    /// or by both arms each at its own state. A read of one after the join
+    /// is refused naming the join, not as a point never reached.
+    join_dropped_points: crate::persistent::PersistentMap<ProgramPointSelector, JoinDroppedPoint>,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
     /// A typed program expression must lower to the recorded carrier as well as the word.
     machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
@@ -4253,6 +4277,7 @@ impl Default for RecordedStates {
             call_results: RecordedCallResults::default(),
             call_result_snapshots: imbl::OrdMap::new(),
             ambiguous_exit_points: crate::persistent::PersistentMap::default(),
+            join_dropped_points: crate::persistent::PersistentMap::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
             machine_call_results: Default::default(),
             read_event_results: Default::default(),
@@ -5033,8 +5058,26 @@ impl RecordedStates {
     }
 
     /// Why `selector` has no recorded state after a loop that left on
-    /// several paths, when that is the reason.
-    fn ambiguous_exit_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+    /// several paths, or after a branch join that dropped it, when that is
+    /// the reason.
+    fn unavailable_point_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+        if let Some(dropped) = self.join_dropped_points.get(selector) {
+            let named = match selector {
+                ProgramPointSelector::Mark(name) => format!("proof mark `{name}`"),
+                ProgramPointSelector::ProgramPoint(point) => format!(
+                    "`{}`",
+                    crate::surface::diagnostics::describe_program_point_ref(point)
+                ),
+            };
+            return Some(match dropped {
+                JoinDroppedPoint::OneArm => format!(
+                    "{named} was recorded inside one arm of a branch, so it is not available after the arms join; read it inside that arm, or state what you need there as a fact both arms prove"
+                ),
+                JoinDroppedPoint::ArmsDiffer => format!(
+                    "both arms of a branch recorded {named}, each on its own path, so after the arms join it is not one point; read it inside each arm, or state what you need there as a fact both arms prove"
+                ),
+            });
+        }
         let (loop_index, paths) = self.ambiguous_exit_points.get(selector)?;
         let ProgramPointSelector::ProgramPoint(point) = selector else {
             return None;
@@ -5313,7 +5356,7 @@ impl RecordedStates {
         let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
         let index = *self.algebraic_call_results.get(&key)?;
         (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
-            .then_some(CodeRegionRef::Region(index))
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
     /// The call that returned the pointer at `pointer`'s address: one index
@@ -5352,11 +5395,25 @@ impl RecordedStates {
     }
 
     fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
-        first_recorded_call(&self.machine_call_results, value.clone(), |index| {
+        let region = first_recorded_call(&self.machine_call_results, value.clone(), |index| {
             self.call_results.get(&index).is_some_and(|result| {
                 same_recorded_machine_value(result, value.retained()) == Some(true)
             })
-        })
+        })?;
+        Some(self.source_call_region(region))
+    }
+
+    /// A recorded call's region as the source wrote it, by the call's
+    /// retained provenance: `statement(0).call(f, 0)`. A body without a
+    /// source path for the region keeps its numbered `region(N)`.
+    fn source_call_region(&self, region: CodeRegionRef) -> CodeRegionRef {
+        let CodeRegionRef::Region(index) = region else {
+            return region;
+        };
+        self.source_layout
+            .as_ref()
+            .and_then(|layout| layout.result_code_region(index))
+            .unwrap_or(region)
     }
 
     /// The declared type of the recorded call result that names `term`:
@@ -5365,13 +5422,21 @@ impl RecordedStates {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<ProgramType> {
-        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+        let CodeRegionRef::Region(index) = self.call_region_naming_integer(term)? else {
             return None;
         };
         Some(self.call_results.get(&index)?.value().program_type())
     }
 
     fn call_result_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<CodeRegionRef> {
+        Some(self.source_call_region(self.call_region_naming_integer(term)?))
+    }
+
+    /// The numbered region of the recorded call that returned `term`.
+    fn call_region_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
@@ -6064,6 +6129,7 @@ impl RecordedStates {
     ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
         self.ambiguous_exit_points.remove(&selector);
+        self.join_dropped_points.remove(&selector);
         self.scope_at
             .insert(selector.clone(), self.scope_names.clone());
         self.effect_offsets
@@ -6257,6 +6323,20 @@ impl RecordedStates {
         if self.loop_labels == other.loop_labels {
             common.loop_labels = self.loop_labels.clone();
         }
+        // A point a join inside an arm dropped stays dropped after this
+        // join. The loop below re-records or drops again any selector an
+        // arm changed. The diff skips shared subtrees.
+        for arm in [self, other] {
+            for (selector, dropped, _) in
+                arm.join_dropped_points.diff(&ancestor.join_dropped_points)
+            {
+                if let Some(dropped) = dropped {
+                    common
+                        .join_dropped_points
+                        .insert(selector.clone(), *dropped);
+                }
+            }
+        }
         // Overlay agreed counts on the ancestor. A key with the ancestor's
         // value in this arm cannot change the result, regardless of the
         // other arm's value. The diff skips shared subtrees.
@@ -6321,8 +6401,16 @@ impl RecordedStates {
                         }
                     }
                 }
-                _ => {
+                (left, right) => {
                     common.remove(&selector);
+                    let dropped = match (left, right) {
+                        (Some(_), Some(_)) => Some(JoinDroppedPoint::ArmsDiffer),
+                        (Some(_), None) | (None, Some(_)) => Some(JoinDroppedPoint::OneArm),
+                        (None, None) => None,
+                    };
+                    if let Some(dropped) = dropped {
+                        common.join_dropped_points.insert(selector.clone(), dropped);
+                    }
                 }
             }
         }
@@ -6649,6 +6737,8 @@ struct SpecElaborationContext {
     /// Bare `result` names the internal contract-return binding here;
     /// explicit C bindings keep their source identifier and value.
     contract_result_in_scope: bool,
+    /// This proof is checking an exceptional function exit.
+    at_exceptional_exit: bool,
     /// A fixed return value, separate from all lexical bindings.
     contract_result: Option<RetainedProgramValue>,
     /// The type of the exception an exceptional postcondition's
@@ -6674,6 +6764,7 @@ impl Default for SpecElaborationContext {
             reference_state: None,
             call_result_point: None,
             contract_result_in_scope: false,
+            at_exceptional_exit: false,
             contract_result: None,
             contract_exception_type: None,
             checking_definedness: false,
@@ -6732,6 +6823,7 @@ impl SpecElaborationContext {
                 reference_state: None,
                 call_result_point: None,
                 contract_result_in_scope: false,
+                at_exceptional_exit: false,
                 contract_result: None,
                 contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
@@ -6773,6 +6865,7 @@ impl SpecElaborationContext {
             // The return value is a logical proof binding, like `let`.
             // Historical C reads still use their own entry bindings.
             contract_result_in_scope: self.contract_result_in_scope,
+            at_exceptional_exit: false,
             contract_result: self.contract_result.clone(),
             contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
@@ -8727,6 +8820,7 @@ pub(in crate::surface) struct FixedStateFrame<'a> {
     pub(in crate::surface) pre_state: &'a ExecutionState,
     pub(in crate::surface) state: &'a ExecutionState,
     pub(in crate::surface) result: Option<FixedStateResult<'a>>,
+    pub(in crate::surface) at_exceptional_exit: bool,
     pub(in crate::surface) recorded_states: &'a RecordedStates,
 }
 
@@ -8755,6 +8849,7 @@ impl<'a> FixedStateFrame<'a> {
             pre_state,
             state,
             result,
+            at_exceptional_exit: false,
             recorded_states,
         }
     }
@@ -10169,6 +10264,7 @@ pub enum ProofKind {
 struct ReportScope {
     _model_accessors: Option<diagnostics::ModelAccessorScope>,
     _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+    _contract_value_parameters: Option<printing::ContractValueParameterScope>,
     _context: Option<ReportRenderContextScope>,
 }
 
@@ -10233,6 +10329,8 @@ struct ReportDetail {
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
     /// The library values' names, such as `stdout`, retained for lazy reports.
     c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
+    /// The named contracts' value parameters, retained for lazy reports.
+    contract_value_parameters: Option<std::sync::Arc<ContractValueParameters>>,
     implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
     /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
@@ -10269,17 +10367,21 @@ impl ReportDetail {
     fn capture() -> Option<std::sync::Arc<Self>> {
         let model_accessors = diagnostics::CapturedModelAccessors::capture();
         let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
+        let contract_value_parameters = printing::contract_value_parameters_in_scope();
         let implicit_step = proof_trace::implicit_step();
-        (model_accessors.is_some() || c_library_pointers.is_some() || implicit_step.is_some()).then(
-            || {
-                std::sync::Arc::new(Self {
-                    model_accessors,
-                    c_library_pointers,
-                    implicit_step,
-                    ..Self::default()
-                })
-            },
-        )
+        (model_accessors.is_some()
+            || c_library_pointers.is_some()
+            || contract_value_parameters.is_some()
+            || implicit_step.is_some())
+        .then(|| {
+            std::sync::Arc::new(Self {
+                model_accessors,
+                c_library_pointers,
+                contract_value_parameters,
+                implicit_step,
+                ..Self::default()
+            })
+        })
     }
 }
 
@@ -10952,6 +11054,10 @@ impl ContractDefinition {
 
     pub fn function_block(&self) -> &FunctionBlock {
         &self.function_block
+    }
+
+    pub(in crate::surface) fn function_block_mut(&mut self) -> &mut FunctionBlock {
+        &mut self.function_block
     }
 
     /// The value parameters, `let amount: int32;`, in declaration order.
@@ -11785,7 +11891,7 @@ impl StructuralClause {
         self.otherwise_proof.as_ref()
     }
 
-    fn bound_to_loop(&self, loop_index: usize) -> Self {
+    pub(in crate::surface) fn bound_to_loop(&self, loop_index: usize) -> Self {
         let mut bound = self.clone();
         bound.region = CodeRegion::Loop(loop_index);
         bound
@@ -13205,6 +13311,9 @@ impl ClickError {
             _c_library_pointers: detail
                 .and_then(|detail| detail.c_library_pointers.as_ref())
                 .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+            _contract_value_parameters: detail
+                .and_then(|detail| detail.contract_value_parameters.as_ref())
+                .map(printing::ContractValueParameterScope::enter),
             _context: self
                 .report_context
                 .as_deref()

@@ -39,9 +39,8 @@ void f(struct node* node, struct node* p) {
     ensures 1 == 1;
 } by {
     step_until(statement(1).entry);
-    mark before;
     step();
-    have child->right == at(before, child->right);
+    have child->right == at(statement(1).entry, child->right);
     step_until(function.exit);
     close();
 }

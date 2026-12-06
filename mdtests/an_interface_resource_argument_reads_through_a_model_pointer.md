@@ -60,12 +60,11 @@ int32 peek(struct node* n, int32 x) {
             } {
                 Chain::Nil => {
                     unfold(t);
-                    mark before_assignment;
                     step();
                     have separate(statement(2).footprint, memory(n->next)) by {
                         deduce();
                     }
-                    have n->next == at(before_assignment, n->next) by {
+                    have n->next == at(statement(2).entry, n->next) by {
                         preserve(memory(n->next), statement(2));
                     }
                     have defined(id->next) by { rewrite(id, n); close(); }
@@ -74,18 +73,17 @@ int32 peek(struct node* n, int32 x) {
                 },
                 Chain::Cons(tid, w, more) => {
                     let { tail: u } = unfold(t);
-                    mark before_assignment;
                     step();
                     have separate(statement(2).footprint, memory(n->next)) by {
                         deduce();
                     }
-                    have n->next == at(before_assignment, n->next) by {
+                    have n->next == at(statement(2).entry, n->next) by {
                         preserve(memory(n->next), statement(2));
                     }
                     have separate(statement(2).footprint, memory(n->next->next)) by {
                         deduce();
                     }
-                    have n->next->next == at(before_assignment, n->next->next) by {
+                    have n->next->next == at(statement(2).entry, n->next->next) by {
                         preserve(memory(n->next->next), statement(2));
                     }
                     have defined(id->next) by { rewrite(id, n); close(); }

@@ -2018,6 +2018,12 @@ impl LocalEnvironment {
         self.bindings.get(&name)
     }
 
+    /// Whether `name` is bound here at all: a scalar, an array, an aggregate
+    /// or a global object, whatever its type.
+    pub(crate) fn binds(&self, name: impl Into<BindingName>) -> bool {
+        self.binding(name).is_some()
+    }
+
     pub(in crate::kernel) fn slot(&self, name: impl Into<BindingName>) -> Option<&Address> {
         let name = self.resolve_binding(&name.into());
         self.binding(&name).map(LocalBinding::slot)
@@ -9048,7 +9054,7 @@ impl SymbolicMemory {
         self.blocks.range(first..end).next().is_some()
     }
 
-    pub(in crate::kernel) fn is_read_only_block(&self, block: &AddressBase) -> bool {
+    pub(crate) fn is_read_only_block(&self, block: &AddressBase) -> bool {
         self.blocks
             .get(block)
             .is_some_and(MemoryBlock::is_read_only)
@@ -9617,6 +9623,20 @@ impl ExecutionState {
             InstanceConsumption::Opened { values, .. } => values.get(name),
             _ => None,
         }
+    }
+
+    /// The value `identity` last held on this path before it was retired:
+    /// one lookup. Only a proof term's `at(point, ...)` reads it; contract
+    /// evaluation reads held instances only. This never grants ownership.
+    pub(crate) fn retired_resource_instance(
+        &self,
+        identity: impl Into<InstanceRef>,
+    ) -> Option<&ResourceInstance> {
+        let identity = match identity.into() {
+            InstanceRef::Body => self.resource_bindings.as_ref()?.body()?,
+            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+        };
+        self.resources.retired_instance(identity)
     }
 
     /// Model reads may use an opening's captured fields. Resource operations

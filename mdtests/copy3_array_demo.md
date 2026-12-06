@@ -61,7 +61,7 @@ int32 copy3(int32 dst[3], int32 src[3]) {
             }
         }
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             have contains(memory(dst[0..3]), memory(dst[i])) by {
                 apply(click::separation::contains_element(dst, 0, 3, i));
             }

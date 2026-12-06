@@ -19,17 +19,16 @@ int32 touch(struct packet input) {
     ensures old(input.data[0]) == 3;
 } by {
     unfold(data_cell(input.data));
-    mark copied_entry;
     have old(input.data[0]) == 3 by { close(); }
-    have old(input.data) == at(copied_entry, input.data);
-    have old(input.data[0]) == at(copied_entry, input.data[0]) by { close(); }
-    have at(copied_entry, input.data[0]) == 3 by {
-        rewrite(at(copied_entry, input.data[0]), old(input.data[0]));
+    have old(input.data) == at(function.entry, input.data);
+    have old(input.data[0]) == at(function.entry, input.data[0]) by { close(); }
+    have at(function.entry, input.data[0]) == 3 by {
+        rewrite(at(function.entry, input.data[0]), old(input.data[0]));
         close();
     }
     step_until(function.exit);
-    have old(input.data) == at(copied_entry, input.data);
-    have old(input.data[0]) == at(copied_entry, input.data[0]) by {
+    have old(input.data) == at(function.entry, input.data);
+    have old(input.data[0]) == at(function.entry, input.data[0]) by {
         close();
     }
     have old(input.data[0]) == 3;

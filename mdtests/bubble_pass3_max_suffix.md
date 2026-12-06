@@ -67,7 +67,7 @@ int32 bubble_pass3(int32 p[3]) {
                 fact forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] };
             } {
                 true => {
-                    mark before_swap;
+                    let before_swap = statement(3).statement(0).statement(0).entry;
                     step();
                     step();
                     step();
@@ -112,26 +112,29 @@ int32 bubble_pass3(int32 p[3]) {
                                 preserve(memory(p[0]), loop(0).statement(0).statement(2));
                             }
                             unfold(all_le_range(p, 0, j, p[j + 1]));
-                            intro() {
+                            have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
                                 intro() {
-                                    have k == 0 by close();
-                                    have at(before_swap, 0 <= k and 0 <= k and k < j) by close();
-                                    instantiate(at(before_swap, forall (m: int32) {
-                                        0 <= m and 0 <= m and m < j implies p[m] <= p[j]
-                                    }), k);
-                                    have p[k] == at(before_swap, p[k]) by {
-                                        rewrite(k, 0);
-                                        deduce(
-                                            at(loop(0).statement(0).statement(1).exit, p[0]) == at(loop(0).statement(0).statement(1).entry, p[0]),
-                                            at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0])
-                                        );
+                                    intro() {
+                                        have k == 0 by close();
+                                        have at(before_swap, 0 <= k and 0 <= k and k < j) by close();
+                                        instantiate(at(before_swap, forall (m: int32) {
+                                            0 <= m and 0 <= m and m < j implies p[m] <= p[j]
+                                        }), k);
+                                        have p[k] == at(before_swap, p[k]) by {
+                                            rewrite(k, 0);
+                                            deduce(
+                                                at(loop(0).statement(0).statement(1).exit, p[0]) == at(loop(0).statement(0).statement(1).entry, p[0]),
+                                                at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0])
+                                            );
+                                        }
+                                        have p[j + 1] == at(before_swap, p[j]) by { close(); }
+                                        rewrite(p[k], at(before_swap, p[k]));
+                                        rewrite(p[j + 1], at(before_swap, p[j]));
+                                        close();
                                     }
-                                    have p[j + 1] == at(before_swap, p[j]) by { close(); }
-                                    rewrite(p[k], at(before_swap, p[k]));
-                                    rewrite(p[j + 1], at(before_swap, p[j]));
-                                    close();
                                 }
                             }
+                            close();
                         }
                     }
                     have forall (k: int32) { 0 <= k and 0 <= k and k < j implies defined(j + 1) } by {
@@ -148,12 +151,15 @@ int32 bubble_pass3(int32 p[3]) {
                     have p[j] <= p[j + 1];
                     have all_le_range(p, 0, j, p[j + 1]) by {
                         unfold(all_le_range(p, 0, j, p[j + 1]));
-                        intro() {
+                        have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
                             intro() {
-                                instantiate(forall (i: int32) { 0 <= i and 0 <= i and i < j implies p[i] <= p[j] }, k);
-                                apply(click::integer::int32_less_equal_transitive(p[k], p[j], p[j + 1]));
+                                intro() {
+                                    instantiate(forall (i: int32) { 0 <= i and 0 <= i and i < j implies p[i] <= p[j] }, k);
+                                    apply(click::integer::int32_less_equal_transitive(p[k], p[j], p[j + 1]));
+                                }
                             }
                         }
+                        close();
                     }
                     have forall (k: int32) { 0 <= k and 0 <= k and k < j implies defined(j + 1) } by {
                         intro() {
@@ -174,14 +180,17 @@ int32 bubble_pass3(int32 p[3]) {
     have p[j] == p[2] by { rewrite(j, 2); close(); }
     have all_le_range(p, 0, 2, p[2]) by {
         unfold(all_le_range(p, 0, 2, p[2]));
-        intro() {
+        have forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] } by {
             intro() {
-                have k < j by { deduce(j == 2, k < 2); }
-                instantiate(forall (m: int32) { 0 <= m and 0 <= m and m < j implies p[m] <= p[j] }, k);
-                rewrite(p[2], p[j]);
-                close();
+                intro() {
+                    have k < j by { deduce(j == 2, k < 2); }
+                    instantiate(forall (m: int32) { 0 <= m and 0 <= m and m < j implies p[m] <= p[j] }, k);
+                    rewrite(p[2], p[j]);
+                    close();
+                }
             }
         }
+        close();
     }
     step_until(function.exit);
     close();

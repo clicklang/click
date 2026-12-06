@@ -49,7 +49,6 @@ int32 may_hit_either(int32 u) {
     ensures result >= 5;
 } by {
     step(); step(); step();
-    mark before_store;
     step();
     have loc[0] == 5 or loc[0] == 7 by {
         if u == 0 {
@@ -63,10 +62,10 @@ int32 may_hit_either(int32 u) {
             have separate(statement(3).footprint, memory(loc[0])) by {
                 deduce(separate(memory(loc[u]), memory(loc[0])));
             }
-            have loc[0] == at(before_store, loc[0]) by {
+            have loc[0] == at(statement(3).entry, loc[0]) by {
                 preserve(memory(loc[0]), statement(3));
             }
-            have loc[0] == 5 by { rewrite(loc[0], at(before_store, loc[0])); close(); }
+            have loc[0] == 5 by { rewrite(loc[0], at(statement(3).entry, loc[0])); close(); }
             close();
         }
     }
@@ -78,7 +77,6 @@ int32 old_or_new(int32 u) {
     ensures result == 5 or result == 7;
 } by {
     step(); step(); step();
-    mark before_store;
     step();
     have loc[0] == 5 or loc[0] == 7 by {
         if u == 0 {
@@ -92,10 +90,10 @@ int32 old_or_new(int32 u) {
             have separate(statement(3).footprint, memory(loc[0])) by {
                 deduce(separate(memory(loc[u]), memory(loc[0])));
             }
-            have loc[0] == at(before_store, loc[0]) by {
+            have loc[0] == at(statement(3).entry, loc[0]) by {
                 preserve(memory(loc[0]), statement(3));
             }
-            have loc[0] == 5 by { rewrite(loc[0], at(before_store, loc[0])); close(); }
+            have loc[0] == 5 by { rewrite(loc[0], at(statement(3).entry, loc[0])); close(); }
             close();
         }
     }

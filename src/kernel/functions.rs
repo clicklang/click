@@ -4629,9 +4629,8 @@ fn execute_verified_function_applications_with_suspension(
                 &coordinate_entry,
                 interface,
                 interface
-                    .contract_ensures()
-                    .iter()
-                    .filter(|ensure| return_coordinate_ensure(ensure)),
+                    .contract_ensures_with_identities()
+                    .filter(|marked| return_coordinate_ensure(marked.ensure)),
                 EnsureLowering::Whole,
                 &coordinate_context,
                 budget,
@@ -5122,9 +5121,10 @@ fn execute_verified_function_applications_with_suspension(
                     &canonical_entry_contract_state,
                     interface,
                     interface
-                        .contract_ensures()
-                        .iter()
-                        .filter(|ensure| !early_coordinates || !return_coordinate_ensure(ensure)),
+                        .contract_ensures_with_identities()
+                        .filter(|marked| {
+                            !early_coordinates || !return_coordinate_ensure(marked.ensure)
+                        }),
                     EnsureLowering::Whole,
                     &effective_assumptions,
                     budget,
@@ -5339,8 +5339,8 @@ fn execute_verified_function_applications_with_suspension(
                 additional.interface,
                 &additional.argument_values,
             );
-            let selected = |ensure: &&SpecProposition| {
-                additional_ensure_selected(independent_guarantees_only, ensure)
+            let selected = |marked: &crate::kernel::primitives::MarkedEnsure<'_>| {
+                additional_ensure_selected(independent_guarantees_only, marked.ensure)
             };
             add_verified_function_ensure_facts_selected_with_interface(
                 &mut additional_facts,
@@ -5364,7 +5364,7 @@ fn execute_verified_function_applications_with_suspension(
                         .interface
                         .contract_ensures_with_population_identity(),
                 )
-                .any(|ensure| selected(&ensure))
+                .any(|marked| selected(&marked))
             {
                 population_ensure_lowerings.push((
                     additional_facts
@@ -7885,7 +7885,14 @@ fn prepare_verified_function_call<'a>(
 #[derive(Clone, Debug)]
 pub(super) struct EstablishedFunctionContract {
     contract: FunctionContract,
-    _premise: Proposition,
+    premise: Proposition,
+}
+
+impl EstablishedFunctionContract {
+    /// The fact that attaches this contract to the function value.
+    pub(super) fn premise(&self) -> &Proposition {
+        &self.premise
+    }
 }
 
 impl std::ops::Deref for EstablishedFunctionContract {
@@ -7935,7 +7942,7 @@ pub(super) fn contracts_for_pointer(
                 .collect::<Option<Vec<_>>>()?;
             Some(EstablishedFunctionContract {
                 contract: contract.instantiated(&values)?,
-                _premise: fact,
+                premise: fact,
             })
         })
         .filter(|contract| &contract.function_pointer_type() == function_type)
@@ -8402,11 +8409,12 @@ fn separation_requirement_parts_are_established(
 }
 
 /// Whether a named-contract requirement holds by the refinement check.
-/// With `consult_facts` false, only an argument that is itself the address
-/// of a function is decided: the judgment then reads the two declarations
-/// the call names and no path fact, so a step that must make every consulted
-/// fact explicit can still take it. A pointer known to be a function only
-/// through facts is left to those facts' explicit route.
+/// With `consult_facts` false, the argument is read as written: the address
+/// of a function is decided from the two declarations the call names, and a
+/// function value known only by the contract facts attached to it, such as
+/// a closure, by those facts, looked up by its pointer, the refining one
+/// recorded as a consulted premise. No equality fact is consulted to find
+/// another spelling of the pointer.
 fn function_contract_requirement_is_proven(
     proposition: &Proposition,
     assumptions: &PureFactContext,
@@ -8496,10 +8504,11 @@ fn function_contract_requirement_is_proven(
             // A function value known only by the contracts its facts attach
             // has those contracts as its implementations: a closure instance
             // carries its own contract, fixed to its captured values.
+            // The contracts are read from the facts attached to this value,
+            // by its pointer; where every consulted fact must be explicit,
+            // the one that refines is recorded as a consulted premise, so
+            // expansion cites it.
             let Some(target) = target else {
-                if !consult_facts {
-                    return Ok(false);
-                }
                 for source in contracts_for_pointer(
                     pointer.address(),
                     assumptions,
@@ -8507,6 +8516,12 @@ fn function_contract_requirement_is_proven(
                     &pointer.program_type(),
                 ) {
                     if contract_refines_contract(contract, &source, assumptions, budget)? {
+                        if !consult_facts {
+                            super::assumptions::record_consulted_premises(
+                                assumptions,
+                                source.premise(),
+                            );
+                        }
                         return Ok(true);
                     }
                 }
@@ -10298,7 +10313,9 @@ fn add_verified_function_ensure_facts(
         post_contract_state,
         entry_contract_state,
         function.contract_interface(),
-        function.contract_ensures().iter(),
+        function
+            .contract_interface()
+            .contract_ensures_with_identities(),
         EnsureLowering::Whole,
         effective_assumptions,
         budget,
@@ -10438,8 +10455,8 @@ fn add_population_ensure_facts(
     {
         let mut additional_facts = entry_facts.clone();
         let entry_fact_count = additional_facts.len();
-        let selected = |ensure: &&SpecProposition| {
-            additional_ensure_selected(*independent_guarantees_only, ensure)
+        let selected = |marked: &crate::kernel::primitives::MarkedEnsure<'_>| {
+            additional_ensure_selected(*independent_guarantees_only, marked.ensure)
         };
         let post_at_ledger = at_ledger(post);
         add_verified_function_ensure_facts_selected_with_interface(
@@ -10495,7 +10512,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     post_contract_state: &ExecutionState,
     entry_contract_state: &ExecutionState,
     interface: &FunctionContractInterface,
-    ensures: impl Iterator<Item = &'a SpecProposition>,
+    ensures: impl Iterator<Item = crate::kernel::primitives::MarkedEnsure<'a>>,
     lowering: EnsureLowering,
     effective_assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -10526,7 +10543,11 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     let entry_contract_state = opened_entry_state.as_ref().unwrap_or(entry_contract_state);
     let mut ensure_assumptions =
         assumptions_with_path_context(effective_assumptions, facts, obligations);
-    while let Some(ensure) = ensures.next() {
+    while let Some(crate::kernel::primitives::MarkedEnsure {
+        ensure,
+        identity: registered_identity,
+    }) = ensures.next()
+    {
         let published_before = facts.len();
         // A verified callee certifies that its ensures, including the memory
         // loads used to state them, are well-defined. Lower those loads into
@@ -10649,10 +10670,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // registered pair is its definitional surface identity.
         // The marks name the identities that quote the population state
         // (`FunctionContractInterface::contract_ensures_with_population_identity`).
-        if let Some(unfolding) = interface
-            .predicate_unfoldings()
-            .iter()
-            .find(|unfolding| unfolding.body() == ensure)
+        if let Some(unfolding) = registered_identity
             && match lowering {
                 EnsureLowering::Whole => true,
                 EnsureLowering::DeferPopulationIdentity => {

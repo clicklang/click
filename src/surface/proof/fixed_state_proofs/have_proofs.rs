@@ -546,6 +546,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         // parameters bound for it point to, and a theorem's native
         // parameters' types.
         crate::surface::lowering::FixedStateDeclarations {
+            at_exceptional_exit: fixed_state.at_exceptional_exit,
             parameter_pointer_structs: crate::surface::lowering::parameter_pointer_structs(
                 contract_environment.parameters.parameters,
             ),
@@ -1284,7 +1285,7 @@ fn refuse_impossible_loads(
         // state it is indexed by; the bounded sentence names the base and
         // width, which is what the reader has to fix.
         return Err(format!(
-            "the proposition reads memory that is not viewable here: {}",
+            "the proposition reads memory this state shows freed or ended: {}",
             crate::surface::diagnostics::describe_pure_fact(
                 obligation,
                 ParameterBinding::default()

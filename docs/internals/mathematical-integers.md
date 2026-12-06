@@ -1206,8 +1206,11 @@ states, and never recursively rewrites its replacement. Work follows the
 selected logical DAG rather than its expanded paths or ambient facts. Successful
 rewrites do not build diagnostic naming tables or scan unrelated locals; refusal
 constructs names for the selected proof state. Logical quantifiers are traversed only when neither side of the equality mentions their
-binder. Entering an internal fold or match binder is currently refused; replacing
-an exact whole fold does not enter that binder and remains supported.
+binder. Range fold steps and `match` arm bodies follow the same rule: the
+walker enters them when the equality mentions none of their binders (the
+accumulator and index, or the arm's bindings), checking each binder against
+the equality's variables, collected once per rewrite, and refuses naming the
+binder otherwise. Replacing an exact whole fold enters no binder.
 
 <!-- verified-example: mdtests/integer_equality_rewrite.md -->
 ```click

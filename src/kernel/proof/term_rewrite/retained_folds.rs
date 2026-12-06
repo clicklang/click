@@ -63,6 +63,7 @@ impl TermRewrite<'_> {
                 accumulator,
                 item,
                 arguments: [start, end, initial, body],
+                names: fold.names.clone(),
             })
         })();
         self.restore_scope(&changes, saved_scope_id, saved_shadowed);
@@ -351,6 +352,81 @@ mod tests {
                 Err(RewriteRefusal::UnsupportedScope)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod exact_binder_tests {
+    use super::*;
+
+    fn arm_match(binding: Variable, body: IntegerTerm) -> IntegerTerm {
+        IntegerTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Integer,
+            ])),
+            arms: vec![AlgebraicIntegerMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![AlgebraicValue::Integer(IntegerTerm::var(binding))],
+                binding_names: Default::default(),
+                body: body.into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn an_exact_rewrite_enters_an_arm_body_unless_it_mentions_the_binding() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = IntegerTerm::var(Variable(977_001));
+        let y = IntegerTerm::var(Variable(977_002));
+        let binding = Variable(977_003);
+        let term = arm_match(
+            binding,
+            IntegerTerm::add(IntegerTerm::var(binding), x.clone()),
+        );
+        let from: SharedIntegerTerm = x.clone().into();
+        let to: SharedIntegerTerm = y.clone().into();
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        let rewritten = rewrite.integer(&term);
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(
+            rewritten,
+            arm_match(
+                binding,
+                IntegerTerm::add(IntegerTerm::var(binding), y.clone())
+            )
+        );
+        // The replacement mentions the arm's binding: refused, naming it.
+        let capturing: SharedIntegerTerm = IntegerTerm::var(binding).into();
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &capturing);
+        rewrite.integer(&term);
+        assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
+        assert_eq!(
+            rewrite.exact_binder_mention(),
+            Some("a match arm's binding")
+        );
+    }
+
+    #[test]
+    fn an_exact_rewrite_refuses_a_fold_whose_index_it_mentions() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = IntegerTerm::var(Variable(977_011));
+        let item = Variable(977_013);
+        let fold = IntegerTerm::range_fold(
+            IntegerRangeFoldIndex::Integer {
+                start: IntegerTerm::constant_i64(0).into(),
+                end: IntegerTerm::constant_i64(2).into(),
+            },
+            IntegerTerm::constant_i64(0),
+            Variable(977_012),
+            item,
+            IntegerTerm::add(IntegerTerm::var(item), x.clone()),
+        );
+        let from: SharedIntegerTerm = x.into();
+        let to: SharedIntegerTerm = IntegerTerm::var(item).into();
+        let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+        rewrite.integer(&fold);
+        assert_eq!(rewrite.refusal(), Some(RewriteRefusal::UnsupportedScope));
+        assert_eq!(rewrite.exact_binder_mention(), Some("the fold's index"));
     }
 }
 

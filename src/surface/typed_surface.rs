@@ -196,6 +196,14 @@ pub(crate) enum SurfaceTerm {
         region: super::CodeRegionRef,
         ty: super::ProgramType,
     },
+    /// `R.parameter(name)`: the object the region's call receives as its
+    /// by-value aggregate parameter `name`, recorded in the function's
+    /// execution, at the type its binding declares.
+    RegionParameter {
+        region: super::CodeRegionRef,
+        name: String,
+        ty: super::ProgramType,
+    },
     /// `R.allocation`: the allocation the region's call produced, recorded
     /// in the function's execution, at that value's type.
     RegionAllocation {
@@ -465,6 +473,10 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration refused, with the reason; lowering reports it
     /// where it reaches the term.
     Refused { message: String },
+    /// A name nothing in this scope binds: lowering reports it unbound where
+    /// it reaches the term. Another scope, such as the one a stored
+    /// elaboration was made in, may bind it.
+    Unbound { name: String },
 }
 
 /// An arm of a typed `match`: the variant it matches, the names it binds
@@ -611,6 +623,15 @@ pub(crate) enum SurfaceResource {
         kind: super::ResourceKind,
         name: String,
         arguments: Vec<SurfaceTerm>,
+    },
+    /// `authority(R(anchor, ...))`: the population authority of the checked
+    /// resource family `family` at the native `anchor`, over populations of
+    /// `population_arity` arguments when the family takes more than its anchor.
+    Authority {
+        family: String,
+        anchor: SurfaceTerm,
+        schema: crate::kernel::ResourceFieldSchema,
+        population_arity: Option<usize>,
     },
 }
 
@@ -1728,6 +1749,25 @@ fn resource_refines<'a>(
             {
                 terms.extend(arguments.iter().zip(context_arguments));
             }
+            (
+                SurfaceResource::Authority {
+                    family,
+                    anchor,
+                    schema,
+                    population_arity,
+                },
+                SurfaceResource::Authority {
+                    family: context_family,
+                    anchor: context_anchor,
+                    schema: context_schema,
+                    population_arity: context_arity,
+                },
+            ) if family == context_family
+                && schema == context_schema
+                && population_arity == context_arity =>
+            {
+                terms.push((anchor, context_anchor));
+            }
             (stored, context) => {
                 if stored != context {
                     return false;
@@ -1831,7 +1871,7 @@ fn let_value_refines<'a>(
 }
 
 /// Whether the stored term refines the lowering context's at this node:
-/// the context leaves it `Untyped`, or both are the same form with the same
+/// the context leaves it `Untyped` or unbound, or both are the same form with the same
 /// non-term parts. Its subterms are queued on `terms`, and its clauses on
 /// `propositions`.
 fn refines_term<'a, 'c>(
@@ -1845,7 +1885,9 @@ where
     'a: 'c,
 {
     use SurfaceTerm as T;
-    if matches!(context, T::Untyped(_)) || (!renaming.renames && stored == context) {
+    if matches!(context, T::Untyped(_) | T::Unbound { .. })
+        || (!renaming.renames && stored == context)
+    {
         return true;
     }
     let mut pair =

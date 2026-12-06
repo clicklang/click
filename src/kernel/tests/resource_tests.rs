@@ -7928,3 +7928,27 @@ fn direct_constant_overlap_keeps_byte_widths_translations_and_alias_refusals() {
         );
     }
 }
+
+#[test]
+fn a_retired_instance_record_is_not_part_of_resource_equality() {
+    use std::hash::{Hash, Hasher};
+    let (instance, _, _) = instance_memory_fixture();
+    let fact = ResourceFact::own(Resource::Instance(instance.clone()));
+    let retired = ResourceContext::new()
+        .unchecked_with_fact(fact.clone())
+        .without_fact_incrementally(&fact, &PureFactContext::new())
+        .unwrap();
+    assert!(
+        retired
+            .retired_instance(instance.identity())
+            .is_some_and(|last| last.is_same_value(&instance))
+    );
+    let empty = ResourceContext::new();
+    assert_eq!(retired, empty);
+    let hash = |context: &ResourceContext| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        context.hash(&mut hasher);
+        hasher.finish()
+    };
+    assert_eq!(hash(&retired), hash(&empty));
+}

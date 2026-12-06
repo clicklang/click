@@ -18,24 +18,23 @@ void update(struct node *g, struct node *p) {
     requires g == p;
     requires ((g->word & ~3) as (struct node*)) == p;
 } by {
-    mark before;
     have separate(memory(p->left), memory(g->word)) by { close(); }
     step();
     have ((g->word & ~3) as (struct node*)) == p by {
         have separate(statement(0).footprint, memory(g->word)) by {
             deduce(separate(memory(p->left), memory(g->word)));
         }
-        have g->word == at(before, g->word) by {
+        have g->word == at(statement(0).entry, g->word) by {
             preserve(memory(g->word), statement(0));
         }
-        have *((&g->word) as (int32 **)) == at(before, *((&g->word) as (int32 **))) by {
+        have *((&g->word) as (int32 **)) == at(statement(0).entry, *((&g->word) as (int32 **))) by {
             preserve(memory(g->word), statement(0));
         }
-        have ((g->word & ~3) as (struct node *)) == at(before, ((g->word & ~3) as (struct node *))) by {
-            rewrite(g->word, at(before, g->word));
+        have ((g->word & ~3) as (struct node *)) == at(statement(0).entry, ((g->word & ~3) as (struct node *))) by {
+            rewrite(g->word, at(statement(0).entry, g->word));
             close();
         }
-        rewrite(((g->word & ~3) as (struct node *)), at(before, ((g->word & ~3) as (struct node *))));
+        rewrite(((g->word & ~3) as (struct node *)), at(statement(0).entry, ((g->word & ~3) as (struct node *))));
         close();
     }
     step();

@@ -23,7 +23,7 @@ fn charon_capturing_closures_meet_parameterized_contracts() {
     // closure's bound on `k` is the caller's, not the contract's. `moved`
     // captures `k + 1`, whose bound the refinement's exact routes do not
     // derive from the caller's bound on `k`, so it is left unselected.
-    let moved = "fn capturing_closures::moved(k: i32, x: i32) -> i32 {\n    requires 0 <= k and k <= 999;\n    requires 0 <= x and x <= 1000;\n    ensures result == x + k + 1;\n}\n";
+    let moved = "fn capturing_closures::moved(k: i32, x: i32) -> i32 {\n    requires 0 <= k and k <= 999;\n    requires 0 <= x and x <= 1000;\n    ensures result == x + k + 1;\n} by {\n    step_until(function.exit);\n    // `m = k + 1` does not overflow, so its Integer value is `k`'s plus one.\n    have to_integer(k + 1) == to_integer(k) + 1 by close();\n    close();\n}\n";
     assert!(SIDECAR.contains(moved));
     let without_bound = SIDECAR
         .replacen("    requires 0 <= amount and amount <= 1000;\n", "", 1)
@@ -39,21 +39,21 @@ fn charon_capturing_closures_meet_parameterized_contracts() {
             "capturing_closures::caller",
             "    ensures result == y + k;\n",
             "    ensures result >= y;\n",
-            "is missing prerequisite (precondition clause 1 of `__rust_q_I18_capturing_closures_I5_shift`)",
+            "unproved obligation: `Adds(statement(0).call(0).argument(0).result, { amount: k })`",
         ),
         // A closure that requires more than the contract provides.
         (
             "capturing_closures::caller",
             "    requires 0 <= y and y <= 1000;\n    requires 0 <= k",
             "    requires 0 <= y and y <= 10;\n    requires 0 <= k",
-            "is missing prerequisite (precondition clause 1 of `__rust_q_I18_capturing_closures_I5_shift`)",
+            "unproved obligation: `Adds(statement(0).call(0).argument(0).result, { amount: k })`",
         ),
         // The callee fixes the contract's value to something else.
         (
             "capturing_closures::shift",
             "requires Adds(f, { amount: k });",
             "requires Adds(f, { amount: x });",
-            "(in __rust_q_I18_capturing_closures_I5_shift)`",
+            "(in capturing_closures::shift)`",
         ),
         // A false closure contract.
         (
@@ -148,4 +148,80 @@ fn borrow::caller(k: i32, x: i32) -> i32 {
     assert!(!expanded.contains("{closure#"), "{expanded}");
     assert!(expanded.contains(".argument(0).result"), "{expanded}");
     assert_cli(&p, &["verify", "--locked"]);
+}
+
+const CLOSURE_CALL_SOURCE: &str = "fn shift(f: impl Fn(i32) -> i32, x: i32, k: i32) -> i32 {\n    if k == 0 { x } else { f(x) }\n}\n\npub fn caller(k: i32, x: i32) -> i32 {\n    shift(|y| y + k, x, k)\n}\n";
+
+fn closure_call_sidecar(closure_ensures: &str, proof: &str) -> String {
+    format!(
+        "verifying \"borrow.rs\";
+contract fn Adds(x: i32) -> i32 {{
+    let amount: i32;
+    requires 0 <= x and x <= 1000;
+    requires 0 <= amount and amount <= 1000;
+    ensures 0 <= result and result <= 2000;
+    ensures result == x + amount;
+}}
+fn borrow::shift(f: impl Fn(i32) -> i32, x: i32, k: i32) -> i32 {{
+    requires Adds(f, {{ amount: k }});
+    requires 0 <= x and x <= 1000;
+    requires 0 <= k and k <= 1000;
+    ensures result == x + k;
+}}
+fn borrow::caller.statement(0).call(0).argument(0)(y: i32) -> i32 {{
+    requires 0 <= y and y <= 1000;
+    requires 0 <= k and k <= 1000;
+    ensures 0 <= result and result <= 2000;
+    ensures {closure_ensures};
+}}
+fn borrow::caller(k: i32, x: i32) -> i32 {{
+    requires 0 <= k and k <= 1000;
+    requires 0 <= x and x <= 1000;
+    ensures result == x + k;
+}}{proof}
+"
+    )
+}
+
+// A plain proof passes a capturing closure to a callee requiring a
+// parameterized contract of it: the call check reads the contract fact the
+// closure value carries, by its address, and records it as a consulted
+// premise. A closure contract too weak for the required one is refused, the
+// requirement spelled as written; `argument(j)` past the call's last
+// argument is refused with the call's argument count.
+#[test]
+fn a_capturing_closure_meets_a_required_contract_in_a_plain_proof() {
+    let p = gate_fixtures::project("capturing-closure-call", CLOSURE_CALL_SOURCE);
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(
+        &closure_call_sidecar("result == y + k", ""),
+        &prepared,
+    )
+    .unwrap_or_else(|error| panic!("{error:?}"));
+    let error = ProgramVerificationSession::new_program_prepared(
+        &closure_call_sidecar("result >= y", ""),
+        &prepared,
+    )
+    .err()
+    .expect("`result >= y` does not refine `Adds` with amount `k`");
+    let rendered = format!("{error:?} {error}");
+    assert!(
+        rendered.contains("unproved obligation")
+            && rendered.contains("Adds(statement(0).call(0).argument(0).result, { amount: k })"),
+        "{rendered}"
+    );
+    let error = ProgramVerificationSession::new_program_prepared(
+        &closure_call_sidecar(
+            "result == y + k",
+            " by {\n    step_until(statement(0).call(0).entry);\n    have Adds(statement(0).call(0).argument(3).result, { amount: k }) by close();\n    step_until(function.exit);\n}",
+        ),
+        &prepared,
+    )
+    .err()
+    .expect("the call passes three arguments");
+    let rendered = format!("{error:?} {error}");
+    assert!(
+        rendered.contains("`statement(0).call(0)` passes 3 arguments, so `argument(3)` names none"),
+        "{rendered}"
+    );
 }

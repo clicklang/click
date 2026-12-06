@@ -98,7 +98,10 @@ fn preserve_checks_pointer_read() {
             "preserve(memory(source->data), statement(0))",
             "preserve(memory(source->data), statement(1))",
         ),
-        ("at(before, source->data)", "at(after, source->data)"),
+        (
+            "at(statement(0).entry, source->data)",
+            "at(statement(1).entry, source->data)",
+        ),
     ] {
         let invalid = source.replace(from, to);
         assert_ne!(invalid, source);
@@ -2104,7 +2107,7 @@ fn resource_scope_preservation_migrations_expand_and_replay() {
         ),
         (
             "mdtests/recursive_walk_survives_unrelated_store.md",
-            "mark entry;",
+            "ensures walk(next, 0, Nat::Succ(Nat::Zero)) == 0;\n} ‸by",
         ),
         (
             "mdtests/borrowing_composite_survives_an_owning_call.md",

@@ -41,15 +41,14 @@ void *worker(void *argument) {
 } by {
     step();
     step();
-    mark write;
     have separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->output)) by { close(); }
     have separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->value)) by { close(); }
     step();
-    have separate(statement(1).footprint, memory((argument as (struct job *))->output)) by { deduce(at(write, separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->output)))); }
+    have separate(statement(1).footprint, memory((argument as (struct job *))->output)) by { deduce(at(statement(1).entry, separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->output)))); }
     have (argument as (struct job *))->output == at(statement(1).entry, (argument as (struct job *))->output) by {
         preserve(memory((argument as (struct job *))->output), statement(1));
     }
-    have separate(statement(1).footprint, memory((argument as (struct job *))->value)) by { deduce(at(write, separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->value)))); }
+    have separate(statement(1).footprint, memory((argument as (struct job *))->value)) by { deduce(at(statement(1).entry, separate(memory((argument as (struct job *))->output[0]), memory((argument as (struct job *))->value)))); }
     have (argument as (struct job *))->value == at(statement(1).entry, (argument as (struct job *))->value) by { close(); }
     step_until(function.exit);
     close();

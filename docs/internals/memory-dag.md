@@ -278,15 +278,29 @@ copies from another address, and loads from an older changed state cannot
 use this witness. Thus opening a returned resource preserves unrelated caller
 cells without hiding the call's preceding havoc.
 
-Assumption-aware lookup also selects a run's slot compactly. Exact index
-constants, stated pointer aliases, and indexed base aliases can identify one
-live slot; a hole cannot supply its old value, and the selected cell must
-match the load's width. Aliases known through recorded loads can propose one
+Lookup also selects a run's slot compactly. Exact index constants, stated
+pointer aliases, and indexed base aliases can identify one live slot; a hole
+cannot supply its old value, and the selected cell must match the load's
+width. For a C read a slot chooses the term only where it is identified
+without the path facts (the read's case conditions included). A slot only
+the facts identify, such as one at an index they fix to a constant, enters
+as a side equation of the read at its written address, in any block
+(`run_slots_equal_to_load`, scaling test
+`a_read_at_an_index_the_facts_fix_keeps_its_read_at_each_array_length`).
+One defect remains, waiting on the pointer work: a slot only the facts
+identify that holds a string-literal pointer still gives the read its value,
+because `cstr_at` sizing (`string_literal_instance_values`) reads the literal
+from its argument's written address rather than through a proven equality
+(`examples/string-get-size` prints such a table entry). Aliases known through recorded loads can propose one
 slot from the constant offset difference; the full pointer matcher must
 validate that candidate. If no slot is identified, the run remains a possible
 alias unless its whole range is proved separate. An unknown symbolic index
 never causes lookup to enumerate every element, including during refolding
-and failed old-value searches.
+and failed old-value searches. When the facts place a symbolic index on a
+run's live slots, a C read keeps its symbolic read and gains the run's own
+load at that index as a side equation; only a specification read takes the
+run's load as its value (`symbolic_index_run_load`, scaling test
+`a_bounded_symbolic_table_read_keeps_its_read_at_each_table_length`).
 
 Wide scalar reads use selected pointer equalities without entering the int32
 congruence graph. Equal addresses give equal eight-byte reads in one state,

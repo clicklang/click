@@ -67,17 +67,16 @@ int round_trip(Cell<int>& small, Cell<unsigned int>& large, int x, unsigned int 
 } by {
     step();
     have small.value == x by { close(); }
-    mark before_large;
     step();
     have contains(memory(small.value), memory((&small.value)[0..1])) by { close(); }
     have contains(memory(large), region(1).footprint) by { close(); }
     have separate(memory(large), memory(small.value)) by { close(); }
     apply(click::separation::separate_restrict(memory(large), memory(small.value), region(1).footprint, memory((&small.value)[0..1])));
-    have small.value == at(before_large, small.value) by {
+    have small.value == at(call(1).entry, small.value) by {
         preserve(memory((&small.value)[0..1]), region(1));
     }
     have small.value == x by {
-        rewrite(small.value, at(before_large, small.value));
+        rewrite(small.value, at(call(1).entry, small.value));
         close();
     }
     step();

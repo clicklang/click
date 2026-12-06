@@ -3558,6 +3558,41 @@ fn a_member_entry_count_raises_with_its_arguments() {
     }
 }
 
+/// A generic predicate's instance raises by its source name, as a generic
+/// function call does: unfolding `same(value, value)` holds
+/// `same::<int32>(value, value)`, which raises as `same(value, value)` and
+/// lowers back. The raiser used to spell the instance name, which Surface
+/// cannot parse ("unknown predicate `same::<int32>`").
+#[test]
+fn a_generic_predicate_instance_raises_by_its_source_name() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/algebraic_generic_functions.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let instances = lines
+        .iter()
+        .filter(|line| line.contains("same::<int32>(value, value)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !instances.is_empty(),
+        "the predicate instance is audited: {lines:#?}"
+    );
+    for line in &instances {
+        let raised = line.split('\t').nth(7).unwrap_or_default();
+        assert!(
+            line.starts_with("same\t")
+                && raised.contains("same(value, value)")
+                && !raised.contains("::<"),
+            "the predicate instance round-trips by its source name: {line}"
+        );
+    }
+}
+
 /// A fact that raised keeps no reason from a raising route it did not need.
 /// The segment copy's invariant goal raises `old(*&src[..])` after the
 /// pointer route for `src + i` gave up, and its audit row used to carry that
@@ -3584,6 +3619,93 @@ fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
     for line in &raised {
         let reasons = line.split('\t').nth(10).unwrap_or_default();
         assert!(reasons.is_empty(), "a raised fact keeps no note: {line}");
+    }
+}
+
+/// On a throw outcome the thrown value raises as `exception`, the name an
+/// `exceptional ensures` clause gives it and lowering binds to it. The
+/// caller's exceptional claim used to leave it unnamed, so its fact did not
+/// raise.
+#[test]
+fn a_thrown_value_raises_as_exception() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/exceptional_terminal_call.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let thrown = lines
+        .iter()
+        .filter(|line| line.contains("(in caller)") && line.contains("== 7"))
+        .collect::<Vec<_>>();
+    assert!(
+        !thrown.is_empty(),
+        "the thrown value fact is audited: {lines:#?}"
+    );
+    for line in &thrown {
+        assert!(
+            line.starts_with("same\t") && line.contains("\texception == 7\t"),
+            "the thrown value raises as `exception`: {line}"
+        );
+    }
+}
+
+/// An arm's own binder for the thrown value keeps naming it: `threw(error)`
+/// raises its fact as `error`, not `exception`.
+#[test]
+fn a_thrown_value_keeps_its_arm_binder() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/outcomes_payload_bindings.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let thrown = lines
+        .iter()
+        .filter(|line| line.contains("\terror == 7\t"))
+        .collect::<Vec<_>>();
+    assert!(!thrown.is_empty(), "the arm's fact is audited: {lines:#?}");
+    for line in &thrown {
+        assert!(
+            line.starts_with("same\t") && !line.contains("exception == 7"),
+            "the arm's binder names the thrown value: {line}"
+        );
+    }
+}
+
+/// An Integer model field raises as the field that holds it, or where its
+/// mint put it: `old(model.total)` after `unfold`, which used to have no
+/// Surface form.
+#[test]
+fn an_integer_model_field_raises_as_its_field() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/integer_resource_fields.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let fields = lines
+        .iter()
+        .filter(|line| line.contains("(in change)") && line.contains("old(model.total)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !fields.is_empty(),
+        "the field facts are audited: {lines:#?}"
+    );
+    for line in &fields {
+        assert!(
+            line.starts_with("same\t"),
+            "the Integer field round-trips: {line}"
+        );
     }
 }
 

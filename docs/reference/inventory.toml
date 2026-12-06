@@ -4273,11 +4273,11 @@ path = "reference/language/c.md#supported-expressions-and-statements"
 
 [[item]]
 id = "language.region-allocation"
-path = "reference/language/index.md#at"
+path = "reference/program-points.md#values-a-region-names"
 
 [[item]]
 id = "language.region-parameter"
-path = "reference/language/index.md#at"
+path = "reference/program-points.md#values-a-region-names"
 
 [[item]]
 id = "library.theorem.separation::separate_restrict"
@@ -4285,7 +4285,7 @@ path = "reference/library/index.md#separationseparate_restrict"
 
 [[item]]
 id = "language.region-footprint"
-path = "reference/language/index.md#at"
+path = "reference/program-points.md#values-a-region-names"
 
 [[item]]
 id = "library.theorem.separation::contains_subrange"
@@ -4889,7 +4889,7 @@ path = "reference/library/index.md#separationviewable_offset_nonnull"
 
 [[item]]
 id = "language.read-event-result"
-path = "reference/language/index.md#at"
+path = "reference/program-points.md#values-a-region-names"
 
 [[item]]
 id = "language.word.read_event"

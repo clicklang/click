@@ -119,7 +119,6 @@ int32 owned_segmented_buffer_set_first(
     ensures owner->first_data == old(owner->first_data);
     ensures owner->second_data == old(owner->second_data);
 } by {
-    mark before_store;
     have contains(memory(*owner), memory(owner->first_data)) by { close(); }
     have separate(memory(owner->first_data), memory(owner->first_data[index])) by {
         apply(selected_array_cell(memory(*owner), memory(owner->first_data), owner->first_data, owner->first_len, index));
@@ -145,25 +144,25 @@ int32 owned_segmented_buffer_set_first(
     }
     step();
     have separate(statement(0).footprint, memory(owner->first_data)) by {
-        deduce(at(before_store, separate(memory(owner->first_data), memory(owner->first_data[index]))));
+        deduce(at(statement(0).entry, separate(memory(owner->first_data), memory(owner->first_data[index]))));
     }
-    have owner->first_data == at(before_store, owner->first_data) by {
+    have owner->first_data == at(statement(0).entry, owner->first_data) by {
         preserve(memory(owner->first_data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->second_data)) by {
-        deduce(at(before_store, separate(memory(owner->second_data), memory(owner->first_data[index]))));
+        deduce(at(statement(0).entry, separate(memory(owner->second_data), memory(owner->first_data[index]))));
     }
-    have owner->second_data == at(before_store, owner->second_data) by {
+    have owner->second_data == at(statement(0).entry, owner->second_data) by {
         preserve(memory(owner->second_data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->first_len)) by {
-        deduce(at(before_store, separate(memory(owner->first_data[index]), memory(owner->first_len))));
+        deduce(at(statement(0).entry, separate(memory(owner->first_data[index]), memory(owner->first_len))));
     }
     have owner->first_len == old(owner->first_len) by {
         preserve(memory(owner->first_len), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->second_len)) by {
-        deduce(at(before_store, separate(memory(owner->first_data[index]), memory(owner->second_len))));
+        deduce(at(statement(0).entry, separate(memory(owner->first_data[index]), memory(owner->second_len))));
     }
     have owner->second_len == old(owner->second_len) by {
         preserve(memory(owner->second_len), statement(0));
@@ -192,7 +191,6 @@ int32 owned_segmented_buffer_set_second(
     ensures owner->first_data == old(owner->first_data);
     ensures owner->second_data == old(owner->second_data);
 } by {
-    mark before_store;
     have contains(memory(*owner), memory(owner->first_data)) by { close(); }
     have separate(memory(owner->first_data), memory(owner->second_data[index])) by {
         apply(selected_array_cell(memory(*owner), memory(owner->first_data), owner->second_data, owner->second_len, index));
@@ -218,25 +216,25 @@ int32 owned_segmented_buffer_set_second(
     }
     step();
     have separate(statement(0).footprint, memory(owner->first_data)) by {
-        deduce(at(before_store, separate(memory(owner->first_data), memory(owner->second_data[index]))));
+        deduce(at(statement(0).entry, separate(memory(owner->first_data), memory(owner->second_data[index]))));
     }
-    have owner->first_data == at(before_store, owner->first_data) by {
+    have owner->first_data == at(statement(0).entry, owner->first_data) by {
         preserve(memory(owner->first_data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->second_data)) by {
-        deduce(at(before_store, separate(memory(owner->second_data), memory(owner->second_data[index]))));
+        deduce(at(statement(0).entry, separate(memory(owner->second_data), memory(owner->second_data[index]))));
     }
-    have owner->second_data == at(before_store, owner->second_data) by {
+    have owner->second_data == at(statement(0).entry, owner->second_data) by {
         preserve(memory(owner->second_data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->first_len)) by {
-        deduce(at(before_store, separate(memory(owner->second_data[index]), memory(owner->first_len))));
+        deduce(at(statement(0).entry, separate(memory(owner->second_data[index]), memory(owner->first_len))));
     }
     have owner->first_len == old(owner->first_len) by {
         preserve(memory(owner->first_len), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->second_len)) by {
-        deduce(at(before_store, separate(memory(owner->second_data[index]), memory(owner->second_len))));
+        deduce(at(statement(0).entry, separate(memory(owner->second_data[index]), memory(owner->second_len))));
     }
     have owner->second_len == old(owner->second_len) by {
         preserve(memory(owner->second_len), statement(0));

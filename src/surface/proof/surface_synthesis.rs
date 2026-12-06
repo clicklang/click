@@ -3660,8 +3660,12 @@ fn synthesize_surface_atomic_proposition(
                 _ => return None,
             }
         }
+        // A generic predicate's instance is spelled by its source name, as a
+        // generic function call is: Surface has no explicit type arguments,
+        // and the arguments infer them again.
         return Some(SyntaxProposition::PredicateCall {
-            name: crate::kernel::predicate_source_name(name)?.to_string(),
+            name: generic_instance_source_name(crate::kernel::predicate_source_name(name)?)
+                .to_string(),
             arguments: call_arguments,
         });
     }
@@ -5712,11 +5716,17 @@ fn raise_kernel_term_dispatch(
                     })
                 }) {
                 Some(name) => name.reference(),
-                // A loop's pass count past the loop.
-                None => SyntaxTerm::Binding(crate::surface::loop_iterations_spelling(
-                    SYNTHESIS_RECORDED_POINTS
-                        .with(|slot| slot.borrow().as_ref()?.loop_naming_iterations(*variable))?,
-                )),
+                // An unnamed Integer variable is spelled by the record that
+                // introduced it: a model field's mint, or a loop's pass count.
+                None => match model_field_origin_on_path(*variable, state) {
+                    Some(origin) => synthesize_integer_model_field(*variable, &origin, state)?,
+                    // A loop's pass count past the loop.
+                    None => SyntaxTerm::Binding(crate::surface::loop_iterations_spelling(
+                        SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                            slot.borrow().as_ref()?.loop_naming_iterations(*variable)
+                        })?,
+                    )),
+                },
             }
         }
         Node::AlgebraicIf { arguments } => raise_algebraic_if(arguments, recurse)?,
@@ -8108,7 +8118,14 @@ fn synthesize_cell_place(
         value_type
     };
     let address = if value_type == ProgramType::UInt8 {
-        synthesize_observation_operand(address, ProgramType::UInt8Pointer)?
+        retype_pointer_arithmetic(
+            address,
+            ProgramType::UInt8Pointer,
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?
     } else {
         address
     };
@@ -11502,10 +11519,128 @@ fn synthesize_pointer_equality_address(
             | SyntaxTerm::Add(..)
             | SyntaxTerm::Subtract(..)
     ) {
-        synthesize_observation_operand(expression, program_type)
+        retype_pointer_arithmetic(
+            expression,
+            program_type,
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     } else {
         spelled_at_character_view(expression, program_type)
     }
+}
+
+/// `expression`, raised for `pointer`, written at `program_type`. An
+/// expression that reads no other point is cast whole,
+/// `(p + i) as (int32 *)`. The parser refuses a pointer cast of an operand
+/// that reads another point, so one that does is written from `pointer`'s
+/// undisplaced base, cast inside its own point, and the element index at
+/// `program_type`'s width: `old(p as (int32 *)) + i`. That index is the one
+/// whose scaled width reaches `pointer` from that base.
+fn retype_pointer_arithmetic(
+    expression: SyntaxTerm,
+    program_type: ProgramType,
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::surface::parser::cast_operand_reads_another_point;
+    use crate::surface::proof::raise_lower_audit::note_reason;
+    if !cast_operand_reads_another_point(&expression)
+        || matches!(expression, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    {
+        // `old(p + i)` and `at(x, p + i)` cast inside their point.
+        return synthesize_observation_operand(expression, program_type);
+    }
+    let width = program_type.pointee_type()?.byte_width();
+    let base_in_its_point = |base: &SyntaxTerm| {
+        !cast_operand_reads_another_point(base)
+            || matches!(base, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    };
+    // A byte view of a sum whose every scaled term steps one byte: the sum,
+    // and each sum nested in its base, already steps bytes, so its innermost
+    // base cast to the view is the same pointer.
+    fn cast_innermost_base(
+        expression: &SyntaxTerm,
+        program_type: ProgramType,
+        base_in_its_point: &dyn Fn(&SyntaxTerm) -> bool,
+    ) -> Option<SyntaxTerm> {
+        match expression {
+            SyntaxTerm::Add(base, index) => Some(SyntaxTerm::Add(
+                Box::new(cast_innermost_base(base, program_type, base_in_its_point)?),
+                index.clone(),
+            )),
+            base if base_in_its_point(base) => {
+                synthesize_observation_operand(base.clone(), program_type)
+            }
+            _ => None,
+        }
+    }
+    if width == 1
+        && byte_stepped(&pointer.offset)
+        && matches!(expression, SyntaxTerm::Add(..))
+        && let Some(cast) = cast_innermost_base(&expression, program_type, &base_in_its_point)
+    {
+        return Some(cast);
+    }
+    let origin = pointer.with_offset(AddressOffset::constant(0));
+    let Some(index) = synthesis_element_index(pointer, &origin, width) else {
+        note_reason(|| {
+            let variant = |text: String| {
+                text.split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            format!(
+                "pointer arithmetic reading another point: no index of width {width} reaches it \
+                 from its base (base {}, offset {})",
+                variant(format!("{:?}", pointer.base)),
+                variant(format!("{:?}", pointer.offset))
+            )
+        });
+        return None;
+    };
+    let base =
+        synthesize_surface_pointer_expression(&origin, parameter_binding, state, bound_variables)?;
+    if !base_in_its_point(&base) {
+        note_reason(|| {
+            "pointer arithmetic reading another point: its base reads more than one point".into()
+        });
+        return None;
+    }
+    let index = pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    Some(SyntaxTerm::Add(
+        Box::new(synthesize_observation_operand(base, program_type)?),
+        Box::new(index),
+    ))
+}
+
+/// Whether `offset` has a scaled term and every one steps one byte, so no
+/// element width but one reaches it.
+fn byte_stepped(offset: &AddressOffset) -> bool {
+    fn walk(offset: &AddressOffset, scaled: &mut bool) -> bool {
+        match offset.view() {
+            OffsetView::Add(left, right) => walk(left, scaled) && walk(right, scaled),
+            OffsetView::Int32Scaled { byte_width, .. }
+            | OffsetView::Int64Scaled { byte_width, .. } => {
+                *scaled = true;
+                byte_width == 1
+            }
+            OffsetView::Constant(_) => true,
+            _ => false,
+        }
+    }
+    let mut scaled = false;
+    walk(offset, &mut scaled) && scaled
 }
 
 fn is_materialized_address(pointer: &Address) -> bool {
@@ -12116,13 +12251,50 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
             click_type: Some(ClickType::Program(
                 crate::surface::generics::interface_type_from_program_type(interface_type),
             )),
-            point_scoped: false,
+            point_scope: crate::surface::PointScope::Lexical,
         }))
     };
     if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {
         return Some(field);
     }
     spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
+}
+
+/// The source spelling of an Integer model-field variable, chosen by its
+/// mint record as for a scalar field: `o.total` where the record's current
+/// holder still holds it in the current state, and otherwise where its mint
+/// put it (`spell_minted_model_field`), such as `old(o.total)` once `unfold`
+/// consumed the instance that held it at the contract entry.
+fn synthesize_integer_model_field(
+    variable: Variable,
+    origin: &crate::kernel::model_fields::ModelFieldOrigin,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
+                    state: &ExecutionState| {
+        let owner = holder.owner.as_ref()?;
+        let instance = state.resource_instance_at_path(holder.identity, &[])?;
+        let crate::kernel::ResourceFieldValue::Integer(crate::kernel::IntegerTerm::Variable(held)) =
+            instance.fields().get(holder.field_index)?
+        else {
+            return None;
+        };
+        (*held == variable).then_some(())?;
+        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+            owner: owner.to_string(),
+            resource_name: instance.name().to_string(),
+            identity: holder.identity.into(),
+            children: vec![],
+            field: holder.field.to_string(),
+            field_index: holder.field_index,
+            click_type: Some(ClickType::Integer),
+            point_scope: crate::surface::PointScope::Lexical,
+        }))
+    };
+    if let Some(field) = field_at(&current_holder_in_scope(origin), state) {
+        return Some(field);
+    }
+    spell_minted_model_field(origin, |holder, state| field_at(holder, state))
 }
 
 fn scalar_model_field_variable(
@@ -12539,7 +12711,7 @@ fn synthesize_surface_algebraic_unaudited(
                     click_type: Some(ClickType::Algebraic(surface_algebraic_type(
                         &term.algebraic_type,
                     )?)),
-                    point_scoped: false,
+                    point_scope: crate::surface::PointScope::Lexical,
                 }))
             };
             if let Some(field) = field_at(&current_holder_in_scope(&origin), state) {

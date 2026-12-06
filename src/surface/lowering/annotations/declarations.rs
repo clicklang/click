@@ -406,6 +406,18 @@ impl Declarations<'_> {
             {
                 pointer.program_type().pointee_type()
             }
+            // A string literal's elements are its plain `char`, as the state
+            // the scope reads records it; a literal exists from entry, so
+            // the entry state answers where that state is not at hand.
+            ProgramExpression::StringLiteral(identity) => typing
+                .point_string_literal_element_type(identity)
+                .or_else(|| {
+                    self.entry_state?
+                        .literal_values
+                        .get(identity)?
+                        .program_type()
+                        .pointee_type()
+                }),
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
@@ -413,7 +425,10 @@ impl Declarations<'_> {
                 // element its fields are read through.
                 ProgramExpression::Variable(name) => self
                     .c_variable_type(name)
-                    .or_else(|| self.is_struct_object(name).then(struct_carrier_element)),
+                    .or_else(|| self.is_struct_object(name).then(struct_carrier_element))
+                    // A local the scope's state declares, such as one in
+                    // scope in its own initializer.
+                    .or_else(|| typing.point_local_type(name.named()?)),
                 // `&p[i]` and `&*p` point at `p`'s element: `*&p[i]` reads
                 // what `p[i]` reads, not an `int32`.
                 ProgramExpression::Index(base, _) | ProgramExpression::Load(base) => {
@@ -457,9 +472,10 @@ impl Declarations<'_> {
                 // A C++ reference's carrier is declared as a pointer to its
                 // referent.
                 .or_else(|| {
-                    name.reference_referent()
-                        .and_then(|_| self.c_variable_type(name.clone()))
+                    name.reference_referent()?;
+                    self.c_variable_type(name.clone())
                         .and_then(ProgramType::pointee_type)
+                        .or_else(|| typing.point_reference_pointee(name))
                 })
                 // A pointer global reads at its declared pointee.
                 .or_else(|| {
@@ -549,6 +565,28 @@ impl Declarations<'_> {
 
     /// The type of the global or static object `name`: the entry state's,
     /// or the declared one when there is no entry state.
+    /// Whether a C object of the spelling `name` is declared here, whatever
+    /// its type: a parameter, a local of the entry or current state, or a
+    /// global or static object. An object with no scalar type, such as an
+    /// array of structs, is declared although no type answers for it.
+    pub(super) fn declares_c_object(&self, name: &str) -> bool {
+        let name = self.source_binding(crate::kernel::BindingName::Named(name.to_owned()));
+        let spelled = |map: &BTreeMap<String, ProgramType>| {
+            name.named()
+                .is_some_and(|spelling| map.contains_key(spelling))
+        };
+        spelled(&self.program_parameter_types)
+            || spelled(&self.spelled_local_types)
+            || [self.entry_state, self.local_type_state]
+                .into_iter()
+                .flatten()
+                .any(|state| state.locals().binds(name.clone()))
+            || self
+                .global_declarations
+                .as_ref()
+                .is_some_and(|globals| globals.declares(&name))
+    }
+
     pub(super) fn global_object_type(
         &self,
         name: &crate::kernel::BindingName,

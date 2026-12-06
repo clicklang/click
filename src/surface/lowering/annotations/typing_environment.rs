@@ -60,6 +60,10 @@ pub(super) trait TypeScope {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType>;
+    /// Whether lowering binds the name to a value here: a fixed state's
+    /// current local, or the index of a fold lowered from its Syntax form.
+    /// Such a name is not unbound even where no declaration types it.
+    fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool;
     /// The type of a name read as a program binding.
     fn program_binding_click_type(
         &self,
@@ -103,6 +107,22 @@ pub(super) trait TypeScope {
     fn point_local_array_element_type(&self, _name: &str) -> Option<ProgramType> {
         None
     }
+    /// The type a C++ reference's carrier points at, from the state this
+    /// scope reads, where that state holds the carrier.
+    fn point_reference_pointee(
+        &self,
+        _carrier: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        None
+    }
+    /// The element type of the C string literal `identity`, from the state
+    /// this scope reads, where that state holds the literal.
+    fn point_string_literal_element_type(
+        &self,
+        _identity: &crate::kernel::StringLiteralId,
+    ) -> Option<ProgramType> {
+        None
+    }
 }
 
 /// The lowering context answers from the values lowering bound each name to,
@@ -143,6 +163,9 @@ impl TypeScope for SpecElaborationContext {
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
         Self::bound_enum_value_type(self, name)
+    }
+    fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
+        self.values.get(name).is_some()
     }
     fn program_binding_click_type(
         &self,
@@ -244,6 +267,9 @@ impl TypeScope for NoOuterNames {
         _: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
         None
+    }
+    fn binds_value(&self, _: &dyn crate::surface::binders::BinderKey) -> bool {
+        false
     }
     fn program_binding_click_type(
         &self,
@@ -466,6 +492,14 @@ impl<'a> TypingEnvironment<'a> {
         }
     }
 
+    /// Whether lowering binds the name to a value in the outer scope.
+    pub(super) fn binds_value<Q: crate::surface::binders::BinderKey + ?Sized>(
+        &self,
+        name: &Q,
+    ) -> bool {
+        self.outer.binds_value(&name)
+    }
+
     /// The outer scope at the function's entry, for `old(..)`. Only the
     /// outer scope moves: this environment's own binders, which only the
     /// binder check sets today, are not carried to the new point.
@@ -531,6 +565,25 @@ impl<'a> TypingEnvironment<'a> {
             return None;
         }
         self.outer.point_local_array_element_type(name)
+    }
+
+    /// The type the C++ reference carrier `carrier` points at in the state
+    /// the scope reads. A carrier is a program binding, outside the lexical
+    /// binder namespace, so no binder here hides it.
+    pub(super) fn point_reference_pointee(
+        &self,
+        carrier: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        self.outer.point_reference_pointee(carrier)
+    }
+
+    /// The element type of the C string literal `identity` in the state the
+    /// scope reads.
+    pub(super) fn point_string_literal_element_type(
+        &self,
+        identity: &crate::kernel::StringLiteralId,
+    ) -> Option<ProgramType> {
+        self.outer.point_string_literal_element_type(identity)
     }
 
     pub(super) fn contract_result_in_scope(&self) -> bool {

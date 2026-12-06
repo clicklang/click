@@ -2233,7 +2233,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
             field: "rank".into(),
             field_index: 0,
             click_type: Some(ClickType::Program(InterfaceType::Int32)),
-            point_scoped: false,
+            point_scope: crate::surface::PointScope::Lexical,
         }),
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(0))),
     };
@@ -4931,6 +4931,40 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
 }
 
 #[test]
+fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
+    for (fixture, expected) in [
+        (
+            "mdtests/a_pointer_cast_of_a_pure_value_is_refused_naming_it.md",
+            "a pointer cast in resource `r` fact checks its operand as a C expression, and `id(n)` has none",
+        ),
+        (
+            "mdtests/a_resource_fact_over_a_pure_value_cast_is_a_type_error.md",
+            "function `id` does not return a C value",
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let program = inputs.program_inputs();
+        let project = crate::surface::ClickProject::new(
+            "proof.click",
+            [crate::surface::ClickModuleSource::new(
+                "proof.click",
+                fixture.click_source.as_deref().unwrap(),
+                [],
+            )],
+        );
+        let error =
+            crate::surface::verify_project_functions(&project, &program, ["same".to_owned()])
+                .expect_err("the resource fact is refused");
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+        assert!(report.contains(expected), "{report}");
+        assert!(!report.contains("did not classify"), "{report}");
+    }
+}
+
+#[test]
 fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
     // Selecting a function for verification walks the calls it requires. A
     // contract for a prototype-only function, and a call to one with no
@@ -5137,4 +5171,36 @@ fn a_search_stop_reports_the_held_goal() {
             "limit {smart}: {message}"
         );
     }
+}
+
+/// The refusal of a claim about a read that no store can have changed, with
+/// both reports checked for a "may have changed" hint.
+fn assert_no_history_hint(c: &str, source: &str) {
+    let error = verify_c_sources(source, &[("t.c", c)]).unwrap_err();
+    for report in [error.concise_report(), error.report()] {
+        assert!(report.contains("unclosed goal"), "{report}");
+        assert!(!report.contains("may have changed"), "{report}");
+    }
+}
+
+/// A `const` table is never written by the program: the store its history
+/// records is its initializer, so a refused claim about one of its reads says
+/// nothing about that read's history.
+#[test]
+fn a_const_table_read_gets_no_may_have_changed_hint() {
+    assert_no_history_hint(
+        "const int32 values[2] = {1, 2};\nint32 g(int32 x) {\n    int32 r = 0;\n    if (0 <= x && x < 2) {\n        r = values[x];\n    }\n    return r;\n}\n",
+        "verifying \"t.c\";\nint32 g(int32 x) {\n    ensures result >= 2;\n}\n",
+    );
+}
+
+/// A step that only records initialized bytes writes nothing, so a refused
+/// claim about a read of an initialized local array says nothing about that
+/// read's history.
+#[test]
+fn an_initialized_local_array_read_gets_no_may_have_changed_hint() {
+    assert_no_history_hint(
+        "int32 f(int32 x) {\n    int32 values[4] = {0};\n    int32 r = 0;\n    if (0 <= x && x < 4) {\n        r = values[x];\n    }\n    return r;\n}\n",
+        "verifying \"t.c\";\nint32 f(int32 x) {\n    ensures result == 1;\n}\n",
+    );
 }

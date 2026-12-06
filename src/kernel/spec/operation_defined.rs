@@ -161,9 +161,10 @@ fn paths(
 /// A `match` claims its taken arm's root: the scrutinee is an operand,
 /// evaluated once as an ordinary term, and each arm's body claims its own
 /// root where its pattern matches, as `if` claims its taken branch's. The
-/// claim is the match of `1` where the arm's claim holds and `0` elsewhere,
-/// compared with `1`, so the kernel's match guards each arm's obligations by
-/// its pattern.
+/// claim is the conjunction, over the arms, of `forall bindings. scrutinee ==
+/// Variant(bindings) implies claim`, with no quantifier for an arm without
+/// bindings: the same guard the match's own evaluation puts on each arm's
+/// obligations, so a premise and an obligation of one match agree.
 fn algebraic_match(
     scope: SpecScope<'_>,
     scrutinee: &SpecAlgebraicExpression,
@@ -171,67 +172,94 @@ fn algebraic_match(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<DefinedPath>> {
-    use crate::kernel::program_expression::int32_literal;
-    let claim_arms = arms
-        .iter()
-        .map(|arm| SpecAlgebraicMatchArm {
-            body: SpecExpression::If {
-                condition: Box::new(SpecProposition::OperationDefined(arm.body.clone())),
-                then_branch: Box::new(SpecExpression::ProgramExpression(int32_literal(1))),
-                else_branch: Box::new(SpecExpression::ProgramExpression(int32_literal(0))),
-            },
-            ..arm.clone()
-        })
-        .collect::<Vec<_>>();
+    if !spec_scalar_match_arms_are_well_formed(&scrutinee.algebraic_type, arms) {
+        return Err(ExecutionLimit::Paths);
+    }
     let mut result = Vec::new();
     for scrutinee_path in
         evaluate_spec_algebraic_at_state_with_bindings_in(scope, scrutinee, assumptions, budget)?
     {
-        let name = crate::kernel::GeneratedBinderId::fresh().binding_name();
-        let mut algebraic = scope.algebraic_bindings.clone();
-        algebraic.insert(name.clone(), scrutinee_path.value.into_native_compat());
-        let claim = SpecProposition::Comparison {
-            left: SpecExpression::AlgebraicMatch {
-                scrutinee: Box::new(SpecAlgebraicExpression {
-                    algebraic_type: scrutinee.algebraic_type.clone(),
-                    node: SpecAlgebraicExpressionNode::Binding(name),
-                }),
-                arms: claim_arms.clone(),
-            },
-            operator: ComparisonOperator::Equal,
-            right: SpecExpression::ProgramExpression(int32_literal(1)),
-        };
         let context = assumptions_with_path_context(
             assumptions,
             &scrutinee_path.facts,
             &scrutinee_path.obligations,
         );
-        for claim_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            SpecScope {
-                algebraic_bindings: &algebraic,
-                ..scope
-            },
-            &claim,
-            &context,
-            budget,
-        )? {
-            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
-                &scrutinee_path.facts,
-                &scrutinee_path.obligations,
-                &claim_path.facts,
-                &claim_path.obligations,
-                assumptions,
-                &context,
-            ) else {
-                continue;
+        let mut claims = Vec::with_capacity(arms.len());
+        let mut truth = None;
+        let mut obligations = Vec::new();
+        let binder_level = budget.match_binder_level();
+        for arm in arms {
+            budget.restore_match_binder_level(binder_level);
+            let schema = scrutinee_path
+                .value
+                .algebraic_type()
+                .variants
+                .iter()
+                .find(|variant| variant.name == arm.variant)
+                .ok_or(ExecutionLimit::Paths)?;
+            let mut variables = Vec::with_capacity(schema.fields.len());
+            let bindings =
+                symbolic_algebraic_fields(scrutinee_path.value.algebraic_type(), schema, || {
+                    let variable = budget.allocate_match_binder_variable()?;
+                    variables.push(variable);
+                    Ok(variable)
+                })?;
+            let mut body_scope = bindings::Scope::new(scope, arm.bindings.iter());
+            for (binding, value) in arm.bindings.iter().zip(&bindings) {
+                body_scope.bind_native_field(binding, value);
+            }
+            let mut arm_paths = paths(body_scope.as_scope(), &arm.body, &context, budget)?;
+            // One claim per arm, as the match's evaluation takes one value
+            // per arm. The arm's remaining facts mention its bindings and
+            // stay in the arm.
+            let Some(arm_path) = arm_paths.pop() else {
+                return Err(ExecutionLimit::Paths);
             };
-            result.push(DefinedPath {
-                claim: claim_path.proposition,
-                value: None,
-                facts,
-                obligations,
-            });
+            if !arm_paths.is_empty() || arm_path.facts.has_path_conditions() {
+                return Err(ExecutionLimit::Paths);
+            }
+            for obligation in arm_path.obligations {
+                obligations.push(guard_scalar_match_obligation(
+                    obligation,
+                    &scrutinee_path.value,
+                    arm,
+                    &bindings,
+                    &variables,
+                    budget,
+                )?);
+            }
+            if is_true(&arm_path.claim) {
+                truth.get_or_insert(arm_path.claim);
+                continue;
+            }
+            claims.push(guard_match_arm_proposition(
+                arm_path.claim,
+                &scrutinee_path.value,
+                arm,
+                &bindings,
+                &variables,
+                budget,
+            )?);
         }
+        // Every arm claiming nothing claims nothing, as an `if` whose
+        // branches both do.
+        let Some(claim) = claims
+            .into_iter()
+            .reduce(|left, right| Proposition::And(Box::new(left), Box::new(right)))
+            .or(truth)
+        else {
+            return Err(ExecutionLimit::Paths);
+        };
+        result.push(DefinedPath {
+            claim,
+            value: None,
+            facts: scrutinee_path.facts,
+            obligations: {
+                let mut all = scrutinee_path.obligations;
+                all.extend(obligations);
+                all
+            },
+        });
     }
     Ok(result)
 }
@@ -1126,7 +1154,7 @@ fn is_true(proposition: &Proposition) -> bool {
 fn negation(proposition: &Proposition) -> Proposition {
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            Proposition::ConditionIs(condition.clone(), !value)
+            Proposition::condition_is(condition.clone(), !value)
         }
         proposition => Proposition::Not(Box::new(proposition.clone())),
     }

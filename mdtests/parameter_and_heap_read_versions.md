@@ -38,9 +38,8 @@ int32 parameter(int32 *p) {
     ensures result == 7;
 } by {
     step();
-    mark stored;
     step();
-    have p[0] == at(stored, p[0]) by close();
+    have p[0] == at(statement(1).entry, p[0]) by close();
     step();
     close();
 }
@@ -52,9 +51,8 @@ int32 relative(int32 *p, int32 i) {
     ensures result == 7;
 } by {
     step(); step(); step();
-    mark stored;
     step();
-    have cursor[0] == at(stored, cursor[0]) by close();
+    have cursor[0] == at(statement(2).entry, cursor[0]) by close();
     step();
     close();
 }

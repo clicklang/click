@@ -2378,14 +2378,13 @@ impl<'a> Proof<'a> {
         None
     }
 
-    /// Unfolds `names` in a goal's surface form. A signed character
+    /// Unfolds `names` in the selected proposition. A signed character
     /// parameter passed to a predicate's `uint8` bytes first takes its
     /// explicit byte view, as contract lowering and call steps give it: the
-    /// goal's kernel instance already reads those bytes as `uint8`, and a
+    /// kernel instance already reads those bytes as `uint8`, and a
     /// textual substitution would read them through the parameter's signed
-    /// type, so the unfolded goal would differ from the same instance's
-    /// unfolding anywhere else.
-    pub(in crate::surface::proof) fn unfold_goal_surface(
+    /// type.
+    pub(super) fn unfold_predicate_surface(
         &self,
         predicates: &PredicateEnvironment,
         surface: &SyntaxProposition,

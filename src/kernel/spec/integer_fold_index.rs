@@ -268,6 +268,7 @@ mod tests {
             Variable(1011113),
             Variable(1011114),
             IntegerTerm::var(Variable(1011113)).into(),
+            Default::default(),
         )
         .into_kernel();
         assert_eq!(fold.children()[0], root);

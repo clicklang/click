@@ -37,17 +37,16 @@ int32 check(int32 *p, Bool flag) {
     ensures result == 42;
 } by {
     step(); step(); step(); step(); step();
-    mark written;
     step();
-    have exact(values.integer) == at(written, exact(values.integer)) by close();
+    have exact(values.integer) == at(statement(5).entry, exact(values.integer)) by close();
     have values.flag == flag by close();
     have exact(values.flag) == values.flag by close();
-    have values.flag == at(written, values.flag) by close();
+    have values.flag == at(statement(5).entry, values.flag) by close();
     have values.pointer == p;
     have exact(values.pointer) == values.pointer by close();
     have exact(values.callback) == values.callback by close();
-    have values.pointer == at(written, values.pointer) by close();
-    have values.callback == at(written, values.callback) by close();
+    have values.pointer == at(statement(5).entry, values.pointer) by close();
+    have values.callback == at(statement(5).entry, values.callback) by close();
     step_until(function.exit);
     close();
 }

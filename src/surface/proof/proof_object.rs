@@ -3522,6 +3522,25 @@ impl<'a> Proof<'a> {
                         .entry(variable)
                         .or_insert_with(|| SurfaceBinder::from("result"));
                 }
+                // On a throw outcome the thrown value is the one an
+                // `exceptional ensures` clause names `exception`, as lowering
+                // binds it: name that variable `exception`, unless an arm's
+                // binder (`threw(error)`) already names it.
+                if let Some(variable) = self
+                    .focused_outcome_data()
+                    .filter(|data| data.core.is_exceptional)
+                    .and_then(|data| diagnostic_result_variable(&data.core.result))
+                    && !binder_names.contains_key(&variable)
+                    // A thrown parameter value keeps the parameter's own name.
+                    && !view.parameter_binding.arguments.iter().any(|argument| {
+                        matches!(argument, ProgramExpression::Value(value)
+                            if diagnostic_value_variable(&ProgramValue::from(value.clone())) == Some(variable))
+                    })
+                {
+                    bound_variable_names
+                        .entry(variable)
+                        .or_insert_with(|| SurfaceBinder::from("exception"));
+                }
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
                     synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
                         goal,

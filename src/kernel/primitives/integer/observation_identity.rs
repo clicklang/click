@@ -194,6 +194,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     accumulator: fold.accumulator,
                     item: fold.item,
                     arguments: fold.arguments.each_ref().map(&get),
+                    names: fold.names.clone(),
                 }
                 .into_term()
                 .with_machine_observation_type(format),

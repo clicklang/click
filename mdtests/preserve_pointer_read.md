@@ -29,25 +29,22 @@ void copy_pos(struct cursor *target, struct cursor *source) {
         apply(separation::separate_restrict(memory(*target), memory(*source), memory(target->pos), memory(*source)));
         close();
     }
-    mark before;
     step() by { close(); }
-    mark after;
     have separate(statement(0).footprint, memory(source->data)) by {
         deduce(separate(memory(target->pos), memory(source->data)));
     }
-    have source->data == at(before, source->data) by {
+    have source->data == at(statement(0).entry, source->data) by {
         preserve(memory(source->data), statement(0));
     }
     step() by { close(); }
-    mark final;
     have separate(statement(1).footprint, memory(source->data)) by {
         deduce(separate(memory(target->pos), memory(source->data)));
     }
-    have source->data == at(before, source->data) by {
-        have source->data == at(after, source->data) by {
+    have source->data == at(statement(0).entry, source->data) by {
+        have source->data == at(statement(1).entry, source->data) by {
             preserve(memory(source->data), statement(1));
         }
-        rewrite(source->data, at(after, source->data));
+        rewrite(source->data, at(statement(1).entry, source->data));
         close();
     }
     step();

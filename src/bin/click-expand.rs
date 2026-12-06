@@ -1745,8 +1745,9 @@ int32 bad(int32 x) {
         );
         let premise_line = have_line + 2;
         assert!(
-            markdown_line(&path, premise_line)
-                .contains("to_integer(st.live) == to_integer(at(m, st.live) + got)")
+            markdown_line(&path, premise_line).contains(
+                "to_integer(st.live) == to_integer(at(statement(1).entry, st.live) + got)"
+            )
         );
         assert_eq!(
             run_location(&path, &format!("{premise_line}:24")).unwrap(),

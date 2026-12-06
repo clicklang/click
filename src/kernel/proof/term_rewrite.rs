@@ -184,10 +184,12 @@ impl TypedProgramValueReplacement {
     }
 }
 
+/// An algebraic field is carried as its interned term, so each use of the
+/// bound variable inserts the shared handle instead of copying the value.
 type MatchFieldReplacements = (
     BTreeMap<Variable, TypedProgramValueReplacement>,
     BTreeMap<Variable, IntegerTerm>,
-    BTreeMap<Variable, AlgebraicTerm>,
+    BTreeMap<Variable, KernelTerm>,
 );
 
 fn match_field_replacements(
@@ -220,12 +222,14 @@ fn insert_match_field(
         (BindingCarrier::Integer, AlgebraicValue::Integer(value)) => {
             integer.insert(variable, value.clone()).is_some()
         }
-        (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(value)) => {
-            algebraic.insert(variable, value.clone()).is_some()
-        }
+        (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(value)) => algebraic
+            .insert(variable, KernelTermImport::default().algebraic(value))
+            .is_some(),
         // A value of a Rust type parameter is a term of its type.
         (BindingCarrier::Algebraic, AlgebraicValue::Program(ProgramValue::Parameter(value))) => {
-            algebraic.insert(variable, (**value).clone()).is_some()
+            algebraic
+                .insert(variable, KernelTermImport::default().algebraic(value))
+                .is_some()
         }
         _ => return None,
     };
@@ -235,7 +239,7 @@ fn insert_match_field(
 struct TypedVariableReplacements<'a> {
     program_values: &'a BTreeMap<Variable, TypedProgramValueReplacement>,
     integer: &'a BTreeMap<Variable, IntegerTerm>,
-    algebraic: &'a BTreeMap<Variable, AlgebraicTerm>,
+    algebraic: std::borrow::Cow<'a, BTreeMap<Variable, KernelTerm>>,
 }
 
 enum ScopeChange {
@@ -2627,6 +2631,11 @@ pub(crate) struct TermRewrite<'a> {
     algebraic: Option<(&'a AlgebraicTerm, &'a AlgebraicTerm)>,
     bitvector: Option<(MachineOperandView<'a>, MachineOperandView<'a>)>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
+    /// The exact source's variables by carrier, collected once when the
+    /// walker first enters a fold or match-arm scope.
+    exact_source_carriers: Option<CarrierVariables>,
+    /// The kind of binder an exact source mentioned, when that refused a scope.
+    exact_binder_mention: Option<&'static str>,
     pointer_variable: Option<(Variable, &'a Address)>,
     pointer_addresses_only: bool,
     pointer_exact: Option<(&'a Address, &'a Address)>,
@@ -3014,6 +3023,8 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            exact_source_carriers: None,
+            exact_binder_mention: None,
             changed: false,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
@@ -3113,6 +3124,8 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: Some((from, to)),
             integer_exact: None,
+            exact_source_carriers: None,
+            exact_binder_mention: None,
             changed: false,
             integer_cache: HashMap::new(),
             fold_integer_bridge: KernelTermExport::default(),
@@ -3273,6 +3286,8 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            exact_source_carriers: None,
+            exact_binder_mention: None,
             conditions: Some(conditions),
             logical_conditions: None,
             machine_citations: None,
@@ -3428,6 +3443,8 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            exact_source_carriers: None,
+            exact_binder_mention: None,
             pointer_variable: Some((from, to)),
             pointer_exact: None,
             pointer_value_exact: None,
@@ -3527,6 +3544,8 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            exact_source_carriers: None,
+            exact_binder_mention: None,
             pointer_variable: None,
             pointer_exact: None,
             pointer_value_exact: None,
@@ -3740,6 +3759,20 @@ impl<'a> TermRewrite<'a> {
         integer: &'a BTreeMap<Variable, IntegerTerm>,
         algebraic: &'a BTreeMap<Variable, AlgebraicTerm>,
     ) -> Self {
+        let mut import = KernelTermImport::default();
+        let algebraic = algebraic
+            .iter()
+            .map(|(variable, value)| (*variable, import.algebraic(value)))
+            .collect();
+        Self::for_typed_variable_roots(program_values, integer, std::borrow::Cow::Owned(algebraic))
+    }
+
+    /// As `for_typed_variables`, with algebraic replacements already interned.
+    pub(super) fn for_typed_variable_roots(
+        program_values: &'a BTreeMap<Variable, TypedProgramValueReplacement>,
+        integer: &'a BTreeMap<Variable, IntegerTerm>,
+        algebraic: std::borrow::Cow<'a, BTreeMap<Variable, KernelTerm>>,
+    ) -> Self {
         Self {
             comparison_arithmetic: false,
             comparison_reads: None,
@@ -3748,6 +3781,8 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            exact_source_carriers: None,
+            exact_binder_mention: None,
             pointer_variable: None,
             pointer_exact: None,
             pointer_value_exact: None,
@@ -4386,6 +4421,14 @@ impl<'a> TermRewrite<'a> {
                     value_type: event.value_type,
                 }))
             }
+            // An algebraic equation is its equality condition, decided by
+            // the cited conditions as that condition is.
+            Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
+                self.proposition(&Proposition::ConditionIs(
+                    StoredConditionTerm::algebraic_equation(left, right),
+                    true,
+                ))
+            }
             Proposition::Equal(a, b) => {
                 self.reserve_terms_variables_once(&[a, b]);
                 if self.checked_work_exhausted() {
@@ -4920,11 +4963,20 @@ impl<'a> TermRewrite<'a> {
             return result;
         }
         if let AlgebraicTermNode::Variable(variable) = &term.node
-            && let Some(replacements) = &self.typed_variables
-            && let Some(replacement) = replacements.algebraic.get(variable)
+            && let Some(replacement) = self
+                .typed_variables
+                .as_ref()
+                .and_then(|replacements| replacements.algebraic.get(variable))
+                .cloned()
         {
             self.changed = true;
-            return replacement.clone();
+            return match self.fold_integer_bridge.algebraic(&replacement) {
+                Ok(value) => value,
+                Err(_) => {
+                    self.unsupported_integer_scope = true;
+                    term.clone()
+                }
+            };
         }
         if let Some((from, to)) = self.algebraic
             && !self.source_disabled
@@ -5862,11 +5914,21 @@ impl<'a> TermRewrite<'a> {
     fn retained_integer_fold(&mut self, fold: &KernelFold) -> Option<KernelFold> {
         let original_accumulator = fold.accumulator;
         let original_item = fold.item;
-        if self.integer_exact.is_some()
-            || self.pointer_exact.is_some()
-            || self.pointer_offset_exact.is_some()
-        {
+        if self.pointer_exact.is_some() || self.pointer_offset_exact.is_some() {
             self.unsupported_integer_scope = true;
+            return None;
+        }
+        let item_carrier = if fold.index == KernelFoldIndex::Integer {
+            BindingCarrier::Integer
+        } else {
+            BindingCarrier::Program
+        };
+        if self.exact_source_mentions(BindingCarrier::Integer, original_accumulator) {
+            self.refuse_exact_binder("the fold's accumulator");
+            return None;
+        }
+        if self.exact_source_mentions(item_carrier, original_item) {
+            self.refuse_exact_binder("the fold's index");
             return None;
         }
         let item_is_integer = fold.index == KernelFoldIndex::Integer;
@@ -5978,8 +6040,8 @@ impl<'a> TermRewrite<'a> {
         let [start, end, initial, body] = &fold.arguments;
         let (start, end) = if item_is_integer {
             (
-                self.shared_fold_integer_child(start)?,
-                self.shared_fold_integer_child(end)?,
+                self.exact_fold_integer_child(start)?,
+                self.exact_fold_integer_child(end)?,
             )
         } else {
             let format = if fold.index == KernelFoldIndex::Int32 {
@@ -5991,7 +6053,7 @@ impl<'a> TermRewrite<'a> {
             let end = self.retained_fold_endpoint(end, format)?;
             (start, end)
         };
-        let initial = self.shared_fold_integer_child(initial)?;
+        let initial = self.exact_fold_integer_child(initial)?;
         if self.checked_work_exhausted() {
             return None;
         }
@@ -6108,6 +6170,7 @@ impl<'a> TermRewrite<'a> {
             accumulator,
             item,
             arguments: [start, end, initial, body?],
+            names: fold.names.clone(),
         })
     }
 
@@ -6130,9 +6193,29 @@ impl<'a> TermRewrite<'a> {
         }
         let previous = self.resolve_registered_loads;
         self.resolve_registered_loads = true;
-        let body = self.shared_fold_integer_child(body);
+        let body = self.exact_fold_integer_child(body);
         self.resolve_registered_loads = previous;
         body
+    }
+
+    /// A fold child. The shared walk declines an exact rewrite of a child
+    /// that is neither mathematical nor observation arithmetic (a match, for
+    /// instance) without refusing; such a child takes the native walk, which
+    /// matches the exact source by interned identity and enters its scopes
+    /// under the same binder rule.
+    fn exact_fold_integer_child(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
+        if let Some(rewritten) = self.shared_fold_integer_child(root) {
+            return Some(rewritten);
+        }
+        if self.integer_exact.is_none() || self.refusal_status().is_some() {
+            return None;
+        }
+        let native = self.fold_integer_bridge.integer(root).ok()?;
+        let rewritten = self.integer_shared(&native);
+        if self.refusal_status().is_some() {
+            return None;
+        }
+        Some(KernelTermImport::default().integer(&rewritten.into()))
     }
 
     fn scope_key(&self) -> u64 {
@@ -6354,11 +6437,7 @@ impl<'a> TermRewrite<'a> {
     }
 
     fn prepare_match_bindings(&mut self, arity: usize) -> bool {
-        if arity != 0
-            && (self.integer_exact.is_some()
-                || self.pointer_exact.is_some()
-                || self.pointer_offset_exact.is_some())
-        {
+        if arity != 0 && (self.pointer_exact.is_some() || self.pointer_offset_exact.is_some()) {
             self.unsupported_integer_scope = true;
             return false;
         }
@@ -6372,6 +6451,10 @@ impl<'a> TermRewrite<'a> {
         variable: Variable,
         changes: &mut Vec<ScopeChange>,
     ) -> Option<Variable> {
+        if self.exact_source_mentions(carrier, variable) {
+            self.refuse_exact_binder("a match arm's binding");
+            return None;
+        }
         if matches!(carrier, BindingCarrier::Program) && self.has_composite_bitvector_source() {
             self.unsupported_integer_scope = true;
             return None;
@@ -6402,12 +6485,15 @@ impl<'a> TermRewrite<'a> {
         variable: Variable,
         changes: &mut Vec<ScopeChange>,
     ) -> Option<Variable> {
-        if self.integer_exact.is_some()
-            || self.pointer_exact.is_some()
+        if self.pointer_exact.is_some()
             || self.pointer_offset_exact.is_some()
             || self.has_composite_bitvector_source()
         {
             self.unsupported_integer_scope = true;
+            return None;
+        }
+        if self.exact_source_mentions(BindingCarrier::Program, variable) {
+            self.refuse_exact_binder("a binder");
             return None;
         }
         self.ensure_replacement_carriers();
@@ -6427,6 +6513,38 @@ impl<'a> TermRewrite<'a> {
             return Some(variable);
         }
         Some(variable)
+    }
+
+    /// Whether the exact Integer source mentions this binder. An exact
+    /// equality that mentions none of a scope's binders is closed over
+    /// them: no occurrence inside is bound and the replacement captures
+    /// nothing, so the walker enters the scope unchanged, as a quantifier.
+    /// The source's variables are collected once; each binder is a lookup.
+    fn exact_source_mentions(&mut self, carrier: BindingCarrier, variable: Variable) -> bool {
+        let Some((from, to)) = self.integer_exact else {
+            return false;
+        };
+        if self.exact_source_carriers.is_none() {
+            let mut variables = self.new_carrier_variables();
+            let mut seen = BTreeSet::new();
+            collect_integer_carriers(from.as_ref(), &mut variables, &mut seen);
+            collect_integer_carriers(to.as_ref(), &mut variables, &mut seen);
+            self.integer_work_exhausted |= variables.work_exhausted;
+            self.exact_source_carriers = Some(variables);
+        }
+        self.exact_source_carriers
+            .as_ref()
+            .is_some_and(|variables| variables.exhausted() || variables.contains(carrier, variable))
+    }
+
+    fn refuse_exact_binder(&mut self, kind: &'static str) {
+        self.exact_binder_mention = Some(kind);
+        self.unsupported_integer_scope = true;
+    }
+
+    /// The binder kind an exact source mentioned, when that refused a scope.
+    pub(crate) fn exact_binder_mention(&self) -> Option<&'static str> {
+        self.exact_binder_mention
     }
 
     fn has_composite_bitvector_source(&self) -> bool {
@@ -6615,11 +6733,14 @@ impl<'a> TermRewrite<'a> {
                 }
                 collect_integer_carriers(replacement, &mut variables, &mut seen);
             }
-            for replacement in replacements.algebraic.values() {
+            let algebraic: Vec<_> = replacements.algebraic.values().cloned().collect();
+            for replacement in algebraic {
                 if variables.exhausted() {
                     break;
                 }
-                collect_algebraic_carriers_seen(replacement, &mut variables, &mut seen);
+                if let Ok(replacement) = self.fold_integer_bridge.algebraic(&replacement) {
+                    collect_algebraic_carriers_seen(&replacement, &mut variables, &mut seen);
+                }
             }
         }
         #[cfg(test)]

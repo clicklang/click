@@ -1848,3 +1848,45 @@ fn sidecar_fixtures_propagate_verification_errors() {
         "a failed input summary still fails"
     );
 }
+
+/// Each fixture names a value elaboration once left untyped, and now types
+/// from where it is read, or refuses with lowering's reason. Every clause
+/// counts: written in a proof, a contract or a definition, or raised from a
+/// fact. A proof's
+/// binder is cited only in its scope. A local is typed from the frontier's
+/// state: `&result` inside its own initializer, `&saved`, and a C++
+/// reference whose carrier only that state holds. A call's by-value
+/// parameter is typed from its recorded object and layout, as is the pointer
+/// field read through it. A `let` of a pure call's pointer steps by that
+/// pointer's pointee. An invalid `count` pattern and saved memory over a
+/// non-pointer base are refused. An authority's anchor is typed where it is
+/// read. A C string literal passed for a `uint8[]` parameter is an array of
+/// its plain `char`, viewed as the parameter's element. `to_nat(z)` is a
+/// natural number, so `to_integer(to_nat(z))` is its Integer.
+#[test]
+fn fixed_clauses_elaborate_without_untyped_parts() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for name in [
+        "loop_otherwise_proof_steps.md",
+        "fold_instance_found_through_proven_pointer_equality.md",
+        "cstr_plain_char_kernel_requirement_reaches_callee.md",
+        "a_pointer_variables_addressed_cell_is_its_own_storage.md",
+        "cpp_a_reference_lifetime_end_keeps_a_parameter_field_read_version.md",
+        "uint32_pointer_fields_survive_by_value_copies.md",
+        "saved_copied_parameter_pointers_retain_their_element_width.md",
+        "copied_parameter_pointer_definedness_round_trips.md",
+        "resource_child_pure_arguments.md",
+        "resource_child_pure_arguments_recursive.md",
+        "modeled_pthread_counted_pending_wildcard.md",
+        "saved_memory_nonpointer_base_is_refused.md",
+        "authority_proof_subject.md",
+        "printf_states_the_characters_of_a_conversion.md",
+        "printf_writes_integer_conversions.md",
+        "an_integer_parameter_reaches_an_algebraic_theorem_argument.md",
+    ] {
+        let path = manifest_dir.join("mdtests").join(name);
+        let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
+        outcome.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(untyped.is_empty(), "{name}: {untyped:#?}");
+    }
+}

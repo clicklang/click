@@ -50,11 +50,10 @@ void inspect(struct node *p) {
    unfold(c);
    step();
    have q == identity;
-   mark rotation;
    step(copy_tag);
-   have q->tag == at(rotation,p->tag);
+   have q->tag == at(statement(2).statement(1).entry,p->tag);
    have identity->tag == q->tag by { close(); }
-   have identity->tag == at(rotation,p->tag) by { rewrite(identity->tag, q->tag); close(); }
+   have identity->tag == at(statement(2).statement(1).entry,p->tag) by { rewrite(identity->tag, q->tag); close(); }
    have identity->right == q->right by { close(); }
    let child = fold(cell(q), { model: Pair::At(identity) });
    have child.model == cm by { rewrite(child.model, Pair::At(identity)); close(); }

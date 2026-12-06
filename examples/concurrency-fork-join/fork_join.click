@@ -78,7 +78,7 @@ void *fill_range(void *argument) {
         }
         maintain by {
             // The output store leaves the range descriptor and earlier cells intact.
-            mark before_write;
+            let before_write = statement(1).statement(0).entry;
             have separate(memory(*job), memory(job->output[job->begin..job->end])) by { close(); }
             have contains(memory(job->output[job->begin..job->end]), memory(job->output[index])) by {
                 apply(separation::contains_element(job->output, job->begin, job->end, index));
@@ -160,55 +160,54 @@ void *fill_range(void *argument) {
             }
 
             // The increment moves the inclusive prefix back to the loop invariant.
-            mark after_write;
             step();
             have at(before_write, index) < job->end by {
                 rewrite(job->end, at(before_write, job->end));
                 close();
             }
-            have at(after_write, index) < 2147483647 by {
-                apply(integer::int32_less_than_less_equal_transitive(at(after_write, index), job->end, 2147483647));
+            have at(statement(1).region(3).entry, index) < 2147483647 by {
+                apply(integer::int32_less_than_less_equal_transitive(at(statement(1).region(3).entry, index), job->end, 2147483647));
             }
-            apply(integer::int32_increment_below_max_is_defined(at(after_write, index)));
+            apply(integer::int32_increment_below_max_is_defined(at(statement(1).region(3).entry, index)));
             have to_integer(index) == to_integer(at(before_write, index)) + 1 by {
-                have to_integer(index) == to_integer(at(after_write, index) + 1) by { close(); }
-                apply(integer::int32_add_to_integer(at(after_write, index), 1));
+                have to_integer(index) == to_integer(at(statement(1).region(3).entry, index) + 1) by { close(); }
+                apply(integer::int32_add_to_integer(at(statement(1).region(3).entry, index), 1));
                 close();
             }
             have forall (k: int32) { job->begin <= k and k < index implies job->output[k] == job->value } by {
                 intro() {
                     intro() {
-                        have k <= at(after_write, index) by {
+                        have k <= at(statement(1).region(3).entry, index) by {
                             have to_integer(k) < to_integer(index) by { close(); }
                             apply(integer::lt_le_predecessor(to_integer(k), to_integer(index)));
-                            have to_integer(at(after_write, index)) == to_integer(index) - 1 by {
+                            have to_integer(at(statement(1).region(3).entry, index)) == to_integer(index) - 1 by {
                                 rewrite(to_integer(index), to_integer(at(before_write, index)) + 1);
                                 close();
                             }
-                            have to_integer(k) <= to_integer(at(after_write, index)) by {
-                                rewrite(to_integer(at(after_write, index)), to_integer(index) - 1);
+                            have to_integer(k) <= to_integer(at(statement(1).region(3).entry, index)) by {
+                                rewrite(to_integer(at(statement(1).region(3).entry, index)), to_integer(index) - 1);
                                 close();
                             }
-                            apply(integer::int32_to_integer_less_equal_implies_less_equal(k, at(after_write, index)));
+                            apply(integer::int32_to_integer_less_equal_implies_less_equal(k, at(statement(1).region(3).entry, index)));
                         }
-                        instantiate(at(after_write, forall (k: int32) {
+                        instantiate(at(statement(1).region(3).entry, forall (k: int32) {
                             job->begin <= k and k <= index implies job->output[k] == job->value
                         }), k);
-                        have at(after_write, job->begin) <= k and k <= at(after_write, index) by { close(); }
-                        apply(at(after_write, job->begin) <= k and k <= at(after_write, index) implies
-                            at(after_write, job->output[k]) == at(after_write, job->value));
+                        have at(statement(1).region(3).entry, job->begin) <= k and k <= at(statement(1).region(3).entry, index) by { close(); }
+                        apply(at(statement(1).region(3).entry, job->begin) <= k and k <= at(statement(1).region(3).entry, index) implies
+                            at(statement(1).region(3).entry, job->output[k]) == at(statement(1).region(3).entry, job->value));
                         close();
                     }
                 }
             }
             have job->begin <= index by {
-                have at(after_write, job->begin) <= at(after_write, index) by { close(); }
-                apply(integer::int32_increment_lower_bound(at(after_write, index), at(after_write, job->begin), job->end));
+                have at(statement(1).region(3).entry, job->begin) <= at(statement(1).region(3).entry, index) by { close(); }
+                apply(integer::int32_increment_lower_bound(at(statement(1).region(3).entry, index), at(statement(1).region(3).entry, job->begin), job->end));
                 have to_integer(job->begin) <= to_integer(index) by { close(); }
                 apply(integer::int32_to_integer_less_equal_implies_less_equal(job->begin, index));
             }
             have index <= job->end by {
-                apply(integer::int32_increment_upper_bound(at(after_write, index), job->end));
+                apply(integer::int32_increment_upper_bound(at(statement(1).region(3).entry, index), job->end));
                 have to_integer(index) <= to_integer(job->end) by { close(); }
                 apply(integer::int32_to_integer_less_equal_implies_less_equal(index, job->end));
             }
