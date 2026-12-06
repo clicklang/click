@@ -2962,17 +2962,74 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
                 return false;
             };
             let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
-            matches!(
-                crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
-                    .and_then(|value| kind.read_cell(&value.native())),
-                Some(crate::kernel::integer32_c_value!(resolved))
-                    if crate::kernel::MachineOperandView::Old(&resolved).retain(MachineIntegerType::Int32) == value.retain(MachineIntegerType::Int32)
-            )
+            crate::kernel::eval::with_memory_shown_cell(
+                point,
+                pointer,
+                bytes,
+                |stored| matches_stored_narrow_read(stored, kind, bytes, value).then_some(true),
+                |shown| {
+                    matches!(
+                        kind.read_cell(&shown.native()),
+                        Some(crate::kernel::integer32_c_value!(resolved))
+                            if crate::kernel::MachineOperandView::Old(&resolved).retain(MachineIntegerType::Int32) == value.retain(MachineIntegerType::Int32)
+                    )
+                },
+            ) == Some(true)
         };
         resolves_to(left, right) || resolves_to(right, left)
     });
     EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
     result
+}
+
+fn matches_stored_narrow_read(
+    stored: &StoredMemoryValue,
+    kind: LoadKind,
+    bytes: u32,
+    expected: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    use crate::kernel::{MachineOperandView, WrittenWordSlot};
+
+    if !matches!(
+        kind,
+        LoadKind::Int8
+            | LoadKind::UInt8
+            | LoadKind::Int16
+            | LoadKind::UInt16
+            | LoadKind::Int32
+            | LoadKind::UInt32
+    ) || LoadKind::of_type(stored.program_type()) != Some(kind)
+        || stored.byte_width() != bytes
+    {
+        return false;
+    }
+    let Some(read) = stored.written_machine_read() else {
+        return false;
+    };
+    let (point, address, producer_kind) = read.written_read_parts();
+    let (load, _) = read.identity();
+    if producer_kind != kind
+        || point.read_version_id().is_none()
+        || !load.is_interned()
+        || crate::kernel::load_term_access_width_at(point, address, kind) != bytes
+    {
+        return false;
+    }
+    match expected {
+        MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, expected_kind)) => {
+            *expected_kind == kind && cell.load() == &load && cell.load().is_interned()
+        }
+        MachineOperandView::Shared(root)
+            if root.ty() == &KernelType::Program(stored.program_type()) =>
+        {
+            let Some(WrittenWordSlot::Read(expected, _)) = root.node().written_word_slot() else {
+                return false;
+            };
+            let (expected_load, expected_kind) = expected.identity();
+            expected_kind == kind && expected_load == load && expected_load.is_interned()
+        }
+        _ => false,
+    }
 }
 
 /// The writes the memory history records on every path from one point to a

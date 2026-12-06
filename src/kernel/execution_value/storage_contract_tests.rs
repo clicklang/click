@@ -2570,3 +2570,79 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
         }
     }
 }
+
+#[test]
+fn narrow_read_over_write_borrows_the_logged_producer() {
+    use crate::kernel::eval::record_read_access_width;
+
+    for carrier in [MachineIntegerType::Int8, MachineIntegerType::UInt32] {
+        let _session = VerificationSession::enter();
+        let ty = carrier.program_type();
+        let kind = LoadKind::of_type(ty).unwrap();
+        let source = Address::symbolic(Variable(998_922));
+        let destination = SymbolicMemory::local_pointer("narrow_read_over_write");
+        let initial = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(destination.base.clone(), 4))
+            .begin_function_entry_memory();
+        let selected = initial.program_point().for_exact_read();
+        let original = crate::kernel::KernelMemoryRead::at(selected.clone(), &source)
+            .written_read(kind)
+            .into_word();
+        record_read_access_width(&selected, &source, kind, ty.byte_width());
+        let cell_value = crate::kernel::wrap_exact_machine_value(carrier, original.clone());
+        let state = initial.clone().with_memory(
+            initial
+                .memory()
+                .clone()
+                .store(destination.clone(), cell_value),
+        );
+        let point = state.program_point().for_exact_read();
+        let observed = crate::kernel::KernelMemoryRead::at(point.clone(), &destination)
+            .written_read(kind)
+            .into_word();
+        let derivation = point.seen_memory().derivation().expect("logged store");
+        let crate::kernel::primitives::MemoryDerivation::Store { value, .. } = derivation.as_ref()
+        else {
+            panic!("stored read");
+        };
+        let StoredProgramPayload::Machine {
+            written: WrittenMachineProducer::Read { .. },
+            output,
+            ..
+        } = &value.0.value
+        else {
+            panic!("held producer");
+        };
+        let facts = crate::kernel::PureFactContext::new();
+        let proves = |expected| {
+            crate::kernel::explicit_atomic_equality_from_memory_derivations_views(
+                MachineOperandView::Old(&observed),
+                MachineOperandView::Old(expected),
+                &facts,
+            )
+        };
+        if carrier == MachineIntegerType::UInt32 {
+            assert!(
+                !proves(&original),
+                "unrecorded width cannot use a four-byte store"
+            );
+        }
+        record_read_access_width(&point, &destination, kind, ty.byte_width());
+        let loads = crate::kernel::interned_load_contents();
+        assert!(output.get().is_none());
+        assert!(proves(&original));
+        assert!(
+            output.get().is_none(),
+            "the exact read comparison keeps the store cold"
+        );
+        assert_eq!(crate::kernel::interned_load_contents(), loads);
+
+        let other = crate::kernel::KernelMemoryRead::at(selected, &source.offset_by_bytes(4))
+            .written_read(kind)
+            .into_word();
+        assert!(
+            !proves(&other),
+            "a distinct source read cannot prove equality"
+        );
+    }
+}
