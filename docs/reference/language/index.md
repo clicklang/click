@@ -4161,6 +4161,15 @@ descriptor at that point. It accepts memory, named instances, resource parameter
 and resource constructors using the same grammar. Parentheses only group:
 `at(point, resource)` and `(at(point, resource))` mean the same thing.
 
+In a proof, `let name = <point>;` names a point: a later `at(name, e)` reads
+that point exactly as if it were written there. The name ends with its block,
+like any proof binder, and may not spell a C variable. Naming it after its
+block has ended is refused with "unknown point name"
+(`mdtests/a_point_let_names_a_program_point_for_at.md`,
+`mdtests/a_point_let_ends_with_its_proof_if_arm.md`,
+`mdtests/a_point_let_cannot_take_a_c_variable_name.md`). Expansion writes each
+use as the point itself and keeps the `let` line.
+
 For a named instance, `at(point, name)` names the instance as it was held at
 that point. It is how a proof names an instance a call has since consumed,
 which the current state no longer holds.

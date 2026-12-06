@@ -1282,6 +1282,10 @@ id = "tactic.mark"
 path = "reference/tactics/index.md#execution"
 
 [[item]]
+id = "tactic.let"
+path = "reference/tactics/index.md#execution"
+
+[[item]]
 id = "tactic.tactic"
 path = "reference/tactics/index.md#resources-and-transport"
 
@@ -1404,6 +1408,9 @@ path = "reference/tactics/index.md#resources-and-transport"
 
 [[item]]
 id = "tactic-form.mark"
+path = "reference/tactics/index.md#execution"
+[[item]]
+id = "tactic-form.point-let"
 path = "reference/tactics/index.md#execution"
 [[item]]
 id = "tactic-form.step"

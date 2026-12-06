@@ -499,6 +499,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 arguments,
             } => Some(driver_proof.apply_fixed_state_instantiate(quantified, arguments)),
             ProofStep::Mark(name) => Some(driver_proof.apply_execution_mark(name)),
+            // The parser read each `at(name, ...)` as the point itself.
+            ProofStep::PointLet { .. } => Some(Ok(driver_proof.state.clone())),
             _ => None,
         };
         if let Some(successor) = checked_proposition_successor {

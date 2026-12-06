@@ -253,6 +253,11 @@ pub(super) enum ShadowRestore {
         identity: crate::kernel::InstanceId,
         previous: Option<ResourceClause>,
     },
+    /// The point `name` named before `let name = <point>;` rebound it.
+    PointAlias {
+        name: String,
+        previous: Option<crate::surface::ProgramPointRef>,
+    },
     /// The hidden parent field `child.field` read before a body bound it.
     HiddenChildField {
         key: (String, String),
@@ -377,6 +382,12 @@ pub(super) struct NameTable {
     /// ended inside the current proof, so citing one is refused by name
     /// rather than read as an unbound variable.
     pub(super) fact_names_being_proved: BTreeSet<String>,
+    /// The program points `let name = <point>;` names, visible to the end
+    /// of its block. `at(name, ...)` reads the point, as if written there.
+    pub(super) point_aliases: BTreeMap<String, crate::surface::ProgramPointRef>,
+    /// Point names whose block has ended, so a later `at(name, ...)` is
+    /// refused as out of scope.
+    pub(super) ended_point_aliases: BTreeSet<String>,
 }
 
 impl NameTable {
@@ -457,6 +468,17 @@ impl NameTable {
             name: name.to_string(),
             was_bound,
         });
+    }
+
+    /// Names `point` as `name` until the open scope ends.
+    pub(super) fn bind_point_alias(
+        &mut self,
+        name: String,
+        point: crate::surface::ProgramPointRef,
+    ) {
+        let previous = self.point_aliases.insert(name.clone(), point);
+        self.ended_point_aliases.remove(&name);
+        self.undo.push(ShadowRestore::PointAlias { name, previous });
     }
 
     /// Gives `name` the layout of struct `layout`, or none, until the open
@@ -624,6 +646,15 @@ impl NameTable {
                     }
                     None => {
                         self.resource_targets.remove_unnamed(identity);
+                    }
+                },
+                ShadowRestore::PointAlias { name, previous } => match previous {
+                    Some(point) => {
+                        self.point_aliases.insert(name, point);
+                    }
+                    None => {
+                        self.point_aliases.remove(&name);
+                        self.ended_point_aliases.insert(name);
                     }
                 },
                 ShadowRestore::HiddenChildField { key, previous } => match previous {
