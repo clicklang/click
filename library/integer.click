@@ -3633,3 +3633,170 @@ theorem float64_pointer_add_associate_uint64(p: double*, i: uint64, j: uint64) {
         apply(integer::float64_pointer_translate_uint64(p + i, p, 0u64, i, j, i + j));
     }
 }
+
+// Bit structure of `&`: the low bit of `a & b` is the product of the operands'
+// low bits, and the remaining bits are the `&` of the halved operands. The low
+// mask theorems below are proved from this definition by induction on the
+// mask width; `power_of_two(k)` is 2^k and `uint64_shift_down(x, k)` is
+// x / 2^k, both total so they may appear under the induction's quantifiers.
+axiom uint64_and_bits(a: uint64, b: uint64) {
+    ensures to_integer(a & b) == 2 * to_integer((a / 2u64) & (b / 2u64)) + to_integer(a % 2u64) * to_integer(b % 2u64);
+}
+
+function power_of_two(k: int32) -> Integer
+    decreases k
+{
+    if k <= 0 { 1 } else { 2 * integer::power_of_two(k - 1) }
+}
+
+function uint64_shift_down(x: uint64, k: int32) -> Integer
+    decreases k
+{
+    if k <= 0 { to_integer(x) } else { integer::uint64_shift_down(x / 2u64, k - 1) }
+}
+
+theorem power_of_two_positive(k: int32) {
+    requires k >= 0;
+    ensures 1 <= integer::power_of_two(k) by {
+        let ih = induct(k);
+        if k <= 0 {
+            unfold(integer::power_of_two(k));
+            close();
+        } else {
+            have 0 < k by { close(); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(k));
+            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(ih(k - 1));
+            unfold(integer::power_of_two(k));
+            close();
+        }
+    }
+}
+
+theorem uint64_and_low_mask_reassemble(a: Integer, h: Integer, b: Integer, t: Integer, y: Integer, x: Integer) {
+    requires a == 2 * h + b;
+    requires h + t == y;
+    requires x == y * 2 + b;
+    ensures a + 2 * t == x by { close(); }
+}
+
+theorem uint64_and_low_mask_bound(a: Integer, h: Integer, b: Integer, p: Integer) {
+    requires a == 2 * h + b;
+    requires h <= p - 1;
+    requires b <= 1;
+    ensures a <= 2 * p - 1 by { close(); }
+}
+
+theorem uint64_and_low_mask_bit(k: int32, j: int32, x: uint64, m: uint64) {
+    requires j >= 0;
+    requires j == k - 1;
+    requires k >= 1;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    requires to_integer(m / 2u64) == integer::power_of_two(j) - 1 implies to_integer((x / 2u64) & (m / 2u64)) + integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j) == to_integer(x / 2u64) and to_integer((x / 2u64) & (m / 2u64)) <= integer::power_of_two(j) - 1;
+    ensures to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 by {
+        have not (k <= 0) by { close(); }
+        have k - 1 == j by { close(); }
+        have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
+        unfold(integer::power_of_two(k));
+        have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
+        have integer::uint64_shift_down(x / 2u64, k - 1) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
+        unfold(integer::uint64_shift_down(x, k));
+        have integer::uint64_shift_down(x, k) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
+        have to_integer(m) == (integer::power_of_two(j) - 1) * 2 + 1 by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(m), 2, integer::power_of_two(j) - 1, 1));
+        apply(integer::nonnegative_quotient_from_remainder(to_integer(m), 2, integer::power_of_two(j) - 1, 1));
+        apply(integer::uint64_remainder_to_integer(m, 2u64));
+        apply(integer::uint64_divide_to_integer(m, 2u64));
+        have to_integer(m % 2u64) == 1 by { close(); }
+        have to_integer(m / 2u64) == integer::power_of_two(j) - 1 by { close(); }
+        have to_integer((x / 2u64) & (m / 2u64)) + integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j) == to_integer(x / 2u64) by { close(); }
+        have to_integer((x / 2u64) & (m / 2u64)) <= integer::power_of_two(j) - 1 by { close(); }
+        apply(integer::uint64_and_bits(x, m));
+        have to_integer(x & m) == 2 * to_integer((x / 2u64) & (m / 2u64)) + to_integer(x % 2u64) by { close(); }
+        apply(integer::uint64_divide_to_integer(x, 2u64));
+        apply(integer::uint64_remainder_to_integer(x, 2u64));
+        apply(integer::truncation_identity(to_integer(x), 2));
+        have to_integer(x) == to_integer(x / 2u64) * 2 + to_integer(x % 2u64) by { close(); }
+        apply(integer::positive_divisor_remainder_upper(to_integer(x), 2));
+        have to_integer(x % 2u64) <= 1 by { close(); }
+        have integer::power_of_two(k) * integer::uint64_shift_down(x, k) == 2 * (integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j)) by {
+            rewrite(integer::power_of_two(k), 2 * integer::power_of_two(j));
+            rewrite(integer::uint64_shift_down(x, k), integer::uint64_shift_down(x / 2u64, j));
+            apply(integer::multiply_associative(2, integer::power_of_two(j), integer::uint64_shift_down(x / 2u64, j)));
+        }
+        apply(integer::uint64_and_low_mask_reassemble(to_integer(x & m), to_integer((x / 2u64) & (m / 2u64)), to_integer(x % 2u64), integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j), to_integer(x / 2u64), to_integer(x)));
+        apply(integer::uint64_and_low_mask_bound(to_integer(x & m), to_integer((x / 2u64) & (m / 2u64)), to_integer(x % 2u64), integer::power_of_two(j)));
+        have to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) by { rewrite(integer::power_of_two(k) * integer::uint64_shift_down(x, k), 2 * (integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j))); }
+        have to_integer(x & m) <= integer::power_of_two(k) - 1 by { rewrite(integer::power_of_two(k), 2 * integer::power_of_two(j)); }
+    }
+}
+
+theorem uint64_and_low_mask_step(k: int32, j: int32) {
+    requires j >= 0;
+    requires j == k - 1;
+    requires k >= 1;
+    requires forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(j) - 1 implies to_integer(x & m) + integer::power_of_two(j) * integer::uint64_shift_down(x, j) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(j) - 1 } };
+    ensures forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(k) - 1 implies to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 } } by {
+        intro(x) { intro(m) { intro() {
+            instantiate(forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(j) - 1 implies to_integer(x & m) + integer::power_of_two(j) * integer::uint64_shift_down(x, j) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(j) - 1 } }, x / 2u64, m / 2u64);
+            apply(integer::uint64_and_low_mask_bit(k, j, x, m));
+        } } }
+    }
+}
+
+theorem uint64_and_low_mask_base(k: int32, x: uint64, m: uint64) {
+    requires k <= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    ensures to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 by {
+        unfold(integer::power_of_two(k));
+        unfold(integer::uint64_shift_down(x, k));
+        have m == 0u64 by { close(); }
+        apply(integer::uint64_and_zero(x));
+        close();
+    }
+}
+
+theorem uint64_and_low_mask_split(k: int32) {
+    requires k >= 0;
+    ensures forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(k) - 1 implies to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 } } by {
+        let ih = induct(k);
+        if k <= 0 {
+            intro(x) { intro(m) { intro() {
+                apply(integer::uint64_and_low_mask_base(k, x, m));
+            } } }
+        } else {
+            have 0 < k by { close(); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(k));
+            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(ih(k - 1));
+            apply(integer::uint64_and_low_mask_step(k, k - 1));
+            close();
+        }
+    }
+}
+
+theorem uint64_and_low_mask(x: uint64, m: uint64, k: int32) {
+    requires k >= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x & m) == truncating_remainder(to_integer(x), integer::power_of_two(k)) by {
+        apply(integer::power_of_two_positive(k));
+        apply(integer::uint64_and_low_mask_split(k));
+        instantiate(forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(k) - 1 implies to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 } }, x, m);
+        have to_integer(x) == integer::uint64_shift_down(x, k) * integer::power_of_two(k) + to_integer(x & m) by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x), integer::power_of_two(k), integer::uint64_shift_down(x, k), to_integer(x & m)));
+        close();
+    }
+}
+
+theorem uint64_and_low_mask_keep(x: uint64, m: uint64, k: int32) {
+    requires k >= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    requires to_integer(x) < integer::power_of_two(k);
+    ensures (x & m) == x by {
+        apply(integer::uint64_and_low_mask(x, m, k));
+        have to_integer(x) == 0 * integer::power_of_two(k) + to_integer(x) by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x), integer::power_of_two(k), 0, to_integer(x)));
+        have to_integer(x & m) == to_integer(x) by { close(); }
+        close();
+    }
+}

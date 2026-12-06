@@ -247,6 +247,15 @@ strict scalar-width replay matrix and
 The derived `integer::nonnegative_remainder_from_reconstruction` law is checked
 in [`signed_interval_remainder_reconstruction.md`](signed_interval_remainder_reconstruction.md).
 
+The bitwise `&` definition `integer::uint64_and_bits` and the low-mask laws
+derived from it, `integer::power_of_two_positive`,
+`integer::uint64_and_low_mask_reassemble`, `integer::uint64_and_low_mask_bound`,
+`integer::uint64_and_low_mask_bit`, `integer::uint64_and_low_mask_step`,
+`integer::uint64_and_low_mask_base`, `integer::uint64_and_low_mask_split`,
+`integer::uint64_and_low_mask` and `integer::uint64_and_low_mask_keep`, are
+proved from one another in the library; the two final laws are applied in
+[`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
 ```c filename=stdlib_every_symbol.c
 int32 docs_identity(int32 value) {
     return value;
@@ -870,6 +879,14 @@ predicate docs_use_uint64_wrapping_sub(left: uint64, right: uint64) {
 
 predicate docs_use_uint64_wrapping_mul(left: uint64, right: uint64) {
     integer::uint64_wrapping_mul(left, right) == integer::uint64_wrapping_mul(left, right)
+}
+
+predicate docs_use_power_of_two(k: int32) {
+    integer::power_of_two(k) == integer::power_of_two(k)
+}
+
+predicate docs_use_uint64_shift_down(x: uint64, k: int32) {
+    integer::uint64_shift_down(x, k) == integer::uint64_shift_down(x, k)
 }
 
 predicate docs_use_count(p: int32[], lo: int32, hi: int32, x: int32) {
