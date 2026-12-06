@@ -288,6 +288,25 @@ impl PureFactStore {
     }
 }
 
+/// Whether `rewrite` by `equality` would replace the null pointer: its source
+/// side, the left, is null. A search does not emit that step. This is not a
+/// rule about literals but a guard for a round-trip gap on the pointer list:
+/// the written `0` of the step's spelling does not lower to the null pointer
+/// the goal holds, so the emitted `rewrite` would not replay. Machine and
+/// Integer literal sources replay and stay allowed.
+pub(crate) fn rewrite_source_is_null_pointer(equality: &Proposition) -> bool {
+    let Proposition::ConditionIs(condition, true) = equality else {
+        return false;
+    };
+    condition.pointer_equality().is_some_and(|pair| {
+        pair.with_written(|pair| match pair {
+            WrittenPointerEquality::Address([source, _]) => source.shared().is_null(),
+            WrittenPointerEquality::Pointer([source, _]) => source.is_null(),
+            WrittenPointerEquality::Offset(_) => false,
+        })
+    })
+}
+
 pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(condition, truth) = equality {
         if !truth {
@@ -2939,6 +2958,43 @@ fn rewrite_atomic_proposition_by_exact_equality(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewrite_source_is_null_only_for_a_null_pointer_source() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::new("p".into(), AddressOffset::constant(0));
+        let pointers = |left: &Address, right: &Address| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_address_equal(left, right),
+                true,
+            )
+        };
+        assert!(rewrite_source_is_null_pointer(&pointers(
+            &Address::null(),
+            &address
+        )));
+        assert!(!rewrite_source_is_null_pointer(&pointers(
+            &address,
+            &Address::null()
+        )));
+
+        // A word literal source replays, so it is not refused.
+        let zero = crate::kernel::machine_integer::range::constant_word(
+            MachineIntegerType::UInt64,
+            &0.into(),
+        )
+        .unwrap();
+        let word = OldMachineTerm::var(Variable(991_951));
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [(&zero).into(), (&word).into()],
+            ),
+            true,
+        );
+        assert!(!rewrite_source_is_null_pointer(&equality));
+    }
 
     #[test]
     fn exact_loadable_rewrite_uses_the_selected_machine_roots() {

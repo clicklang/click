@@ -355,7 +355,14 @@ fn oriented_forms(
     let reverse = crate::kernel::proof::equality_rewrite::reverse_equality(&kernel).zip(
         super::fixed_state_proofs::reverse_surface_equality(&surface),
     );
-    std::iter::once((kernel, surface)).chain(reverse).collect()
+    // A null-pointer source would not replay (a round-trip gap on the
+    // pointer list); see `rewrite_source_is_null_pointer`.
+    std::iter::once((kernel, surface))
+        .chain(reverse)
+        .filter(|(kernel, _)| {
+            !crate::kernel::proof::equality_rewrite::rewrite_source_is_null_pointer(kernel)
+        })
+        .collect()
 }
 
 /// Preserve a native equality's carrier without turning it into an Integer
