@@ -3817,6 +3817,37 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     );
 }
 
+/// A generic call raises by its source name, `count(old(p), ..)`, with its
+/// parameter argument raised by the parameter's declaration. Lowering infers
+/// the call's type argument from that declaration's type, as it does from
+/// the written name, and builds the same `count::<uint8>` instance.
+#[test]
+fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
+    for path in [
+        "mdtests/stdlib_permutation_count_over_bytes_rejects_overwrite.md",
+        "mdtests/marked_pointer_valued_calls_keep_their_element_width.md",
+    ] {
+        let (source, programs) = super::expansion_tests::mdtest_sources(path);
+        let programs = programs
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            // The first file expects a refused step; only its audit matters.
+            let _ = verify_c_sources(&source, &programs);
+        });
+        assert!(!lines.is_empty(), "{path}: facts are audited");
+        let failing = lines
+            .iter()
+            .filter(|line| !line.starts_with("same\t"))
+            .collect::<Vec<_>>();
+        assert!(
+            failing.is_empty(),
+            "{path}: generic calls round-trip: {failing:#?}"
+        );
+    }
+}
+
 /// Unfolding a resource installs proof-only views: each names more cells of
 /// the same state. A viewability fact quotes its point's own memory, so it
 /// raises from that point, `at(function.entry, viewable(..))`, however many
