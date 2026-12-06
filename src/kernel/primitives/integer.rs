@@ -4320,7 +4320,13 @@ mod tests {
                 };
                 assert_eq!(written.payload_id(), application.payload_id());
                 let value = memory.into_value();
-                let root = value.shared().expect("typed count in memory");
+                let root = match &value {
+                    crate::kernel::ExecutionValue::Shared(root) => root,
+                    crate::kernel::ExecutionValue::Native(ProgramValue::UInt64(word)) => {
+                        word.operand_root()
+                    }
+                    _ => panic!("typed count in memory"),
+                };
                 let count = MachineOperandView::Shared(root)
                     .counted_application()
                     .unwrap();

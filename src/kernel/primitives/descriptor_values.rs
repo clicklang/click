@@ -20,8 +20,23 @@ pub struct StoredMachineTerm(RetainedProgramValue);
 /// The admitted written UInt64 field owns its selected producer. Equality
 /// uses the written spelling, including the load identity and kind for reads.
 /// The producer's selected point is carried through independently.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RetainedUInt64(UInt64Producer);
+
+impl std::fmt::Debug for RetainedUInt64 {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let UInt64Producer::Call(root) = &self.0
+            && let Some((name, arguments)) = root.node().written_word_slots()
+        {
+            return formatter
+                .debug_struct("RetainedUInt64")
+                .field("call", &name)
+                .field("argument_count", &arguments.len())
+                .finish();
+        }
+        formatter.debug_tuple("RetainedUInt64").field(&self.0).finish()
+    }
+}
 
 #[test]
 fn typed_uint64_literal_matches_written_word_without_opening_output() {

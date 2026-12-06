@@ -2121,9 +2121,7 @@ mod tests {
         assert!(is_constructor_payload_literal(
             &ProgramValue::UInt128(full.clone()).into()
         ));
-        assert!(!is_constructor_payload_literal(
-            &ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(full)).into()
-        ));
+        assert!(crate::kernel::RetainedUInt64::from_exact_word(full).is_none());
     }
 
     #[test]
