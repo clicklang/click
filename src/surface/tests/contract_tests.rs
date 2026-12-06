@@ -3527,6 +3527,40 @@ fn an_existential_range_guard_is_owed_once_when_lowered_again() {
     }
 }
 
+/// A field of a call's prepared parameter object, a constant number of bytes
+/// in, raises from the object's introduction: after `first(q)` the fact about
+/// `p.b` is `load<uint32>(byte_offset(region(5).parameter(p), 4)) == 2`, which
+/// reads no state and lowers back to itself. The raiser used to spell only the
+/// object's first byte this way and wrapped any other field in `old(...)`,
+/// which reads the parameter object at function entry, before it exists.
+#[test]
+fn a_prepared_parameter_field_raises_without_old() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_by_value_struct_argument_is_spelled_by_its_call_parameter.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let fields = lines
+        .iter()
+        .filter(|line| line.contains("byte_offset(region(5).parameter(p), 4)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !fields.is_empty(),
+        "the parameter field fact is audited: {lines:#?}"
+    );
+    for line in &fields {
+        assert!(
+            line.starts_with("same\t") && !line.contains("old("),
+            "the parameter field round-trips without old(): {line}"
+        );
+    }
+}
+
 /// One exact member's function-entry count raises with every argument of the
 /// member: after `population_member_count_zero`, the fact
 /// `old(count(item(pool, object))) == 0` round-trips. The raiser used to
