@@ -1530,9 +1530,13 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             next_binder,
                         )?
                     }
-                    V::Shared(root) if root.machine_read_leaf().is_some() => {
-                        alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
-                            root.machine_read_leaf().expect("read leaf"),
+                    V::Shared(root) if matches!(root.node(), N::MemoryLoad { .. }) => {
+                        alpha_work_checkpoint(bindings, 1)?;
+                        let (point, address, kind) = root.written_read_descriptor()?;
+                        alpha_machine_read_key::<ALLOW_LOADS>(
+                            point,
+                            &address,
+                            kind,
                             bindings,
                             next_binder,
                         )?
@@ -2758,6 +2762,53 @@ fn alpha_application_count_key<const ALLOW_LOADS: bool>(
     })
 }
 
+fn alpha_machine_read_key<const ALLOW_LOADS: bool>(
+    point: &crate::kernel::ProgramPoint,
+    address: &Address,
+    kind: LoadKind,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaBitvectorKey> {
+    if !ALLOW_LOADS && !bindings.state_aware {
+        return None;
+    }
+    bindings.raw_state_load_seen = true;
+    if bindings.state_aware {
+        let retained_state = alpha_read_state_key(point, bindings)?;
+        let pointer =
+            alpha_pointer_key_with_bindings::<ALLOW_LOADS>(address, bindings, next_binder)?;
+        let interner = match bindings.load_interner.clone() {
+            Some(interner) => interner,
+            None => {
+                let interner = alpha_registered_load_interner()?;
+                bindings.load_interner = Some(interner.clone());
+                interner
+            }
+        };
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaBitvectorKey::RegisteredLoad(
+            intern_alpha_registered_load(
+                &interner,
+                retained_state,
+                pointer,
+                AlphaLoadDecoding::Read(kind),
+            )?,
+        ));
+    }
+    let pointer = Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
+        address,
+        bindings,
+        next_binder,
+    )?);
+    if point.read_version_id().is_some() {
+        let mut state = AlphaStateKey::new(&point.seen_memory());
+        state.key = AlphaStateIdentity::Read(point.read_key());
+        Some(AlphaBitvectorKey::IndexedLoad(state, pointer, kind))
+    } else {
+        Some(AlphaBitvectorKey::Load(pointer, kind))
+    }
+}
+
 fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     term: &OldMachineTerm,
     bindings: &mut AlphaBindings,
@@ -2768,8 +2819,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
     // opaque free variables by the memory-free structural authority.
     if !ALLOW_LOADS
         && !bindings.state_aware
-        && (matches!(term, OldMachineTerm::MemoryLoad(..))
-            || matches!(term, OldMachineTerm::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable())))
+        && matches!(term, OldMachineTerm::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
     {
         return None;
     }
@@ -2975,52 +3025,13 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             match_keys::machine::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder)?
         }
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) if bindings.state_aware => {
-            bindings.raw_state_load_seen = true;
-            let retained_state = alpha_read_state_key(memory, bindings)?;
-            let pointer =
-                alpha_pointer_key_with_bindings::<ALLOW_LOADS>(pointer, bindings, next_binder)?;
-            let interner = match bindings.load_interner.clone() {
-                Some(interner) => interner,
-                None => {
-                    let interner = alpha_registered_load_interner()?;
-                    bindings.load_interner = Some(interner.clone());
-                    interner
-                }
-            };
-            alpha_work_checkpoint(bindings, 1)?;
-            AlphaBitvectorKey::RegisteredLoad(intern_alpha_registered_load(
-                &interner,
-                retained_state,
-                pointer,
-                AlphaLoadDecoding::Read(*kind),
-            )?)
-        }
-        OldMachineTerm::MemoryLoad(point, pointer, kind) if point.read_version_id().is_some() => {
-            bindings.raw_state_load_seen = true;
-            let mut state = AlphaStateKey::new(&point.seen_memory());
-            state.key = AlphaStateIdentity::Read(point.read_key());
-            AlphaBitvectorKey::IndexedLoad(
-                state,
-                Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                    pointer,
-                    bindings,
-                    next_binder,
-                )?),
-                *kind,
-            )
-        }
-        OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-            bindings.raw_state_load_seen = true;
-            AlphaBitvectorKey::Load(
-                Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
-                    pointer,
-                    bindings,
-                    next_binder,
-                )?),
-                *kind,
-            )
-        }
+        OldMachineTerm::MemoryLoad(point, pointer, kind) => alpha_machine_read_key::<ALLOW_LOADS>(
+            point.point(),
+            pointer.address(),
+            *kind,
+            bindings,
+            next_binder,
+        )?,
         OldMachineTerm::IntegerAddress(pointer, _) => AlphaBitvectorKey::Address(Box::new(
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(pointer, bindings, next_binder)?,
         )),
@@ -4827,6 +4838,51 @@ mod memory_state_alpha_tests {
         IntegerRangeFoldIndex, ProgramValue, SharedIntegerRangeEndpoint, SharedIntegerTerm,
         SharedMachineIntegerTerm, SymbolicMemory,
     };
+
+    #[test]
+    fn retained_read_alpha_keys_preserve_selection_budget_and_refusal() {
+        use crate::kernel::{KernelTermImport, MachineOperandView, ProgramPoint};
+
+        fn compare<const ALLOW_LOADS: bool>(
+            word: &OldMachineTerm,
+            retained: &KernelTerm,
+            state_aware: bool,
+            admitted: bool,
+        ) {
+            let mut old = fold_keys::bindings();
+            old.state_aware = state_aware;
+            let mut shared = fold_keys::bindings();
+            shared.state_aware = state_aware;
+
+            let expected =
+                alpha_machine_key::<ALLOW_LOADS>(MachineOperandView::Old(word), &mut old, &mut 0);
+            assert_eq!(expected.is_some(), admitted);
+            let actual = alpha_machine_key::<ALLOW_LOADS>(
+                MachineOperandView::Shared(retained),
+                &mut shared,
+                &mut 0,
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(shared.work_units, old.work_units);
+            assert_eq!(shared.raw_state_load_seen, old.raw_state_load_seen);
+            assert!(!retained.has_cached_machine_leaf());
+        }
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = "retained-read-alpha-key";
+        let memory = SymbolicMemory::new().with_block(block, 16);
+        let detached = ProgramPoint::at(&crate::kernel::intern_memory(memory.clone()));
+        let exact = ProgramPoint::starting_at(&memory).for_exact_read();
+        let pointer = Address::new(block.into(), AddressOffset::variable(Variable(1_029_528)));
+        for point in [detached, exact] {
+            let word = OldMachineTerm::read_named(point, pointer.clone(), LoadKind::Bits64);
+            let retained = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
+            assert!(!retained.has_cached_machine_leaf());
+            compare::<false>(&word, &retained, false, false);
+            compare::<true>(&word, &retained, false, true);
+            compare::<false>(&word, &retained, true, true);
+        }
+    }
 
     fn int32_index() -> IntegerRangeFoldIndex {
         IntegerRangeFoldIndex::Int32 {
