@@ -2157,6 +2157,42 @@ fn explicit_separation_alias_transport_has_constant_selected_work() {
 /// linear in the length is the per-statement collection of the run's slot
 /// variables, which a run over a block no variable names still visits slot
 /// by slot.
+/// A C read of a table at a symbolic index the path facts place on the
+/// table's run keeps its symbolic read; the run's value enters only as a
+/// side equation. So the read is the same term with and without the facts
+/// (no fact-stability record), and its work stays one placement check as
+/// the table grows.
+#[test]
+fn a_bounded_symbolic_table_read_keeps_its_read_at_each_table_length() {
+    let samples = [4, 64, 256]
+        .into_iter()
+        .map(|size| {
+            let c_source = format!(
+                "static const int32 table[{size}];\nint32 get(int32 i) {{\n    int32 r = 0;\n    if (0 <= i && i < {size}) {{ r = table[i]; }}\n    return r;\n}}\n"
+            );
+            let click_source = "verifying \"table.c\";\nint32 get(int32 i) {\n    ensures result == 0;\n}\n";
+            let mut verified = None;
+            let lines = crate::kernel::fact_stability::capture(|| {
+                let (result, sample) = scaling_sample(size, || {
+                    verify_c_sources(click_source, &[("table.c", c_source.as_str())])
+                });
+                verified = Some((result, sample));
+            });
+            let (result, sample) = verified.expect("the fixture ran");
+            result.unwrap_or_else(|error| {
+                panic!("size {size} bounded table read failed: {}", error.message())
+            });
+            let reads = lines
+                .iter()
+                .filter(|line| line.contains("program read"))
+                .collect::<Vec<_>>();
+            assert!(reads.is_empty(), "size {size}: {reads:?}");
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling_at_sampled_sizes("bounded symbolic table read", &samples);
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]

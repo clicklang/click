@@ -25,5 +25,5 @@ int32 g(int32 x) {
 ```
 
 ```expect
-fail: result >= 2; left side evaluated to 1
+fail: result >= 2; left side evaluated to old(*(int32 *)((char *)&values + x * 4)), right side evaluated to 2
 ```
