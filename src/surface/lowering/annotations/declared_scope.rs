@@ -294,6 +294,16 @@ impl TypeScope for DeclaredScope<'_> {
             .as_ref()?
             .local_type(self.point_region()?, name)
     }
+    fn point_string_literal_element_type(
+        &self,
+        identity: &crate::kernel::StringLiteralId,
+    ) -> Option<ProgramType> {
+        self.point_state()?
+            .literal_values
+            .get(identity)?
+            .program_type()
+            .pointee_type()
+    }
     fn point_reference_pointee(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
         self.point_state()?
             .locals()

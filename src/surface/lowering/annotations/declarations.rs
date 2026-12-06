@@ -406,6 +406,9 @@ impl Declarations<'_> {
             {
                 pointer.program_type().pointee_type()
             }
+            ProgramExpression::StringLiteral(identity) => {
+                typing.point_string_literal_element_type(identity)
+            }
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
