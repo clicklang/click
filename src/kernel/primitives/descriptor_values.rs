@@ -464,6 +464,19 @@ impl RetainedUInt64 {
                 ExactWrittenKey::Word(leaf),
             )));
         }
+        if matches!(
+            &word,
+            OldMachineTerm::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::Add,
+                ..
+            }
+        ) {
+            let root = KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, &word);
+            if let Some(address) = RetainedArithmeticWord::from_numeric_address_addition(root) {
+                return Some(Self(UInt64Producer::Arithmetic(address)));
+            }
+        }
         Self::from_exact_word(word)
     }
 

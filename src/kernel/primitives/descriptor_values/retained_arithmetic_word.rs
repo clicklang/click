@@ -47,6 +47,35 @@ impl RetainedArithmeticWord {
         if !has_written_arithmetic_children(&root) {
             return Err(root);
         }
+        Self::from_checked_operator(root)
+    }
+
+    /// A projected address may spell a registered name plus a literal byte
+    /// displacement. Preserve the declared name and the original operand order.
+    pub(super) fn from_numeric_address_addition(root: KernelTerm) -> Option<Self> {
+        let KernelTermNode::MachineBinary {
+            format: MachineIntegerType::UInt64,
+            operator: MachineBinaryOp::Add,
+            arguments: [left, right],
+        } = root.node()
+        else {
+            return None;
+        };
+        let registered = |root: &KernelTerm| {
+            matches!(
+                MachineOperandView::Shared(root).written_leaf(),
+                Some(WrittenMachineLeaf::Variable(name)) if crate::kernel::is_load_variable(&name)
+            )
+        };
+        if !(registered(left) && literal(right).is_some()
+            || literal(left).is_some() && registered(right))
+        {
+            return None;
+        }
+        Self::from_checked_operator(root).ok()
+    }
+
+    fn from_checked_operator(root: KernelTerm) -> Result<Self, KernelTerm> {
         let key = match root.node() {
             KernelTermNode::MachineBinary {
                 format,
