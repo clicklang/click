@@ -1,7 +1,8 @@
 use super::diagnostics::{
     NullLiteralSourceScope, aligned_sugar, describe_code_region_ref, describe_contract_expression,
-    describe_contract_segment, describe_program_expression, describe_program_point_selector,
-    describe_resource_subject, object_at_address, program_point_aligned_sugar,
+    describe_contract_segment, describe_program_expression, describe_program_point_ref,
+    describe_program_point_selector, describe_resource_subject, object_at_address,
+    program_point_aligned_sugar,
 };
 use super::*;
 
@@ -981,6 +982,11 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         // A synthetic tactic was never written; it prints as what it wraps.
         ProofTactic::Synthetic(inner) => write_tactic(output, inner, indent, followed),
         ProofTactic::Mark(name) => line(output, &prefix, &format!("mark {name};")),
+        ProofTactic::PointLet { name, point } => line(
+            output,
+            &prefix,
+            &format!("let {name} = {};", describe_program_point_ref(point)),
+        ),
         ProofTactic::Sorry => line(output, &prefix, "sorry();"),
         ProofTactic::Step
         | ProofTactic::StepContract(_)

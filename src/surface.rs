@@ -7051,6 +7051,13 @@ pub struct CertifiedFactTransport {
 pub enum ProofTactic {
     CloseInvariantsBy(Vec<ProofTactic>),
     Mark(String),
+    /// `let name = <point>;`: names a program point for later `at(name,
+    /// ...)`. The parser reads each such use as the point itself, so this
+    /// step changes no state; it keeps the written item.
+    PointLet {
+        name: String,
+        point: ProgramPointRef,
+    },
     /// A `step` form followed by proofs of the obligations its fast path
     /// leaves open: `step() by { ... }` or `step() { requires P by ...; }`.
     StepProved {
@@ -7218,6 +7225,8 @@ fn source_proof_sorry_outside_have(proof: &SourceProof, in_have: bool) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SimpleTactic {
     Mark,
+    /// `let name = <point>;`, which names a program point.
+    PointLet,
     StatementTransition,
     /// One application of a user-defined tactic's verified contract.
     UserTactic,
@@ -7662,6 +7671,7 @@ impl ProofTactic {
         match self {
             Self::Synthetic(inner) => inner.class(),
             Self::Mark(_) => TacticClass::Simple(SimpleTactic::Mark),
+            Self::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
             Self::Step | Self::StepBind(_) | Self::StepContract(_) | Self::StepCall(_) => {
                 TacticClass::Simple(SimpleTactic::StatementTransition)
             }

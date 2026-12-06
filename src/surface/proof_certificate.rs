@@ -61,6 +61,11 @@ pub enum ProofStep {
         right_proof: Box<ProofCertificate>,
     },
     Mark(String),
+    /// `let name = <point>;`; it changes no state.
+    PointLet {
+        name: String,
+        point: crate::surface::ProgramPointRef,
+    },
     /// A checked step and the explicit proofs of its open obligations.
     StepProved {
         step: Box<ProofStep>,
@@ -792,6 +797,10 @@ impl ProofStep {
         Some(match tactic {
             ProofTactic::Finish => Self::Finish,
             ProofTactic::Mark(name) => Self::Mark(name.clone()),
+            ProofTactic::PointLet { name, point } => Self::PointLet {
+                name: name.clone(),
+                point: point.clone(),
+            },
             ProofTactic::Step => Self::Step,
             ProofTactic::StepBind(name) => Self::StepBind(name.clone()),
             ProofTactic::StepContract(name) => Self::StepContract(name.clone()),
@@ -932,6 +941,10 @@ impl ProofStep {
             }
             Self::Finish => ProofTactic::Finish,
             Self::Mark(name) => ProofTactic::Mark(name.clone()),
+            Self::PointLet { name, point } => ProofTactic::PointLet {
+                name: name.clone(),
+                point: point.clone(),
+            },
             Self::StepProved { step, proof } => ProofTactic::StepProved {
                 step: Box::new(step.to_proof_tactic()),
                 proof: match proof {
@@ -1247,6 +1260,7 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
     match step {
         ProofStep::Finish => TacticClass::Control(ControlTactic::Finish),
         ProofStep::Mark(_) => TacticClass::Simple(SimpleTactic::Mark),
+        ProofStep::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
         ProofStep::Step
         | ProofStep::StepBind(_)
         | ProofStep::StepContract(_)

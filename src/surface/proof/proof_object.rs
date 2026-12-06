@@ -4366,6 +4366,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CloseInvariantsBy(_) => "close_invariants() by",
         ProofStep::Finish => "finish",
         ProofStep::Mark(_) => "mark",
+        ProofStep::PointLet { .. } => "let",
     }
 }
 

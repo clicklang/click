@@ -170,6 +170,11 @@ the current parameter values; `apply(ih(...))` is what turns it into one.
 An execution proof carries a C frontier. The execution vocabulary is:
 
 - `mark name;` to name the current state for later `at(name, ...)` expressions;
+- `let name = <point>;` to name a program point, such as `statement(1).entry`,
+  for later `at(name, ...)` expressions; each use reads that point exactly as
+  if it were written there, and the name ends with its block like any proof
+  binder (`mdtests/a_point_let_names_a_program_point_for_at.md`,
+  `mdtests/a_point_let_ends_with_its_proof_if_arm.md`);
 - `step()` for one simple deterministic transition;
 - `step_until(point)` for a forward prefix, up to a statement, region,
   loop, assignment, read, back edge, or `function.exit`, never splitting;
