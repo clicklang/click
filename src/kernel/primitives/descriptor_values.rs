@@ -1240,13 +1240,13 @@ mod tests {
             signed.written_integer_operand(),
             Some((MachineIntegerType::Int64, _))
         ));
-        assert!(
-            RetainedUInt64::from_exact_word(OldMachineTerm::object_pointer_address(
-                cell.clone(),
-                None,
-            ))
-            .is_none()
-        );
+        let address_word = OldMachineTerm::object_pointer_address(cell.clone(), None);
+        let ProgramValue::UInt64(projected) =
+            crate::kernel::api::uint64(address_word.clone()).expect("explicit numeric address")
+        else {
+            panic!("numeric address must remain a plain word");
+        };
+        assert_eq!(projected.export_written_word(), Some(address_word));
         for kind in [LoadKind::Int32, LoadKind::SliceCount] {
             let word =
                 OldMachineTerm::read_named(point.clone().for_exact_read(), cell.clone(), kind);
@@ -4785,6 +4785,9 @@ mod checked_uint64_constructor_tests {
             &Address::symbolic(Variable(1_033_917)),
             None,
         );
-        assert!(RetainedUInt64::from_exact_word(address_word).is_none());
+        let projected = RetainedUInt64::from_exact_word(address_word.clone())
+            .expect("already projected numeric word");
+        assert_eq!(hash(&projected), hash(&address_word));
+        assert_eq!(projected.export_written_word(), Some(address_word));
     }
 }
