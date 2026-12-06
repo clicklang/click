@@ -640,6 +640,22 @@ impl Printer<'_> {
                     };
                     spelled_arguments.push(spelled.text);
                 }
+                // A named contract's values are written as a record of its
+                // value parameters: `Adds(f, { amount: k })`.
+                if let Some(contract) =
+                    crate::kernel::FunctionContract::surface_name_from_predicate(name)
+                    && let Some(parameters) =
+                        crate::surface::printing::contract_value_parameters_of(contract)
+                    && spelled_arguments.len() == parameters.len() + 1
+                {
+                    let values = spelled_arguments.split_off(1);
+                    let fields = parameters
+                        .iter()
+                        .zip(values)
+                        .map(|(parameter, value)| format!("{parameter}: {value}"))
+                        .collect::<Vec<_>>();
+                    spelled_arguments.push(format!("{{ {} }}", fields.join(", ")));
+                }
                 Some(atom(format!("{surface}({})", spelled_arguments.join(", "))))
             }
             Proposition::ForAll {

@@ -47,11 +47,10 @@ int32 use_probe(int32 *cell) {
     ensures result == 0 or result == old(cell[0]);
 } by {
     step();
-    mark before_probe;
     step();
     step();
     if program::r == 0 {
-        have cell[0] == 0 and cell[1] == at(before_probe, cell[0]);
+        have cell[0] == 0 and cell[1] == at(statement(1).entry, cell[0]);
         step_until(function.exit);
         close();
     } else {

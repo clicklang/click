@@ -67,7 +67,7 @@ int32 bubble_pass3(int32 p[3]) {
                 fact forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] };
             } {
                 true => {
-                    mark before_swap;
+                    let before_swap = statement(3).statement(0).statement(0).entry;
                     step();
                     step();
                     step();

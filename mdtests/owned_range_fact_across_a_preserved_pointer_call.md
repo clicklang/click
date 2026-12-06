@@ -36,21 +36,20 @@ int read_saved(struct Box *box) {
     requires box->p[box->start] == 22;
     ensures result == 22;
 } by {
-    mark before;
     let { start: k, end: e } = unfold(r);
     let kept = fold(saved(box->p + k), { value: 22 });
     step();
-    have box->p == at(before, box->p);
+    have box->p == at(statement(0).entry, box->p);
     unfold(kept);
     have box->start == k;
-    have at(before, box->p)[k] == 22 by { close(); }
-    have box->p + box->start == at(before, box->p) + k by {
-        deduce(box->start == k, box->p == at(before, box->p));
+    have at(statement(0).entry, box->p)[k] == 22 by { close(); }
+    have box->p + box->start == at(statement(0).entry, box->p) + k by {
+        deduce(box->start == k, box->p == at(statement(0).entry, box->p));
     }
     have box->p[box->start] == 22 by {
         have box->p[box->start] == 22 by {
-            rewrite(22, at(before, box->p)[k]);
-            rewrite((box->p + box->start), (at(before, box->p) + k));
+            rewrite(22, at(statement(0).entry, box->p)[k]);
+            rewrite((box->p + box->start), (at(statement(0).entry, box->p) + k));
             close();
         }
         close();

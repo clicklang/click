@@ -546,9 +546,10 @@ uint64 spell(const uint8* b, uint64 n) {
         assert!(trace.contains(" = b + uint64("), "{trace}");
         assert!(trace.contains(" = at(loop(0).head, v)"), "{trace}");
         // The view's quantified read names its binder and spells the address
-        // in place, where that name is in scope.
+        // in place, where that name is in scope. The requirement reads during
+        // entry setup, so its read is named at the function entry.
         assert!(
-            trace.contains("defined-read(statement(0).entry, state#1, b + uint64(k)*1 bytes)"),
+            trace.contains("defined-read(function.entry, state#1, b + uint64(k)*1 bytes)"),
             "{trace}"
         );
         assert!(!trace.contains("source binding unavailable"), "{trace}");

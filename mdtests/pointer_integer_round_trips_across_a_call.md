@@ -28,11 +28,10 @@ int32 exact(struct Pair* pair, struct Holder* h, int32* other) {
 } by {
     step();
     have (h->word as (int32*)) == &pair->first by { close(); }
-    mark saved;
     step();
-    have (h->word as (int32*)) == at(saved, (h->word as (int32*))) by { close(); }
+    have (h->word as (int32*)) == at(statement(1).entry, (h->word as (int32*))) by { close(); }
     have (h->word as (int32*)) == &pair->first by {
-        rewrite((h->word as (int32*)), at(saved, (h->word as (int32*))));
+        rewrite((h->word as (int32*)), at(statement(1).entry, (h->word as (int32*))));
         close();
     }
     step();
@@ -47,11 +46,10 @@ int32 tagged(struct Pair* pair, struct Holder* h, int32* other) {
 } by {
     step();
     have ((h->word & ~1u64) as (int32*)) == &pair->first by { close(); }
-    mark saved;
     step();
-    have ((h->word & ~1u64) as (int32*)) == at(saved, ((h->word & ~1u64) as (int32*))) by { close(); }
+    have ((h->word & ~1u64) as (int32*)) == at(statement(1).entry, ((h->word & ~1u64) as (int32*))) by { close(); }
     have ((h->word & ~1u64) as (int32*)) == &pair->first by {
-        rewrite(((h->word & ~1u64) as (int32*)), at(saved, ((h->word & ~1u64) as (int32*))));
+        rewrite(((h->word & ~1u64) as (int32*)), at(statement(1).entry, ((h->word & ~1u64) as (int32*))));
         close();
     }
     step();

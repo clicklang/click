@@ -1877,8 +1877,9 @@ result, claims that value's operation, so `defined(read(1))` for
 operand's own type claims the operand's operation; any other conversion is the
 operation. `if c { x } else { y }` claims
 `(c implies defined(x)) and (not c implies defined(y))`, and a `match`
-claims each arm's body where its pattern matches, with the scrutinee as an
-operand (`mdtests/defined_of_a_match_claims_its_taken_arm.md`,
+with the scrutinee `s` as an operand claims, for each arm `V(b) => e`,
+`forall b. s == V(b) implies defined(e)`, with no quantifier for an arm
+without bindings: the guard its evaluation puts on that arm's obligations (`mdtests/defined_of_a_match_claims_its_taken_arm.md`,
 `mdtests/defined_of_a_match_owes_its_arms_operands_domains.md`). Every other
 form is its own root: a call's arguments, a conversion's Integer operand, a
 `count(...)`'s arguments and a fold's bounds and initial value are operands,
@@ -4214,6 +4215,7 @@ before it and counted from zero there:
 | `S.region(j)` | the `j`th atomic region of `S`'s own, in executable order |
 | `S.call(f, j)` | `S`'s `j`th call of `f`, in the order the calls run |
 | `S.call(j)` | `S`'s `j`th call of any callee, a call through a function pointer included, in the order the calls run |
+| `R.argument(j)` | the closure the call `R` creates as its `j`th argument (Rust); `.result` is the closure value, as in `Adds(statement(0).call(0).argument(0).result, { amount: k })`, and a `j` past `R`'s last argument is refused with its argument count |
 | `call(f, j)` | the function's `j`th call of `f`, counting all its calls of `f` in the order they run |
 | `call(j)` | the function's `j`th call of any callee, in the order the calls run |
 | `loop(i).test()` | the decision of loop `i`, after any condition preparation; pure conditions have the same test region |
@@ -4423,11 +4425,10 @@ such path (`mdtests/a_returned_path_transports_a_result_goal_from_function_exit.
 locals resolve to their values at that point. Outside `at(...)`,
 function parameter names retain their ordinary contract meaning.
 
-A mark before the first execution step can name an incoming by-value
-aggregate used in a resource clause. For example, after `mark inputs;`,
-`at(inputs, dst.data)` and `at(inputs, dst.size)` name the pointer and
-length in the entry separation fact. The first step binds the private
-parameter object used by the body.
+`at(function.entry, ...)` can name an incoming by-value aggregate used in a
+resource clause. For example, `at(function.entry, dst.data)` and
+`at(function.entry, dst.size)` name the pointer and length in the entry
+separation fact.
 
 <!-- verified-example: mdtests/by_value_parameter_entry_range_separation.md -->
 

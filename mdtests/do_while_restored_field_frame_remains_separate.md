@@ -85,12 +85,11 @@ void walk(struct Node* p, int32* marker) {
                 rewrite(q, identity);
                 close();
             }
-            mark before_store;
             step();
             have separate(statement(2).footprint, memory(marker[0])) by {
-                deduce(at(before_store, separate(memory(q->next), memory(marker[0]))));
+                deduce(at(statement(2).entry, separate(memory(q->next), memory(marker[0]))));
             }
-            have marker[0] == at(before_store, marker[0]) by {
+            have marker[0] == at(statement(2).entry, marker[0]) by {
                 preserve(memory(marker[0]), statement(2));
             }
             have marker[0] == 9 by { close(); }

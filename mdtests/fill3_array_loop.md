@@ -36,7 +36,7 @@ int32 fill3_array_loop(int32 p[3]) {
 
         initialize by close();
         maintain by {
-            mark before_store;
+            let before_store = statement(2).statement(0).entry;
             step();
             step();
             have to_integer(i) == to_integer(at(before_store, i) + 1);

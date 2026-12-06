@@ -81,8 +81,8 @@ void rotate(struct node* parent) {
                                     step(); step(); step(); // Read the three links.
                                     have sibling == sid;
                                     have tmp2 == iid;
-                                    mark inner_inputs;
-                                    mark before_link_0;
+                                    let inner_inputs = statement(1).statement(3).entry;
+                                    let before_link_0 = statement(1).statement(3).entry;
                                     have separate(memory(sibling->left), memory(sid->right)) by close();
                                     have separate(memory(sibling->left), memory(iid->left)) by close();
                                     have separate(memory(sibling->left), memory(parent->left)) by close();
@@ -106,7 +106,7 @@ void rotate(struct node* parent) {
                                         preserve(memory(parent->left), loop(0).statement(3));
                                     }
                                     have sid->left == tmp1;
-                                    mark before_link_1;
+                                    let before_link_1 = statement(1).statement(4).entry;
                                     have separate(memory(tmp2->right), memory(sid->right)) by close();
                                     have separate(memory(tmp2->right), memory(iid->left)) by close();
                                     have separate(memory(tmp2->right), memory(parent->left)) by close();
@@ -150,7 +150,7 @@ void rotate(struct node* parent) {
                                     }
                                     have iid->right == sid;
                                     have defined(iid->right) by { rewrite(iid, tmp2); close(); }
-                                    mark before_parent_store;
+                                    let before_parent_store = statement(1).statement(5).entry;
                                     have separate(memory(parent->right), memory(sid->right)) by close();
                                     have separate(memory(parent->right), memory(iid->left)) by close();
                                     have separate(memory(parent->right), memory(parent->left)) by close();

@@ -235,22 +235,21 @@ void parent_attach(struct parent* p, struct child* kid) {
     have kid->payload == old(kid->payload) by {
         preserve(memory(kid->payload), statement(0));
     }
-    mark before_retain;
     step_until(function.exit);
-    have separate(at(before_retain, child_control(kid)), memory(p->kid)) by close();
-    have contains(at(before_retain, child_control(kid)), statement(1).footprint) by close();
+    have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
+    have contains(at(statement(1).entry, child_control(kid)), statement(1).footprint) by close();
     apply(separation::contains_refl(memory(p->kid)));
-    apply(separation::separate_restrict(at(before_retain, child_control(kid)), memory(p->kid),
+    apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
         statement(1).footprint, memory(p->kid)));
-    have p->kid == at(before_retain, p->kid) by {
+    have p->kid == at(statement(1).entry, p->kid) by {
         preserve(memory(p->kid), statement(1));
     }
     have p->kid == kid by {
-        rewrite(p->kid, at(before_retain, p->kid));
+        rewrite(p->kid, at(statement(1).entry, p->kid));
         close();
     }
     have kid->payload == old(kid->payload) by {
-        rewrite(kid->payload, at(before_retain, kid->payload));
+        rewrite(kid->payload, at(statement(1).entry, kid->payload));
         close();
     }
     let link = fold(parent(p), { link: ParentLink::Linked(kid) });
@@ -320,14 +319,13 @@ void parent_detach(struct parent* p) {
                     apply(click::separation::contains_refl(memory(p->kid)));
                     apply(click::separation::separate_restrict(memory(p->kid), memory(*kid),
                         memory(p->kid), memory(kid->payload)));
-                    mark before_clear;
                     step();
-                    have at(before_clear, separate(statement(2).footprint, memory(kid->payload))) by { close(); }
-                    have kid->payload == at(before_clear, kid->payload) by {
+                    have at(statement(2).entry, separate(statement(2).footprint, memory(kid->payload))) by { close(); }
+                    have kid->payload == at(statement(2).entry, kid->payload) by {
                         preserve(memory(kid->payload), statement(2));
                     }
                     have kid->payload == old(p->kid->payload) by {
-                        rewrite(kid->payload, at(before_clear, kid->payload));
+                        rewrite(kid->payload, at(statement(2).entry, kid->payload));
                         close();
                     }
                 }
@@ -379,46 +377,43 @@ int32 run_first_destroyed(int32 payload) {
     have exact(first->kid->refs) > 1 by { rewrite(exact(first->kid->refs), 2); close(); }
     have kid->payload == payload;
     have first->kid->payload == payload by { rewrite(first->kid, kid); close(); }
-    mark detaching;
     step(parent_detach, { link: first_link });
-    have at(detaching, first->kid) == kid by close();
-    have at(detaching, exact(first->kid->refs)) > 1 by { close(); }
-    have at(detaching, first->kid)->payload == at(detaching, first->kid->payload) by {
-        apply(at(detaching, exact(first->kid->refs)) > 1 implies
-            at(detaching, first->kid)->payload == at(detaching, first->kid->payload));
+    have at(statement(10).entry, first->kid) == kid by close();
+    have at(statement(10).entry, exact(first->kid->refs)) > 1 by { close(); }
+    have at(statement(10).entry, first->kid)->payload == at(statement(10).entry, first->kid->payload) by {
+        apply(at(statement(10).entry, exact(first->kid->refs)) > 1 implies
+            at(statement(10).entry, first->kid)->payload == at(statement(10).entry, first->kid->payload));
     }
-    have at(detaching, first->kid->payload) == payload by close();
-    have at(detaching, first->kid)->payload == payload by {
+    have at(statement(10).entry, first->kid->payload) == payload by close();
+    have at(statement(10).entry, first->kid)->payload == payload by {
         deduce(
-            at(detaching, first->kid)->payload == at(detaching, first->kid->payload),
-            at(detaching, first->kid->payload) == payload
+            at(statement(10).entry, first->kid)->payload == at(statement(10).entry, first->kid->payload),
+            at(statement(10).entry, first->kid->payload) == payload
         );
     }
     have kid->payload == payload by {
-        have kid == at(detaching, first->kid) by { deduce(at(detaching, first->kid) == kid); }
-        rewrite(kid, at(detaching, first->kid));
+        have kid == at(statement(10).entry, first->kid) by { deduce(at(statement(10).entry, first->kid) == kid); }
+        rewrite(kid, at(statement(10).entry, first->kid));
         close();
     }
     step();
     have second->kid == kid;
     have second->kid->payload == payload by { rewrite(second->kid, kid); close(); }
-    mark reading;
     let { result: observed } = step(parent_read_payload, { link: second_link });
-    have observed == at(reading, second->kid->payload) by { close(); }
-    have at(reading, second->kid->payload) == payload by { close(); }
+    have observed == at(statement(11).call(parent_read_payload, 0).entry, second->kid->payload) by { close(); }
+    have at(statement(11).call(parent_read_payload, 0).entry, second->kid->payload) == payload by { close(); }
     have observed == payload by { close(); }
-    mark after_read;
     step();
     have second->kid == kid by { close(); }
-    have at(after_read, separate(memory(out), memory(kid->refs))) by { close(); }
+    have at(statement(11).region(2).entry, separate(memory(out), memory(kid->refs))) by { close(); }
     have separate(statement(11).assignment(out, 0).footprint, memory(kid->refs)) by {
-        deduce(at(after_read, separate(memory(out), memory(kid->refs))));
+        deduce(at(statement(11).region(2).entry, separate(memory(out), memory(kid->refs))));
     }
     have separate(statement(11).assignment(out, 0).footprint, memory(second->kid->refs)) by {
         rewrite(second->kid, kid);
         close();
     }
-    have exact(second->kid->refs) == at(after_read, exact(second->kid->refs)) by {
+    have exact(second->kid->refs) == at(statement(11).region(2).entry, exact(second->kid->refs)) by {
         preserve(memory(second->kid->refs), statement(11).assignment(out, 0));
     }
     have out == observed by { close(); }
@@ -431,9 +426,9 @@ int32 run_first_destroyed(int32 payload) {
         }
         have second->kid->refs == 1 by { rewrite(second->kid, kid); close(); }
         have exact(second->kid->refs) <= 1 by {
-            have at(after_read, exact(second->kid->refs)) == second->kid->refs by { close(); }
-            rewrite(exact(second->kid->refs), at(after_read, exact(second->kid->refs)));
-            rewrite(at(after_read, exact(second->kid->refs)), second->kid->refs);
+            have at(statement(11).region(2).entry, exact(second->kid->refs)) == second->kid->refs by { close(); }
+            rewrite(exact(second->kid->refs), at(statement(11).region(2).entry, exact(second->kid->refs)));
+            rewrite(at(statement(11).region(2).entry, exact(second->kid->refs)), second->kid->refs);
             rewrite(second->kid->refs, 1);
             close();
         }
@@ -472,46 +467,43 @@ int32 run_second_destroyed(int32 payload) {
     have exact(second->kid->refs) > 1 by { rewrite(exact(second->kid->refs), 2); close(); }
     have kid->payload == payload;
     have second->kid->payload == payload by { rewrite(second->kid, kid); close(); }
-    mark detaching;
     step(parent_detach, { link: second_link });
-    have at(detaching, second->kid) == kid by close();
-    have at(detaching, exact(second->kid->refs)) > 1 by { close(); }
-    have at(detaching, second->kid)->payload == at(detaching, second->kid->payload) by {
-        apply(at(detaching, exact(second->kid->refs)) > 1 implies
-            at(detaching, second->kid)->payload == at(detaching, second->kid->payload));
+    have at(statement(10).entry, second->kid) == kid by close();
+    have at(statement(10).entry, exact(second->kid->refs)) > 1 by { close(); }
+    have at(statement(10).entry, second->kid)->payload == at(statement(10).entry, second->kid->payload) by {
+        apply(at(statement(10).entry, exact(second->kid->refs)) > 1 implies
+            at(statement(10).entry, second->kid)->payload == at(statement(10).entry, second->kid->payload));
     }
-    have at(detaching, second->kid->payload) == payload by close();
-    have at(detaching, second->kid)->payload == payload by {
+    have at(statement(10).entry, second->kid->payload) == payload by close();
+    have at(statement(10).entry, second->kid)->payload == payload by {
         deduce(
-            at(detaching, second->kid)->payload == at(detaching, second->kid->payload),
-            at(detaching, second->kid->payload) == payload
+            at(statement(10).entry, second->kid)->payload == at(statement(10).entry, second->kid->payload),
+            at(statement(10).entry, second->kid->payload) == payload
         );
     }
     have kid->payload == payload by {
-        have kid == at(detaching, second->kid) by { deduce(at(detaching, second->kid) == kid); }
-        rewrite(kid, at(detaching, second->kid));
+        have kid == at(statement(10).entry, second->kid) by { deduce(at(statement(10).entry, second->kid) == kid); }
+        rewrite(kid, at(statement(10).entry, second->kid));
         close();
     }
     step();
     have first->kid == kid;
     have first->kid->payload == payload by { rewrite(first->kid, kid); close(); }
-    mark reading;
     let { result: observed } = step(parent_read_payload, { link: first_link });
-    have observed == at(reading, first->kid->payload) by { close(); }
-    have at(reading, first->kid->payload) == payload by { close(); }
+    have observed == at(statement(11).call(parent_read_payload, 0).entry, first->kid->payload) by { close(); }
+    have at(statement(11).call(parent_read_payload, 0).entry, first->kid->payload) == payload by { close(); }
     have observed == payload by { close(); }
-    mark after_read;
     step();
     have first->kid == kid by { close(); }
-    have at(after_read, separate(memory(out), memory(kid->refs))) by { close(); }
+    have at(statement(11).region(2).entry, separate(memory(out), memory(kid->refs))) by { close(); }
     have separate(statement(11).assignment(out, 0).footprint, memory(kid->refs)) by {
-        deduce(at(after_read, separate(memory(out), memory(kid->refs))));
+        deduce(at(statement(11).region(2).entry, separate(memory(out), memory(kid->refs))));
     }
     have separate(statement(11).assignment(out, 0).footprint, memory(first->kid->refs)) by {
         rewrite(first->kid, kid);
         close();
     }
-    have exact(first->kid->refs) == at(after_read, exact(first->kid->refs)) by {
+    have exact(first->kid->refs) == at(statement(11).region(2).entry, exact(first->kid->refs)) by {
         preserve(memory(first->kid->refs), statement(11).assignment(out, 0));
     }
     have out == observed by { close(); }
@@ -524,9 +516,9 @@ int32 run_second_destroyed(int32 payload) {
         }
         have first->kid->refs == 1 by { rewrite(first->kid, kid); close(); }
         have exact(first->kid->refs) <= 1 by {
-            have at(after_read, exact(first->kid->refs)) == first->kid->refs by { close(); }
-            rewrite(exact(first->kid->refs), at(after_read, exact(first->kid->refs)));
-            rewrite(at(after_read, exact(first->kid->refs)), first->kid->refs);
+            have at(statement(11).region(2).entry, exact(first->kid->refs)) == first->kid->refs by { close(); }
+            rewrite(exact(first->kid->refs), at(statement(11).region(2).entry, exact(first->kid->refs)));
+            rewrite(at(statement(11).region(2).entry, exact(first->kid->refs)), first->kid->refs);
             rewrite(first->kid->refs, 1);
             close();
         }

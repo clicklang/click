@@ -51,13 +51,11 @@ void traverse(int32 *next, int32 *visited) diverges {
                 rewrite(cur, 0);
                 close();
             }
-            mark before_visit;
             step();
-            mark after_visit;
-            have next[0] == at(before_visit, next[0]) by {
+            have next[0] == at(statement(1).statement(0).entry, next[0]) by {
                 have separate(loop(0).statement(0).footprint, memory(next[0])) by {
                     deduce(
-                        at(before_visit, separate(memory(visited[cur]), memory(next[0])))
+                        at(statement(1).statement(0).entry, separate(memory(visited[cur]), memory(next[0])))
                     );
                 }
                 preserve(memory(next[0]), loop(0).statement(0));

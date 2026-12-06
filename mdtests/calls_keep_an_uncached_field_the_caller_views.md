@@ -45,7 +45,6 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
     requires separate(memory(data[0..n]), memory(b->v));
     ensures result == old(b->v);
 } by {
-    mark m0;
     step() {
         requires separate(memory(flags[0..n]), memory(b->v)) by close();
         requires separate(memory(data[0..n]), memory(b->v)) by close();
@@ -57,7 +56,7 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
     have b->v == old(b->v) by {
         have b->v == old(b->v) by {
             deduce(
-                at(m0, b->v) == old(b->v)
+                at(statement(0).entry, b->v) == old(b->v)
             );
         }
         close();

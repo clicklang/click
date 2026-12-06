@@ -29,7 +29,7 @@ uint64 f(uint64 b) {
         maintain by {
             have (b >> 32) != 0u64;
             have 4294967296u64 <= b;
-            mark head;
+            let head = statement(0).statement(0).entry;
             step_until(loop.back_edge);
             have 4294967296u64 <= at(head, b);
             have 1u64 <= at(head, b) / 1000u64;

@@ -99,12 +99,11 @@ int32 caller(struct node* p) {
     step();
     let oc0 = fold(spare0(p), { tag: ot0 });
     let o = fold(spare1(p), { tag: ot1, child: oc0 });
-    mark before;
     step(overwrite, { s: s });
-    have p->spare == at(before, p->spare) by {
-        have p->spare == at(before, p->spare) by {
+    have p->spare == at(statement(1).entry, p->spare) by {
+        have p->spare == at(statement(1).entry, p->spare) by {
             deduce(
-                at(before, p->spare) == at(before, p->spare)
+                at(statement(1).entry, p->spare) == at(statement(1).entry, p->spare)
             );
         }
         close();

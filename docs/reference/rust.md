@@ -652,7 +652,10 @@ and the callee states what it needs with a parameterized contract,
 value carrying the closure's contract with its captures fixed to the values
 captured, and a call requiring another contract of it holds when that
 contract refines the required one, the caller's facts about the captured
-values included. The refinement uses exact routes and the condition
+values included. The check reads the contract facts the closure value
+carries, looked up by its address, so a proof need not restate them; a
+step that does writes the value as `statement(0).call(0).argument(0).result`.
+The refinement uses exact routes and the condition
 decider, not search: a capture of `k + 1` whose bound follows from a bound
 on `k` is not shown. A shared borrow of a scalar is read when the closure
 is created, which safe Rust's freezing of the borrowed variable makes

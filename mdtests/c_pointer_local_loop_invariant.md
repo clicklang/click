@@ -75,7 +75,6 @@ int32 last_element(int32 arr[], int32 n, int32 cap) {
         rewrite(i, n);
         close();
     }
-    mark before_return;
     have viewable(arr[0..cap]) by {
         observe(arr[0..cap]);
     }
@@ -90,10 +89,10 @@ int32 last_element(int32 arr[], int32 n, int32 cap) {
         close();
     }
     step();
-    have result == at(before_return, *p) by close();
+    have result == at(statement(5).entry, *p) by close();
     have result == arr[n] by {
-        rewrite(result, at(before_return, *p));
-        rewrite(at(before_return, *p), at(before_return, arr[n]));
+        rewrite(result, at(statement(5).entry, *p));
+        rewrite(at(statement(5).entry, *p), at(statement(5).entry, arr[n]));
         close();
     }
     close();

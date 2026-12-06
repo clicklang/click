@@ -294,10 +294,6 @@ impl TermRewrite<'_> {
                     memo.borrow_mut().insert(key(&term), replacement.clone());
                     continue;
                 }
-                if matches!(term.node(), KernelTermNode::Fold(_)) {
-                    self.unsupported_integer_scope = true;
-                    return None;
-                }
             }
             let value = match term.node() {
                 KernelTermNode::IntegerLiteral(value) => {

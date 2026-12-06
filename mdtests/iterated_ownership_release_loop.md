@@ -83,7 +83,7 @@ void release_run(int32* data, int32* occupied, int32 capacity, int32 start, int3
             have end <= capacity;
             have 0 <= start;
             have 0 <= i;
-            mark opened;
+            let opened = statement(2).statement(0).entry;
             step();
             have start <= i by {
                 deduce(

@@ -228,22 +228,21 @@ void parent_attach(struct parent* p, struct child* kid) {
     have kid->payload == old(kid->payload) by {
         preserve(memory(kid->payload), statement(0));
     }
-    mark before_retain;
     step_until(function.exit);
-    have separate(at(before_retain, child_control(kid)), memory(p->kid)) by close();
-    have contains(at(before_retain, child_control(kid)), statement(1).footprint) by close();
+    have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
+    have contains(at(statement(1).entry, child_control(kid)), statement(1).footprint) by close();
     apply(separation::contains_refl(memory(p->kid)));
-    apply(separation::separate_restrict(at(before_retain, child_control(kid)), memory(p->kid),
+    apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
         statement(1).footprint, memory(p->kid)));
-    have p->kid == at(before_retain, p->kid) by {
+    have p->kid == at(statement(1).entry, p->kid) by {
         preserve(memory(p->kid), statement(1));
     }
     have p->kid == kid by {
-        rewrite(p->kid, at(before_retain, p->kid));
+        rewrite(p->kid, at(statement(1).entry, p->kid));
         close();
     }
     have kid->payload == old(kid->payload) by {
-        rewrite(kid->payload, at(before_retain, kid->payload));
+        rewrite(kid->payload, at(statement(1).entry, kid->payload));
         close();
     }
     let link = fold(parent(p), { link: ParentLink::Linked(kid) }) {

@@ -43,7 +43,7 @@ int fill(int32* occ, int32 cap) {
         invariant forall (k: int32) { 0 <= k and k < i implies occ[k] == 1 };
         owns occ[0..cap];
         maintain by {
-            mark iteration;
+            let iteration = statement(1).statement(0).entry;
             step();
             step();
             have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;

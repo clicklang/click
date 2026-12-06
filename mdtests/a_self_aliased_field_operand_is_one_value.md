@@ -44,10 +44,9 @@ void subtract_assign(struct FeeFrac* self, struct FeeFrac* other) {
     apply(click::separation::contains_refl(memory(self->fee)));
     apply(click::separation::separate_restrict(memory(self->fee), memory(self->size),
         memory(self->fee), memory((&self->size)[0..1])));
-    mark before_store;
     step();
     have separate(statement(0).footprint, memory((&self->size)[0..1])) by {
-        deduce(at(before_store, separate(memory(self->fee), memory((&self->size)[0..1]))));
+        deduce(at(statement(0).entry, separate(memory(self->fee), memory((&self->size)[0..1]))));
     }
     have exact(self->size) == at(statement(0).entry, exact(self->size)) by {
         preserve(memory((&self->size)[0..1]), statement(0));
@@ -76,10 +75,9 @@ void add_assign(struct FeeFrac* self, struct FeeFrac* other) {
     apply(click::separation::contains_refl(memory(self->fee)));
     apply(click::separation::separate_restrict(memory(self->fee), memory(self->size),
         memory(self->fee), memory((&self->size)[0..1])));
-    mark before_store;
     step();
     have separate(statement(0).footprint, memory((&self->size)[0..1])) by {
-        deduce(at(before_store, separate(memory(self->fee), memory((&self->size)[0..1]))));
+        deduce(at(statement(0).entry, separate(memory(self->fee), memory((&self->size)[0..1]))));
     }
     have exact(self->size) == at(statement(0).entry, exact(self->size)) by {
         preserve(memory((&self->size)[0..1]), statement(0));

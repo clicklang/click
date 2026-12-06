@@ -124,18 +124,17 @@ void parent_attach(struct parent* p, struct child* kid) {
 } by {
     step();
     have p->kid == kid by close();
-    mark before_retain;
     step();
-    have separate(at(before_retain, child_control(kid)), memory(p->kid)) by close();
-    have contains(at(before_retain, child_control(kid)), statement(1).footprint) by close();
+    have separate(at(statement(1).entry, child_control(kid)), memory(p->kid)) by close();
+    have contains(at(statement(1).entry, child_control(kid)), statement(1).footprint) by close();
     apply(separation::contains_refl(memory(p->kid)));
-    apply(separation::separate_restrict(at(before_retain, child_control(kid)), memory(p->kid),
+    apply(separation::separate_restrict(at(statement(1).entry, child_control(kid)), memory(p->kid),
         statement(1).footprint, memory(p->kid)));
-    have p->kid == at(before_retain, p->kid) by {
+    have p->kid == at(statement(1).entry, p->kid) by {
         preserve(memory(p->kid), statement(1));
     }
     have p->kid == kid by {
-        rewrite(p->kid, at(before_retain, p->kid));
+        rewrite(p->kid, at(statement(1).entry, p->kid));
         close();
     }
     let link = fold(parent(p), { link: ParentLink::Linked(kid) });
@@ -196,14 +195,13 @@ void parent_detach(struct parent* p) {
                 apply(separation::contains_refl(memory(p->kid)));
                 apply(separation::separate_restrict(
                     memory(p->kid), memory(*kid), memory(p->kid), memory(kid->payload)));
-                mark before_clear;
                 step();
-                have at(before_clear, separate(statement(2).footprint, memory(kid->payload))) by { close(); }
-                have kid->payload == at(before_clear, kid->payload) by {
+                have at(statement(2).entry, separate(statement(2).footprint, memory(kid->payload))) by { close(); }
+                have kid->payload == at(statement(2).entry, kid->payload) by {
                     preserve(memory(kid->payload), statement(2));
                 }
                 have kid->payload == old(p->kid->payload) by {
-                    rewrite(kid->payload, at(before_clear, kid->payload));
+                    rewrite(kid->payload, at(statement(2).entry, kid->payload));
                     close();
                 }
             }
@@ -228,26 +226,24 @@ int32 caller(struct parent* first, struct parent* second, struct child* kid) {
     let { link: second_link } = step(parent_attach);
     let { out: first_out } = step(parent_detach, { link: first_link });
     step();
-    mark before_read;
     step(parent_read_payload, { link: second_link });
     // The read returns a linked parent, which the following detach consumes.
-    have second_link.link == ParentLink::Linked(at(before_read, second->kid)) by { close(); }
+    have second_link.link == ParentLink::Linked(at(statement(3).call(parent_read_payload, 0).entry, second->kid)) by { close(); }
     have second_link.link != ParentLink::Empty by {
-        rewrite(second_link.link, ParentLink::Linked(at(before_read, second->kid)));
+        rewrite(second_link.link, ParentLink::Linked(at(statement(3).call(parent_read_payload, 0).entry, second->kid)));
         close();
     }
     step();
     have second->kid == kid;
     have observed == kid->payload;
     have observed == second->kid->payload by { rewrite(second->kid, kid); close(); }
-    mark detaching;
     let { out: second_out } = step(parent_detach, { link: second_link });
-    have at(detaching, second->kid) == kid by close();
-    have at(detaching, second->kid)->payload == at(detaching, second->kid->payload);
-    have observed == at(detaching, second->kid->payload) by close();
-    have kid == at(detaching, second->kid) by { deduce(at(detaching, second->kid) == kid); }
-    have kid->payload == at(detaching, second->kid->payload) by {
-        rewrite(kid, at(detaching, second->kid));
+    have at(statement(4).entry, second->kid) == kid by close();
+    have at(statement(4).entry, second->kid)->payload == at(statement(4).entry, second->kid->payload);
+    have observed == at(statement(4).entry, second->kid->payload) by close();
+    have kid == at(statement(4).entry, second->kid) by { deduce(at(statement(4).entry, second->kid) == kid); }
+    have kid->payload == at(statement(4).entry, second->kid->payload) by {
+        rewrite(kid, at(statement(4).entry, second->kid));
         close();
     }
     step();

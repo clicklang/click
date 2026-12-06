@@ -85,6 +85,18 @@ impl ContractValueParameterScope {
     }
 }
 
+/// The contract value-parameter names in force, kept with a failure so its
+/// lazily rendered report spells contract facts as written.
+pub(super) fn contract_value_parameters_in_scope() -> Option<std::sync::Arc<ContractValueParameters>>
+{
+    CONTRACT_VALUE_PARAMETERS.with(|slot| slot.borrow().clone())
+}
+
+/// The value parameters of the named contract `name` in force, if any.
+pub(super) fn contract_value_parameters_of(name: &str) -> Option<Vec<String>> {
+    CONTRACT_VALUE_PARAMETERS.with(|slot| slot.borrow().as_ref()?.get(name).cloned())
+}
+
 impl Drop for ContractValueParameterScope {
     fn drop(&mut self) {
         CONTRACT_VALUE_PARAMETERS.with(|slot| slot.replace(self.0.take()));

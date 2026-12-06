@@ -37,7 +37,7 @@ void follow_model(struct model_node* p, int32 more) {
                     let { word: saved_word } = unfold(held);
                     have p->parent_word == address(q) by { rewrite(p, old(p)); close(); }
                     have 0 < more;
-                    mark before_decrement;
+                    let before_decrement = statement(0).statement(0).entry;
                     step(); step();
                     have p == old(p);
                     have 0 <= more;

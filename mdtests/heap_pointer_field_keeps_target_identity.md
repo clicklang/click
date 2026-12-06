@@ -41,7 +41,6 @@ int32 run() {
             step(); step();
             step(put);
             have defined(h->target) by { close(); }
-            mark stored;
             step();
             have defined(h->target) by {
                 have separate(region(12).footprint, memory(h->target)) by {
@@ -49,7 +48,6 @@ int32 run() {
                 }
                 preserve(memory(h->target), region(12));
             }
-            mark declared;
             step();
             have defined(h->target) by {
                 have separate(region(13).footprint, memory(h->target)) by {

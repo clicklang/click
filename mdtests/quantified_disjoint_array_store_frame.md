@@ -22,10 +22,9 @@ void mark(int32 *next, int32 *visited, int32 n, int32 j) {
     requires separate(memory(next[0..n]), memory(visited[0..n]));
     requires forall (k: int32) { 0 <= k and k < n implies 0 <= next[k] };
     ensures forall (k: int32) {
-        0 <= k and k < n implies at(entry, next[k]) == next[k]
+        0 <= k and k < n implies at(statement(0).entry, next[k]) == next[k]
     };
 } by {
-    mark entry;
     have contains(memory(visited[0..n]), memory(visited[j])) by {
         apply(click::separation::contains_element(visited, 0, n, j));
     }
@@ -37,7 +36,7 @@ void mark(int32 *next, int32 *visited, int32 n, int32 j) {
     }
     step();
     have forall (k: int32) {
-        0 <= k and k < n implies at(entry, next[k]) == next[k]
+        0 <= k and k < n implies at(statement(0).entry, next[k]) == next[k]
     } by {
         intro() {
             intro() {
@@ -53,7 +52,7 @@ void mark(int32 *next, int32 *visited, int32 n, int32 j) {
                 have separate(statement(0).footprint, memory(next[k])) by {
                     deduce(separate(memory(visited[j]), memory(next[k])));
                 }
-                have next[k] == at(entry, next[k]) by {
+                have next[k] == at(statement(0).entry, next[k]) by {
                     preserve(memory(next[k]), statement(0));
                 }
                 close();

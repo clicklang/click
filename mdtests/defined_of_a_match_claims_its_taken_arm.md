@@ -2,8 +2,10 @@
 
 A `match` has no root operation of its own. Its scrutinee is an operand, and
 each arm claims its body's root where its pattern matches, as `if` claims its
-taken branch's. A known scrutinee selects one arm's claim; the other arm's
-body claims nothing.
+taken branch's: each arm's claim is guarded by its pattern,
+`forall x. s == Step::Next(x) implies defined(x + a)`, the guard the match's
+evaluation puts on that arm's obligations. A known scrutinee selects one arm's
+claim; the other arm's guard is false, so its body claims nothing.
 
 ```click
 spec enum Step {

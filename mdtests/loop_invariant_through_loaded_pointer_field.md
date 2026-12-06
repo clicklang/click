@@ -83,7 +83,7 @@ int32 probe_contract(struct job *j) {
             }
         }
         maintain by {
-            mark before_write;
+            let before_write = statement(2).statement(0).entry;
             have separate(memory(*j), memory(j->p[j->lo..j->hi])) by { close(); }
             have contains(memory(j->p[j->lo..j->hi]), memory(j->p[i])) by {
                 apply(separation::contains_element(j->p, j->lo, j->hi, i));

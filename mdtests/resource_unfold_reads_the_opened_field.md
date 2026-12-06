@@ -50,7 +50,7 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
         owns occupied[0..capacity];
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             have i < p by {
                 if i < p {
                     close();
@@ -112,7 +112,6 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
             close();
         }
     }
-    mark before_store;
     step();
     have to_integer(p + 1) <= to_integer(capacity);
     have 0 <= to_integer(p + 1);
@@ -124,13 +123,13 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
                 have 0 <= k;
                 have to_integer(k) < to_integer(p + 1);
                 if k < p {
-                    have at(before_store, occupied[k]) == 1 by {
-                        have at(before_store, 0) <= at(before_store, k) and
-                                at(before_store, k) < at(before_store, p);
+                    have at(statement(3).entry, occupied[k]) == 1 by {
+                        have at(statement(3).entry, 0) <= at(statement(3).entry, k) and
+                                at(statement(3).entry, k) < at(statement(3).entry, p);
                         instantiate(forall (j: int32) {
-                            at(before_store, 0) <= at(before_store, j) and
-                                at(before_store, j) < at(before_store, p) implies
-                                at(before_store, occupied[j]) == at(before_store, 1)
+                            at(statement(3).entry, 0) <= at(statement(3).entry, j) and
+                                at(statement(3).entry, j) < at(statement(3).entry, p) implies
+                                at(statement(3).entry, occupied[j]) == at(statement(3).entry, 1)
                         }, k);
                         close();
                     }
@@ -145,7 +144,7 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
                     have separate(statement(3).footprint, memory(occupied[k])) by {
                         deduce(separate(memory(occupied[i]), memory(occupied[k])));
                     }
-                    have occupied[k] == at(before_store, occupied[k]) by {
+                    have occupied[k] == at(statement(3).entry, occupied[k]) by {
                         preserve(memory(occupied[k]), statement(3));
                     }
                     close();
@@ -168,13 +167,13 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
                 have p < p + 1;
                 have p < k;
                 have p <= k;
-                have at(before_store, occupied[k]) == 0 by {
-                    have at(before_store, p) <= at(before_store, k) and
-                            at(before_store, k) < at(before_store, capacity);
+                have at(statement(3).entry, occupied[k]) == 0 by {
+                    have at(statement(3).entry, p) <= at(statement(3).entry, k) and
+                            at(statement(3).entry, k) < at(statement(3).entry, capacity);
                     instantiate(forall (j: int32) {
-                        at(before_store, p) <= at(before_store, j) and
-                            at(before_store, j) < at(before_store, capacity) implies
-                            at(before_store, occupied[j]) == at(before_store, 0)
+                        at(statement(3).entry, p) <= at(statement(3).entry, j) and
+                            at(statement(3).entry, j) < at(statement(3).entry, capacity) implies
+                            at(statement(3).entry, occupied[j]) == at(statement(3).entry, 0)
                     }, k);
                     close();
                 }
@@ -189,7 +188,7 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
                 have separate(statement(3).footprint, memory(occupied[k])) by {
                     deduce(separate(memory(occupied[i]), memory(occupied[k])));
                 }
-                have occupied[k] == at(before_store, occupied[k]) by {
+                have occupied[k] == at(statement(3).entry, occupied[k]) by {
                     preserve(memory(occupied[k]), statement(3));
                 }
                 close();

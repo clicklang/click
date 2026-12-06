@@ -26,7 +26,7 @@ int32 inspect(const uint8* p, int32 n) {
   invariant 0 <= n and n <= old(n);
   invariant viewable(p[0..n]);
   maintain by {
-   mark before_decrement;
+   let before_decrement = statement(0).statement(0).entry;
    step();
    have separate(loop(0).statement(0).footprint, at(before_decrement, memory(p[0..n]))) by {
     close();

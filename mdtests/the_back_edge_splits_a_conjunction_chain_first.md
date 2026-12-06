@@ -43,7 +43,7 @@ int32 count_up(int32 n) {
 
         initialize by close();
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             have 0 <= at(iteration, i);
             have run < n;
             step();

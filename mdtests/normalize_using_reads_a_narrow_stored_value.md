@@ -25,7 +25,6 @@ int32 s(int32 j) {
 } by {
     step();
     step();
-    mark before_store;
     step();
     have separate(memory(t[j + 1]), memory(t[0])) by {
         apply(separation::separate_elements(t, j + 1, 0));
@@ -33,7 +32,7 @@ int32 s(int32 j) {
     have separate(statement(2).footprint, memory(t[0])) by {
         deduce(separate(memory(t[j + 1]), memory(t[0])));
     }
-    have t[0] == at(before_store, t[0]) by {
+    have t[0] == at(statement(2).entry, t[0]) by {
         preserve(memory(t[0]), statement(2));
     }
     if j == 2 {

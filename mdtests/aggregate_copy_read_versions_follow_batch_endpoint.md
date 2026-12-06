@@ -23,11 +23,10 @@ int32 copy_left(int32 left, int32 right) {
     ensures result == left;
 } by {
     step_until(statement(5).entry);
-    mark copied;
     have target.left == left;
     have target.right == right;
     step();
-    have target.left == at(copied, target.left);
+    have target.left == at(statement(5).entry, target.left);
     step_until(function.exit);
     close();
 }
