@@ -26,6 +26,20 @@ impl AnnotationLowerer<'_> {
     }
 }
 
+/// Lowering's refusal of an algebraic value read as a C value.
+const ALGEBRAIC_AS_NATIVE: &str =
+    "an algebraic value is valid only as a comparison operand or match scrutinee";
+
+/// Whether `term` is an algebraic constructor or variable, read now or at
+/// entry: a term native lowering refuses with `ALGEBRAIC_AS_NATIVE`.
+fn algebraic_value(term: &SyntaxTerm) -> bool {
+    match term {
+        SyntaxTerm::Old(operand) => algebraic_value(operand),
+        SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. } => true,
+        _ => false,
+    }
+}
+
 impl Elaborator<'_> {
     /// Elaborate a proposition to Surface in the lowering context it is
     /// lowered in: its connectives, and each comparison directly under them
@@ -85,6 +99,12 @@ impl Elaborator<'_> {
                         };
                     } else if let Some(operand) = self.native_operand(expression, typing) {
                         *node = SurfaceProposition::Defined { operand };
+                    } else if algebraic_value(expression) {
+                        // Lowering reads the operand as a C value, which an
+                        // algebraic value, now or at entry, is not.
+                        *node = SurfaceProposition::Refused {
+                            message: ALGEBRAIC_AS_NATIVE.to_string(),
+                        };
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
@@ -2574,12 +2594,13 @@ impl Elaborator<'_> {
                         ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
-                    None => self
-                        .refused_algebraic(&scrutinee, typing)
-                        .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
-                            scrutinee,
-                            arms,
-                        })),
+                    None => {
+                        self.refused_algebraic(&scrutinee, typing)
+                            .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
+                                scrutinee,
+                                arms,
+                            }))
+                    }
                 }
             }
             // An Integer conditional: its condition a clause, its branches
@@ -2640,12 +2661,12 @@ impl Elaborator<'_> {
                 if name == "to_integer"
                     && matches!(
                         arguments.as_slice(),
-                        [SyntaxTerm::AlgebraicVariable { .. } | SyntaxTerm::AlgebraicConstructor { .. }]
+                        [SyntaxTerm::AlgebraicVariable { .. }
+                            | SyntaxTerm::AlgebraicConstructor { .. }]
                     ) =>
             {
                 SurfaceTerm::Refused {
-                    message: "an algebraic value is valid only as a comparison operand or match scrutinee"
-                        .to_string(),
+                    message: ALGEBRAIC_AS_NATIVE.to_string(),
                 }
             }
             // A state reference's operand is typed where it is read, in that
