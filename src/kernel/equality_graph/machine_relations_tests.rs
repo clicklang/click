@@ -488,3 +488,83 @@ fn explicit_wide_add_sub_nodes_cancel_in_the_comparison_graph() {
         );
     }
 }
+
+/// The four widenings of a 32-bit value to a 64-bit word, with the word each
+/// makes of the 32-bit constant `value`: a signed source sign-extends, an
+/// unsigned one zero-extends, whichever 64-bit format it names.
+fn widenings_of(value: i32) -> [(Ty, Ty, u64); 4] {
+    let signed = i64::from(value) as u64;
+    let unsigned = u64::from(value as u32);
+    [
+        (Ty::Int32, Ty::Int64, signed),
+        (Ty::Int32, Ty::UInt64, signed),
+        (Ty::UInt32, Ty::UInt64, unsigned),
+        (Ty::UInt32, Ty::Int64, unsigned),
+    ]
+}
+
+/// A widening of a 32-bit class that holds a constant is that constant's
+/// 64-bit word, whether the class learns its constant before or after the
+/// widening is interned. A negative constant tells sign- from
+/// zero-extension apart.
+#[test]
+fn a_widening_of_a_constant_class_is_its_extended_word() {
+    let _session = VerificationSession::enter();
+    for value in [0, 5, -3, i32::MIN] {
+        for (source, destination, word) in widenings_of(value) {
+            for learned_late in [false, true] {
+                let x = var(197_001);
+                let widened = cast(source, destination, x.clone());
+                let constant = OldMachineTerm::constant(value as u32);
+                let mut graph = EqualityGraph::default();
+                if learned_late {
+                    assert!(
+                        !graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(word)),
+                        "{source:?} -> {destination:?} of {value} before its fact"
+                    );
+                }
+                graph.add_int32_equality(&x, &constant);
+                assert!(
+                    graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(word)),
+                    "{source:?} -> {destination:?} of {value}, learned late: {learned_late}"
+                );
+                let other = if word == i64::from(value) as u64 {
+                    u64::from(value as u32)
+                } else {
+                    i64::from(value) as u64
+                };
+                if other != word {
+                    assert!(
+                        !graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(other)),
+                        "{source:?} -> {destination:?} of {value} took the other extension"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The folded word reaches a term only congruent to the widening's class:
+/// with `a == b` and `(b & 1) == uint64(c)` for an `int32` `c == 0`, the
+/// low bit of `a` is `0`
+/// (`mdtests/a_low_bit_through_an_equal_word_takes_a_widened_constant.md`).
+#[test]
+fn a_folded_widening_reaches_a_congruent_term() {
+    let _session = VerificationSession::enter();
+    use crate::kernel::MachineBinaryOp as Op;
+    let (a, b, c) = (var(197_101), var(197_102), var(197_103));
+    let bit = |word: &OldMachineTerm| {
+        OldMachineTerm::machine_binary(
+            Ty::UInt64,
+            Op::BitwiseAnd,
+            word.clone(),
+            OldMachineTerm::uint64_constant(1),
+        )
+    };
+    let mut graph = EqualityGraph::default();
+    graph.add_uint64_equality(&a, &b);
+    graph.add_uint64_equality(&bit(&b), &cast(Ty::Int32, Ty::UInt64, c.clone()));
+    assert!(!graph.are_uint64_equal(&bit(&a), &OldMachineTerm::uint64_constant(0)));
+    graph.add_int32_equality(&c, &OldMachineTerm::constant(0));
+    assert!(graph.are_uint64_equal(&bit(&a), &OldMachineTerm::uint64_constant(0)));
+}
