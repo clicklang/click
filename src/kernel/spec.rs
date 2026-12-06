@@ -9766,7 +9766,7 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             .map(ExpressionOutcome::Value)
             .unwrap_or_else(ExpressionOutcome::RuntimeError);
             paths.extend(spec_value_paths_in(
-                [ExpressionPath {
+                vec![ExpressionPath {
                     outcome,
                     facts: path.facts,
                     obligations: path.obligations,
