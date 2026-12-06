@@ -7725,8 +7725,12 @@ impl SymbolicMemory {
                             | KernelTermNode::IntegerAddress { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::Fold(_)
-                    ) || (value.program_type() == ProgramType::UInt64
-                        && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
+                    ) || (matches!(
+                        value.program_type(),
+                        ProgramType::Int64 | ProgramType::UInt64
+                    ) && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
+                        || (value.program_type() == ProgramType::Int64
+                            && matches!(producer.node(), KernelTermNode::MachineCast { .. }))
                     {
                         if let Some(fingerprint) = held_kernel_term_fingerprint(producer) {
                             return Some(fingerprint);
