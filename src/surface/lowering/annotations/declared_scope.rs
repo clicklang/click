@@ -298,7 +298,10 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         identity: &crate::kernel::StringLiteralId,
     ) -> Option<ProgramType> {
-        self.point_state()?
+        // A literal is the same in every state of the function, so where no
+        // state is recorded at the point, the current state holds it.
+        self.point_state()
+            .or(self.current_state)?
             .literal_values
             .get(identity)?
             .program_type()
