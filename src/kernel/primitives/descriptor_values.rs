@@ -231,6 +231,15 @@ impl RetainedUInt64 {
         }
     }
 
+    pub(in crate::kernel::primitives) fn from_keyed_mixed_call(
+        root: KernelTerm,
+        key: ExactWrittenKey<'static>,
+    ) -> Self {
+        debug_assert!(root.ty() == &KernelType::Program(ProgramType::UInt64));
+        debug_assert!(matches!(key, ExactWrittenKey::MixedCall(_)));
+        Self(UInt64Producer::Atom(root, key))
+    }
+
     pub(crate) fn from_written_operator(root: KernelTerm) -> Result<Self, KernelTerm> {
         RetainedArithmeticWord::from_root(root).map(|word| Self(UInt64Producer::Arithmetic(word)))
     }

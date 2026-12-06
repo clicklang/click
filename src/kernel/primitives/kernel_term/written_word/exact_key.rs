@@ -37,7 +37,7 @@ pub(in crate::kernel::primitives) enum ExactWrittenKey<'a> {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(in crate::kernel::primitives) struct ExactMixedCallKey {
     name: String,
-    arguments: Box<[PureFunctionArgument]>,
+    arguments: Arc<[PureFunctionArgument]>,
 }
 
 impl ExactMixedCallKey {
@@ -74,49 +74,93 @@ impl ExactMixedCallKey {
     }
 
     fn for_roots(name: &str, arguments: &[KernelTerm]) -> Option<Self> {
+        // Assemble boxed call arguments from their selected producers in
+        // postorder. Nested calls can share argument roots across the DAG.
+        let mut written = std::collections::HashMap::new();
+        let mut pending = arguments
+            .iter()
+            .rev()
+            .map(|root| (root, false))
+            .collect::<Vec<_>>();
         let mut export = KernelTermExport::default();
-        let mut written = Vec::with_capacity(arguments.len());
-        for root in arguments {
-            crate::instrumentation::record_deterministic_work(1);
-            if let Some(argument) = root
-                .written_argument()
-                .filter(|arg| Self::accepts_argument(arg))
-            {
-                written.push(argument.clone());
-            } else if matches!(
-                root.node(),
-                KernelTermNode::MachineLiteral(_)
-                    | KernelTermNode::Variable(_)
-                    | KernelTermNode::ThreadHandle(_)
-            ) && let KernelType::Program(ty) = root.ty()
-                && let Some(format) = MachineIntegerType::from_program_type(*ty)
-            {
-                // A declared scalar or a literal already supplies its exact
-                // word. This path never opens a compound graph or a read.
-                let word = root.retained_machine_leaf()?;
-                written.push(PureFunctionArgument::Value(
-                    crate::kernel::wrap_exact_machine_value(format, word)?,
-                ));
-            } else if root.ty() == &KernelType::Integer
-                || matches!(root.ty(), KernelType::Algebraic(_))
-                    && matches!(
-                        root.node(),
-                        KernelTermNode::Variable(_) | KernelTermNode::AlgebraicRead(_)
-                    )
-            {
-                written.push(export.argument(root).ok()?);
-            } else if let KernelTermNode::Constructor(constructor) = root.node()
-                && constructor.fields.is_empty()
-            {
-                written.push(export.argument(root).ok()?);
-            } else {
-                return None;
+        while let Some((root, children_ready)) = pending.pop() {
+            if written.contains_key(root) {
+                continue;
             }
+            crate::instrumentation::record_deterministic_work(1);
+            let argument = if let KernelTermNode::Call { name, arguments } = root.node()
+                && root.ty() == &KernelType::Program(ProgramType::UInt64)
+            {
+                if !children_ready && !arguments.is_empty() {
+                    pending.push((root, true));
+                    pending.extend(arguments.iter().rev().map(|child| (child, false)));
+                    continue;
+                }
+                let arguments = arguments
+                    .iter()
+                    .map(|child| written.get(child).cloned())
+                    .collect::<Option<Arc<[_]>>>()?;
+                let key = Self {
+                    name: name.clone(),
+                    arguments,
+                };
+                PureFunctionArgument::Value(ProgramValue::UInt64(
+                    RetainedUInt64::from_keyed_mixed_call(
+                        root.clone(),
+                        ExactWrittenKey::MixedCall(key),
+                    ),
+                ))
+            } else {
+                Self::for_root(root, &mut export)?
+            };
+            written.insert(root, argument);
         }
         Some(Self {
             name: name.into(),
-            arguments: written.into_boxed_slice(),
+            arguments: arguments
+                .iter()
+                .map(|root| written.get(root).cloned())
+                .collect::<Option<_>>()?,
         })
+    }
+
+    fn for_root(root: &KernelTerm, export: &mut KernelTermExport) -> Option<PureFunctionArgument> {
+        if let Some(argument) = root
+            .written_argument()
+            .filter(|arg| Self::accepts_argument(arg))
+        {
+            return Some(argument.clone());
+        }
+        if root.ty() == &KernelType::Program(ProgramType::UInt64) {
+            return Some(PureFunctionArgument::Value(ProgramValue::UInt64(
+                RetainedUInt64::from_exact_root(root)?,
+            )));
+        }
+        if matches!(
+            root.node(),
+            KernelTermNode::MachineLiteral(_)
+                | KernelTermNode::Variable(_)
+                | KernelTermNode::ThreadHandle(_)
+        ) && let KernelType::Program(ty) = root.ty()
+            && let Some(format) = MachineIntegerType::from_program_type(*ty)
+        {
+            // A declared scalar or a literal already supplies its exact word.
+            let word = root.retained_machine_leaf()?;
+            return Some(PureFunctionArgument::Value(
+                crate::kernel::wrap_exact_machine_value(format, word)?,
+            ));
+        }
+        if root.ty() == &KernelType::Integer
+            || matches!(root.ty(), KernelType::Algebraic(_))
+                && matches!(
+                    root.node(),
+                    KernelTermNode::Variable(_) | KernelTermNode::AlgebraicRead(_)
+                )
+            || matches!(root.node(), KernelTermNode::Constructor(constructor) if constructor.fields.is_empty())
+        {
+            return export.argument(root).ok();
+        }
+        None
     }
 }
 
