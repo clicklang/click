@@ -22,6 +22,7 @@ use std::sync::Arc;
 #[cfg(test)]
 mod aggregate_return_tests;
 mod construction_return;
+pub(crate) use construction_return::EntryBindingRefusal;
 #[cfg(test)]
 mod exit_partition_tests;
 #[cfg(test)]

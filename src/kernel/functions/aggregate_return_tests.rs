@@ -250,7 +250,7 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
             &mut callee,
             Some(&mut obligations),
         )
-        .is_some()
+        .is_ok()
     );
     let [obligation] = obligations.as_slice() else {
         panic!("expected the complete destination's write prerequisite");
