@@ -88,8 +88,21 @@ pub(in crate::surface::proof) fn written_name_in_scope(name: &str) -> bool {
     })
 }
 
-pub(in crate::surface::proof) fn marker(_preferred: Option<&str>) -> SurfaceBinder {
+pub(in crate::surface::proof) fn marker() -> SurfaceBinder {
     SurfaceBinder::fresh()
+}
+
+/// A binder spelled with the name it was written with, retained on the term
+/// that introduces it, when `is_free` says that name shadows nothing its
+/// scope names; otherwise a fresh binder.
+pub(in crate::surface::proof) fn written_or_fresh(
+    written: Option<&str>,
+    is_free: impl FnOnce(&str) -> bool,
+) -> SurfaceBinder {
+    match written {
+        Some(name) if is_free(name) => SurfaceBinder::Written(name.to_owned()),
+        _ => SurfaceBinder::fresh(),
+    }
 }
 
 pub(in crate::surface::proof) fn scope(
@@ -184,8 +197,8 @@ fn raise_parts<T>(
         } else {
             initial
         };
-        let accumulator = marker(None);
-        let item = marker(None);
+        let accumulator = marker();
+        let item = marker();
         let body = {
             let _acc = Binding::enter(
                 (
@@ -212,8 +225,8 @@ fn raise_parts<T>(
             recurse(body)?
         };
         let (start, end, bounds) = if index == KernelFoldIndex::Integer {
-            let start_name = marker(None);
-            let end_name = marker(None);
+            let start_name = marker();
+            let end_name = marker();
             (
                 start_name.reference(),
                 end_name.reference(),

@@ -2136,7 +2136,7 @@ fn synthesize_surface_quantified_proposition(
                 _ => None,
             }
             .filter(|name| {
-                quantifier_name_is_free(name, parameter_binding, state, bound_variables)
+                written_binder_name_is_free(name, parameter_binding, state, bound_variables)
             });
             let name = written
                 .map(|name| SurfaceBinder::Written(name.to_string()))
@@ -2170,16 +2170,18 @@ fn synthesize_surface_quantified_proposition(
     }
 }
 
-/// Whether a quantifier written `name` can keep that name when raised: no
-/// parameter, local, given or proof binder, or enclosing binder is spelled
-/// the same, so the new binder shadows nothing its body names.
-fn quantifier_name_is_free(
+/// Whether a binder written `name`, a quantifier's or a match arm's, can keep
+/// that name when raised: no parameter, local, given or proof binder, or
+/// enclosing binder is spelled the same, so the new binder shadows nothing
+/// its body names.
+pub(super) fn written_binder_name_is_free(
     name: &str,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> bool {
     !name.is_empty()
+        && name != "_"
         && !name.starts_with("__")
         && !parameter_binding
             .parameters
