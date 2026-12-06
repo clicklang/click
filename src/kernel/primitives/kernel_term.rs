@@ -2971,7 +2971,9 @@ mod tests {
             assert!(key.matches_native(&old_call));
             let wrong_carrier = OldMachineTerm::ClickFunctionApplication {
                 name: "read_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(legacy))],
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(
+                    crate::kernel::RetainedInt64::from_test_word(legacy),
+                ))],
             };
             assert!(!key.matches_native(&wrong_carrier));
             keys.push(key);

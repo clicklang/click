@@ -5,7 +5,7 @@ fn let_binding_chains_retain_shared_prefixes_beside_unrelated_locals() {
     for signed in [false, true] {
         let wrap = |value| {
             if signed {
-                ProgramValue::Int64(value)
+                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
             } else {
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
             }

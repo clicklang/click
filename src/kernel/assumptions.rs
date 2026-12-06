@@ -3859,6 +3859,13 @@ fn collect_cvalue_memory_loads(
                 seen_integers,
             )
         }
+        ProgramValue::Int64(word) => collect_shared_machine_root_memory_loads(
+            word.operand_root(),
+            current_memory,
+            loads,
+            Some(8),
+            seen_integers,
+        ),
         ProgramValue::UInt64(word) => collect_shared_machine_root_memory_loads(
             word.operand_root(),
             current_memory,
@@ -3866,15 +3873,13 @@ fn collect_cvalue_memory_loads(
             Some(8),
             seen_integers,
         ),
-        ProgramValue::Int64(term) | ProgramValue::Float64(term) => {
-            collect_bitvector_memory_loads_with_width(
-                term,
-                current_memory,
-                loads,
-                Some(8),
-                seen_integers,
-            )
-        }
+        ProgramValue::Float64(term) => collect_bitvector_memory_loads_with_width(
+            term,
+            current_memory,
+            loads,
+            Some(8),
+            seen_integers,
+        ),
         ProgramValue::Pointer(pointer) => collect_pointer_offset_memory_loads(
             &pointer.address().offset,
             current_memory,
@@ -12934,7 +12939,9 @@ mod dynamic_current_load_tests {
             pointer.clone(),
             crate::kernel::LoadKind::Int32,
         );
-        let value = Term::ProgramValue(ProgramValue::Int64(load.clone()).into());
+        let value = Term::ProgramValue(
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(load.clone())).into(),
+        );
         // A read named at a point reads its own kind's bytes: the wider
         // carrier around it reads no more memory.
         assert_eq!(
@@ -13179,14 +13186,18 @@ fn aliased_overflow_operands(
     let holds = |memory: &SharedMemory, pointer: &Address, variable: &Variable| match memory
         .known_value(pointer)
     {
-        Some(
-            ProgramValue::Int32(OldMachineTerm::RetainedVariable(held))
-            | ProgramValue::Int64(OldMachineTerm::RetainedVariable(held)),
-        ) => held.variable() == variable,
-        Some(ProgramValue::UInt64(held)) => matches!(
-            held.written_leaf(),
-            Some(crate::kernel::WrittenMachineLeaf::Variable(held)) if held == *variable
-        ),
+        Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(held))) => {
+            held.variable() == variable
+        }
+        Some(value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_))) => {
+            let (_, operand) = value
+                .written_integer_operand()
+                .expect("wide integer operand");
+            matches!(
+                operand.written_leaf(),
+                Some(crate::kernel::WrittenMachineLeaf::Variable(held)) if held == *variable
+            )
+        }
         _ => false,
     };
     if !same_cell

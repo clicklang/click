@@ -385,7 +385,9 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
         assert_eq!(*encoding, spelling);
         assert_eq!(operand, &root);
     }
-    let signed = ExecutionValue::Native(ProgramValue::Int64(read.clone().into_word()));
+    let signed = ExecutionValue::Native(ProgramValue::Int64(
+        crate::kernel::RetainedInt64::from_test_word(read.clone().into_word()),
+    ));
     let widened = execution_machine_cast(&signed, T::UInt64, IntegerCastMode::Modulo).unwrap();
     let KernelTermNode::MachineCast {
         operand,

@@ -21,7 +21,7 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
         }
         let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::conversion::convert_value(
-                ProgramValue::Int64(operand),
+                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(operand)),
                 MachineIntegerType::Int128,
             )
         });

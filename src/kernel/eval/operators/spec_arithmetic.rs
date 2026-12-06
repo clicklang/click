@@ -85,7 +85,7 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
         outcome: ExpressionOutcome::Value(match width {
             ScalarWidth::Int32 => ProgramValue::Int32(term),
             ScalarWidth::UInt32 => ProgramValue::UInt32(term),
-            ScalarWidth::Int64 => ProgramValue::Int64(term),
+            ScalarWidth::Int64 => ProgramValue::Int64(RetainedInt64::from_exact_word(term)?),
             ScalarWidth::UInt64 => unreachable!("retained logical UInt64 result"),
         }),
         facts: facts.clone(),
@@ -177,7 +177,7 @@ pub(in crate::kernel) fn apply_spec_rust_shift(
         let left = match left {
             // The previous shift already owns its written children. A
             // numeric re-import can export a cast inside that operation.
-            ProgramValue::Int64(word) => KernelTerm::written_machine_operand(format, word),
+            ProgramValue::Int64(word) => word.clone().into_operator_root(),
             ProgramValue::UInt64(word) => word.clone().into_operator_root(),
             _ => unreachable!("64-bit shift carrier"),
         };
@@ -337,7 +337,7 @@ fn apply_spec_shift_with_count_width(
         outcome: ExpressionOutcome::Value(match width {
             ScalarWidth::Int32 => ProgramValue::Int32(term),
             ScalarWidth::UInt32 => uint32(term),
-            ScalarWidth::Int64 => ProgramValue::Int64(term),
+            ScalarWidth::Int64 => ProgramValue::Int64(RetainedInt64::from_exact_word(term)?),
             ScalarWidth::UInt64 => unreachable!("retained logical UInt64 shift"),
         }),
         facts: facts.clone(),
@@ -480,13 +480,13 @@ mod tests {
         let values = [
             ProgramValue::Int32(OldMachineTerm::constant(8)),
             ProgramValue::UInt32(OldMachineTerm::uint32_constant(8)),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(8)),
+            ProgramValue::int64_literal(8),
             ProgramValue::uint64_literal(8),
         ];
         let counts = [
             ProgramValue::Int32(OldMachineTerm::constant(2)),
             ProgramValue::UInt32(OldMachineTerm::uint32_constant(2)),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(2)),
+            ProgramValue::int64_literal(2),
             ProgramValue::uint64_literal(2),
         ];
         for left in &values {
@@ -541,7 +541,9 @@ mod tests {
                 let wrap = |term| match format {
                     MachineIntegerType::Int32 => ProgramValue::Int32(term),
                     MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
-                    MachineIntegerType::Int64 => ProgramValue::Int64(term),
+                    MachineIntegerType::Int64 => {
+                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
+                    }
                     MachineIntegerType::UInt64 => {
                         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
                     }
@@ -674,7 +676,9 @@ mod tests {
             let wrap = |term| match format {
                 MachineIntegerType::Int32 => ProgramValue::Int32(term),
                 MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
-                MachineIntegerType::Int64 => ProgramValue::Int64(term),
+                MachineIntegerType::Int64 => {
+                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
+                }
                 MachineIntegerType::UInt64 => {
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
                 }

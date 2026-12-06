@@ -285,8 +285,15 @@ pub(crate) fn convert_value(
     // destination's format, 1 when it holds and 0 otherwise. It owes
     // nothing under either policy.
     if let ProgramValue::Bool(word) = &value {
-        if destination == MachineIntegerType::UInt64 {
-            return RetainedUInt64::from_boolean_word(word).map(ProgramValue::UInt64);
+        match destination {
+            MachineIntegerType::Int64 => {
+                return crate::kernel::RetainedInt64::from_boolean_word(word)
+                    .map(ProgramValue::Int64);
+            }
+            MachineIntegerType::UInt64 => {
+                return RetainedUInt64::from_boolean_word(word).map(ProgramValue::UInt64);
+            }
+            _ => {}
         }
         return ProgramValue::from_bitvector_term(
             destination.program_type(),
@@ -305,24 +312,29 @@ pub(crate) fn convert_value(
     }
     // Keep the typed conversion available to execution. Only this legacy
     // ProgramValue result boundary may explicitly write the other carriers.
-    if !wide && (source == MachineIntegerType::UInt64 || destination == MachineIntegerType::UInt64)
-    {
+    if !wide && (source.format().bits() == 64 || destination.format().bits() == 64) {
         let value = ExecutionValue::Native(value);
         if let Some(result) = crate::kernel::spec::execution_machine_cast(
             &value,
             destination,
             IntegerCastMode::Modulo,
         ) {
-            return if destination == MachineIntegerType::UInt64 {
-                RetainedUInt64::from_operator_result(result)
+            return match destination {
+                MachineIntegerType::Int64 => {
+                    crate::kernel::RetainedInt64::from_operator_result(result)
+                        .ok()
+                        .map(ProgramValue::Int64)
+                }
+                MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(result)
                     .ok()
-                    .map(ProgramValue::UInt64)
-            } else {
-                let word = result
-                    .written_machine_atom()
-                    .or_else(|| result.written_operator())
-                    .or_else(|| KernelTermExport::machine(&result).ok())?;
-                destination.value_from_term(word)
+                    .map(ProgramValue::UInt64),
+                _ => {
+                    let word = result
+                        .written_machine_atom()
+                        .or_else(|| result.written_operator())
+                        .or_else(|| KernelTermExport::machine(&result).ok())?;
+                    destination.value_from_term(word)
+                }
             };
         }
         let ExecutionValue::Native(value) = value else {
@@ -345,7 +357,9 @@ fn convert_written_value(
         // Compatibility callers still returning a legacy carrier can
         // request its written term. The retained execution cast never
         // reaches this branch.
-        MachineOperandView::Shared(root) => KernelTermExport::machine(root).ok()?,
+        MachineOperandView::Shared(root) => root
+            .written_shallow_machine_arithmetic()
+            .or_else(|| KernelTermExport::machine(root).ok())?,
     };
     // Root validation stays local even when an operand contains a large
     // legacy expression. Wide operands cannot reinterpret word nodes.

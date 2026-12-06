@@ -16,13 +16,14 @@ fn written_leaf_rewrite<'a>(
     move |leaf| rewrite_term(leaf, &written[0], &written[1])
 }
 
-fn rewrite_retained_uint64(
-    word: &RetainedUInt64,
+fn rewrite_retained_word64<const SIGNED: bool>(
+    word: &crate::kernel::primitives::RetainedWord64<SIGNED>,
     rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-) -> RetainedUInt64 {
+) -> crate::kernel::primitives::RetainedWord64<SIGNED> {
+    use crate::kernel::primitives::RetainedWord64;
     let root = word.operand_root();
     let Some(operand) =
-        SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
+        SharedMachineIntegerTerm::from_shared(RetainedWord64::<SIGNED>::FORMAT, root.clone())
     else {
         return word.clone();
     };
@@ -33,7 +34,7 @@ fn rewrite_retained_uint64(
     else {
         return word.clone();
     };
-    RetainedUInt64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
+    RetainedWord64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
 }
 
 fn rewrite_pointer_index<'a>(
@@ -1727,9 +1728,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::UInt8(term) => ProgramValue::UInt8(rewrite_term(term)),
             ProgramValue::UInt16(term) => ProgramValue::UInt16(rewrite_term(term)),
             ProgramValue::UInt32(term) => ProgramValue::UInt32(rewrite_term(term)),
-            ProgramValue::Int64(term) => ProgramValue::Int64(rewrite_term(term)),
+            ProgramValue::Int64(term) => {
+                ProgramValue::Int64(rewrite_retained_word64(term, rewrite_shared))
+            }
             ProgramValue::UInt64(term) => {
-                ProgramValue::UInt64(rewrite_retained_uint64(term, rewrite_shared))
+                ProgramValue::UInt64(rewrite_retained_word64(term, rewrite_shared))
             }
             ProgramValue::Int128(term) => ProgramValue::Int128(rewrite_term(term)),
             ProgramValue::UInt128(term) => ProgramValue::UInt128(rewrite_term(term)),
@@ -2697,10 +2700,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ProgramValue::UInt32(rewrite_leaf(value))
                             }
                             PureFunctionArgument::Value(ProgramValue::Int64(value)) => {
-                                ProgramValue::Int64(rewrite_leaf(value))
+                                ProgramValue::Int64(rewrite_retained_word64(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt64(value)) => {
-                                ProgramValue::UInt64(rewrite_retained_uint64(value, |word| {
+                                ProgramValue::UInt64(rewrite_retained_word64(value, |word| {
                                     rewrite_pointer_index(word, from, to)
                                 }))
                             }
@@ -4672,10 +4677,9 @@ mod tests {
             AddressOffset::constant(0),
         );
         let before = SymbolicMemory::new().with_block("integer-rewrite-retained_state", 8);
-        let after = before.clone().store(
-            pointer.clone(),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(9)),
-        );
+        let after = before
+            .clone()
+            .store(pointer.clone(), ProgramValue::int64_literal(9));
         let observe = |memory: SymbolicMemory| {
             IntegerTerm::from_machine(
                 MachineIntegerType::Int64,

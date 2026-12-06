@@ -1897,9 +1897,11 @@ impl EqualityGraph {
                     | ProgramValue::UInt16(t)
                     | ProgramValue::Int32(t)
                     | ProgramValue::UInt32(t)
-                    | ProgramValue::Int64(t)
                     | ProgramValue::Int128(t)
                     | ProgramValue::UInt128(t) => pending.push(Work::Machine(t)),
+                    ProgramValue::Int64(word) => {
+                        pending.push(Work::SharedMachine(word.operand_root()))
+                    }
                     ProgramValue::UInt64(word) => {
                         pending.push(Work::SharedMachine(word.operand_root()))
                     }

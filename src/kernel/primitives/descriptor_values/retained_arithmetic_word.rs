@@ -26,13 +26,14 @@ enum Key {
 
 impl RetainedArithmeticWord {
     pub(in crate::kernel::primitives) fn from_root(root: KernelTerm) -> Result<Self, KernelTerm> {
-        if root.ty() != &KernelType::Program(ProgramType::UInt64)
-            || !matches!(
-                root.node(),
-                KernelTermNode::MachineBinary { format, .. }
-                | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
-            )
-        {
+        if !matches!(
+            root.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        ) || !matches!(
+            root.node(),
+            KernelTermNode::MachineBinary { format, .. }
+            | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
+        ) {
             return Err(root);
         }
         Self::from_cast_source(root)

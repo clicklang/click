@@ -939,7 +939,9 @@ pub(crate) fn checked_cell_run_value(
         ProgramType::UInt8 => ProgramValue::UInt8(load),
         ProgramType::UInt16 => ProgramValue::UInt16(load),
         ProgramType::UInt32 => ProgramValue::UInt32(load),
-        ProgramType::Int64 => ProgramValue::Int64(load),
+        ProgramType::Int64 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::Int64, load);
+        }
         ProgramType::Int128 => ProgramValue::Int128(load),
         ProgramType::UInt64 => return checked_uint64_cell_run_value(load),
         ProgramType::UInt128 => ProgramValue::UInt128(load),

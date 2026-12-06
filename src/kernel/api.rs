@@ -295,16 +295,38 @@ pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
     ProgramValue::UInt32(bits.in_format32(crate::kernel::MachineIntegerType::UInt32))
 }
 
-/// A 64-bit value. A plain 32-bit constant, as `int64(-1)` writes, is widened
-/// to the 64-bit constant it denotes, sign-extended for `int64` and
-/// zero-extended for `uint64`, so the value's term has the value's width.
-pub fn int64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int64(match bits.into() {
-        literal_word if let Some(bits) = literal_word.written_word32_bits() => {
-            OldMachineTerm::int64_constant(i64::from(constant_u32(bits) as i32))
-        }
-        term => term,
-    })
+/// A written signed 64-bit value. A plain 32-bit literal is sign-extended,
+/// and a refused symbolic input is returned to its caller.
+pub fn int64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachineTerm> {
+    let bits = bits.into();
+    if let Some(literal) = bits.written_word32_bits() {
+        return Ok(ProgramValue::int64_literal(i64::from(
+            constant_u32(literal) as i32,
+        )));
+    }
+    crate::kernel::RetainedInt64::from_exact_word(bits.clone())
+        .map(ProgramValue::Int64)
+        .ok_or(bits)
+}
+
+#[test]
+fn int64_ingress_sign_extends_a_literal_and_refuses_a_wide_word() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let negative = int64(OldMachineTerm::constant(-1i32 as u32)).expect("a signed literal");
+    let (carrier, operand) = negative.written_integer_operand().unwrap();
+    assert_eq!(carrier, crate::kernel::MachineIntegerType::Int64);
+    assert_eq!(
+        operand.written_literal_bits(),
+        Some((carrier, u128::from(u64::MAX)))
+    );
+    let wide = OldMachineTerm::machine_constant(
+        crate::kernel::MachineIntegerConstant::from_bits(
+            crate::kernel::MachineIntegerType::UInt128.format(),
+            1u128 << 96,
+        )
+        .unwrap(),
+    );
+    assert_eq!(int64(wide.clone()), Err(wide));
 }
 
 /// A written unsigned 64-bit value. The original input is returned on refusal.
@@ -2083,10 +2105,8 @@ fn abstract_execution_state_for_join_across_with_policy(
                         &mut variables,
                         &mut budget,
                     )?)),
-                    ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
+                    ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
+                        .symbolic_value(join_variable(&mut variables, &mut budget)?),
                     ProgramType::UInt32 => uint32(OldMachineTerm::var(join_variable(
                         &mut variables,
                         &mut budget,

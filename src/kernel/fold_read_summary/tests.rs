@@ -573,7 +573,7 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
     let before = SymbolicMemory::new();
     let old = application(&before, &v, bv(LO), bv(HI));
     let last = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1));
-    let wide = ProgramValue::Int64(OldMachineTerm::int64_constant(0));
+    let wide = ProgramValue::int64_literal(0);
     // An eight-byte store at `v + 4*(hi - 1)` covers the last cell and the
     // endpoint cell. Nothing may separate it, even with `hi - 1 >= lo`.
     let after = before

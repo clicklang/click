@@ -1045,9 +1045,7 @@ impl AnnotationLowerer<'_> {
                     ProgramType::Int32 => {
                         ProgramValue::Int32(OldMachineTerm::constant(value as u32))
                     }
-                    ProgramType::Int64 => {
-                        ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
-                    }
+                    ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
                     _ => return Ok(SpecExpression::uint64_literal(value)),
                 }))
             }

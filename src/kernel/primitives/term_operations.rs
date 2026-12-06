@@ -3777,15 +3777,18 @@ impl ProgramType {
                     term.clone(),
                 )))
             }
-            (Self::UInt64, ProgramValue::Int64(term)) => wrap_exact_machine_value(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_from_int64(term.clone()),
-            ),
+            (Self::UInt64, ProgramValue::Int64(_)) => {
+                crate::kernel::machine_integer::conversion::convert_value(
+                    stored.clone(),
+                    MachineIntegerType::UInt64,
+                )
+            }
             (Self::Int64, ProgramValue::UInt64(_)) => {
                 let term = crate::kernel::spec::program_value_bitvector_term(stored)?;
-                Some(ProgramValue::Int64(OldMachineTerm::int64_from_uint64_bits(
-                    term,
-                )))
+                wrap_exact_machine_value(
+                    MachineIntegerType::Int64,
+                    OldMachineTerm::int64_from_uint64_bits(term),
+                )
             }
             _ => None,
         }
@@ -4028,10 +4031,15 @@ impl ProgramValue {
                     MachineOperandView::Shared(word.operand_root()),
                 ));
             }
+            Self::Int64(word) => {
+                return Some((
+                    MachineIntegerType::Int64,
+                    MachineOperandView::Shared(word.operand_root()),
+                ));
+            }
             Self::Int8(word)
             | Self::Int16(word)
             | Self::Int32(word)
-            | Self::Int64(word)
             | Self::Int128(word)
             | Self::UInt8(word)
             | Self::UInt16(word)
@@ -4346,7 +4354,7 @@ impl SharedPureApplication {
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.integer_address_operand()?.legacy_uint64_word()
+        self.integer_address_operand()?.legacy_word64()
     }
 }
 

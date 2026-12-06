@@ -480,7 +480,9 @@ fn logical_binary_with_right_format(
 fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
     match format {
         MachineIntegerType::Int32 => ProgramValue::Int32(value),
-        MachineIntegerType::Int64 => ProgramValue::Int64(value),
+        MachineIntegerType::Int64 => {
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
+        }
         MachineIntegerType::UInt32 => ProgramValue::UInt32(value),
         MachineIntegerType::UInt64 => {
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
@@ -684,7 +686,7 @@ mod tests {
                 if format == MachineIntegerType::Int32 {
                     ProgramValue::Int32(bits)
                 } else {
-                    ProgramValue::Int64(bits)
+                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits))
                 }
             };
             let constant = |n: i64| {

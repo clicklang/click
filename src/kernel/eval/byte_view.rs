@@ -453,9 +453,10 @@ pub(in crate::kernel) fn integer_cell_with_byte(
             crate::kernel::int16(bits as u16 as i16 as i32 as u32)
         }
         ProgramValue::Int64(term) => {
-            let (value, byte) = (term.int64_as_const()?, byte.as_const()?);
+            let operand = MachineOperandView::Shared(term.operand_root());
+            let (value, byte) = (operand.int64_constant()?, byte.as_const()?);
             let bits = (value as u64 & mask64) | (u64::from(byte & 0xFF) << shift);
-            ProgramValue::Int64(OldMachineTerm::int64_constant(bits as i64))
+            ProgramValue::int64_literal(bits as i64)
         }
         _ => return None,
     })

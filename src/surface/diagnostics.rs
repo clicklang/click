@@ -6750,10 +6750,10 @@ pub(super) fn describe_program_value(
             "u16",
         ),
         // A 64-bit constant already carries its suffix.
-        ProgramValue::Int64(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i64",
-        ),
+        value @ ProgramValue::Int64(_) => {
+            let (_, word) = value.written_integer_operand().expect("Int64 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i64")
+        }
         value @ ProgramValue::UInt64(_) => {
             let (_, word) = value.written_integer_operand().expect("UInt64 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u64")

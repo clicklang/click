@@ -2,17 +2,17 @@
 use super::*;
 use std::hash::{Hash, Hasher};
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::kernel::primitives) struct RetainedMatchWord {
     scrutinee: AlgebraicTerm,
     arms: Vec<Arm>,
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct Arm {
     variant: String,
     bindings: Vec<AlgebraicValue>,
-    body: RetainedUInt64,
+    body: WideWordProducer,
 }
 
 impl RetainedMatchWord {
@@ -69,7 +69,9 @@ impl RetainedMatchWord {
         }
     }
 
-    pub(super) fn from_root(root: &KernelTerm) -> Option<RetainedUInt64> {
+    pub(super) fn from_root<const SIGNED: bool>(
+        root: &KernelTerm,
+    ) -> Option<RetainedWord64<SIGNED>> {
         let KernelTermNode::Match(matched) = root.node() else {
             return None;
         };
@@ -92,11 +94,11 @@ impl RetainedMatchWord {
                         .iter()
                         .map(Self::declaration)
                         .collect::<Option<_>>()?,
-                    body: RetainedUInt64::from_exact_root(body)?,
+                    body: RetainedWord64::<SIGNED>::from_exact_root(body)?.0,
                 })
             })
             .collect::<Option<_>>()?;
-        Some(RetainedUInt64(UInt64Producer::Atom(
+        Some(RetainedWord64(WideWordProducer::Atom(
             root.clone(),
             ExactWrittenKey::Match(std::sync::Arc::new(Self { scrutinee, arms })),
         )))
@@ -108,5 +110,16 @@ impl Hash for RetainedMatchWord {
         Self::RANK.hash(state);
         self.scrutinee.hash(state);
         self.arms.hash(state);
+    }
+}
+
+impl std::fmt::Debug for RetainedMatchWord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RetainedMatchWord")
+            .field(
+                "variants",
+                &self.arms.iter().map(|arm| &arm.variant).collect::<Vec<_>>(),
+            )
+            .finish()
     }
 }

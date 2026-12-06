@@ -8,31 +8,36 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(in crate::kernel::primitives) struct RetainedConditionalWord {
     guard: StoredConditionTerm,
-    arms: [RetainedUInt64; 2],
+    arms: [WideWordProducer; 2],
 }
 
 impl RetainedConditionalWord {
     pub(in crate::kernel::primitives) const RANK: isize = 4;
 
-    fn key(
+    fn key<const SIGNED: bool>(
         root: KernelTerm,
         guard: StoredConditionTerm,
-        arms: [RetainedUInt64; 2],
-    ) -> RetainedUInt64 {
-        RetainedUInt64(UInt64Producer::Atom(
+        arms: [RetainedWord64<SIGNED>; 2],
+    ) -> RetainedWord64<SIGNED> {
+        RetainedWord64(WideWordProducer::Atom(
             root,
-            ExactWrittenKey::Conditional(Arc::new(Self { guard, arms })),
+            ExactWrittenKey::Conditional(Arc::new(Self {
+                guard,
+                arms: arms.map(|arm| arm.0),
+            })),
         ))
     }
 
-    fn of(word: &RetainedUInt64) -> Option<&Arc<Self>> {
-        match &word.0 {
-            UInt64Producer::Atom(_, ExactWrittenKey::Conditional(key)) => Some(key),
+    fn of(word: &WideWordProducer) -> Option<&Arc<Self>> {
+        match word {
+            WideWordProducer::Atom(_, ExactWrittenKey::Conditional(key)) => Some(key),
             _ => None,
         }
     }
 
-    pub(super) fn from_written(word: OldMachineTerm) -> Option<RetainedUInt64> {
+    pub(super) fn from_written<const SIGNED: bool>(
+        word: OldMachineTerm,
+    ) -> Option<RetainedWord64<SIGNED>> {
         enum Task {
             Word(OldMachineTerm),
             Finish(StoredConditionTerm),
@@ -47,7 +52,8 @@ impl RetainedConditionalWord {
                     then_term,
                     else_term,
                 }) => {
-                    if !RetainedUInt64::accepts_boolean_guard(&condition.kernel_operand()) {
+                    if !RetainedWord64::<SIGNED>::accepts_boolean_guard(&condition.kernel_operand())
+                    {
                         return None;
                     }
                     pending.extend([
@@ -56,12 +62,12 @@ impl RetainedConditionalWord {
                         Task::Word(*then_term),
                     ]);
                 }
-                Task::Word(word) => values.push(RetainedUInt64::from_exact_word(word)?),
+                Task::Word(word) => values.push(RetainedWord64::<SIGNED>::from_exact_word(word)?),
                 Task::Finish(guard) => {
-                    let no: RetainedUInt64 = values.pop()?;
-                    let yes: RetainedUInt64 = values.pop()?;
+                    let no: RetainedWord64<SIGNED> = values.pop()?;
+                    let yes: RetainedWord64<SIGNED> = values.pop()?;
                     let root = KernelTerm::machine_if_shared(
-                        MachineIntegerType::UInt64,
+                        RetainedWord64::<SIGNED>::FORMAT,
                         [
                             guard.kernel_operand(),
                             yes.operand_root().clone(),
@@ -75,7 +81,9 @@ impl RetainedConditionalWord {
         values.pop()
     }
 
-    pub(super) fn from_root(root: &KernelTerm) -> Option<RetainedUInt64> {
+    pub(super) fn from_root<const SIGNED: bool>(
+        root: &KernelTerm,
+    ) -> Option<RetainedWord64<SIGNED>> {
         let mut pending = vec![(root, false)];
         let mut admitted = HashMap::new();
         while let Some((term, ready)) = pending.pop() {
@@ -87,11 +95,11 @@ impl RetainedConditionalWord {
                 arguments: [condition, yes, no],
             } = term.node()
             else {
-                admitted.insert(term.id(), RetainedUInt64::from_exact_root(term)?);
+                admitted.insert(term.id(), RetainedWord64::<SIGNED>::from_exact_root(term)?);
                 continue;
             };
             if !ready {
-                if !RetainedUInt64::accepts_boolean_guard(condition) {
+                if !RetainedWord64::<SIGNED>::accepts_boolean_guard(condition) {
                     return None;
                 }
                 pending.extend([(term, true), (no, false), (yes, false)]);

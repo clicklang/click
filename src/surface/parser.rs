@@ -20679,9 +20679,9 @@ fn struct_byte_stride(index: ProgramExpression, width: u32) -> ProgramExpression
             pointee_constant: false,
             explicit_qualification: false,
         }),
-        Box::new(ProgramExpression::value(crate::kernel::int64(
-            crate::kernel::OldMachineTerm::int64_constant(i64::from(width)),
-        ))),
+        Box::new(ProgramExpression::value(
+            crate::kernel::ProgramValue::int64_literal(i64::from(width)),
+        )),
     )
 }
 
