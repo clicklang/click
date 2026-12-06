@@ -211,6 +211,15 @@ impl TypeScope for SpecElaborationContext {
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope
     }
+    /// A local of the state this context reads, as the declarations' scope
+    /// answers it: an object local's declared type, or the type of the
+    /// value a held-value local keeps in memory.
+    fn point_local_type(&self, name: &str) -> Option<ProgramType> {
+        let state = self.reference_state.as_ref()?;
+        state
+            .local_object_type(name)
+            .or_else(|| state.locals().held_value_local(name).map(|(ty, _)| ty))
+    }
     fn contract_exception_type(&self) -> Option<ProgramType> {
         self.values
             .contains_key("exception")

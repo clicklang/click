@@ -1871,7 +1871,8 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// `match` over an arm binding outside its arm is refused with its
 /// scrutinee. A rewrite that substitutes `to_integer(..)` into a C index is
 /// refused, as lowering refuses the call there. An application over an arm
-/// binding outside its arm is refused with that argument.
+/// binding outside its arm is refused with that argument. Under `at` a
+/// point's local is typed from its state in the lowering context too.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1902,6 +1903,8 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "loop_decreases_model_function_must_decrease.md",
         "unmarked_count_lemmas.click",
         "stdlib_list_length_rejects_successor.md",
+        "a_maintain_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md",
+        "a_rewritten_field_read_is_named_as_its_rewritten_source_lowers.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
