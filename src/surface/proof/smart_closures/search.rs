@@ -10020,7 +10020,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let Some(equivalence @ Proposition::And(_, reverse)) = unfolded.added_facts().first() else {
+        let Some(equivalence @ Proposition::And(_, reverse)) = unfolded.added_facts().first()
+        else {
             return Ok(None);
         };
         let Proposition::Implies(body, _) = reverse.as_ref() else {
