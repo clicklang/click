@@ -2632,7 +2632,8 @@ fn narrow_read_over_write_borrows_the_logged_producer() {
             .written_read(kind)
             .into_word();
         record_read_access_width(&selected, &source, kind, ty.byte_width());
-        let cell_value = crate::kernel::wrap_exact_machine_value(carrier, original.clone());
+        let cell_value = crate::kernel::wrap_exact_machine_value(carrier, original.clone())
+            .expect("registered narrow read at its written carrier");
         let state = initial.clone().with_memory(
             initial
                 .memory()
