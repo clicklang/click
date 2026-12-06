@@ -140,7 +140,7 @@ impl TermRewrite<'_> {
         let KernelTermNode::Match(matched) = root.node() else {
             return None;
         };
-        let value = Self::empty().reduce_retained_match(matched).ok()??;
+        let value = Self::reduce_constructor_match(matched)?;
         KernelTermExport::default().integer(&value).ok()
     }
 
