@@ -2954,6 +2954,14 @@ field with an explicit named contract fact can be called abstractly; the fact
 is associated with that exact loaded pointer rather than all fields of the
 same signature.
 
+In a contract or `have`, `&f` for a C function `f` that no parameter or local
+in scope shadows has `f`'s declared function-pointer type, the type the
+program's own `&f` takes when a typed field receives it. So
+`have &compare == table->compare` compares it with the field that holds it.
+
+<!-- verified-example: mdtests/a_contract_function_address_has_its_declared_type.md -->
+<!-- verified-example: mdtests/a_contract_function_address_names_only_that_function.md -->
+
 Struct values are supported for a deliberately smaller shape: every field must
 be `bool`, `int8`, `int16`, `int32`, `uint8`, `uint16`, `uint32`, `int64`, `uint64`, `float`, `double`, a named enum field, a modeled data
  pointer, a modeled function pointer, a fixed-dimensional array of modeled

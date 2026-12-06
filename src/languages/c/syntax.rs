@@ -21215,6 +21215,25 @@ fn function_pointer_signature_from_header(header: &CFunctionHeader) -> CallbackI
     )
 }
 
+/// The function-pointer signature `&name` has in C, from the function's
+/// declaration: what the program's own `&name` is converted to wherever a
+/// typed pointer receives it. `None` when the program cannot take the address
+/// (a variadic, returns-twice or `error`-attributed function) or its
+/// signature uses a type the kernel does not model.
+pub(crate) fn function_address_signature(
+    header: &CFunctionHeader,
+) -> Option<crate::kernel::CallbackSignature> {
+    if header.variadic || header.returns_twice || header.compile_time_error {
+        return None;
+    }
+    let InterfaceType::FunctionPointer(signature) =
+        function_pointer_type(&function_pointer_signature_from_header(header))
+    else {
+        unreachable!("a function pointer type");
+    };
+    (signature != crate::kernel::CallbackSignature::UNSPECIFIED).then_some(signature)
+}
+
 fn function_pointer_type(signature: &CallbackInterface) -> InterfaceType {
     InterfaceType::FunctionPointer(
         crate::kernel::ProgramType::qualified_function_pointer_signature(

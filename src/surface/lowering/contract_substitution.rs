@@ -4944,7 +4944,9 @@ fn c_unary_c_form(
     operand: impl FnOnce() -> Option<ProgramExpression>,
 ) -> Option<ProgramExpression> {
     match op {
-        CUnaryOp::FunctionAddress(key) => Some(ProgramExpression::FunctionAddress(key.clone())),
+        CUnaryOp::FunctionAddress { key, signature } => {
+            Some(crate::surface::c_unary::function_address(key, *signature))
+        }
         op => Some(op.apply(operand()?)),
     }
 }

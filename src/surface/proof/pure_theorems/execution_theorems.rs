@@ -94,7 +94,12 @@ pub(super) fn verify_execution_theorem(
     }
     let callback = match concrete_callee {
         Some(callee) => {
-            if callee != execution.callback {
+            // The address names its function by execution name, the
+            // declaration by source spelling: compare the functions.
+            let predicates = &spec_definitions.predicates;
+            if predicates.function_execution_name(callee)
+                != predicates.function_execution_name(&execution.callback)
+            {
                 return Err(error("the conclusion must describe the executed function"));
             }
             if !theorem.parameters().is_empty() {
