@@ -402,18 +402,21 @@ pub const CRASH_CONTAINMENT_TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// the corpus raises it with `--work-limit`.
 pub const DEFAULT_VERIFY_WORK_LIMIT: usize = 50_000_000;
 
-/// Deterministic whole-run work budget of one `click expand` invocation:
-/// generating the expansion and checking the generated certificate. The
-/// largest expansion `click audit` measured on 2026-09-26 (base `8a223dd2`)
-/// was under half a million units; the budget leaves 100x.
-pub const DEFAULT_EXPANSION_WORK_LIMIT: usize = 50_000_000;
+/// Deterministic work budget of each phase of one `click expand`
+/// invocation: generating the expansion, and separately checking the
+/// generated certificate. Each is `click verify`'s budget: finding a proof
+/// fits the budget a verification gets, and the expanded proof is valid
+/// within that budget on its own. The largest expansion `click audit`
+/// measured on 2026-09-26 (base `8a223dd2`) was under half a million units.
+pub const DEFAULT_EXPANSION_WORK_LIMIT: usize = DEFAULT_VERIFY_WORK_LIMIT;
 
 /// The two bounds a command-line tool puts on one run: the deterministic
 /// work budget, which is the verdict, and the wall-clock crash-containment
 /// bound, which only stops a hung run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunLimits {
-    /// Deterministic work units the whole run may spend (`--work-limit`).
+    /// Deterministic work units the whole run may spend (`--work-limit`),
+    /// or, under [`with_phased_run_limits`], each phase may spend.
     pub work: usize,
     /// Wall-clock crash-containment bound (`--time-limit`).
     pub time: Duration,
@@ -442,18 +445,56 @@ impl RunLimits {
 /// verifier's own message, that containment stopped the run and that this is
 /// not a verdict about the proof.
 ///
-/// This is the only route by which a shipped tool installs a wall-clock
-/// bound; `tests/documentation.rs` enforces that.
+/// This and [`with_phased_run_limits`] are the only routes by which a
+/// shipped tool installs a wall-clock bound; `tests/documentation.rs`
+/// enforces that.
 pub fn with_run_limits<R>(
     tool: &str,
     limits: RunLimits,
     operation: impl FnOnce() -> Result<R, String>,
 ) -> Result<R, String> {
+    run_with_limits(tool, limits, false, operation)
+}
+
+/// Runs a command whose phases are budgeted separately as
+/// [`with_run_limits`] runs one operation, except that `limits.work` is not
+/// one whole-run budget: each phase spends at most `limits.work` under
+/// [`within_phase_work_limit`], and its exhaustion names the phase. The
+/// wall-clock containment bound still covers the whole command.
+pub fn with_phased_run_limits<R>(
+    tool: &str,
+    limits: RunLimits,
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    run_with_limits(tool, limits, true, operation)
+}
+
+/// Runs one phase of a [`with_phased_run_limits`] command under its own
+/// deterministic work budget of `work` units.
+pub fn within_phase_work_limit<R>(
+    phase: &'static str,
+    work: usize,
+    operation: impl FnOnce() -> R,
+) -> R {
+    crate::instrumentation::with_phase_work_limit(phase, work, operation)
+}
+
+fn run_with_limits<R>(
+    tool: &str,
+    limits: RunLimits,
+    phased: bool,
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
     let started = std::time::Instant::now();
-    let (result, exhausted) = within_run_limits(limits, || {
+    let bounded = || {
         let result = operation();
         (result, crate::instrumentation::exhausted_run_work_context())
-    });
+    };
+    let (result, exhausted) = if phased {
+        within_containment_bound(limits.time, bounded)
+    } else {
+        within_run_limits(limits, bounded)
+    };
     let elapsed = started.elapsed();
     match result {
         Err(message) if elapsed >= limits.time => Err(format!(

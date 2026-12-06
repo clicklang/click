@@ -1214,10 +1214,13 @@ The budgets are:
 
 - the per-class tactic budgets, `TacticWorkLimits::default` (below);
 - the whole-run budget of one `click verify` or `click profile` target
-  (`click::cli::DEFAULT_VERIFY_WORK_LIMIT`, `--work-limit`) and of one
-  `click expand` (`DEFAULT_EXPANSION_WORK_LIMIT`), installed by
+  (`click::cli::DEFAULT_VERIFY_WORK_LIMIT`, `--work-limit`), installed by
   `click::cli::with_run_limits`, which also counts driver, certification,
-  and lowering work outside any tactic; and
+  and lowering work outside any tactic;
+- the two phase budgets of one `click expand`, generation and checking, each
+  `DEFAULT_EXPANSION_WORK_LIMIT` (`--work-limit`, equal to the verify
+  budget), installed by `click::cli::within_phase_work_limit` under
+  `click::cli::with_phased_run_limits`; and
 - `click audit`'s per-phase budgets.
 
 Wall clock survives in two roles only. It is reported information: profile

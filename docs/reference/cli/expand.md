@@ -25,8 +25,9 @@ usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <
 
 Replace the following:
 
-- `UNITS`: the whole command's deterministic work budget; the default is
-  `50000000`.
+- `UNITS`: the deterministic work budget of each of the command's two
+  phases, generating the expansion and checking it; the default is
+  `50000000`, `click verify`'s budget.
 - `DURATION`: the whole command's wall-clock crash-containment bound; the
   default is `10m`.
 - `PATH`: a path beside the input for the complete rewritten sidecar or mdtest.
@@ -183,7 +184,7 @@ selected type instance; expansion preserves the generic declaration.
 | Option | Meaning |
 | --- | --- |
 | `--claim LABEL` | Expand all smart tactics in one named claim, including one loop phase, instead of selecting a tactic by location. `--claim PATH:LINE[:COLUMN]` names the innermost claim whose clause or proof covers that line of the target. |
-| `--work-limit UNITS` | Set the deterministic work budget of the whole command, generating the expansion and checking it. The default is `50000000`. |
+| `--work-limit UNITS` | Set the deterministic work budget of each phase. Generating the expansion (reading the inputs, selecting the tactic and finding its certificate) and checking the generated proof are charged to separate budgets of `UNITS` each: finding a proof fits the budget a verification gets, and the expanded proof is valid within that budget on its own. A budget that runs out fails the command with `work limit reached:` and names its phase, `the expansion generation phase` or `the expansion check phase`. The default is `50000000`, `click verify`'s. |
 | `--time-limit DURATION` | Set the wall-clock crash-containment bound of the whole command. The default is `10m`. It stops a hung or CPU-starved run and is not a verdict about the proof; smart search inside the expansion is bounded by its deterministic smart work budget, not by a clock. |
 | `--output PATH` | Write the complete verified rewrite in the input's directory. |
 | `--in-place` | Atomically replace the input only after verification succeeds. |
