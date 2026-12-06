@@ -11774,7 +11774,7 @@ fn synthesize_surface_pointer_expression_routes(
     }
     // A call's prepared parameter object is `R.parameter(name)`, which
     // lowers to the object's address as an aggregate local does.
-    if let Some(object) = prepared_parameter_object(pointer) {
+    if let Some(object) = prepared_parameter_place(pointer) {
         return Some(object);
     }
     if matches!(pointer.offset.view(), OffsetView::Constant(0))
@@ -12771,6 +12771,21 @@ fn surface_algebraic_type(
             .collect::<Result<_, _>>()
             .ok()?,
     })
+}
+
+/// A place in a call's prepared parameter object: the object's
+/// `R.parameter(name)`, a constant number of bytes in. The spelling names the
+/// object by its introduction, so it reads no state and is never wrapped in
+/// `old(...)`.
+fn prepared_parameter_place(pointer: &Address) -> Option<SyntaxTerm> {
+    let OffsetView::Constant(bytes) = pointer.offset.view() else {
+        return None;
+    };
+    let object = prepared_parameter_object(&pointer.with_offset(AddressOffset::constant(0)))?;
+    if bytes == 0 {
+        return Some(object);
+    }
+    synthesize_byte_offset(object, u32::try_from(bytes).ok()?)
 }
 
 /// A call's prepared parameter object, by its address: the call's
