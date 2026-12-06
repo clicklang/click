@@ -109,7 +109,7 @@ bare `PATH:LINE:COLUMN` that `--claim` takes):
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
-| `lowering: ...` | on an `unlowered` record, the first line of the error lowering the raised form reported: the step and its cause |
+| `lowering: ...` | on an `unlowered` record, the error lowering the raised form reported, every line joined by ` / `: the step, its cause, and any condition left unestablished. Reasons are recorded whole; the rendered fact, raised and lowered fields are cut at 300 characters |
 | `unspelled: <sort> <constructor>` | on an `unraised` record no other reason explains, the innermost term the raiser failed to spell on the chain that failed: its sort (`proposition`, `term`, `machine`, `integer`, `bool`, `algebraic`, `pointer`) and kernel constructor, such as `unspelled: machine IntegerAddress`; a proposition names its census kind, such as `unspelled: proposition condition:Compare(int32 <=)`, when no term in it failed |
 
 Count them over a run with, for example,
