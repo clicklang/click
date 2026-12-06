@@ -1850,13 +1850,16 @@ fn sidecar_fixtures_propagate_verification_errors() {
 }
 
 /// Each fixture's proof names a value elaboration once left untyped, and now
-/// types from where it is read. A proof's binder is cited only in its scope.
-/// A local is typed from the frontier's state: `&result` inside its own
-/// initializer, `&saved`, and a C++ reference whose carrier only that state
-/// holds. A call's by-value parameter is typed from its recorded object and
-/// layout, as is the pointer field read through it.
+/// types from where it is read, or refuses with lowering's reason. A proof's
+/// binder is cited only in its scope. A local is typed from the frontier's
+/// state: `&result` inside its own initializer, `&saved`, and a C++
+/// reference whose carrier only that state holds. A call's by-value
+/// parameter is typed from its recorded object and layout, as is the pointer
+/// field read through it. A `let` of a pure call's pointer steps by that
+/// pointer's pointee. An invalid `count` pattern and saved memory over a
+/// non-pointer base are refused.
 #[test]
-fn proof_clauses_naming_frontier_locals_and_call_parameters_are_typed() {
+fn fixed_proof_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for name in [
         "loop_otherwise_proof_steps.md",
@@ -1867,6 +1870,10 @@ fn proof_clauses_naming_frontier_locals_and_call_parameters_are_typed() {
         "uint32_pointer_fields_survive_by_value_copies.md",
         "saved_copied_parameter_pointers_retain_their_element_width.md",
         "copied_parameter_pointer_definedness_round_trips.md",
+        "resource_child_pure_arguments.md",
+        "resource_child_pure_arguments_recursive.md",
+        "modeled_pthread_counted_pending_wildcard.md",
+        "saved_memory_nonpointer_base_is_refused.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) =

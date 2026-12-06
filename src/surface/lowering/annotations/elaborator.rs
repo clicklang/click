@@ -748,7 +748,15 @@ impl Elaborator<'_> {
                 .as_ref()
                 .and_then(ClickType::interface_type)
                 .and_then(|ty| ty.to_kernel_type().pointee_type())
-                .or_else(|| self.pointee_element_type(value, typing)),
+                .or_else(|| self.pointee_element_type(value, typing))
+                // A value such as a pure call's pointer result steps by the
+                // pointee of the type it elaborates at.
+                .or_else(|| {
+                    self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                        .as_ref()
+                        .and_then(ClickType::interface_type)
+                        .and_then(|ty| ty.to_kernel_type().pointee_type())
+                }),
             // A call's result steps by its recorded pointer's pointee:
             // `statement(0).call(make, 0).result[1]` for a `uint8 *` result
             // reads the byte at offset 1.
