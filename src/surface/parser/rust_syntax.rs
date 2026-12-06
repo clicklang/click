@@ -841,6 +841,21 @@ impl Parser {
                 None, impl_type, method,
             ));
         };
+        Ok(self
+            .rust_imported_inherent_method(impl_type, method)?
+            .unwrap_or_else(|| {
+                crate::languages::rust::names::inherent_method_name(Some(module), impl_type, method)
+            }))
+    }
+
+    /// The imported function that is inherent method `method` of the type
+    /// named `impl_type`, whatever module its `impl` block is in; none when
+    /// the import has no such method.
+    fn rust_imported_inherent_method(
+        &self,
+        impl_type: &str,
+        method: &str,
+    ) -> Result<Option<String>, ClickError> {
         let suffix =
             crate::languages::rust::names::inherent_method_name(Some(""), impl_type, method);
         let methods = self.rust_inherent_methods.get_or_init(|| {
@@ -856,16 +871,29 @@ impl Parser {
             methods
         });
         match methods.get(&suffix) {
-            Some(Some(name)) => Ok(name.clone()),
+            Some(Some(name)) => Ok(Some(name.clone())),
             Some(None) => Err(self.error(format!(
                 "the import has more than one method `{method}` of this type"
             ))),
-            None => Ok(crate::languages::rust::names::inherent_method_name(
-                Some(module),
-                impl_type,
-                method,
-            )),
+            None => Ok(None),
         }
+    }
+
+    /// The function a non-generic Rust path names, as an `impl` header
+    /// resolves it: `crate_name::Type::method` is the type's inherent
+    /// method when the import has one, and any other path is the item at
+    /// that path. Rust keeps modules and types in one namespace, so the
+    /// path's parent names a type or a module, never both.
+    fn rust_path_function(&self, path: &[String]) -> Result<String, ClickError> {
+        if let [parent @ .., _, method] = path
+            && !parent.is_empty()
+        {
+            let impl_type = trait_instance_name(&path[..path.len() - 1], &[]);
+            if let Some(name) = self.rust_imported_inherent_method(&impl_type, method)? {
+                return Ok(name);
+            }
+        }
+        Ok(trait_instance_name(path, &[]))
     }
 
     /// A Rust path, `name` or `crate_name::module::name`, as its segments.
@@ -980,7 +1008,7 @@ impl Parser {
                 return self.rust_inherent_method(module.as_deref(), &impl_type, &method);
             }
             if self.peek() != Some(&Token::ColonColon) {
-                return Ok(trait_instance_name(&path, &[]));
+                return self.rust_path_function(&path);
             }
             self.position += 1;
             path.push(self.expect_ident("called function")?);
@@ -1067,7 +1095,11 @@ impl Parser {
             let written = format!("{}::<{}>::{method}", path.join("::"), arguments.join(", "));
             return Ok((callee, Some(written)));
         }
-        let callee = trait_instance_name(&path, &arguments);
+        let callee = if arguments.is_empty() {
+            self.rust_path_function(&path)?
+        } else {
+            trait_instance_name(&path, &arguments)
+        };
         let written = if !arguments.is_empty() {
             Some(format!("{}<{}>", path.join("::"), arguments.join(", ")))
         } else {

@@ -1,0 +1,17 @@
+{
+  "units": {
+    "borrow": {
+      "language": "rust",
+      "sources": {
+        "borrow.rs": {}
+      },
+      "crate": {
+        "name": "calls",
+        "edition": "2021",
+        "features": [],
+        "roots": ["calls::free_run", "calls::Acc::run"],
+        "files": ["borrow.rs"]
+      }
+    }
+  }
+}
