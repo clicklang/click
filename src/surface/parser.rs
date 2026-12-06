@@ -20702,6 +20702,7 @@ mod tactic_classification_tests {
     /// declaring one supplied binder `cell`, and a held instance `c`.
     const FORM_INSTANCES: &[(&str, &str)] = &[
         ("mark", "mark name;"),
+        ("point-let", "let name = statement(0).entry;"),
         ("step", "step();"),
         ("step-result", "let { result: value } = step();"),
         ("step-contract", "step(Plain);"),
