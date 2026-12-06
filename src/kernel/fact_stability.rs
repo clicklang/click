@@ -163,54 +163,13 @@ pub(crate) fn shadow<T>(lower: impl FnOnce() -> T) -> T {
 }
 
 /// Whether two lowered propositions are the same term up to the names of
-/// bound variables, the equality both lowering audits use.
+/// bound variables, the equality both lowering audits use. The alpha
+/// identity key renumbers every binder it scopes, quantifier, fold or match
+/// arm, and keeps free variables, sorts and reads exact.
 pub(crate) fn same_up_to_binders(left: &Proposition, right: &Proposition) -> bool {
     left == right
         || crate::kernel::api::contract_certification::propositions_alpha_equivalent(left, right)
-        || (has_retained_machine_fold_comparison(left)
-            && has_retained_machine_fold_comparison(right)
-            && crate::kernel::proof::propositions_are_alpha_equal(left, right))
-        || same_integer_equality_alpha(left, right)
-        || same_int32_fold_equality(left, right)
-}
-
-// A checked call postcondition may retain the same integer equality with
-// different shared-term IDs after its source spelling is lowered again.
-// The state-aware alpha key still compares free variables, sorts, and reads.
-pub(crate) fn same_integer_equality_alpha(left: &Proposition, right: &Proposition) -> bool {
-    use crate::kernel::IntegerComparisonOperator::Equal;
-    matches!(left.written_integer_comparison(), Some((Equal, _, true)))
-        && matches!(right.written_integer_comparison(), Some((Equal, _, true)))
-        && crate::kernel::proof::propositions_are_alpha_equal(left, right)
-}
-
-fn same_int32_fold_equality(left: &Proposition, right: &Proposition) -> bool {
-    use crate::kernel::machine_integer::comparison::int32_fold_equality;
-    let (
-        Proposition::ConditionIs(left_condition, left_truth),
-        Proposition::ConditionIs(right_condition, right_truth),
-    ) = (left, right)
-    else {
-        return false;
-    };
-    left_truth == right_truth
-        && int32_fold_equality(left_condition.producer_view()).is_some()
-        && int32_fold_equality(right_condition.producer_view()).is_some()
-        && crate::kernel::proof::propositions_are_alpha_equal(left, right)
-}
-
-// The structural fold spelling introduces fresh binder IDs. Use the
-// state-aware alpha key for the comparison, preserving free variables and
-// the identity of any loads.
-fn has_retained_machine_fold_comparison(proposition: &Proposition) -> bool {
-    use crate::kernel::IntegerTerm;
-    let Some((_, operands, _)) = proposition.written_integer_comparison() else {
-        return false;
-    };
-    operands.iter().any(|operand| {
-        matches!(operand.as_ref(), IntegerTerm::Machine(machine)
-            if machine.shared_operand().is_some_and(|root| root.has_machine_folds()))
-    })
+        || crate::kernel::proof::propositions_are_alpha_equal(left, right)
 }
 
 /// Records `site` when its lowering under facts differs from its fact-free

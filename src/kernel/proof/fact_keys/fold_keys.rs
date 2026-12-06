@@ -233,7 +233,30 @@ impl RetainedIntegerKey {
                 name: name.clone(),
                 arguments: self.arguments(arguments, bindings, next_binder)?,
             },
-            // The native alpha key refuses algebraic matches too.
+            Node::Match(matched) if matched.result_type == KernelType::Integer => {
+                let mut export = KernelTermExport::default();
+                let scrutinee = match_keys::retained_scrutinee(matched, &mut export)?;
+                AlphaIntegerNode::AlgebraicMatch {
+                    scrutinee: Box::new(alpha_algebraic_key_with_bindings::<false>(
+                        &scrutinee,
+                        bindings,
+                        next_binder,
+                    )?),
+                    arms: match_keys::scoped_arms(
+                        matched
+                            .arms
+                            .iter()
+                            .zip(&matched.arguments[1..])
+                            .map(|(arm, body)| {
+                                (arm.variant.as_str(), arm.bindings.as_slice(), body)
+                            }),
+                        |binding| match_keys::retained_declaration(binding, &mut export),
+                        |body, bindings, next_binder| self.node(body, bindings, next_binder),
+                        bindings,
+                        next_binder,
+                    )?,
+                }
+            }
             _ => return None,
         };
         let index = self.nodes.len();

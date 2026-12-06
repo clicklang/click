@@ -263,13 +263,6 @@ pub(crate) fn retains_int32_match(
 /// Select a machine equality over a retained int32 fold or its immediate sum.
 /// Surface raises these operands as explicit Integer observations because
 /// direct machine comparison syntax retains a different comparison node.
-pub(crate) fn int32_fold_equality(
-    condition: BooleanOperandView<'_>,
-) -> Option<[crate::kernel::MachineOperandView<'_>; 2]> {
-    let (format, relation, operands) = condition.comparison()?;
-    int32_fold_equality_operands(format, relation, operands)
-}
-
 pub(crate) fn int32_fold_equality_operands(
     format: MachineIntegerType,
     relation: CompareRelation,

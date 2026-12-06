@@ -883,6 +883,48 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A fact whose fold or match arm binds other variables than the fact
+    /// it raises from, a contract's fold re-lowered in a proof or an
+    /// unfolded definition's arms, is the same term up to those binders.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 7.3s alone in a debug build"]
+    fn fold_and_match_arm_binders_round_trip_up_to_their_variables() {
+        for (name, text) in [
+            (
+                "integer_sum_range_fold.md",
+                include_str!("../../../mdtests/integer_sum_range_fold.md"),
+            ),
+            (
+                "stdlib_list_length_rejects_successor.md",
+                include_str!("../../../mdtests/stdlib_list_length_rejects_successor.md"),
+            ),
+        ] {
+            let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
+            let sources = fixture
+                .c_sources
+                .iter()
+                .map(|(name, source)| (name.as_str(), source.as_str()))
+                .collect::<Vec<_>>();
+            let lines = capture(|| {
+                let _ = crate::surface::verify_c_sources(
+                    fixture.click_source.as_deref().unwrap(),
+                    &sources,
+                );
+            });
+            let rows = lines
+                .iter()
+                .map(|line| line.split('\t').collect::<Vec<_>>())
+                .filter(|fields| fields[7].contains(".fold(") || fields[7].contains("match "))
+                .collect::<Vec<_>>();
+            assert!(!rows.is_empty(), "{name}: {lines:#?}");
+            assert!(
+                rows.iter().all(|fields| fields[0] == "same"),
+                "{name}: {rows:#?}"
+            );
+        }
+    }
+
     /// A quantifier raises with the name it was written with, `forall (k:
     /// int32)`, rather than a generated `binder(N)`, when nothing its body
     /// names is spelled `k`; the named form still lowers back to the fact.

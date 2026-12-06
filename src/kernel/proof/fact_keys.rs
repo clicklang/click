@@ -1077,6 +1077,12 @@ enum AlphaAlgebraicKey {
         algebraic_type: crate::kernel::AlgebraicType,
         carrier: AlphaBitvectorKey,
     },
+    /// An algebraic-valued match, each arm keyed under its own binders.
+    Match {
+        algebraic_type: crate::kernel::AlgebraicType,
+        scrutinee: Box<AlphaAlgebraicKey>,
+        arms: Vec<match_keys::Arm<AlphaAlgebraicKey>>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -1712,6 +1718,11 @@ enum AlphaIntegerNode {
         then_term: usize,
         else_term: usize,
     },
+    /// An Integer-valued match, each arm's body keyed under its own binders.
+    AlgebraicMatch {
+        scrutinee: Box<AlphaAlgebraicKey>,
+        arms: Vec<match_keys::Arm<usize>>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -2051,7 +2062,23 @@ fn alpha_integer_node(
                     .collect::<Option<Vec<_>>>()?,
             }
         }
-        IntegerTerm::AlgebraicMatch { .. } => return None,
+        IntegerTerm::AlgebraicMatch { scrutinee, arms } => AlphaIntegerNode::AlgebraicMatch {
+            scrutinee: Box::new(alpha_algebraic_key_with_bindings::<false>(
+                scrutinee,
+                bindings,
+                next_binder,
+            )?),
+            arms: match_keys::scoped_arms(
+                arms.iter()
+                    .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice(), &arm.body)),
+                match_keys::written_declaration,
+                |body, bindings, next_binder| {
+                    alpha_integer_node(body, bindings, memo, nodes, next_binder)
+                },
+                bindings,
+                next_binder,
+            )?,
+        },
         IntegerTerm::If {
             condition,
             then_term,
@@ -2647,7 +2674,16 @@ fn alpha_algebraic_key_with_bindings<const ALLOW_LOADS: bool>(
                 next_binder,
             )?,
         },
-        AlgebraicTermNode::Match { .. } | AlgebraicTermNode::If { .. } => {
+        AlgebraicTermNode::Match { scrutinee, arms } => {
+            let (scrutinee, arms) =
+                match_keys::algebraic::<ALLOW_LOADS>(scrutinee, arms, bindings, next_binder)?;
+            AlphaAlgebraicKey::Match {
+                algebraic_type: term.algebraic_type.clone(),
+                scrutinee: Box::new(scrutinee),
+                arms,
+            }
+        }
+        AlgebraicTermNode::If { .. } => {
             return None;
         }
     })
