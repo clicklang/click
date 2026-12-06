@@ -1839,6 +1839,9 @@ fn bounded_uint64_tag_equation<'a>(
     use MachineIntegerType::UInt64;
 
     let value = value.into();
+    if let MachineOperandView::Shared(root) = value {
+        return crate::kernel::spec::bitwise_tag_equation(root, assumptions);
+    }
     let (UInt64, BitwiseAnd, [inner, mask]) = value.binary()? else {
         return None;
     };
@@ -1877,46 +1880,6 @@ fn bounded_uint64_tag_equation<'a>(
                         written.clone(),
                         OldMachineTerm::uint64_constant(mask),
                     ),
-                ));
-            }
-            (value, MachineOperandView::Shared(root)) => {
-                let Some(word) = RetainedUInt64::from_operator_result(root.clone()).ok() else {
-                    continue;
-                };
-                if let Some(mask) = clear_mask {
-                    let cleared = word
-                        .clone()
-                        .operator_binary(BitwiseAnd, KernelTerm::machine_word(UInt64, mask.into()))
-                        .ok()?
-                        .into_operator_root();
-                    let zero = KernelTerm::machine_word(UInt64, 0);
-                    let clear = StoredConditionTerm::machine_compare_views(
-                        UInt64,
-                        CompareRelation::Equal,
-                        [&cleared, &zero].map(MachineOperandView::Shared),
-                    );
-                    if clear.producer_view().constant() != Some(true)
-                        && assumptions.condition_facts.stored_value(&clear) != Some(true)
-                        && !assumptions
-                            .condition_facts
-                            .retained_comparison_fact(
-                                UInt64,
-                                CompareRelation::Equal,
-                                [&zero, &cleared].map(MachineOperandView::Shared),
-                            )
-                            .is_some_and(|(_, truth)| truth)
-                    {
-                        continue;
-                    }
-                }
-                let masked = word
-                    .operator_binary(BitwiseAnd, KernelTerm::machine_word(UInt64, mask.into()))
-                    .ok()?
-                    .into_operator_root();
-                return Some(StoredConditionTerm::machine_compare_views(
-                    UInt64,
-                    CompareRelation::Equal,
-                    [value, MachineOperandView::Shared(&masked)],
                 ));
             }
             _ => continue,
