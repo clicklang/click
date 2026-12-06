@@ -1134,6 +1134,12 @@ pub(in crate::surface) fn lower_composite_resource_body(
     )
 }
 
+/// A resource fact the specification lowering refuses is a type error in the
+/// written fact, as a refused child argument is.
+fn resource_fact_type_error(message: String) -> ClickError {
+    ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+}
+
 pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
     definition: &ResourceDefinition,
     spec_definitions: SpecDefinitions<'_>,
@@ -1239,14 +1245,14 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
             facts.push(
                 lowerer
                     .click_proposition_to_spec_proposition(fact, &environment)
-                    .map_err(ClickError::new)?,
+                    .map_err(resource_fact_type_error)?,
             );
             fact_source_indices.push(source_index);
         }
         facts.push(
             lowerer
                 .click_proposition_to_spec_proposition(&unfolded, &environment)
-                .map_err(ClickError::new)?,
+                .map_err(resource_fact_type_error)?,
         );
         fact_source_indices.push(source_index);
     }
