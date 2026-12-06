@@ -1862,7 +1862,11 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// non-pointer base are refused. An authority's anchor is typed where it is
 /// read. A C string literal passed for a `uint8[]` parameter is an array of
 /// its plain `char`, viewed as the parameter's element. `to_nat(z)` is a
-/// natural number, so `to_integer(to_nat(z))` is its Integer.
+/// natural number, so `to_integer(to_nat(z))` is its Integer. A
+/// constructor literal its field cannot hold, a generic constructor nothing
+/// fixes the type of, a cast of an Integer function's application,
+/// `to_integer` of a rigid type parameter's value and an Integer binder
+/// passed for a C parameter are refused as lowering refuses them.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1883,6 +1887,11 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "printf_states_the_characters_of_a_conversion.md",
         "printf_writes_integer_conversions.md",
         "an_integer_parameter_reaches_an_algebraic_theorem_argument.md",
+        "a_literal_constructor_field_must_fit_the_field_type.md",
+        "a_proof_constructor_whose_type_nothing_fixes_is_refused.md",
+        "a_resource_fact_over_a_pure_value_cast_is_a_type_error.md",
+        "algebraic_generic_theorem_rejects_type_specific_operation.md",
+        "unfold_function_integer_rejects_machine_argument.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
