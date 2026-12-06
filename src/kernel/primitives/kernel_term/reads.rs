@@ -89,11 +89,10 @@ impl KernelTermImport {
             OldMachineTerm::MemoryLoad(_, cell, kind)
                 if format.format().bits() == 128
                     && LoadKind::of_type(format.program_type()) == Some(*kind)
-                    && cell.load().is_registered()
                     && exact_address(cell.address()) =>
             {
-                // A wide read can feed a retained UInt64 cast. Its incoming
-                // written producer already holds the load that cast needs.
+                // Import preserves the selected descriptor across registry
+                // reset. UInt64 cast admission checks registration separately.
                 let read = WrittenMachineRead::from_word(value.clone()).ok()?;
                 Some(KernelTerm::from_owned_machine_read(format, read))
             }
@@ -482,6 +481,17 @@ mod tests {
             assert_eq!(selected, &address);
             assert_eq!(selected_kind, kind);
             assert!(!term.has_cached_machine_leaf());
+            let cast = (format.format().bits() == 128).then(|| {
+                KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    format,
+                    MachineIntegerType::UInt64,
+                    term.clone(),
+                )
+            });
+            if let Some(cast) = &cast {
+                assert!(crate::kernel::RetainedUInt64::from_operator_result(cast.clone()).is_ok());
+            }
             crate::kernel::eval::clear_load_variable_registry();
             assert_eq!(
                 crate::kernel::MachineOperandView::Shared(&term)
@@ -491,6 +501,9 @@ mod tests {
             );
             assert_eq!(KernelTermExport::machine(&term).unwrap(), native);
             assert_eq!(KernelTermImport::default().machine(format, &native), term);
+            if let Some(cast) = cast {
+                assert!(crate::kernel::RetainedUInt64::from_operator_result(cast).is_err());
+            }
         }
     }
 

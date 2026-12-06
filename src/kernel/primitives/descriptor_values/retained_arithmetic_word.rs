@@ -133,6 +133,14 @@ pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
             node if node.exact_written_call_key().is_some() => {}
             KernelTermNode::Call { .. } if root.exact_written_scalar_atom().is_some() => {}
             node => match node.written_word_slot() {
+                Some(WrittenWordSlot::Read(read, _))
+                    if matches!(
+                        root.ty(),
+                        KernelType::Program(ProgramType::Int128 | ProgramType::UInt128)
+                    ) && !read.is_registered() =>
+                {
+                    return false;
+                }
                 Some(
                     WrittenWordSlot::Leaf(..)
                     | WrittenWordSlot::Read(..)
