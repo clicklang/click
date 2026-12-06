@@ -1393,9 +1393,10 @@ with `{ start: s + 1 }` asks for `data[s + 1..capacity]` and checks the facts at
 `s + 1`. No algebraic model or `match` is needed for a value that is just a
 number; keep those for models with genuinely different shapes.
 
-`unfold` gives the instance up, so after it a bare `before.start` has no held
-instance to be read from; `at(point, before.start)` at a point at or after the
-unfold reads the value it last held. The unfold pattern keeps the value by
+`unfold` gives the instance up; after it a bare `before.start` in a `have`,
+or `at(point, before.start)` at a point at or after the unfold, reads the
+value it last held. A loop invariant and a `fold`'s field values read only
+held instances. The unfold pattern keeps the value by
 name, as a `match` arm keeps a payload: `let { start: s } = unfold(before);` binds `s` to the value the
 folded instance held. That name is ordinary proof data for the rest of the
 function, which matters most in a loop: a loop invariant reads `old(...)` at

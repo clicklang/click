@@ -957,6 +957,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             branch_join_target: None,
             retained_states: None,
             loop_records: None,
+            reads_retired_instances: false,
         };
         let Some(body) = definition.body() else {
             continue;
@@ -1137,6 +1138,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     let all_predicates = spec_definitions
         .predicates
@@ -1236,6 +1238,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     let all_predicates = spec_definitions
         .predicates
@@ -1772,6 +1775,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2325,6 +2329,7 @@ fn annotate_function(
         branch_join_target: None,
         retained_states: None,
         loop_records: record_loops.then(Vec::new),
+        reads_retired_instances: false,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2673,6 +2678,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
         loop_records: None,
+        reads_retired_instances: false,
     };
     // The fact was elaborated where it is written, at the branch, so its C
     // locals are typed from the names in scope there.
@@ -2743,6 +2749,7 @@ fn fixed_state_elaboration<'a>(
         inherits_resource_derived_frame: false,
         retained_states: Some(retained_states),
         loop_records: None,
+        reads_retired_instances: true,
     };
     // The proof's current locals are fixed values in every context: a name a
     // state or the entry does not bind keeps its current value, as the
@@ -3289,6 +3296,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     // The requirement is elaborated once, binder bodies included, before
     // it is lowered, from the function's declarations alone, as its
@@ -3779,6 +3787,7 @@ fn function_contract_summary_with_source(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     // Each clause is elaborated once, from the function's declarations,
     // before it is lowered.
@@ -4529,6 +4538,13 @@ struct AnnotationLowerer<'a> {
     /// The states a proof recorded at program points and marks, when the
     /// proposition is stated inside a proof.
     retained_states: Option<&'a RecordedStates>,
+    /// Whether a bare `X.f` that the current state no longer holds reads the
+    /// value `X` last held before this path retired it. Only fixed-state
+    /// proof clauses (`elaborate_fixed_state_*`) set it: a proof term names
+    /// a value regardless of fold, unfold or consumption. Contracts, loop
+    /// invariants and branch interface facts keep held-only reads, so a
+    /// callee can't certify a field of an instance it gave away.
+    reads_retired_instances: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -7101,7 +7117,47 @@ impl AnnotationLowerer<'_> {
                 )
             });
         }
-        Ok(None)
+        Ok(self.retired_bare_resource_field(identity, access, environment))
+    }
+
+    /// The value a bare `X.f` in a fixed-state proof clause reads when the
+    /// current state no longer holds `X` but this path retired it: the value
+    /// `X` last held. Otherwise `None`, and the read stays the held-only
+    /// projection. One held lookup and one retired lookup; the term depends
+    /// only on which instances the state holds or retired, never on facts.
+    fn retired_bare_resource_field(
+        &self,
+        identity: crate::kernel::InstanceRef,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Option<AlgebraicValue> {
+        if !self.reads_retired_instances
+            || environment.at_function_entry
+            || access.point_scope != crate::surface::PointScope::Lexical
+            || !access.children.is_empty()
+            || access.field_index == crate::kernel::ResourceFieldProjection::WITNESS
+        {
+            return None;
+        }
+        let current = self.local_type_state?;
+        let projected_name = access.projected_name();
+        if current
+            .projected_resource_field(
+                identity,
+                &access.children,
+                access.field_index,
+                projected_name.as_deref(),
+            )
+            .is_some()
+        {
+            return None;
+        }
+        let instance = current.retired_resource_instance(identity)?;
+        crate::kernel::record_transport_field(instance, access.field_index);
+        instance
+            .fields()
+            .get(access.field_index)
+            .map(crate::kernel::ResourceFieldValue::into_native)
     }
 
     /// The instance and field index `at(point, name.field)` reads in the

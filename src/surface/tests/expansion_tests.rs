@@ -680,6 +680,34 @@ fn outcome_if_guard_reads_a_preceding_obtain() {
     assert!(error.contains("could not establish `false`"), "{error}");
 }
 
+/// A `have` whose bare field read names an instance the path retired
+/// expands, keeps the read as written, and the expansion rechecks without
+/// search: the retired value is a lowering of the written term, not a search
+/// result.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the gate"]
+fn a_bare_read_of_a_retired_instance_expands_and_rechecks() {
+    let (source, sources) =
+        mdtest_sources("mdtests/a_proof_clause_reads_a_field_of_an_instance_it_retired.md");
+    let sources = crate::cli::source_refs(&sources);
+    let selected_claim =
+        crate::surface::claim_labels::claim(&source, &sources, "have b.tag == 1 by { close(); }");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("have b.tag == 1 by"), "{expanded}");
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
