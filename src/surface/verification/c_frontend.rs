@@ -932,6 +932,29 @@ pub(super) fn c_layouts(
         }
         tables.register_file_static_bindings(&unit);
         record_declaration_tables(&mut tables, &unit);
+        let execution_names = unit
+            .functions
+            .iter()
+            .map(|function| (function.source_name(), function.name()))
+            .collect::<BTreeMap<_, _>>();
+        for (name, header) in &unit.function_declarations {
+            let Some(signature) = syntax::function_address_signature(header) else {
+                continue;
+            };
+            let execution = execution_names
+                .get(name.as_str())
+                .map_or_else(|| name.clone(), |execution| (*execution).to_string());
+            let address = Some((execution, signature));
+            tables
+                .function_addresses
+                .entry(name.clone())
+                .and_modify(|previous| {
+                    if *previous != address {
+                        *previous = None;
+                    }
+                })
+                .or_insert(address);
+        }
         for function in unit.functions {
             tables.register_local_bindings(&function);
             tables.register_string_literals(&function);

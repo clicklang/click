@@ -7967,10 +7967,12 @@ impl AnnotationLowerer<'_> {
                 exact: false,
             }),
             SyntaxTerm::CUnary {
-                op: CUnaryOp::FunctionAddress(key),
+                op: CUnaryOp::FunctionAddress { key, signature },
                 ..
             } => self.lower_contract_expression_to_spec(
-                &SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(key.clone())),
+                &SyntaxTerm::ProgramExpression(crate::surface::c_unary::function_address(
+                    key, *signature,
+                )),
                 environment,
             ),
             SyntaxTerm::CUnary { operand, op } => {
@@ -8056,7 +8058,7 @@ impl AnnotationLowerer<'_> {
                         rebound_environment.contract_result_in_scope = false;
                         self.lower_program_expression_to_spec(&lowered, &rebound_environment)
                     }
-                    CUnaryOp::FunctionAddress(_) => unreachable!("matched above"),
+                    CUnaryOp::FunctionAddress { .. } => unreachable!("matched above"),
                 }
             }
 
