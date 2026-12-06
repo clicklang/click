@@ -3014,7 +3014,11 @@ impl Elaborator<'_> {
                             *body,
                             &typing.with_declared(name.clone(), declared),
                         ),
-                        None => self.native_surface_term(*body, typing),
+                        // Lowering binds the value though its type is not
+                        // known here, so the name is not unbound.
+                        None => {
+                            self.native_surface_term(*body, &typing.with_bound_value(name.clone()))
+                        }
                     }),
                     name,
                     click_type,
@@ -5299,7 +5303,10 @@ impl Elaborator<'_> {
                             *body,
                             &typing.with_declared(name.clone(), declared),
                         ),
-                        None => self.algebraic_surface_term(*body, typing),
+                        // Lowering binds the value though its type is not
+                        // known here, so the name is not unbound.
+                        None => self
+                            .algebraic_surface_term(*body, &typing.with_bound_value(name.clone())),
                     }),
                     name,
                     value: Box::new(bound),

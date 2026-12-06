@@ -310,6 +310,10 @@ impl TypeScope for NoOuterNames {
 pub(super) struct TypingEnvironment<'a> {
     outer: &'a dyn TypeScope,
     binders: PersistentBinderMap<ClickType>,
+    /// The binders of the term being typed that lowering binds only to a
+    /// value, such as a `let` of a native value whose type is not known
+    /// here. Such a name is not unbound, though no type answers for it.
+    value_binders: PersistentBinderMap<()>,
     /// The call `at(call, ..)` names inside the term being typed, in place
     /// of the outer scope's.
     call_result_point: Option<&'a ProgramPointSelector>,
@@ -327,6 +331,7 @@ impl<'a> TypingEnvironment<'a> {
         Self {
             outer,
             binders: PersistentBinderMap::default(),
+            value_binders: PersistentBinderMap::default(),
             call_result_point: None,
         }
     }
@@ -341,6 +346,7 @@ impl<'a> TypingEnvironment<'a> {
         TypingEnvironment {
             outer,
             binders: self.binders.clone(),
+            value_binders: self.value_binders.clone(),
             call_result_point: self.call_result_point,
         }
     }
@@ -354,6 +360,7 @@ impl<'a> TypingEnvironment<'a> {
         TypingEnvironment {
             outer: self.outer,
             binders: self.binders.clone(),
+            value_binders: self.value_binders.clone(),
             call_result_point: Some(selector),
         }
     }
@@ -379,9 +386,26 @@ impl<'a> TypingEnvironment<'a> {
         let mut inner = TypingEnvironment {
             outer: self.outer,
             binders: self.binders.clone(),
+            value_binders: self.value_binders.clone(),
             call_result_point: self.call_result_point,
         };
         inner.declare(name, declared);
+        inner
+    }
+
+    /// This environment with `name` bound to a value whose type is not
+    /// known here, as the body of a `let` of such a value sees it.
+    pub(super) fn with_bound_value(
+        &self,
+        name: impl Into<crate::surface::binders::SurfaceBinder>,
+    ) -> Self {
+        let mut inner = TypingEnvironment {
+            outer: self.outer,
+            binders: self.binders.clone(),
+            value_binders: self.value_binders.clone(),
+            call_result_point: self.call_result_point,
+        };
+        inner.value_binders.insert(name.into(), ());
         inner
     }
 
@@ -394,6 +418,7 @@ impl<'a> TypingEnvironment<'a> {
         let mut inner = TypingEnvironment {
             outer: self.outer,
             binders: self.binders.clone(),
+            value_binders: self.value_binders.clone(),
             call_result_point: self.call_result_point,
         };
         for (name, click_type) in declared {
@@ -501,12 +526,13 @@ impl<'a> TypingEnvironment<'a> {
         }
     }
 
-    /// Whether lowering binds the name to a value in the outer scope.
+    /// Whether lowering binds the name to a value: a binder of the term
+    /// being typed, or a name of the outer scope.
     pub(super) fn binds_value<Q: crate::surface::binders::BinderKey + ?Sized>(
         &self,
         name: &Q,
     ) -> bool {
-        self.outer.binds_value(&name)
+        self.value_binders.get(name).is_some() || self.outer.binds_value(&name)
     }
 
     /// The outer scope at the function's entry, for `old(..)`. Only the
