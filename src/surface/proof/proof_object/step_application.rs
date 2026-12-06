@@ -395,7 +395,7 @@ impl<'a> Proof<'a> {
         use crate::surface::proof::raise_lower_audit::{self as audit, RoundTrip};
         use crate::surface::proof::raise_lower_census::kind;
         let scope = crate::surface::proof::attempt::search_scope("raise-lower audit");
-        let ((outcome, raised, lowered), reasons) = audit::collecting_reasons(|| {
+        let ((outcome, raised, lowered, owes), reasons) = audit::collecting_reasons(|| {
             crate::instrumentation::without_charging(|| {
                 // A pure proof (a theorem, a lemma, a termination check) raises
                 // and lowers in its own context; only a program proof needs a
@@ -403,30 +403,53 @@ impl<'a> Proof<'a> {
                 if !matches!(self.context.as_ref(), super::ProofContext::Pure(_))
                     && self.premise_fixed_state_view().is_none()
                 {
-                    return (RoundTrip::NoState, String::new(), String::new());
+                    return (
+                        RoundTrip::NoState,
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    );
                 }
                 // Raise as goal presentation does: with the path's recorded
                 // points and its entry state, so `at(point, ..)`, `old(..)`
                 // and `<call>.result` forms are available.
                 let Some(surface) = self.structural_proposition_candidate(original) else {
                     audit::note_unspelled_reason();
-                    return (RoundTrip::Unraised, String::new(), String::new());
+                    return (
+                        RoundTrip::Unraised,
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    );
                 };
                 let raised = crate::surface::printing::source_click_proposition(&surface);
-                let lowered = self.lower_proposition_spelling(&surface);
+                // Definedness is an obligation: a raised form whose
+                // evaluation conditions are not premises here still lowers,
+                // and owes them.
+                let lowered = self.lower_proposition_spelling_owing(&surface);
                 match lowered {
                     Err(error) => {
                         audit::note_reason(|| audit::lowering_reason(error.message()));
-                        (RoundTrip::Unlowered, raised, String::new())
+                        (RoundTrip::Unlowered, raised, String::new(), String::new())
                     }
-                    Ok(lowered) => match audit::classify(original, &lowered) {
-                        RoundTrip::Differs => (
-                            RoundTrip::Differs,
-                            raised,
-                            self.render_kernel_proposition(&lowered),
-                        ),
-                        outcome => (outcome, raised, String::new()),
-                    },
+                    Ok((lowered, owed)) => {
+                        let owes = owed
+                            .iter()
+                            .map(|obligation| {
+                                self.render_kernel_proposition(obligation.proposition())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        match audit::classify(original, &lowered) {
+                            RoundTrip::Differs => (
+                                RoundTrip::Differs,
+                                raised,
+                                self.render_kernel_proposition(&lowered),
+                                owes,
+                            ),
+                            outcome => (outcome, raised, String::new(), owes),
+                        }
+                    }
                 }
             })
         });
@@ -441,6 +464,7 @@ impl<'a> Proof<'a> {
             &raised,
             &lowered,
             &reasons,
+            &owes,
         );
     }
 

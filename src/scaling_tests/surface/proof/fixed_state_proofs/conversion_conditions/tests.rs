@@ -55,9 +55,18 @@ fn loadability_explanation_ignores_unrelated_objects() {
     );
 }
 
+/// Probing a step's open obligations and returning what a presentation owes
+/// (`owing_definedness`) both keep every unestablished requirement, and
+/// both scale with the requirements, not with the facts around them.
 #[test]
 fn scoped_obligation_probing_scales_with_requirements_not_ambient_facts() {
-    fn work(requirements: u64, ambient: u64, related: bool) -> usize {
+    for owing in [false, true] {
+        check_obligation_collection_scaling(owing);
+    }
+}
+
+fn check_obligation_collection_scaling(owing: bool) {
+    let work = |requirements: u64, ambient: u64, related: bool| -> usize {
         let _session = crate::kernel::VerificationSession::enter();
         let (values, state) = indexed_pointer_site();
         let expression = ProgramExpression::Variable("index".into());
@@ -122,30 +131,48 @@ fn scoped_obligation_probing_scales_with_requirements_not_ambient_facts() {
                 )
             })
             .collect::<Vec<_>>();
-        let ((result, probe), work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::surface::proof::execution_planning::probe_open_obligations(|| {
-                refuse_unproved_conversion_bounds(&obligations, &context, &site)
-            })
+        let ((result, collected), work) = crate::instrumentation::measure_deterministic_work(|| {
+            if owing {
+                let (result, owed) = owing_definedness(|| {
+                    refuse_unproved_conversion_bounds(&obligations, &context, &site)
+                });
+                let owed = owed
+                    .iter()
+                    .map(|obligation| obligation.proposition().clone())
+                    .collect::<Vec<_>>();
+                (result, owed)
+            } else {
+                let (result, probe) =
+                    crate::surface::proof::execution_planning::probe_open_obligations(|| {
+                        refuse_unproved_conversion_bounds(&obligations, &context, &site)
+                    });
+                let recorded = probe
+                    .recorded
+                    .into_iter()
+                    .map(|requirement| requirement.proposition)
+                    .collect::<Vec<_>>();
+                (result, recorded)
+            }
         });
         result.unwrap();
-        assert_eq!(probe.recorded.len(), requirements as usize);
-        for (requirement, obligation) in probe.recorded.iter().zip(&obligations) {
-            assert_eq!(&requirement.proposition, obligation.proposition());
+        assert_eq!(collected.len(), requirements as usize);
+        for (collected, obligation) in collected.iter().zip(&obligations) {
+            assert_eq!(collected, obligation.proposition());
         }
         work
-    }
+    };
     let selected = [4, 16, 64, 256].map(|n| work(n, 0, false));
     for pair in selected.windows(2) {
-        assert!(pair[1] <= pair[0] * 5 + 64, "requirements: {selected:?}");
+        assert!(pair[1] <= pair[0] * 5 + 64, "requirements (owing: {owing}): {selected:?}");
     }
     let ambient = [4, 16, 64, 256].map(|n| work(4, n, false));
     assert!(
         ambient.iter().all(|n| *n <= ambient[0] + 64),
-        "ambient: {ambient:?}"
+        "ambient (owing: {owing}): {ambient:?}"
     );
     let related = [4, 16, 64, 256].map(|n| work(4, n, true));
     assert!(
         related.iter().all(|n| *n <= related[0] + 64),
-        "same-shape universal facts: {related:?}"
+        "same-shape universal facts (owing: {owing}): {related:?}"
     );
 }

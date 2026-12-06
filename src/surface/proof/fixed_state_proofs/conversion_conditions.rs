@@ -488,6 +488,45 @@ fn loadability_explanation(
     ))
 }
 
+thread_local! {
+    static OWED_DEFINEDNESS: std::cell::RefCell<Option<Vec<crate::kernel::ProofObligation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `lowering` with every evaluation condition the premises in scope do
+/// not establish returned beside its result instead of refused: the
+/// definedness obligations the lowered term owes. Facts only drop an
+/// obligation they establish; the term is lowered before they are read.
+/// Only a presentation that reports what a spelling owes, such as the
+/// raise-lower audit, uses this; every other caller refuses.
+pub(in crate::surface::proof) fn owing_definedness<R>(
+    lowering: impl FnOnce() -> R,
+) -> (R, Vec<crate::kernel::ProofObligation>) {
+    struct Restore(Option<Vec<crate::kernel::ProofObligation>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OWED_DEFINEDNESS.with(|owed| *owed.borrow_mut() = self.0.take());
+        }
+    }
+    let restore = Restore(OWED_DEFINEDNESS.with(|owed| owed.borrow_mut().replace(Vec::new())));
+    let result = lowering();
+    let owed = OWED_DEFINEDNESS
+        .with(|owed| owed.borrow_mut().take())
+        .unwrap_or_default();
+    drop(restore);
+    (result, owed)
+}
+
+/// Records `obligation` as owed when [`owing_definedness`] is collecting.
+fn owe_definedness(obligation: &crate::kernel::ProofObligation) -> bool {
+    OWED_DEFINEDNESS.with(|owed| {
+        owed.borrow_mut()
+            .as_mut()
+            .map(|owed| owed.push(obligation.clone()))
+            .is_some()
+    })
+}
+
 /// Refuse the first mandatory evaluation condition the premises in scope do
 /// not establish, saying which written subterm raised it, what it requires in
 /// the user's names, what was consulted, why that was not enough, and what to
@@ -516,6 +555,9 @@ pub(in crate::surface::proof) fn refuse_unproved_conversion_bounds(
                 ClickError::new(message.clone()).with_proof_refusal(ProofRefusal::Tactic),
             );
             return Err(message);
+        }
+        if owe_definedness(obligation) {
+            continue;
         }
         let message = if crate::surface::proof::theorem_application::preparing_application() {
             "theorem argument has an evaluation obligation".to_owned()
