@@ -7259,9 +7259,23 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
         {
             "&result".into()
         }
-        ProgramExpression::Variable(name) => {
-            rust_binding_spelling(name).unwrap_or_else(|| name.to_string())
-        }
+        ProgramExpression::Variable(name) => rust_binding_spelling(name).unwrap_or_else(|| {
+            // A declared local or static written by a spelling that is also
+            // a Click value is written `program::name`: bare, the name is
+            // that value wherever it is valid, as `iterations` is inside
+            // `at(loop(i).head, ...)`. One its typed selector spells needs
+            // no qualifier. A binding named by its spelling alone may carry
+            // the contract result, so its raise decides at its origin.
+            let spelled = name.to_string();
+            if (name.local_id().is_some() || name.static_id().is_some())
+                && name.source_spelling() == Some(spelled.as_str())
+                && crate::surface::is_click_value_name(spelled.as_str())
+            {
+                format!("program::{spelled}")
+            } else {
+                spelled
+            }
+        }),
         ProgramExpression::FunctionAddress(name) => format!("&{name}"),
         // A step's result is spelled by its step, as lowering reads it back.
         ProgramExpression::StepResult { step, .. }
@@ -10964,5 +10978,37 @@ mod reference_place_description_tests {
             end: None,
         };
         assert_eq!(describe_resource_subject(&saved), "memory((&a)[1])");
+    }
+}
+
+#[cfg(test)]
+mod program_binding_spelling_tests {
+    use super::*;
+    use crate::kernel::{BindingName, LocalBindingId, LocalFunctionId};
+
+    fn declared(function: &LocalFunctionId, spelling: &str) -> BindingName {
+        function.record_declaration_spelling(spelling, false);
+        BindingName::Local(LocalBindingId::new(
+            function.clone(),
+            false,
+            0,
+            Some(spelling.into()),
+        ))
+    }
+
+    /// A C local resolved to its declaration and named like a Click value
+    /// is written `program::name` on every route, inside `at(...)` too:
+    /// bare `iterations` there is the loop's pass count
+    /// (`a_c_local_named_iterations_is_written_program_iterations.md`).
+    #[test]
+    fn a_declared_local_named_like_a_click_value_is_written_program_name() {
+        let function = LocalFunctionId::new(None, "count".into());
+        let spell = |name| describe_program_expression(&ProgramExpression::Variable(name));
+        assert_eq!(
+            spell(declared(&function, "iterations")),
+            "program::iterations"
+        );
+        assert_eq!(spell(declared(&function, "count")), "count");
+        assert_eq!(spell(BindingName::ContractResult), "result");
     }
 }
