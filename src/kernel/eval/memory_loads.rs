@@ -860,9 +860,21 @@ fn evaluate_indexed_read_with_output(
     // The selected entry supplies the numeric bits. A complete load still
     // carries the pointer representation of the observed cell.
     let outcome = if entry_word {
-        let word = RetainedProgramValue::from_machine_read(format, cell.written_read(kind));
-        match complete_registered_loaded_word(&word, origin, &pointer) {
-            Some(value) => ExpressionOutcome::Value(value.into()),
+        let selected = cell.written_read(kind);
+        let value = if format == MachineIntegerType::Int64
+            && !matches!(output, IndexedReadOutput::PublicValue)
+            && !WordRepresentationScope::keeps_representation()
+            && !crate::kernel::fact_stability::shadowing()
+        {
+            selected.is_registered_at_format(format).then(|| {
+                ExecutionValue::Shared(KernelTerm::from_owned_machine_read(format, selected))
+            })
+        } else {
+            let word = RetainedProgramValue::from_machine_read(format, selected);
+            complete_registered_loaded_word(&word, origin, &pointer).map(ExecutionValue::Native)
+        };
+        match value {
+            Some(value) => ExpressionOutcome::Value(value),
             None => ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
                 pointer,
                 value_type,
@@ -8889,6 +8901,88 @@ mod tests {
         let output = ExecutionValue::Native(ProgramValue::PointerInteger(complete));
         assert!(output.into_written_integer().is_err());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn signed_entry_read_keeps_its_registration_through_program_evaluation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let origin = state.program_point();
+        let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let ty = ProgramType::Int64;
+        let kind = LoadKind::Bits64;
+        let selected = origin.entry_cell_version(&address, ty).expect("entry word");
+        assert!(selected.indexed_integer_store_value().is_none());
+        let expected =
+            crate::kernel::KernelMemoryRead::at(selected.clone(), &address).written_read(kind);
+        let exports = KernelTermExport::machine_export_count();
+        let _numeric = WordRepresentationScope::enter(false);
+        for evaluate in [
+            evaluate_program_indexed_read,
+            evaluate_retained_indexed_read,
+        ] {
+            let path = evaluate(
+                selected.clone(),
+                &origin,
+                address.clone(),
+                ty,
+                ExecutionFacts::new(),
+                Vec::new(),
+            );
+            assert!(path.facts.is_empty());
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = path.outcome else {
+                panic!("retained signed entry read");
+            };
+            let Some(WrittenWordSlot::Read(read, output)) = root.node().written_word_slot() else {
+                panic!("held read producer");
+            };
+            assert_eq!(root.ty(), &KernelType::Program(ty));
+            let (point, cell, actual_kind) = read.written_read_parts();
+            assert!(point.written_read_key() == selected.written_read_key());
+            assert_eq!((cell, actual_kind), (&address, kind));
+            assert_eq!(read.identity(), expected.identity());
+            assert_eq!(read_access_width(point, cell, kind), Some(8));
+            assert!(output.get().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let native = evaluate_indexed_read(
+            selected.clone(),
+            &origin,
+            address.clone(),
+            ty,
+            ExecutionFacts::new(),
+            Vec::new(),
+        );
+        assert_eq!(
+            native.outcome,
+            ExpressionOutcome::Value(ProgramValue::Int64(expected.clone().into_word()))
+        );
+
+        let _complete = WordRepresentationScope::enter(true);
+        let path = evaluate_program_indexed_read(
+            selected,
+            &origin,
+            address.clone(),
+            ty,
+            ExecutionFacts::new(),
+            Vec::new(),
+        );
+        let ExpressionOutcome::Value(ExecutionValue::Native(ProgramValue::PointerInteger(record))) =
+            path.outcome
+        else {
+            panic!("complete signed entry word");
+        };
+        assert_eq!(*record.numeric, ProgramValue::Int64(expected.into_word()));
+        assert_eq!(record.kind, PointerIntegerKind::unchanged_word());
+        let pointer = Pointer::from_read_at(
+            record.pointer.address().clone(),
+            ProgramType::VoidPointer,
+            &origin,
+            &address,
+        );
+        assert_eq!(*record.pointer, pointer);
     }
 
     #[test]
