@@ -216,6 +216,11 @@ fails to prepare, because the clause is lowered with no facts or resources in
 scope, so a callback that recomputes from a child link cannot state that
 footprint.
 
+A C++ overload's address, such as `&echo(long)`, is accepted only as an
+argument to a named contract. A clause that compares a function pointer with
+it, `requires f == &echo(long);`, is refused with "unknown name
+`echo(long)`" ([an overload's address in a requires clause](https://github.com/clicklang/click/blob/master/mdtests/cpp_an_overload_address_in_a_requires_clause_is_refused.md)).
+
 ## Type support is partial
 
 [Language coverage](../coverage.md#scalar-types) lists the admitted scalar
