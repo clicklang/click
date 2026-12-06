@@ -5428,11 +5428,12 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
 
 fn retained_uint64_shift_count(
     value: ProgramValue,
+    limit: u32,
 ) -> Option<(KernelTerm, Option<StoredConditionTerm>, StoredConditionTerm)> {
     if let ProgramValue::UInt64(word) = value.numeric_value() {
         let format = MachineIntegerType::UInt64;
         let count = word.clone().into_operator_root();
-        let endpoint = KernelTerm::machine_word(format, 64);
+        let endpoint = KernelTerm::machine_word(format, limit.into());
         let too_large = StoredConditionTerm::machine_compare_views(
             format,
             CompareRelation::GreaterEqual,
@@ -5461,7 +5462,7 @@ fn retained_uint64_shift_count(
             None,
             StoredConditionTerm::uint64_greater_equal(
                 count.clone(),
-                OldMachineTerm::uint64_constant(64),
+                OldMachineTerm::uint64_constant(limit.into()),
             ),
         )
     } else {
@@ -5472,7 +5473,9 @@ fn retained_uint64_shift_count(
             )),
             StoredConditionTerm::int64_signed_greater_equal(
                 count.clone(),
-                OldMachineTerm::int64_constant(64),
+                OldMachineTerm::int64_constant(
+                    i64::try_from(limit).expect("shift bound fits Int64"),
+                ),
             ),
         )
     };
@@ -5491,7 +5494,7 @@ fn apply_retained_uint64_shift(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let Some((count, negative, too_large)) = retained_uint64_shift_count(right) else {
+    let Some((count, negative, too_large)) = retained_uint64_shift_count(right, 64) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     let finish = move |facts, obligations| {

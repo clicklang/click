@@ -353,28 +353,18 @@ fn retained_uint64_spec_shift(
     inherited: &[ProofObligation],
     count_width: Option<u32>,
 ) -> Option<ExpressionPath> {
-    let (count, format) = retained_uint64_shift_count(right.clone())?;
-    let compare = |relation, bits| {
-        let endpoint = KernelTerm::machine_word(format, bits);
-        StoredConditionTerm::machine_compare_views(
-            format,
-            relation,
-            [&count, &endpoint].map(MachineOperandView::Shared),
-        )
-    };
+    let (count, negative, too_large) =
+        retained_uint64_shift_count(right.clone(), count_width.unwrap_or(64))?;
     let mut domain = Vec::new();
     let mut require_false = |condition: StoredConditionTerm| {
         if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             domain.push(Proposition::condition_is(condition, false));
         }
     };
-    if format == MachineIntegerType::Int64 {
-        require_false(compare(CompareRelation::LessThan, 0));
+    if let Some(negative) = negative {
+        require_false(negative);
     }
-    require_false(compare(
-        CompareRelation::GreaterEqual,
-        count_width.unwrap_or(64).into(),
-    ));
+    require_false(too_large);
     let mut obligations = inherited.to_vec();
     if let Some(domain) = Proposition::arithmetic_domain(domain) {
         obligations.push(
