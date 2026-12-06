@@ -5442,6 +5442,24 @@ fn retained_uint64_shift_count(
         return Some((count, None, too_large));
     }
     let (word, unsigned, wide) = promote_program_shift_count(value)?;
+    let check_format = match (unsigned, wide) {
+        (true, true) => MachineIntegerType::UInt64,
+        (true, false) => MachineIntegerType::UInt32,
+        (false, true) => MachineIntegerType::Int64,
+        (false, false) => MachineIntegerType::Int32,
+    };
+    // The count is widened for the shift operation. Check its bounds before
+    // widening so the proof sees the range of the promoted count expression.
+    let check = |relation, bound: u32| {
+        let bound = if wide {
+            OldMachineTerm::uint64_constant(bound.into())
+        } else {
+            OldMachineTerm::uint32_constant(bound)
+        };
+        StoredConditionTerm::machine_compare(check_format, relation, word.clone(), bound)
+    };
+    let negative = (!unsigned).then(|| check(CompareRelation::LessThan, 0));
+    let too_large = check(CompareRelation::GreaterEqual, limit);
     let (format, count) = match (unsigned, wide) {
         (true, true) => (MachineIntegerType::UInt64, word),
         (true, false) => (
@@ -5453,31 +5471,6 @@ fn retained_uint64_shift_count(
             MachineIntegerType::Int64,
             OldMachineTerm::int64_from_32(word),
         ),
-    };
-    // A count supplied by another carrier already has written bounds in the
-    // native comparison path. Keep those guards when moving the result to
-    // the retained UInt64 expression.
-    let (negative, too_large) = if unsigned {
-        (
-            None,
-            StoredConditionTerm::uint64_greater_equal(
-                count.clone(),
-                OldMachineTerm::uint64_constant(limit.into()),
-            ),
-        )
-    } else {
-        (
-            Some(StoredConditionTerm::int64_signed_less_than(
-                count.clone(),
-                OldMachineTerm::int64_constant(0),
-            )),
-            StoredConditionTerm::int64_signed_greater_equal(
-                count.clone(),
-                OldMachineTerm::int64_constant(
-                    i64::try_from(limit).expect("shift bound fits Int64"),
-                ),
-            ),
-        )
     };
     Some((
         KernelTerm::owned_written_machine_operand(format, count),
