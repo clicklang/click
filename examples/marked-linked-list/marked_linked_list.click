@@ -143,22 +143,20 @@ uint32 list_count_live(struct node* node) {
     } else {
         let { next: child } = unfold(marked_list(node));
         step_until(statement(1).entry);
-        mark before_local;
         step();
         have separate(statement(1).region(0).footprint, memory(node->word)) by {
             close();
         }
-        have *((&node->word) as (int32 **)) == at(before_local, *((&node->word) as (int32 **))) by {
+        have *((&node->word) as (int32 **)) == at(statement(1).entry, *((&node->word) as (int32 **))) by {
             preserve(memory(node->word), statement(1).region(0));
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }
         have separate(marked_list(child), memory(node->word)) by { close(); }
-        mark before_call;
         step();
         have contains(marked_list(child), statement(1).region(1).footprint) by { close(); }
         apply(separation::contains_refl(memory(node->word)));
         apply(separation::separate_restrict(marked_list(child), memory(node->word), statement(1).region(1).footprint, memory(node->word)));
-        have *((&node->word) as (int32 **)) == at(before_call, *((&node->word) as (int32 **))) by {
+        have *((&node->word) as (int32 **)) == at(statement(1).call(list_count_live, 0).entry, *((&node->word) as (int32 **))) by {
             preserve(memory(node->word), statement(1).region(1));
         }
         have ((node->word & ~1) as (struct node *)) == child by { close(); }

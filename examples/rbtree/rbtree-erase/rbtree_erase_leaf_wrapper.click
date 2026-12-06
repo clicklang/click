@@ -265,19 +265,17 @@ void rb_erase(struct rb_node* node, struct rb_root* root) {
         have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == erase_flips_red_all_result(deficit.model, RbTree::Empty);
         unfold(hole);
         step(); // Select the nonnull rebalance branch.
-        mark repair;
         let { whole: whole } = step(____rb_erase_color, { c: deficit });
         step_until(function.exit);
     } else {
         have is_rb_root(plug(deficit.model, RbTree::Empty)) == 1;
         have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == plug(deficit.model, RbTree::Empty);
         have rb_tree_parent_consistent(plug(deficit.model, hole.model)) == 1 by { rewrite(hole.model, RbTree::Empty); close(); }
-        mark balanced;
         let { whole: whole } = refold_to_root(0, root, { c: deficit, t: hole });
         have whole.model == plug(old(up.model), RbTree::Empty) by {
-            rewrite(whole.model, plug(at(balanced, deficit.model), at(balanced, hole.model)));
-            rewrite(at(balanced, hole.model), RbTree::Empty);
-            rewrite(at(balanced, deficit.model), old(up.model)); close();
+            rewrite(whole.model, plug(at(statement(2).entry, deficit.model), at(statement(2).entry, hole.model)));
+            rewrite(at(statement(2).entry, hole.model), RbTree::Empty);
+            rewrite(at(statement(2).entry, deficit.model), old(up.model)); close();
         }
         have is_rb_root(whole.model) == 1;
         have rb_tree_parent_consistent(whole.model) == 1;

@@ -240,7 +240,6 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 invariant i == 4 implies to_integer(blk_size) * 1000000000000 <= 18446744073709551615;
                 initialize by close();
                 maintain by {
-                    mark head;
                     step();
                     step();
                     if (units & 1u32) == 1u32 ensuring {
@@ -252,21 +251,20 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         step();
                     }
                     have __base as uint64 != 0u64 by { deduce(1000u32 <= __base); }
-                    mark div;
-                    apply(kilo_divide(at(head, blk_size), at(div, __base)));
+                    apply(kilo_divide(at(region(23).entry, blk_size), at(region(26).entry, __base)));
                     step_until(loop.back_edge);
-                    have 4294967296 <= to_integer(at(head, blk_size));
+                    have 4294967296 <= to_integer(at(region(23).entry, blk_size));
                     have 1u64 <= blk_size;
-                    have blk_size < at(head, blk_size);
-                    have at(head, i) < 4 by {
-                        if at(head, i) < 4 {
+                    have blk_size < at(region(23).entry, blk_size);
+                    have at(region(23).entry, i) < 4 by {
+                        if at(region(23).entry, i) < 4 {
                             close();
                         } else {
-                            have at(head, i) == 4;
-                            have to_integer(at(head, blk_size)) * 1000000000000 <= 18446744073709551615 by { close(); }
+                            have at(region(23).entry, i) == 4;
+                            have to_integer(at(region(23).entry, blk_size)) * 1000000000000 <= 18446744073709551615 by { close(); }
                             have false by { deduce(
-                                to_integer(at(head, blk_size)) * 1000000000000 <= 18446744073709551615,
-                                4294967296 <= to_integer(at(head, blk_size))
+                                to_integer(at(region(23).entry, blk_size)) * 1000000000000 <= 18446744073709551615,
+                                4294967296 <= to_integer(at(region(23).entry, blk_size))
                             ); }
                             close();
                         }
@@ -274,33 +272,33 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     have i == 1 implies to_integer(blk_size) * 1000 <= 18446744073709551615;
                     have i == 2 implies to_integer(blk_size) * 1000000 <= 18446744073709551615 by {
                         intro() {
-                            have at(head, i) == 1;
-                            have to_integer(at(head, blk_size)) * 1000 <= 18446744073709551615 by { close(); }
+                            have at(region(23).entry, i) == 1;
+                            have to_integer(at(region(23).entry, blk_size)) * 1000 <= 18446744073709551615 by { close(); }
                             have to_integer(blk_size) * 1000000 <= 18446744073709551615 by { deduce(
-                                to_integer(at(head, blk_size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, blk_size)),
-                                to_integer(at(head, blk_size)) * 1000 <= 18446744073709551615
+                                to_integer(at(region(23).entry, blk_size) / at(region(26).entry, __base) as uint64) * 1000 <= to_integer(at(region(23).entry, blk_size)),
+                                to_integer(at(region(23).entry, blk_size)) * 1000 <= 18446744073709551615
                             ); }
                             close();
                         }
                     }
                     have i == 3 implies to_integer(blk_size) * 1000000000 <= 18446744073709551615 by {
                         intro() {
-                            have at(head, i) == 2;
-                            have to_integer(at(head, blk_size)) * 1000000 <= 18446744073709551615 by { close(); }
+                            have at(region(23).entry, i) == 2;
+                            have to_integer(at(region(23).entry, blk_size)) * 1000000 <= 18446744073709551615 by { close(); }
                             have to_integer(blk_size) * 1000000000 <= 18446744073709551615 by { deduce(
-                                to_integer(at(head, blk_size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, blk_size)),
-                                to_integer(at(head, blk_size)) * 1000000 <= 18446744073709551615
+                                to_integer(at(region(23).entry, blk_size) / at(region(26).entry, __base) as uint64) * 1000 <= to_integer(at(region(23).entry, blk_size)),
+                                to_integer(at(region(23).entry, blk_size)) * 1000000 <= 18446744073709551615
                             ); }
                             close();
                         }
                     }
                     have i == 4 implies to_integer(blk_size) * 1000000000000 <= 18446744073709551615 by {
                         intro() {
-                            have at(head, i) == 3;
-                            have to_integer(at(head, blk_size)) * 1000000000 <= 18446744073709551615 by { close(); }
+                            have at(region(23).entry, i) == 3;
+                            have to_integer(at(region(23).entry, blk_size)) * 1000000000 <= 18446744073709551615 by { close(); }
                             have to_integer(blk_size) * 1000000000000 <= 18446744073709551615 by { deduce(
-                                to_integer(at(head, blk_size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, blk_size)),
-                                to_integer(at(head, blk_size)) * 1000000000 <= 18446744073709551615
+                                to_integer(at(region(23).entry, blk_size) / at(region(26).entry, __base) as uint64) * 1000 <= to_integer(at(region(23).entry, blk_size)),
+                                to_integer(at(region(23).entry, blk_size)) * 1000000000 <= 18446744073709551615
                             ); }
                             close();
                         }
@@ -324,7 +322,6 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     have i <= 8;
                     apply(integer::int32_nonnegative_add_within_max_is_defined(i, 1));
                     apply(integer::int32_add_to_integer(i, 1));
-                    mark head;
                     step();
                     step();
                     if (units & 1u32) == 1u32 ensuring {
@@ -336,74 +333,73 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         step();
                     }
                     have __base as uint64 != 0u64 by { deduce(1000u32 <= __base); }
-                    mark div;
-                    apply(kilo_divide(at(head, size), at(div, __base)));
+                    apply(kilo_divide(at(region(33).entry, size), at(region(36).entry, __base)));
                     step_until(loop.back_edge);
-                    have 4294967296 <= to_integer(at(head, size));
+                    have 4294967296 <= to_integer(at(region(33).entry, size));
                     have 1u64 <= size;
-                    have size < at(head, size);
-                    have at(head, i) < at(loop(1).entry, i) + 4 by {
-                        if at(head, i) < at(loop(1).entry, i) + 4 {
+                    have size < at(region(33).entry, size);
+                    have at(region(33).entry, i) < at(loop(1).entry, i) + 4 by {
+                        if at(region(33).entry, i) < at(loop(1).entry, i) + 4 {
                             close();
                         } else {
-                            have at(head, i) == at(loop(1).entry, i) + 4;
-                            have to_integer(at(head, size)) * 1000000000000 <= 18446744073709551615 by { close(); }
+                            have at(region(33).entry, i) == at(loop(1).entry, i) + 4;
+                            have to_integer(at(region(33).entry, size)) * 1000000000000 <= 18446744073709551615 by { close(); }
                             have false by { deduce(
-                                to_integer(at(head, size)) * 1000000000000 <= 18446744073709551615,
-                                4294967296 <= to_integer(at(head, size))
+                                to_integer(at(region(33).entry, size)) * 1000000000000 <= 18446744073709551615,
+                                4294967296 <= to_integer(at(region(33).entry, size))
                             ); }
                             close();
                         }
                     }
                     have i == at(loop(1).entry, i) + 1 implies to_integer(size) * 1000 <= 18446744073709551615 by {
                         intro() {
-                            deduce(to_integer(at(head, size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, size)));
+                            deduce(to_integer(at(region(33).entry, size) / at(region(36).entry, __base) as uint64) * 1000 <= to_integer(at(region(33).entry, size)));
                         }
                     }
                     have i == at(loop(1).entry, i) + 2 implies to_integer(size) * 1000000 <= 18446744073709551615 by {
                         intro() {
-                            have at(head, i) == at(loop(1).entry, i) + 1 by {
+                            have at(region(33).entry, i) == at(loop(1).entry, i) + 1 by {
                                 deduce(
                                     i == at(loop(1).entry, i) + 2,
-                                    to_integer(at(head, i) + 1) == to_integer(at(head, i)) + 1
+                                    to_integer(at(region(33).entry, i) + 1) == to_integer(at(region(33).entry, i)) + 1
                                 );
                             }
-                            have to_integer(at(head, size)) * 1000 <= 18446744073709551615 by { close(); }
+                            have to_integer(at(region(33).entry, size)) * 1000 <= 18446744073709551615 by { close(); }
                             have to_integer(size) * 1000000 <= 18446744073709551615 by { deduce(
-                                to_integer(at(head, size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, size)),
-                                to_integer(at(head, size)) * 1000 <= 18446744073709551615
+                                to_integer(at(region(33).entry, size) / at(region(36).entry, __base) as uint64) * 1000 <= to_integer(at(region(33).entry, size)),
+                                to_integer(at(region(33).entry, size)) * 1000 <= 18446744073709551615
                             ); }
                             close();
                         }
                     }
                     have i == at(loop(1).entry, i) + 3 implies to_integer(size) * 1000000000 <= 18446744073709551615 by {
                         intro() {
-                            have at(head, i) == at(loop(1).entry, i) + 2 by {
+                            have at(region(33).entry, i) == at(loop(1).entry, i) + 2 by {
                                 deduce(
                                     i == at(loop(1).entry, i) + 3,
-                                    to_integer(at(head, i) + 1) == to_integer(at(head, i)) + 1
+                                    to_integer(at(region(33).entry, i) + 1) == to_integer(at(region(33).entry, i)) + 1
                                 );
                             }
-                            have to_integer(at(head, size)) * 1000000 <= 18446744073709551615 by { close(); }
+                            have to_integer(at(region(33).entry, size)) * 1000000 <= 18446744073709551615 by { close(); }
                             have to_integer(size) * 1000000000 <= 18446744073709551615 by { deduce(
-                                to_integer(at(head, size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, size)),
-                                to_integer(at(head, size)) * 1000000 <= 18446744073709551615
+                                to_integer(at(region(33).entry, size) / at(region(36).entry, __base) as uint64) * 1000 <= to_integer(at(region(33).entry, size)),
+                                to_integer(at(region(33).entry, size)) * 1000000 <= 18446744073709551615
                             ); }
                             close();
                         }
                     }
                     have i == at(loop(1).entry, i) + 4 implies to_integer(size) * 1000000000000 <= 18446744073709551615 by {
                         intro() {
-                            have at(head, i) == at(loop(1).entry, i) + 3 by {
+                            have at(region(33).entry, i) == at(loop(1).entry, i) + 3 by {
                                 deduce(
                                     i == at(loop(1).entry, i) + 4,
-                                    to_integer(at(head, i) + 1) == to_integer(at(head, i)) + 1
+                                    to_integer(at(region(33).entry, i) + 1) == to_integer(at(region(33).entry, i)) + 1
                                 );
                             }
-                            have to_integer(at(head, size)) * 1000000000 <= 18446744073709551615 by { close(); }
+                            have to_integer(at(region(33).entry, size)) * 1000000000 <= 18446744073709551615 by { close(); }
                             have to_integer(size) * 1000000000000 <= 18446744073709551615 by { deduce(
-                                to_integer(at(head, size) / at(div, __base) as uint64) * 1000 <= to_integer(at(head, size)),
-                                to_integer(at(head, size)) * 1000000000 <= 18446744073709551615
+                                to_integer(at(region(33).entry, size) / at(region(36).entry, __base) as uint64) * 1000 <= to_integer(at(region(33).entry, size)),
+                                to_integer(at(region(33).entry, size)) * 1000000000 <= 18446744073709551615
                             ); }
                             close();
                         }
@@ -445,87 +441,86 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     have i <= 14;
                     apply(integer::int32_nonnegative_add_within_max_is_defined(i, 1));
                     apply(integer::int32_add_to_integer(i, 1));
-                    mark head;
                     if (units & 1u32) == 1u32 {
                         if 1024u64 <= size {
                             step_until(loop.back_edge);
-                            apply(kilo_divide(at(head, size), 1024u32));
-                            have 1024 <= to_integer(at(head, size));
+                            apply(kilo_divide(at(statement(16).region(1).entry, size), 1024u32));
+                            have 1024 <= to_integer(at(statement(16).region(1).entry, size));
                             have 1u64 <= size;
-                            have size < at(head, size);
-                            have to_integer(at(head, size) % 1024u64) <= 1023;
-                            have to_integer(remainder) == to_integer(at(head, size) % 1024u64);
+                            have size < at(statement(16).region(1).entry, size);
+                            have to_integer(at(statement(16).region(1).entry, size) % 1024u64) <= 1023;
+                            have to_integer(remainder) == to_integer(at(statement(16).region(1).entry, size) % 1024u64);
                             have remainder <= 1023u32;
                             have (units & 1u32) != 1u32 implies remainder <= 999u32;
-                            have at(head, i) < at(loop(2).entry, i) + 6 by {
-                                if at(head, i) < at(loop(2).entry, i) + 6 {
+                            have at(statement(16).region(1).entry, i) < at(loop(2).entry, i) + 6 by {
+                                if at(statement(16).region(1).entry, i) < at(loop(2).entry, i) + 6 {
                                     close();
                                 } else {
-                                    have at(head, i) == at(loop(2).entry, i) + 6;
-                                    have to_integer(at(head, size)) * 1000000000000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 6;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000000 <= 18446744073709551615 by { close(); }
                                     have false by { deduce(
-                                        to_integer(at(head, size)) * 1000000000000000000 <= 18446744073709551615,
-                                        1024 <= to_integer(at(head, size))
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000000 <= 18446744073709551615,
+                                        1024 <= to_integer(at(statement(16).region(1).entry, size))
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 1 implies to_integer(size) * 1000 <= 18446744073709551615 by {
                                 intro() {
-                                    deduce(to_integer(at(head, size) / 1024u32 as uint64) * 1000 <= to_integer(at(head, size)));
+                                    deduce(to_integer(at(statement(16).region(1).entry, size) / 1024u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)));
                                 }
                             }
                             have i == at(loop(2).entry, i) + 2 implies to_integer(size) * 1000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 1;
-                                    have to_integer(at(head, size)) * 1000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 1;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1024u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1024u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 3 implies to_integer(size) * 1000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 2;
-                                    have to_integer(at(head, size)) * 1000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 2;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1024u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1024u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 4 implies to_integer(size) * 1000000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 3;
-                                    have to_integer(at(head, size)) * 1000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 3;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1024u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1024u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 5 implies to_integer(size) * 1000000000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 4;
-                                    have to_integer(at(head, size)) * 1000000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 4;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1024u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1024u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 6 implies to_integer(size) * 1000000000000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 5;
-                                    have to_integer(at(head, size)) * 1000000000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 5;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1024u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000000000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1024u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
@@ -537,84 +532,84 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                     } else {
                         if 1000u64 <= size {
                             step_until(loop.back_edge);
-                            apply(kilo_divide(at(head, size), 1000u32));
-                            have 1000 <= to_integer(at(head, size));
+                            apply(kilo_divide(at(statement(16).region(1).entry, size), 1000u32));
+                            have 1000 <= to_integer(at(statement(16).region(1).entry, size));
                             have 1u64 <= size;
-                            have size < at(head, size);
-                            have to_integer(at(head, size) % 1000u64) <= 999;
-                            have to_integer(remainder) == to_integer(at(head, size) % 1000u64);
+                            have size < at(statement(16).region(1).entry, size);
+                            have to_integer(at(statement(16).region(1).entry, size) % 1000u64) <= 999;
+                            have to_integer(remainder) == to_integer(at(statement(16).region(1).entry, size) % 1000u64);
                             have remainder <= 1023u32;
                             have remainder <= 999u32;
                             have (units & 1u32) != 1u32 implies remainder <= 999u32;
-                            have at(head, i) < at(loop(2).entry, i) + 6 by {
-                                if at(head, i) < at(loop(2).entry, i) + 6 {
+                            have at(statement(16).region(1).entry, i) < at(loop(2).entry, i) + 6 by {
+                                if at(statement(16).region(1).entry, i) < at(loop(2).entry, i) + 6 {
                                     close();
                                 } else {
-                                    have at(head, i) == at(loop(2).entry, i) + 6;
-                                    have to_integer(at(head, size)) * 1000000000000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 6;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000000 <= 18446744073709551615 by { close(); }
                                     have false by { deduce(
-                                        to_integer(at(head, size)) * 1000000000000000000 <= 18446744073709551615,
-                                        1000 <= to_integer(at(head, size))
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000000 <= 18446744073709551615,
+                                        1000 <= to_integer(at(statement(16).region(1).entry, size))
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 1 implies to_integer(size) * 1000 <= 18446744073709551615 by {
                                 intro() {
-                                    deduce(to_integer(at(head, size) / 1000u32 as uint64) * 1000 <= to_integer(at(head, size)));
+                                    deduce(to_integer(at(statement(16).region(1).entry, size) / 1000u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)));
                                 }
                             }
                             have i == at(loop(2).entry, i) + 2 implies to_integer(size) * 1000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 1;
-                                    have to_integer(at(head, size)) * 1000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 1;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1000u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1000u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 3 implies to_integer(size) * 1000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 2;
-                                    have to_integer(at(head, size)) * 1000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 2;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1000u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1000u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 4 implies to_integer(size) * 1000000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 3;
-                                    have to_integer(at(head, size)) * 1000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 3;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1000u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1000u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 5 implies to_integer(size) * 1000000000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 4;
-                                    have to_integer(at(head, size)) * 1000000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 4;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1000u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1000u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
                             }
                             have i == at(loop(2).entry, i) + 6 implies to_integer(size) * 1000000000000000000 <= 18446744073709551615 by {
                                 intro() {
-                                    have at(head, i) == at(loop(2).entry, i) + 5;
-                                    have to_integer(at(head, size)) * 1000000000000000 <= 18446744073709551615 by { close(); }
+                                    have at(statement(16).region(1).entry, i) == at(loop(2).entry, i) + 5;
+                                    have to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000 <= 18446744073709551615 by { close(); }
                                     have to_integer(size) * 1000000000000000000 <= 18446744073709551615 by { deduce(
-                                        to_integer(at(head, size) / 1000u32 as uint64) * 1000 <= to_integer(at(head, size)),
-                                        to_integer(at(head, size)) * 1000000000000000 <= 18446744073709551615
+                                        to_integer(at(statement(16).region(1).entry, size) / 1000u32 as uint64) * 1000 <= to_integer(at(statement(16).region(1).entry, size)),
+                                        to_integer(at(statement(16).region(1).entry, size)) * 1000000000000000 <= 18446744073709551615
                                     ); }
                                     close();
                                 }
@@ -651,7 +646,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 invariant j == 2 implies 100u32 <= sf_cap;
                 initialize by close();
                 maintain by {
-                    mark head;
+                    let head = statement(18).statement(0).entry;
                     step_until(loop.back_edge);
                     have to_integer(at(head, sf_cap)) * 10 <= 4294967295;
                     apply(integer::uint32_multiply_guard_by_integer_bound(at(head, sf_cap), 10u32));
@@ -810,7 +805,6 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         fact forall (k: uint64) { 0u64 <= k and k < tmp_len(j) + 1u64 implies defined(tmp[k]) };
                         fact tmp[tmp_len(j)] == 0u8;
                     } then {
-                        mark fmt;
                         step();
                         // The terminator changes one cell; preserve the earlier bytes explicitly.
                         have ((j + 1) as int32) != 0 by { rewrite(j, 1); close(); }
@@ -820,7 +814,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         have separate(statement(22).statement(1).footprint, memory(tmp[0u64])) by {
                             close();
                         }
-                        have tmp[0u64] == at(fmt, tmp[0u64]) by {
+                        have tmp[0u64] == at(statement(22).statement(1).entry, tmp[0u64]) by {
                             preserve(memory(tmp[0u64]), statement(22).statement(1));
                         }
                         have tmp[0u64] != 0u8 by { close(); }
@@ -834,7 +828,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         have separate(statement(22).statement(1).footprint, memory(tmp[1u64])) by {
                             close();
                         }
-                        have tmp[1u64] == at(fmt, tmp[1u64]) by {
+                        have tmp[1u64] == at(statement(22).statement(1).entry, tmp[1u64]) by {
                             preserve(memory(tmp[1u64]), statement(22).statement(1));
                         }
                         have tmp[1u64] != 0u8 by { close(); }
@@ -878,7 +872,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         have 1 <= j by { deduce(0 <= j, j != 0); }
                         have 2 <= j by { deduce(1 <= j, j != 1); }
                         have j == 2 by { deduce(2 <= j, j <= 2); }
-                        mark fmt;
+                        let fmt = statement(22).statement(1).entry;
                         step();
                         have ((j + 1) as int32) != 0 by { rewrite(j, 2); close(); }
                         have separate(memory(tmp[j + 1]), memory(tmp[0u64])) by {

@@ -45,7 +45,7 @@ void rb_erase_augmented(struct rb_node* node, struct rb_root* root,
         step(); // Select the nonnull rebalance branch.
         with(erase_callbacks(augment)) {
             have separate(deficit, memory(*augment)) by close();
-            mark repair;
+            let repair = statement(1).statement(0).entry;
             let { whole: whole } = step(__rb_erase_color, { c: deficit });
             have whole.model == erase_flips_red_all_result(at(repair, deficit.model), RbTree::Empty);
             have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == erase_flips_red_all_result(at(repair, deficit.model), RbTree::Empty);
@@ -58,25 +58,24 @@ void rb_erase_augmented(struct rb_node* node, struct rb_root* root,
         have is_rb_root(plug(deficit.model, RbTree::Empty)) == 1;
         have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == plug(deficit.model, RbTree::Empty);
         have rb_tree_parent_consistent(plug(deficit.model, hole.model)) == 1 by { rewrite(hole.model, RbTree::Empty); close(); }
-        mark balanced;
         let { whole: whole } = refold_to_root(0, root, { c: deficit, t: hole });
         have whole.model == plug(old(up.model), RbTree::Empty) by {
-            rewrite(whole.model, plug(at(balanced, deficit.model), at(balanced, hole.model)));
-            rewrite(at(balanced, hole.model), RbTree::Empty);
-            rewrite(at(balanced, deficit.model), old(up.model)); close();
+            rewrite(whole.model, plug(at(statement(1).entry, deficit.model), at(statement(1).entry, hole.model)));
+            rewrite(at(statement(1).entry, hole.model), RbTree::Empty);
+            rewrite(at(statement(1).entry, deficit.model), old(up.model)); close();
         }
         have whole.model == erase_leaf_result(old(up.model), rb_color(old(tree.model))) by {
             rewrite(whole.model, plug(old(up.model), RbTree::Empty));
-            rewrite(erase_leaf_result(old(up.model), rb_color(old(tree.model))), plug(at(balanced, deficit.model), RbTree::Empty));
-            rewrite(old(up.model), at(balanced, deficit.model)); close();
+            rewrite(erase_leaf_result(old(up.model), rb_color(old(tree.model))), plug(at(statement(1).entry, deficit.model), RbTree::Empty));
+            rewrite(old(up.model), at(statement(1).entry, deficit.model)); close();
         }
         have is_rb_root(whole.model) == 1 by {
             rewrite(whole.model, plug(old(up.model), RbTree::Empty));
-            rewrite(old(up.model), at(balanced, deficit.model)); close();
+            rewrite(old(up.model), at(statement(1).entry, deficit.model)); close();
         }
         have rb_tree_parent_consistent(whole.model) == 1 by {
             rewrite(whole.model, plug(old(up.model), RbTree::Empty));
-            rewrite(old(up.model), at(balanced, deficit.model)); close();
+            rewrite(old(up.model), at(statement(1).entry, deficit.model)); close();
         }
         step_until(function.exit);
     }

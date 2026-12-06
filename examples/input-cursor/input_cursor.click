@@ -160,7 +160,6 @@ int32 input_cursor_clone(
         apply(separation::separate_restrict(memory(*target), memory(*source),
             memory(target->data), memory(source->len)));
     }
-    mark before_copy;
     step();
     have separate(statement(0).footprint, memory(source->pos)) by {
         deduce(separate(memory(target->pos), memory(source->pos)));
@@ -177,10 +176,9 @@ int32 input_cursor_clone(
     have separate(statement(0).footprint, memory(source->data)) by {
         deduce(separate(memory(target->pos), memory(source->data)));
     }
-    have source->data == at(before_copy, source->data) by {
+    have source->data == at(statement(0).entry, source->data) by {
         preserve(memory(source->data), statement(0));
     }
-    mark after_pos;
     step();
     have separate(statement(1).footprint, memory(source->pos)) by {
         deduce(separate(memory(target->len), memory(source->pos)));
@@ -197,14 +195,13 @@ int32 input_cursor_clone(
     have separate(statement(1).footprint, memory(source->data)) by {
         deduce(separate(memory(target->len), memory(source->data)));
     }
-    have source->data == at(before_copy, source->data) by {
-        have source->data == at(after_pos, source->data) by {
+    have source->data == at(statement(0).entry, source->data) by {
+        have source->data == at(statement(1).entry, source->data) by {
             preserve(memory(source->data), statement(1));
         }
-        rewrite(source->data, at(after_pos, source->data));
+        rewrite(source->data, at(statement(1).entry, source->data));
         close();
     }
-    mark after_len;
     step();
     have separate(statement(2).footprint, memory(source->pos)) by {
         deduce(separate(memory(target->data), memory(source->pos)));
@@ -221,11 +218,11 @@ int32 input_cursor_clone(
     have separate(statement(2).footprint, memory(source->data)) by {
         deduce(separate(memory(target->data), memory(source->data)));
     }
-    have source->data == at(before_copy, source->data) by {
-        have source->data == at(after_len, source->data) by {
+    have source->data == at(statement(0).entry, source->data) by {
+        have source->data == at(statement(2).entry, source->data) by {
             preserve(memory(source->data), statement(2));
         }
-        rewrite(source->data, at(after_len, source->data));
+        rewrite(source->data, at(statement(2).entry, source->data));
         close();
     }
     step();
