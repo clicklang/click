@@ -2961,9 +2961,10 @@ mod tests {
             assert!(!app.has_written_scalar_argument_output(0));
         }
         assert!(matches!(
-            payload.operand_root().node().written_word_slot(),
-            Some(WrittenWordSlot::Leaf(_, output)) if output.get().is_none()
+            payload.operand_root().node(),
+            KernelTermNode::MachineLiteral(_)
         ));
+        assert!(!payload.operand_root().has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

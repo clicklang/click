@@ -1452,10 +1452,19 @@ mod tests {
             assert_eq!(first.cmp(&shared), std::cmp::Ordering::Equal);
             assert_eq!(first.program_type(), format.program_type());
             assert_eq!(first.held_word_fingerprint(), Some(fingerprint));
-            let StoredProgramPayload::Machine { output, .. } = &first.0.value else {
-                panic!("stored machine local");
-            };
-            assert!(output.get().is_none());
+            match (&first.0.value, format) {
+                (
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))),
+                    MachineIntegerType::UInt64,
+                ) => {
+                    assert!(first.0.word_output.get().is_none());
+                    assert!(!word.operand_root().has_cached_native_argument());
+                }
+                (StoredProgramPayload::Machine { output, .. }, MachineIntegerType::Int32) => {
+                    assert!(output.get().is_none());
+                }
+                _ => panic!("stored machine local"),
+            }
             assert_eq!(first.native_payload(), Some(&input));
         }
     }

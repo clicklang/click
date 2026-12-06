@@ -573,15 +573,17 @@ fn memory_matrix(values: &[ProgramValue]) {
 
 #[test]
 fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
-    fn output_ready(
+    fn assert_retained_output_cold(
         payload: &StoredProgramPayload,
         word_output: &std::sync::OnceLock<Box<ProgramValue>>,
-    ) -> bool {
-        match payload {
-            StoredProgramPayload::Machine { output, .. } => output.get().is_some(),
-            StoredProgramPayload::Value(ExecutionValue::Shared(_)) => word_output.get().is_some(),
-            _ => panic!("expected a written machine producer"),
-        }
+    ) {
+        let StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))) =
+            payload
+        else {
+            panic!("expected the retained UInt64 payload");
+        };
+        assert!(word_output.get().is_none());
+        assert!(!word.operand_root().has_cached_native_argument());
     }
 
     let _session = VerificationSession::enter();
@@ -620,18 +622,18 @@ fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
             matches!(&paths[0].outcome, ExpressionOutcome::Value(value) if value.shared() == typed.root())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(!output_ready(&stored.0.value, &stored.0.word_output));
+        assert_retained_output_cold(&stored.0.value, &stored.0.word_output);
         let cell = StoredMemoryValue::from(native.clone());
         let shared_cell = StoredMemoryValue::from(typed.value().clone());
         assert_eq!(hash(&cell), hash(&native));
         assert_eq!(hash(&cell), hash(&shared_cell));
         assert_eq!(cell.cmp(&shared_cell), std::cmp::Ordering::Equal);
         assert_eq!(cell, native);
-        assert!(!output_ready(&cell.0.value, &cell.0.word_output));
+        assert_retained_output_cold(&cell.0.value, &cell.0.word_output);
         assert_eq!(cell.native(), &native);
-        assert!(output_ready(&cell.0.value, &cell.0.word_output));
+        assert_retained_output_cold(&cell.0.value, &cell.0.word_output);
         assert_eq!(stored.old_form(), &native);
-        assert!(output_ready(&stored.0.value, &stored.0.word_output));
+        assert_retained_output_cold(&stored.0.value, &stored.0.word_output);
     }
 }
 
@@ -751,15 +753,19 @@ fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
         assert_eq!(cells[0], cells[1]);
         assert_eq!(hash(&cells[0]), hash(&cells[1]));
         for (cell, class) in cells.iter().zip(classes) {
-            let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
-                panic!("stored address")
+            let StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(word))) =
+                &cell.0.value
+            else {
+                panic!("stored address");
             };
-            assert!(output.get().is_none());
-            let ProgramValue::UInt64(word) = cell.native() else {
+            assert!(cell.0.word_output.get().is_none());
+            assert!(!word.operand_root().has_cached_native_argument());
+            let ProgramValue::UInt64(exposed) = cell.native() else {
                 panic!("written word");
             };
+            assert_eq!(exposed.operand_root(), word.operand_root());
             let Some(OldMachineTerm::IntegerAddress(selected, declaration)) =
-                word.export_written_word()
+                exposed.export_written_word()
             else {
                 panic!("written address");
             };
