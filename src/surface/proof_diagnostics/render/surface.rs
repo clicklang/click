@@ -2573,8 +2573,19 @@ impl Printer<'_> {
         let tables = self.labels.naming.clone();
         let cell = tables.as_deref().and_then(|(parameters, arguments)| {
             let binding = ParameterBinding::new(parameters, arguments);
-            crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
-                .or_else(|| crate::surface::diagnostics::diagnostic_source_cell(address, binding))
+            if let Some(cell) =
+                crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
+            {
+                return Some(cell);
+            }
+            // A pointer read of a field declared with another type is a typed
+            // load, `load<Pointer>(p)`, as the raiser spells it: the field's
+            // own name, `p->word`, reads the field's type.
+            if crate::surface::diagnostics::diagnostic_source_field_is_not_pointer(address, binding)
+            {
+                return None;
+            }
+            crate::surface::diagnostics::diagnostic_source_cell(address, binding)
                 .or_else(|| {
                     crate::surface::diagnostics::diagnostic_loaded_pointer_field_cell(
                         address, binding,
@@ -2588,6 +2599,24 @@ impl Printer<'_> {
         match cell {
             Some(cell) => atom(cell),
             None => match self.pointer(address, depth) {
+                Some(pointer)
+                    if tables.as_deref().is_some_and(|(parameters, arguments)| {
+                        crate::surface::diagnostics::diagnostic_source_field_is_not_pointer(
+                            address,
+                            ParameterBinding::new(parameters, arguments),
+                        )
+                    }) =>
+                {
+                    atom(format!(
+                        "load<{}>({})",
+                        crate::surface::diagnostics::typed_load_type_argument(
+                            crate::kernel::ProgramType::Pointer,
+                            false,
+                            false,
+                        ),
+                        pointer.text
+                    ))
+                }
                 Some(address) => atom(dereference(address)),
                 None => atom("…"),
             },
@@ -3172,6 +3201,13 @@ impl Printer<'_> {
                 self.bitvector(value, None, depth)
             }
             ProgramValue::Pointer(pointer) if pointer.is_wide() => self.slice(pointer, depth),
+            // A pointer converted from an integer word is the written
+            // conversion, `(word as (struct node *))`, as the raiser spells it.
+            ProgramValue::Pointer(pointer)
+                if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() =>
+            {
+                self.integer_pointer_cast(pointer, depth)
+            }
             ProgramValue::Pointer(pointer) => self.pointer(pointer.address(), depth),
         }
     }
@@ -3376,6 +3412,29 @@ impl Printer<'_> {
         })
     }
 
+    /// A pointer converted from an integer word is the written conversion,
+    /// `(word as (struct node *))`, spelled from what the raiser spells it
+    /// from ([`integer_pointer_cast`](crate::surface::diagnostics::integer_pointer_cast)).
+    fn integer_pointer_cast(
+        &mut self,
+        pointer: &crate::kernel::Pointer,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let (word, target_type, pointee_struct) =
+            crate::surface::diagnostics::integer_pointer_cast(pointer)?;
+        let word = self.stored_cvalue(word, depth + 1)?;
+        let target = crate::surface::diagnostics::cast_target_spelling(
+            target_type,
+            pointee_struct.as_deref(),
+            false,
+            false,
+        );
+        Some(atom(format!(
+            "({})",
+            crate::surface::diagnostics::click_cast(&word.text, &target)
+        )))
+    }
+
     fn pure_argument(&mut self, argument: &PureFunctionArgument, depth: usize) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
@@ -3422,6 +3481,9 @@ impl Printer<'_> {
                         format!("at({point}, {name})")
                     }));
                 }
+                if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() {
+                    return self.integer_pointer_cast(pointer, depth + 1);
+                }
                 match memory {
                     Some(memory) => self.place_read_in(memory.seen_memory().memory(), |printer| {
                         printer.pointer(pointer.address(), depth + 1)
@@ -3444,6 +3506,12 @@ impl Printer<'_> {
         }
         if name.len() > 256 {
             return None;
+        }
+        // A verifier-internal function, such as the integer-to-pointer
+        // conversion `$integer-address`, has no Click spelling: a report
+        // shows the fact's round-tripping Surface form instead.
+        if name.starts_with('$') && self.source_mode() {
+            self.labels.count_placeholder();
         }
         let mut spelled_arguments = Vec::new();
         for argument in arguments {

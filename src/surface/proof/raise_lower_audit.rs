@@ -1512,7 +1512,7 @@ void caller(struct node* child, int32* slot) {
             .iter()
             .filter(|(_, original, _)| {
                 original.starts_with(
-                    "link_parent_is(Link::Node(entry_identity, entry_parent), $integer-address(",
+                    "link_parent_is(Link::Node(entry_identity, entry_parent), ((old(node->__rb_parent_color) & ",
                 )
             })
             .map(|(outcome, _, _)| outcome.as_str())
@@ -1935,7 +1935,7 @@ int32 keep(int32* p) {
         );
         let casts: Vec<_> = lines
             .iter()
-            .filter(|(_, fact)| fact.contains("$integer-address("))
+            .filter(|(_, fact)| fact.contains(" as (uint64 *))"))
             .collect();
         assert_eq!(casts.len(), 3, "{lines:#?}");
         assert!(
