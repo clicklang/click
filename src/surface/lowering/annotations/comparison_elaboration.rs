@@ -1465,7 +1465,11 @@ impl AnnotationLowerer<'_> {
             }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
-            SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
+            // An Integer position reports a name it cannot read as lowering
+            // reports any term that is no Integer.
+            SurfaceTerm::Unbound { .. } => {
+                Err("expected a specification-side Integer expression".into())
+            }
             // As the Syntax lowering reaches a state reference: one unit of
             // integer work, then the operand in that point's context.
             // As the Syntax lowering reaches `to_integer`: one unit of
@@ -2570,7 +2574,12 @@ impl Elaborator<'_> {
                         ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
-                    None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
+                    None => self
+                        .refused_scrutinee(&scrutinee, typing)
+                        .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
+                            scrutinee,
+                            arms,
+                        })),
                 }
             }
             // An Integer conditional: its condition a clause, its branches
@@ -2677,6 +2686,16 @@ impl Elaborator<'_> {
                 body,
             } if self.range_fold_index_is_known(&start, &end, typing) => {
                 self.range_fold(*start, *end, *initial, accumulator, item, *body, typing)
+            }
+            // A C name that nothing in scope types, binds or declares is
+            // unbound, as in a native position.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if self.program_name_type(name.as_str(), typing).is_none()
+                && typing.point_local_type(&name).is_none()
+                && self.binds_nothing(&name, typing) =>
+            {
+                SurfaceTerm::Unbound { name }
             }
             term => SurfaceTerm::Untyped(term),
         }
@@ -3364,7 +3383,13 @@ impl Elaborator<'_> {
                         ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
-                    None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
+                    None => {
+                        self.refused_scrutinee(&scrutinee, typing)
+                            .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
+                                scrutinee,
+                                arms,
+                            }))
+                    }
                 }
             }
             // A C-valued fold: its endpoints, seed and body native terms,
@@ -3516,12 +3541,7 @@ impl Elaborator<'_> {
                 None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
                     message: integer_binding_as_c_value(&name),
                 },
-                None if typing.binding_click_type(name.as_str()).is_none()
-                    && !typing.binds_value(name.as_str())
-                    && !self.declarations.declares_c_object(name.as_str()) =>
-                {
-                    SurfaceTerm::Unbound { name }
-                }
+                None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
                 None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
@@ -5393,6 +5413,11 @@ impl Elaborator<'_> {
                 scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
             };
         }
+        if let SyntaxTerm::AlgebraicMatch { scrutinee, .. } = &term
+            && let Some(refused) = self.refused_scrutinee(scrutinee, typing)
+        {
+            return refused;
+        }
         let SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -5515,6 +5540,29 @@ impl Elaborator<'_> {
     /// The native Surface form of an operand on its own, as a native
     /// comparison's operand is elaborated: one that is an Integer, an
     /// algebraic value or a sequence has no native form here.
+    /// Whether nothing in scope binds or declares the C name `name`: no
+    /// binder types it, lowering binds it to no value, and no declaration
+    /// of any type names it.
+    fn binds_nothing(&self, name: &str, typing: &TypingEnvironment<'_>) -> bool {
+        typing.binding_click_type(name).is_none()
+            && !typing.binds_value(name)
+            && !self.declarations.declares_c_object(name)
+    }
+
+    /// A `match` whose scrutinee is refused, such as a name with no
+    /// algebraic binding here, is refused as lowering refuses the
+    /// scrutinee it lowers first.
+    fn refused_scrutinee(
+        &self,
+        scrutinee: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
+        match self.algebraic_surface_term(scrutinee.clone(), typing) {
+            refused @ SurfaceTerm::Refused { .. } => Some(refused),
+            _ => None,
+        }
+    }
+
     /// The refusal of `term` as a C value: an Integer binder, or an
     /// application of a non-generic Click function that returns none, past
     /// the checks lowering makes first (a slice operation, a specialized
