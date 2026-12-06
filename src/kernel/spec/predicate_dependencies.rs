@@ -122,7 +122,8 @@ mod tests {
             predicate(true),
             SpecProposition::MutexHeld(Box::new(literal())),
         ] {
-            let registered = PredicateUnfolding::new(predicate(false), body);
+            let registered =
+                PredicateUnfolding::new(predicate(false), body, PredicateClause::Ensure(0));
             assert!(matches!(
                 registered.predicate(),
                 SpecProposition::Predicate {
@@ -184,7 +185,8 @@ mod tests {
                         operator: IntegerComparisonOperator::Equal,
                         right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
                     };
-                    let registered = PredicateUnfolding::new(predicate(false), body);
+                    let registered =
+                        PredicateUnfolding::new(predicate(false), body, PredicateClause::Ensure(0));
                     assert!(
                         matches!(registered.predicate(), SpecProposition::Predicate {
                         resource_state_dependent, ..

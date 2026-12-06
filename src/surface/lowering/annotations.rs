@@ -3912,8 +3912,12 @@ fn function_contract_summary_with_source(
             Ok(proposition) => {
                 if let Ok(Some(predicate)) = opaque_predicate {
                     predicate_unfoldings.push(
-                        PredicateUnfolding::new(predicate, proposition.clone())
-                            .with_requirement_source(source_index),
+                        PredicateUnfolding::new(
+                            predicate,
+                            proposition.clone(),
+                            crate::kernel::PredicateClause::Requirement(requires.len()),
+                        )
+                        .with_requirement_source(source_index),
                     );
                 }
                 requires.push(proposition);
@@ -3988,8 +3992,11 @@ fn function_contract_summary_with_source(
         ) {
             Ok(proposition) => {
                 if let Ok(Some(predicate)) = opaque_predicate {
-                    predicate_unfoldings
-                        .push(PredicateUnfolding::new(predicate, proposition.clone()));
+                    predicate_unfoldings.push(PredicateUnfolding::new(
+                        predicate,
+                        proposition.clone(),
+                        crate::kernel::PredicateClause::Ensure(ensures.len()),
+                    ));
                 }
                 ensures.push(proposition)
             }

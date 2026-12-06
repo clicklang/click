@@ -4626,9 +4626,8 @@ fn execute_verified_function_applications_with_suspension(
                 &coordinate_entry,
                 interface,
                 interface
-                    .contract_ensures()
-                    .iter()
-                    .filter(|ensure| return_coordinate_ensure(ensure)),
+                    .contract_ensures_with_identities()
+                    .filter(|marked| return_coordinate_ensure(marked.ensure)),
                 EnsureLowering::Whole,
                 &coordinate_context,
                 budget,
@@ -5119,9 +5118,10 @@ fn execute_verified_function_applications_with_suspension(
                     &canonical_entry_contract_state,
                     interface,
                     interface
-                        .contract_ensures()
-                        .iter()
-                        .filter(|ensure| !early_coordinates || !return_coordinate_ensure(ensure)),
+                        .contract_ensures_with_identities()
+                        .filter(|marked| {
+                            !early_coordinates || !return_coordinate_ensure(marked.ensure)
+                        }),
                     EnsureLowering::Whole,
                     &effective_assumptions,
                     budget,
@@ -5336,8 +5336,8 @@ fn execute_verified_function_applications_with_suspension(
                 additional.interface,
                 &additional.argument_values,
             );
-            let selected = |ensure: &&SpecProposition| {
-                additional_ensure_selected(independent_guarantees_only, ensure)
+            let selected = |marked: &crate::kernel::primitives::MarkedEnsure<'_>| {
+                additional_ensure_selected(independent_guarantees_only, marked.ensure)
             };
             add_verified_function_ensure_facts_selected_with_interface(
                 &mut additional_facts,
@@ -5361,7 +5361,7 @@ fn execute_verified_function_applications_with_suspension(
                         .interface
                         .contract_ensures_with_population_identity(),
                 )
-                .any(|ensure| selected(&ensure))
+                .any(|marked| selected(&marked))
             {
                 population_ensure_lowerings.push((
                     additional_facts
@@ -10310,7 +10310,9 @@ fn add_verified_function_ensure_facts(
         post_contract_state,
         entry_contract_state,
         function.contract_interface(),
-        function.contract_ensures().iter(),
+        function
+            .contract_interface()
+            .contract_ensures_with_identities(),
         EnsureLowering::Whole,
         effective_assumptions,
         budget,
@@ -10450,8 +10452,8 @@ fn add_population_ensure_facts(
     {
         let mut additional_facts = entry_facts.clone();
         let entry_fact_count = additional_facts.len();
-        let selected = |ensure: &&SpecProposition| {
-            additional_ensure_selected(*independent_guarantees_only, ensure)
+        let selected = |marked: &crate::kernel::primitives::MarkedEnsure<'_>| {
+            additional_ensure_selected(*independent_guarantees_only, marked.ensure)
         };
         let post_at_ledger = at_ledger(post);
         add_verified_function_ensure_facts_selected_with_interface(
@@ -10507,7 +10509,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     post_contract_state: &ExecutionState,
     entry_contract_state: &ExecutionState,
     interface: &FunctionContractInterface,
-    ensures: impl Iterator<Item = &'a SpecProposition>,
+    ensures: impl Iterator<Item = crate::kernel::primitives::MarkedEnsure<'a>>,
     lowering: EnsureLowering,
     effective_assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -10538,7 +10540,11 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     let entry_contract_state = opened_entry_state.as_ref().unwrap_or(entry_contract_state);
     let mut ensure_assumptions =
         assumptions_with_path_context(effective_assumptions, facts, obligations);
-    while let Some(ensure) = ensures.next() {
+    while let Some(crate::kernel::primitives::MarkedEnsure {
+        ensure,
+        identity: registered_identity,
+    }) = ensures.next()
+    {
         let published_before = facts.len();
         // A verified callee certifies that its ensures, including the memory
         // loads used to state them, are well-defined. Lower those loads into
@@ -10661,10 +10667,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // registered pair is its definitional surface identity.
         // The marks name the identities that quote the population state
         // (`FunctionContractInterface::contract_ensures_with_population_identity`).
-        if let Some(unfolding) = interface
-            .predicate_unfoldings()
-            .iter()
-            .find(|unfolding| unfolding.body() == ensure)
+        if let Some(unfolding) = registered_identity
             && match lowering {
                 EnsureLowering::Whole => true,
                 EnsureLowering::DeferPopulationIdentity => {
