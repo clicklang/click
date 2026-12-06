@@ -3112,7 +3112,11 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
-        let written = operand.written_predicate_operand();
+        let Ok(written) = operand.try_written_predicate_operand() else {
+            self.push("bitvector(<bounded opaque operation>)");
+            self.depth -= 1;
+            return;
+        };
         let v = written.as_ref();
         match v {
             OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),

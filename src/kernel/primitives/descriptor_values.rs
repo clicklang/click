@@ -1971,24 +1971,28 @@ impl<'a> MachineOperandView<'a> {
 
     /// The exact operand spelling for a consumer of a written machine predicate.
     pub(crate) fn written_predicate_operand(self) -> std::borrow::Cow<'a, OldMachineTerm> {
+        self.try_written_predicate_operand()
+            .expect("written machine predicate operand")
+    }
+
+    /// A diagnostic may see a typed shape with no compatibility spelling.
+    pub(crate) fn try_written_predicate_operand(
+        self,
+    ) -> Result<std::borrow::Cow<'a, OldMachineTerm>, &'static str> {
         match self {
-            Self::Old(value) => std::borrow::Cow::Borrowed(value),
-            Self::Shared(root) => written_predicate_operand(root),
+            Self::Old(value) => Ok(std::borrow::Cow::Borrowed(value)),
+            Self::Shared(root) => {
+                if let Some(input) = root.retained_machine_input() {
+                    return Ok(std::borrow::Cow::Borrowed(input));
+                }
+                let word = match root.written_shallow_machine_arithmetic() {
+                    Some(word) => word,
+                    None => KernelTermExport::condition_machine_operand(root)?,
+                };
+                Ok(std::borrow::Cow::Owned(word))
+            }
         }
     }
-}
-
-fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachineTerm> {
-    if let Some(input) = root.retained_machine_input() {
-        return std::borrow::Cow::Borrowed(input);
-    }
-    std::borrow::Cow::Owned(
-        root.written_shallow_machine_arithmetic()
-            .unwrap_or_else(|| {
-                KernelTermExport::condition_machine_operand(root)
-                    .expect("written machine predicate operand")
-            }),
-    )
 }
 
 impl StoredConditionTerm {
