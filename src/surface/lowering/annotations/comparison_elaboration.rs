@@ -2277,6 +2277,17 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(super::declared_resource(*kind, name, arguments))
             }
+            R::Authority {
+                family,
+                anchor,
+                schema,
+                population_arity,
+            } => Ok(SpecResource::PopulationAuthority {
+                family: family.clone(),
+                anchor: Box::new(self.lower_surface_native(anchor, environment)?),
+                schema: schema.clone(),
+                population_arity: *population_arity,
+            }),
         }
     }
 
@@ -4615,6 +4626,18 @@ impl Elaborator<'_> {
         subject: &ResourceSubject,
         typing: &TypingEnvironment<'_>,
     ) -> Option<String> {
+        if let ResourceSubject::Authority(protected) = subject {
+            return match protected.as_ref() {
+                ResourceClause::Declared {
+                    arguments,
+                    type_schema: Some(_),
+                    ..
+                } => arguments
+                    .is_empty()
+                    .then(|| "authority requires a pointer anchor".to_string()),
+                _ => Some("authority requires a checked resource type".to_string()),
+            };
+        }
         let ResourceSubject::SavedMemory { base, .. } = subject else {
             return None;
         };
@@ -4701,9 +4724,26 @@ impl Elaborator<'_> {
                     .map(|argument| self.native_operand(argument, typing))
                     .collect::<Option<Vec<_>>>()?,
             },
-            // Like a segment, authority stays untyped: lowering reads its
-            // checked protected type from the syntax.
-            ResourceSubject::Authority(_) => return None,
+            ResourceSubject::Authority(protected) => {
+                let ResourceClause::Declared {
+                    name,
+                    arguments,
+                    type_schema: Some(schema),
+                    ..
+                } = protected.as_ref()
+                else {
+                    return None;
+                };
+                let [anchor, ..] = arguments.as_slice() else {
+                    return None;
+                };
+                R::Authority {
+                    family: name.clone(),
+                    anchor: self.native_operand(anchor, typing)?,
+                    schema: schema.clone(),
+                    population_arity: (arguments.len() > 1).then_some(arguments.len()),
+                }
+            }
         })
     }
 
