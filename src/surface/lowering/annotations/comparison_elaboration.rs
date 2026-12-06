@@ -5569,8 +5569,9 @@ impl Elaborator<'_> {
     }
 
     /// The refusal of `term` as a C value: an Integer binder, a call of a
-    /// name with no definition, or an application of a non-generic Click
-    /// function that returns none, past
+    /// name with no definition, native arithmetic over an operand with no C
+    /// value, or an application of a non-generic Click function that
+    /// returns none, past
     /// the checks lowering makes first (a slice operation, a specialized
     /// callback and the argument count).
     fn refusal_as_c_value(
@@ -5586,6 +5587,18 @@ impl Elaborator<'_> {
             return typing
                 .is_integer_binding(name.as_str())
                 .then(|| integer_binding_as_c_value(name));
+        }
+        // Native arithmetic lowers its operands in order, so an operand
+        // with no C value refuses it.
+        if let SyntaxTerm::Add(left, right)
+        | SyntaxTerm::Subtract(left, right)
+        | SyntaxTerm::Multiply(left, right)
+        | SyntaxTerm::Divide(left, right)
+        | SyntaxTerm::Remainder(left, right) = term
+        {
+            return self
+                .refusal_as_c_value(left, typing)
+                .or_else(|| self.refusal_as_c_value(right, typing));
         }
         let SyntaxTerm::Call { name, arguments } = term else {
             return None;
