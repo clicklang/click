@@ -227,6 +227,13 @@ impl Declarations<'_> {
                     .and_then(ClickType::interface_type)
                     .and_then(|ty| ty.to_kernel_type().pointee_type())
             })
+            // A local the front end declared with one pointer type, such
+            // as a Rust reference `byte: &u8`, steps by its pointee where
+            // no state at hand holds it.
+            .or_else(|| {
+                name.metadata_in(self.spelled_local_types.as_ref())
+                    .and_then(|ty| ty.pointee_type())
+            })
     }
 
     /// The declared C type of a parameter or local named in a clause, from
