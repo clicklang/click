@@ -223,7 +223,8 @@ pub(super) fn denotes_same_fact(original: &KernelProposition, lowered: &KernelPr
 /// the original proposition's diagnostic rendering, the raised form, for
 /// `differs` the lowered proposition's rendering, the container, the reasons
 /// the raiser noted for reads it could not spell, and the claim as messages
-/// print it (`identity (in owner)`). The claim column holds the bare
+/// print it (`identity (in owner)`), then the definedness obligations the
+/// raised form owes where it is stated, `; `-separated. The claim column holds the bare
 /// identity, which `--claim` selects and a shell command can carry unquoted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record(
@@ -236,13 +237,14 @@ pub(super) fn record(
     raised: &str,
     lowered: &str,
     reasons: &str,
+    owes: &str,
 ) {
     if !enabled() {
         return;
     }
     crate::instrumentation::RAISE_LOWER_RECORDS.count_checked();
-    // A rendered term is capped; the reasons are kept whole, since a cause
-    // cut short no longer says what failed.
+    // A rendered term is capped; the reasons and owed conditions are kept
+    // whole, since a cause or condition cut short no longer says what failed.
     let flatten = |text: &str| text.replace(['\n', '\t'], " ");
     let field = |text: &str| -> String { flatten(text).chars().take(300).collect() };
     let origin = if crate::instrumentation::smart_tactic_active() {
@@ -253,7 +255,7 @@ pub(super) fn record(
     // The last field is the verifier thread's name, which names the proof
     // container under `click audit` and the mdtest harness.
     let line = format!(
-        "{}\t{role}\t{kind}\t{}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        "{}\t{role}\t{kind}\t{}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
         outcome.tag(),
         claim.as_str(),
         field(original),
@@ -262,6 +264,7 @@ pub(super) fn record(
         std::thread::current().name().unwrap_or(""),
         flatten(reasons),
         field(claim.printed()),
+        flatten(owes),
     );
     #[cfg(test)]
     if CAPTURE.with(|lines| {
@@ -313,7 +316,7 @@ mod tests {
     }
 
     /// Reasons are kept only while a fact is being raised, once each, and
-    /// reach the record as its last field.
+    /// reach the record as its eleventh field.
     #[test]
     fn a_raise_reason_is_recorded_once_and_only_while_collecting() {
         note_reason(|| unreachable!("no fact is being raised"));
@@ -337,14 +340,16 @@ mod tests {
                 "",
                 "",
                 &reasons,
+                "to_integer(x) <= 255",
             );
         });
         assert_eq!(lines.len(), 1);
         let fields = lines[0].trim_end().split('\t').collect::<Vec<_>>();
         assert_eq!(fields.get(3), Some(&"4:1"));
         assert_eq!(fields.get(10), Some(&reasons.as_str()));
-        // The last field is the claim as messages print it.
+        // Then the claim as messages print it, and what the raised form owes.
         assert_eq!(fields.get(11), Some(&"4:1"));
+        assert_eq!(fields.get(12), Some(&"to_integer(x) <= 255"));
     }
 
     /// A lowering error's later lines and a long cause reach the record
@@ -376,6 +381,7 @@ mod tests {
                 "",
                 "",
                 &reason,
+                "",
             );
         });
         let fields = lines[0].trim_end().split('\t').collect::<Vec<_>>();
@@ -1140,6 +1146,41 @@ int32 short_sum(int32 seed) {
         assert!(
             separations.iter().all(|(outcome, _, _)| outcome == "same"),
             "{separations:#?}"
+        );
+    }
+
+    /// Definedness is an obligation: a raised sum whose no-overflow bounds are
+    /// not premises at the step still lowers to the fact it raised, and the
+    /// record lists the bounds it owes.
+    #[test]
+    fn a_raised_form_owes_its_definedness_conditions() {
+        let name = "aggregate_return_initialized_verifies.md";
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new(name),
+            include_str!("../../../mdtests/aggregate_return_initialized_verifies.md"),
+        )
+        .unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        });
+        let sums = lines
+            .iter()
+            .map(|line| line.trim_end_matches('\n').split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[6].starts_with("to_integer(") && fields[6].contains(" + "))
+            .collect::<Vec<_>>();
+        assert!(!sums.is_empty(), "{lines:#?}");
+        assert!(
+            sums.iter()
+                .all(|fields| fields[0] == "same" && !fields[12].is_empty()),
+            "{sums:#?}"
         );
     }
 

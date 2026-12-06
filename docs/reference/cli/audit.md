@@ -94,13 +94,19 @@ counts and lists only that claim's raise-lower facts. The expansion audit
 prints a reproduce command for each failing site, and writes every failing
 site or container to `expansion.failures.tsv` in the same columns.
 
-Each `raise-lower.tsv` record ends with the reasons the raiser noted for
+Each `raise-lower.tsv` record's last fields are the reasons the raiser noted for
 reads it could not spell while raising that fact, for an `unraised` record
 with no such reason the innermost term it could not spell, and, for an
 `unlowered` record, the lowering error, separated by `; ` (the eleventh field,
 empty when there are none), then the claim's printed name,
 `PATH:LINE:COLUMN (in OWNER)` (the twelfth field; the claim field holds the
-bare `PATH:LINE:COLUMN` that `--claim` takes):
+bare `PATH:LINE:COLUMN` that `--claim` takes), then what the raised form owes
+(the thirteenth field). A raised form whose definedness conditions, such as
+an operation's no-overflow bounds or a shift amount's range, are not premises
+where it is stated still lowers: they are obligations it owes, listed `; `-separated,
+not a refusal ([definedness is an obligation](../../internals/raise-lower-principle.md)).
+A `have` that writes the raised form proves them as its lowering requirements.
+Reasons:
 
 | Reason | Meaning |
 |---|---|

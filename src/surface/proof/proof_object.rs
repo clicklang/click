@@ -3546,6 +3546,23 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// Lower a presentation as [`Self::lower_proposition_spelling`] does, but
+    /// return the definedness obligations the premises in scope do not
+    /// establish beside the term instead of refusing it. The term is the one
+    /// the refusing lowering would produce. Nothing discharges them here: a
+    /// caller reports them, and a `have` that writes this spelling proves
+    /// them as its lowering requirements.
+    pub(in crate::surface::proof) fn lower_proposition_spelling_owing(
+        &self,
+        candidate: &SyntaxProposition,
+    ) -> Result<(Proposition, Vec<crate::kernel::ProofObligation>), ClickError> {
+        let (lowered, owed) =
+            super::fixed_state_proofs::conversion_conditions::owing_definedness(|| {
+                self.lower_proposition_spelling(candidate)
+            });
+        lowered.map(|lowered| (lowered, owed))
+    }
+
     pub(in crate::surface::proof) fn structural_goal_spelling(
         &self,
         goal: &Proposition,
