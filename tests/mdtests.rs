@@ -1857,7 +1857,8 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// parameter is typed from its recorded object and layout, as is the pointer
 /// field read through it. A `let` of a pure call's pointer steps by that
 /// pointer's pointee. An invalid `count` pattern and saved memory over a
-/// non-pointer base are refused.
+/// non-pointer base are refused. An authority's anchor is typed where it is
+/// read.
 #[test]
 fn fixed_proof_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1874,6 +1875,7 @@ fn fixed_proof_clauses_elaborate_without_untyped_parts() {
         "resource_child_pure_arguments_recursive.md",
         "modeled_pthread_counted_pending_wildcard.md",
         "saved_memory_nonpointer_base_is_refused.md",
+        "authority_proof_subject.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) =
