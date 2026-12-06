@@ -1,9 +1,9 @@
 # A predicate unfold with an `old` array argument refuses a changed cell
 
 `overwrite_first` writes `p[0]`, so `same0(p, old(p))`, which unfolds to
-`p[0] == old(p[0])`, does not follow, and `known` finds no fact for it.
-Unfolding used to read `old(p)` in the current memory, which made the body
-`p[0] == p[0]` and let `known` close it. Its companion,
+`p[0] == old(p[0])`, does not follow. Unfolding used to read `old(p)`
+in the current memory, which made the body `p[0] == p[0]` and let the
+claim close. Its companion,
 `predicate_unfold_reads_an_old_array_argument_at_entry.md`, proves the
 claim for a write to another cell.
 
@@ -22,6 +22,7 @@ int32 overwrite_first(int32 p[3]) {
         step();
         step();
         unfold(same0(p, old(p)));
+        have p[0] == old(p)[0] by { close(); }
         close();
     }
 }

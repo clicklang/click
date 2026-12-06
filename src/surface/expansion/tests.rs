@@ -2709,13 +2709,16 @@ int32 contains(uint8 p[], int32 n) {
         let found = obtain(exists (found: uint64) {
             0u64 <= found and found < n as uint64 and p[found] == 'x'
         });
-        witness(found);
+        have (0u64..n as uint64).any(|k| { p[k] == 'x' }) by {
+            witness(found);
+            close();
+        }
         close();
     }
 }"#;
     let offset = click_source
-        .rfind("close")
-        .expect("solve should be present");
+        .find("close();\n        }\n        close();")
+        .expect("the witness closer should be present");
     let position = position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(
         click_source,
@@ -2728,7 +2731,7 @@ int32 contains(uint8 p[], int32 n) {
     // The `close()` closes the proof the `witness` opened, so it expands to
     // that one step rather than restating the claim.
     assert!(
-        expanded.contains("witness(found);\n        close();"),
+        expanded.contains("witness(found);\n            close();"),
         "{expanded}"
     );
     verify_c_sources(&expanded, &[("contains.c", c_source)])

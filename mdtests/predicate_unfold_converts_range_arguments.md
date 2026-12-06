@@ -18,7 +18,10 @@ int32 widened_range(uint8 p[], uint32 lo, uint32 hi) {
         let found = obtain(exists (found: uint64) {
             lo as uint64 <= found and found < hi as uint64 and p[found] == 'x'
         });
-        witness(found);
+        have ((lo as uint64)..(hi as uint64)).any(|k| { p[k] == 'x' }) by {
+            witness(found);
+            close();
+        }
         close();
     }
 }

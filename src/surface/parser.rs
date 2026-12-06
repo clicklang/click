@@ -21082,8 +21082,18 @@ mod loop_name_tests {
     }
 
     #[test]
-    fn loop_phase_proofs_recognize_binders_from_predicate_goals() {
-        parse_loop("invariant alias(); initialize by { intro() { have introduced == introduced; } } maintain by { have alias() by { intro() { have introduced == introduced; } } }").unwrap();
+    fn loop_phase_proofs_require_a_quantified_goal_to_recognize_its_binder() {
+        let error = parse_loop(
+            "invariant alias(); initialize by { unfold(alias()); intro() { have introduced == introduced; } }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("unknown name `introduced` in loop initialize clause"),
+            "{error}"
+        );
+        parse_loop("invariant alias(); initialize by { unfold(alias()); have forall (introduced: int32) { introduced == introduced } by { intro() { have introduced == introduced; } } }").unwrap();
     }
 
     #[test]
