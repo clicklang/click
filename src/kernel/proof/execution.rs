@@ -5545,19 +5545,42 @@ impl CheckedInterfaceLoadDefinition {
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
+        use crate::kernel::{
+            BitvectorComparisonOp, CompareRelation, MachineIntegerType, MachineOperandView,
+            WrittenMachineLeaf,
+        };
+
         let (
-            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
-            crate::kernel::CompareRelation::Equal,
-            [name, load @ OldMachineTerm::MemoryLoad(..)],
-        ) = condition.written_comparison_operands()?
+            BitvectorComparisonOp::Compare(
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+            ),
+            [name, load],
+        ) = condition.root()?.machine_predicate_roots()?
         else {
             return None;
         };
+        if matches!(name.node(), crate::kernel::KernelTermNode::Variable(_))
+            && !name.is_machine_variable()
+        {
+            return None;
+        }
+        let name = MachineOperandView::Shared(name);
+        let WrittenMachineLeaf::Variable(name) = name
+            .written_leaf()
+            .or_else(|| name.written_input_view().written_leaf())?
+        else {
+            return None;
+        };
+        let load = MachineOperandView::Shared(load);
+        load.written_read_point()?;
         // The registered load, kind included, is the definition.
-        let defined = crate::kernel::registered_load_term_for_variable(name.written_variable()?)?;
-        (&defined == load).then(|| Self {
-            proposition: proposition.clone(),
-        })
+        let defined = crate::kernel::registered_load_term_for_variable(&name)?;
+        load.written_scalar_key()
+            .matches_native(&defined)
+            .then(|| Self {
+                proposition: proposition.clone(),
+            })
     }
 
     /// Exact equality against the one load definition this record carries.
