@@ -422,6 +422,7 @@ impl<'a> Proof<'a> {
                         String::new(),
                     );
                 };
+                audit::discard_raising_reasons();
                 let raised = crate::surface::printing::source_click_proposition(&surface);
                 // Definedness is an obligation: a raised form whose
                 // evaluation conditions are not premises here still lowers,

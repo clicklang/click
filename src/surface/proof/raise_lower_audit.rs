@@ -82,6 +82,17 @@ pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     (result, noted.into_iter().collect::<Vec<_>>().join("; "))
 }
 
+/// Drops the reasons noted so far for the fact being raised: once the whole
+/// fact raised, they came from routes it did not need, and a later lowering
+/// or comparison failure has a cause of its own.
+pub(super) fn discard_raising_reasons() {
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut() {
+            reasons.clear();
+        }
+    });
+}
+
 thread_local! {
     /// The innermost term the raiser failed to spell on the chain that made
     /// the fact being raised fail ([`spelling`]).
@@ -93,18 +104,23 @@ thread_local! {
 /// it; one that fails keeps the failure under it, or `describe`s its own term
 /// when none was kept. A caller that fails after an operand failed keeps that
 /// operand, even if it fails for another reason after a later alternative
-/// succeeded. Only while the audit raises a fact ([`collecting_reasons`]).
+/// succeeded. The reasons routes under a spelling that succeeds noted are
+/// dropped the same way: they explain alternatives it did not need. Only
+/// while the audit raises a fact ([`collecting_reasons`]).
 pub(crate) fn spelling<T>(
     describe: impl FnOnce() -> String,
     raise: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
-    if REASONS.with(|reasons| reasons.borrow().is_none()) {
+    let Some(noted_before) = REASONS.with(|reasons| reasons.borrow().clone()) else {
         return raise();
-    }
+    };
     // Set aside what the caller kept, so a failure under this spelling is
     // told from one before it.
     let before = UNSPELLED.with(|slot| slot.take());
     let raised = raise();
+    if raised.is_some() {
+        REASONS.with(|reasons| reasons.replace(Some(noted_before)));
+    }
     UNSPELLED.with(|slot| {
         let mut slot = slot.borrow_mut();
         if raised.is_some() {
