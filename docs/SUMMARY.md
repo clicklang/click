@@ -51,6 +51,7 @@
     - [Supported C](reference/language/c.md)
     - [Grammar and operators](reference/language/grammar.md)
     - [Limitations and compatibility](reference/language/limitations.md)
+  - [Program points](reference/program-points.md)
   - [Experimental Rust imports](reference/rust.md)
   - [Magic variables](reference/magic-variables.md)
   - [Glossary](reference/glossary.md)

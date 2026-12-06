@@ -67,7 +67,7 @@ For example, a C bit-field update such as `p->delta++` is one source statement.
 Its execution saves a value and may perform several byte stores. A proof can
 distinguish those operations through the statement's existing atomic region
 selectors. A diagnostic points to the written update and identifies the
-operation that failed. [Program regions and points](../reference/language/index.md#at)
+operation that failed. [Program regions and points](../reference/program-points.md#regions-and-selectors)
 
 Each atomic region is one transition: it reaches at most one new program
 point, its exit, from its entry. A region that changes memory in several steps

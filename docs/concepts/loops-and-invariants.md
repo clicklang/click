@@ -711,7 +711,7 @@ resource before its first step
 (`mdtests/loop_invariant_old_model_when_the_unfold_precedes_execution.md`).
 A map that is viewable at the function entry only inside a folded resource
 is framed against the loop entry instead, `arena->occupied[k] ==
-at(mark.entry, arena->occupied[k])`, with its viewability stated just before the loop so the
+at(clear_occupied.entry, arena->occupied[k])`, with its viewability stated just before the loop so the
 loop-entry member has a premise to cite (`examples/arena`'s `arena_free`
 frames its `clear_occupied` loop this way).
 
