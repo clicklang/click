@@ -879,7 +879,14 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
             parameter_pointer_structs: Default::default(),
-            click_parameter_types: Default::default(),
+            // The body names the parameters at the types the definition
+            // declares.
+            click_parameter_types: definition
+                .parameters()
+                .iter()
+                .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             result_pointer_struct: None,
             local_type_state: None,
             global_declarations: None,
@@ -4348,11 +4355,22 @@ fn loop_resource_declarations(
                 resource,
             } = resource
             {
+                // The guard names the C locals in scope at the loop head, as
+                // the loop's invariants do.
+                let context = SpecElaborationContext::for_loop_invariant(*loop_index);
+                let elaborated = elaborate_proof_clause(
+                    condition,
+                    parsed_function,
+                    bindings,
+                    &context.integer_values,
+                    &Default::default(),
+                    false,
+                    None,
+                    None,
+                    lowerer.spec_definitions,
+                );
                 let guard = lowerer
-                    .click_proposition_to_spec_proposition(
-                        condition,
-                        &SpecElaborationContext::for_loop_invariant(*loop_index),
-                    )
+                    .lower_elaborated_proof_clause(&elaborated, &context)
                     .map_err(ClickError::new)?;
                 let start = declaration.specs.len();
                 append_entry_resource_specs_with_pointer_types(
@@ -12087,7 +12105,16 @@ mod integer_source_quantifier_tests {
                     ),
                     BTreeSet::new(),
                     BTreeMap::new(),
-                    Default::default(),
+                    // The theorem declares `x`, as its application does.
+                    FixedStateDeclarations {
+                        click_parameter_types: BTreeMap::from([(
+                            "x".to_string(),
+                            ClickType::Program(crate::languages::interface::InterfaceType::UInt64(
+                                crate::languages::c::target::LongRank::Long,
+                            )),
+                        )]),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .unwrap();

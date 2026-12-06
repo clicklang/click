@@ -648,6 +648,9 @@ impl InterfaceType {
 pub(crate) struct StorageTypes {
     objects: BTreeMap<crate::kernel::BindingName, crate::kernel::ProgramType>,
     array_elements: BTreeMap<crate::kernel::BindingName, crate::kernel::ProgramType>,
+    /// The global and static struct objects and arrays of them, which have
+    /// no scalar type, by spelling and kernel name.
+    aggregates: BTreeSet<crate::kernel::BindingName>,
 }
 
 impl StorageTypes {
@@ -656,8 +659,25 @@ impl StorageTypes {
         global_arrays: &DeclarationMap<CGlobalArray>,
         static_locals: &BTreeMap<crate::kernel::BindingName, CStaticLocal>,
         static_arrays: &BTreeMap<crate::kernel::BindingName, CStaticArray>,
+        aggregates: StorageAggregates<'_>,
     ) -> Self {
         let mut types = Self::default();
+        for (spelling, aggregate) in aggregates.globals {
+            types.aggregates.insert(spelling.as_str().into());
+            types.aggregates.insert(aggregate.kernel_name().clone());
+        }
+        for (spelling, aggregate) in aggregates.global_arrays {
+            types.aggregates.insert(spelling.as_str().into());
+            types.aggregates.insert(aggregate.kernel_name().clone());
+        }
+        for aggregate in aggregates.statics.values() {
+            types.aggregates.insert(aggregate.name().into());
+            types.aggregates.insert(aggregate.kernel_name().clone());
+        }
+        for aggregate in aggregates.static_arrays.values() {
+            types.aggregates.insert(aggregate.name().into());
+            types.aggregates.insert(aggregate.kernel_name().clone());
+        }
         let mut object = |spelling: &str, kernel_name: &crate::kernel::BindingName, ty| {
             types.objects.insert(kernel_name.clone(), ty);
             types.objects.insert(spelling.into(), ty);
@@ -698,6 +718,15 @@ impl StorageTypes {
     }
 }
 
+/// The global and static struct objects, and arrays of them, a function
+/// sees, which `StorageTypes` records by name only.
+pub(super) struct StorageAggregates<'a> {
+    pub(super) globals: &'a DeclarationMap<CGlobalAggregate>,
+    pub(super) global_arrays: &'a DeclarationMap<CGlobalAggregateArray>,
+    pub(super) statics: &'a BTreeMap<crate::kernel::BindingName, CStaticAggregate>,
+    pub(super) static_arrays: &'a BTreeMap<crate::kernel::BindingName, CStaticAggregateArray>,
+}
+
 /// The global and static objects a function sees, with the types its front
 /// end declared for them. Shared, so a copy costs nothing.
 #[derive(Clone)]
@@ -719,6 +748,14 @@ impl GlobalDeclarations {
     ) -> Option<crate::kernel::ProgramType> {
         self.0.array_elements.get(name).copied()
     }
+
+    /// Whether `name` is a global or static object of any type: a scalar,
+    /// an array, a struct, or an array of structs.
+    pub(crate) fn declares(&self, name: &crate::kernel::BindingName) -> bool {
+        self.0.objects.contains_key(name)
+            || self.0.array_elements.contains_key(name)
+            || self.0.aggregates.contains(name)
+    }
 }
 
 impl ImportedFunction {
@@ -734,6 +771,12 @@ impl ImportedFunction {
             &self.global_arrays,
             &self.static_locals,
             &self.static_arrays,
+            StorageAggregates {
+                globals: &self.global_aggregates,
+                global_arrays: &self.global_aggregate_arrays,
+                statics: &self.static_aggregates,
+                static_arrays: &self.static_aggregate_arrays,
+            },
         ));
         self
     }

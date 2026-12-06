@@ -565,6 +565,28 @@ impl Declarations<'_> {
 
     /// The type of the global or static object `name`: the entry state's,
     /// or the declared one when there is no entry state.
+    /// Whether a C object of the spelling `name` is declared here, whatever
+    /// its type: a parameter, a local of the entry or current state, or a
+    /// global or static object. An object with no scalar type, such as an
+    /// array of structs, is declared although no type answers for it.
+    pub(super) fn declares_c_object(&self, name: &str) -> bool {
+        let name = self.source_binding(crate::kernel::BindingName::Named(name.to_owned()));
+        let spelled = |map: &BTreeMap<String, ProgramType>| {
+            name.named()
+                .is_some_and(|spelling| map.contains_key(spelling))
+        };
+        spelled(&self.program_parameter_types)
+            || spelled(&self.spelled_local_types)
+            || [self.entry_state, self.local_type_state]
+                .into_iter()
+                .flatten()
+                .any(|state| state.locals().binds(name.clone()))
+            || self
+                .global_declarations
+                .as_ref()
+                .is_some_and(|globals| globals.declares(&name))
+    }
+
     pub(super) fn global_object_type(
         &self,
         name: &crate::kernel::BindingName,
