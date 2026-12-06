@@ -3,6 +3,11 @@ use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, WrittenPointerEquality};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
+#[cfg(test)]
+thread_local! {
+    static NATIVE_OVERFLOW_OPERAND_READS: Cell<usize> = const { Cell::new(0) };
+}
+
 impl PureFactContext {
     /// Selects exact premises for two terms pinned to the same signed constant.
     /// This query reads the constant-equality index, never the connected facts
@@ -325,23 +330,7 @@ impl PureFactContext {
             return Some(value);
         }
         if let Some((format, op, operands)) = condition.overflow() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            let operands = written.each_ref().map(|operand| operand.as_ref());
-            return self.memoized_condition_decision(
-                ConditionDecisionKey::Overflow(format, op, operands.map(NumericWordKey::written)),
-                None,
-                || {
-                    let input = condition.stored_field();
-                    self.decide_overflow_as_written(&input, format, op, operands)
-                        .or_else(|| {
-                            let resolved = condition_after_read(&input)?;
-                            if resolved.matches_written_field(&input) {
-                                return None;
-                            }
-                            self.decide_after_read(&resolved)
-                        })
-                },
-            );
+            return self.memoized_overflow_decision(condition, format, op, operands);
         }
         if condition.is_value_predicate() {
             let field = condition.stored_field();
@@ -379,6 +368,60 @@ impl PureFactContext {
             );
         }
         None
+    }
+
+    fn memoized_overflow_decision(
+        &self,
+        condition: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        let written = std::cell::OnceCell::new();
+        let native = || {
+            written
+                .get_or_init(|| {
+                    #[cfg(test)]
+                    NATIVE_OVERFLOW_OPERAND_READS.with(|count| count.set(count.get() + 1));
+                    operands.map(MachineOperandView::written_predicate_operand)
+                })
+                .each_ref()
+                .map(|word| word.as_ref())
+        };
+        let (keys, retains_operands) = match operands.map(retained_overflow_word_key) {
+            [Some(left), Some(right)] => (
+                [left, right],
+                operands
+                    .iter()
+                    .any(|operand| matches!(operand, MachineOperandView::Shared(_))),
+            ),
+            _ => (native().map(NumericWordKey::written), false),
+        };
+        self.memoized_condition_decision(
+            ConditionDecisionKey::Overflow(format, op, keys),
+            None,
+            || {
+                let input = condition.stored_field();
+                if retains_operands {
+                    if let Some(value) = self.known_selected_overflow(&input) {
+                        return Some(value);
+                    }
+                    if let [Some(a), Some(b)] = operands.map(MachineOperandView::written_literal)
+                        && let Some(value) = a.overflows(format, op, &b)
+                    {
+                        return Some(value);
+                    }
+                }
+                self.decide_overflow_as_written(&input, format, op, native())
+                    .or_else(|| {
+                        let resolved = condition_after_read(&input)?;
+                        if resolved.matches_written_field(&input) {
+                            return None;
+                        }
+                        self.decide_after_read(&resolved)
+                    })
+            },
+        )
     }
 
     fn memoized_condition_decision(
@@ -3119,6 +3162,31 @@ fn comparison_mirror_and_converse(relation: CompareRelation) -> (CompareRelation
     }
 }
 
+fn retained_overflow_word_key(operand: MachineOperandView<'_>) -> Option<NumericWordKey> {
+    use crate::kernel::KernelTermNode as Node;
+
+    let root = match operand {
+        MachineOperandView::Old(word) => return Some(NumericWordKey::written(word)),
+        MachineOperandView::Shared(root) => root,
+    };
+    match root.node() {
+        Node::MachineLiteral(_) | Node::Variable(_) => {}
+        Node::MemoryLoad { point, .. } if point.read_version_id().is_some() => {}
+        // The native operator key already reads these same retained child keys.
+        Node::MachineBinary { .. } | Node::MachineUnary { .. }
+            if root.is_shared_machine_operand() => {}
+        // BooleanOperandView::overflow only exposes a boxed word call as a
+        // shared operand when its ordered nested slots passed the graph check.
+        node @ Node::WrittenMachine(_) if node.written_word_slots().is_some() => {}
+        _ => return None,
+    }
+    let key = operand.written_scalar_key();
+    Some(match key.atom() {
+        Some(atom) => NumericWordKey::Atom(atom.clone()),
+        None => NumericWordKey::Compound(key),
+    })
+}
+
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
 ///
@@ -3310,6 +3378,51 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
         stated.condition_facts = stated
             .condition_facts
             .with_inserted(admitted.clone(), truth);
+        let view = field.producer_view();
+        let (_, _, operands) = view.overflow().unwrap();
+        let MachineOperandView::Shared(call) = operands[0] else {
+            panic!("expected the retained ordered call");
+        };
+        if truth {
+            assert!(!call.node().written_call_has_native_output());
+        }
+        let key = ConditionDecisionKey::Overflow(
+            format,
+            operation,
+            operands.map(|operand| retained_overflow_word_key(operand).unwrap()),
+        );
+        if truth {
+            assert!(!call.node().written_call_has_native_output());
+        }
+        let scope = PureFactContextIdScope::enter(&stated);
+        assert!(!DECIDE_MEMO.with(|table| table.borrow().contains_key(&(scope.id, key.clone()))));
+        assert_eq!(
+            stated.decide_boolean_operand(admitted.producer_view()),
+            Some(truth)
+        );
+        assert_eq!(
+            DECIDE_MEMO.with(|table| table.borrow().get(&(scope.id, key)).copied()),
+            Some(Some(truth))
+        );
+        if truth {
+            assert!(!call.node().written_call_has_native_output());
+        }
+        let before = KernelTermExport::machine_export_count();
+        let reads = NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get);
+        // Exercise the memo after the separate difference-graph precheck. The
+        // graph can still read the numeric observation of a written call.
+        assert_eq!(
+            stated.memoized_overflow_decision(view, format, operation, operands),
+            Some(truth)
+        );
+        if truth {
+            assert!(!call.node().written_call_has_native_output());
+        }
+        assert_eq!(NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get), reads);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        drop(scope);
+        assert_eq!(stated.decide_boolean_operand(view), Some(truth));
+
         let mut selected = parent.clone();
         assert!(selected.equality_graph.add_condition(&admitted, truth));
         let before = KernelTermExport::machine_export_count();
@@ -3327,10 +3440,120 @@ fn retained_overflow_lookup_and_replay_preserve_ordered_call_slots() {
             assert_eq!(stated.exact_overflow_as_written(other), None);
             assert_eq!(selected.known_selected_overflow(other), None);
             assert_eq!(replay(&selected, other).producer_view().constant(), None);
+            assert_eq!(stated.decide_boolean_operand(other.producer_view()), None);
         }
         assert_eq!(parent.known_selected_overflow(field), None);
         assert_eq!(replay(&parent, field).producer_view().constant(), None);
+        assert_eq!(parent.decide_boolean_operand(view), None);
     }
+    for field in &fields {
+        let (_, _, operands) = field.producer_view().overflow().unwrap();
+        assert_eq!(
+            operands.map(|operand| retained_overflow_word_key(operand).unwrap()),
+            operands.map(|operand| NumericWordKey::written(&operand.written_predicate_operand()))
+        );
+    }
+}
+
+#[test]
+fn retained_overflow_memo_keys_preserve_width_wrapping_order_and_read_versions() {
+    use crate::kernel::{
+        ExecutionState, KernelMemoryRead, KernelTerm, KernelType, LoadKind, MachineBinaryOp,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let signed = MachineIntegerType::Int32;
+    let unsigned = MachineIntegerType::UInt32;
+    let variable = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991133));
+    let one = KernelTerm::int32_literal(1);
+    let unsigned_one = KernelTerm::machine_word(unsigned, 1);
+    let binary = |format, operator| {
+        KernelTerm::machine_binary_shared(format, operator, [variable.clone(), one.clone()])
+    };
+    let [wrapping, signed_add, signed_subtract] = [
+        binary(unsigned, MachineBinaryOp::Add),
+        binary(signed, MachineBinaryOp::Add),
+        binary(signed, MachineBinaryOp::Subtract),
+    ];
+    let cell = Address::symbolic(Variable(991134));
+    let initial = ExecutionState::new().begin_function_entry_memory();
+    let changed = initial.clone().with_memory(initial.memory().clone().store(
+        cell.clone(),
+        ProgramValue::Int32(OldMachineTerm::constant(4)),
+    ));
+    let [before, after] = [&initial, &changed].map(|state| {
+        KernelMemoryRead::at(state.program_point().for_exact_read(), &cell)
+            .scalar_operand(signed, LoadKind::Int32)
+    });
+    let cases = [
+        (signed, OverflowOperation::Add, [&wrapping, &one]),
+        (signed, OverflowOperation::Add, [&signed_add, &one]),
+        (signed, OverflowOperation::Add, [&signed_subtract, &one]),
+        (unsigned, OverflowOperation::Add, [&signed_add, &one]),
+        (signed, OverflowOperation::Subtract, [&signed_add, &one]),
+        (signed, OverflowOperation::Add, [&one, &signed_add]),
+        (signed, OverflowOperation::Add, [&signed_add, &unsigned_one]),
+        (signed, OverflowOperation::Add, [&before, &one]),
+        (signed, OverflowOperation::Add, [&after, &one]),
+    ];
+    let mut distinct = std::collections::HashSet::new();
+    for (format, operation, operands) in cases {
+        let operands = operands.map(MachineOperandView::Shared);
+        let retained = operands.map(|operand| retained_overflow_word_key(operand).unwrap());
+        let native =
+            operands.map(|operand| NumericWordKey::written(&operand.written_predicate_operand()));
+        assert_eq!(retained, native);
+        assert!(distinct.insert(ConditionDecisionKey::Overflow(format, operation, retained)));
+    }
+
+    let context = PureFactContext::new();
+    for (format, operation, a, b, expected) in [
+        (signed, OverflowOperation::Add, i32::MAX as u64, 1, true),
+        (unsigned, OverflowOperation::Add, i32::MAX as u64, 1, false),
+        (unsigned, OverflowOperation::Add, u32::MAX as u64, 1, true),
+        (unsigned, OverflowOperation::Subtract, 0, 1, true),
+        (unsigned, OverflowOperation::Subtract, 1, 0, false),
+    ] {
+        let field = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+            format,
+            operation,
+            [a, b].map(|bits| KernelTerm::machine_word(format, bits.into())),
+        ))
+        .unwrap();
+        let reads = NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get);
+        assert_eq!(
+            context.decide_boolean_operand(field.producer_view()),
+            Some(expected)
+        );
+        assert_eq!(
+            context.decide_boolean_operand(field.producer_view()),
+            Some(expected)
+        );
+        assert_eq!(NATIVE_OVERFLOW_OPERAND_READS.with(Cell::get), reads);
+    }
+
+    let other = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991135));
+    let field = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+        signed,
+        OverflowOperation::Add,
+        [variable, other],
+    ))
+    .unwrap();
+    let (format, operation, operands) = field.producer_view().overflow().unwrap();
+    let key = ConditionDecisionKey::Overflow(
+        format,
+        operation,
+        operands.map(|operand| retained_overflow_word_key(operand).unwrap()),
+    );
+    let scope = PureFactContextIdScope::enter(&context);
+    let epoch = incomplete_reasoning_epoch();
+    assert_eq!(context.decide_boolean_operand(field.producer_view()), None);
+    assert!(incomplete_reasoning_epoch() > epoch);
+    assert_eq!(
+        DECIDE_MEMO.with(|table| table.borrow().get(&(scope.id, key)).copied()),
+        None
+    );
+    assert_eq!(context.decide_boolean_operand(field.producer_view()), None);
 }
 
 #[test]
