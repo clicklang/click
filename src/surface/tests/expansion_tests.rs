@@ -615,7 +615,11 @@ fn outcome_if_keeps_its_obtain_scopes_in_expansion() {
     let claim = "ensures exists (k: int32) { k < result };";
     for (source, program, condition) in [
         (source.clone(), program, "result == n"),
-        (with_branch(&source), branched_program.clone(), "result == n"),
+        (
+            with_branch(&source),
+            branched_program.clone(),
+            "result == n",
+        ),
         (with_branch(&opposite_arms), branched_program, "n < 0"),
     ] {
         let program = crate::cli::source_refs(&program);
