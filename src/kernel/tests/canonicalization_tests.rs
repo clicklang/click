@@ -20,11 +20,13 @@ fn collect_offset_load_variables_from_value(
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void | ProgramValue::Parameter(_) => {}
-        crate::kernel::arithmetic_c_value!(term) => {
-            collect_offset_load_variables_from_term(term, load_variables);
-        }
         ProgramValue::Pointer(pointer) => {
             collect_offset_load_variables_from_offset(&pointer.offset.clone(), load_variables);
+        }
+        word => {
+            let term = crate::kernel::spec::program_value_bitvector_term(word)
+                .expect("arithmetic test value");
+            collect_offset_load_variables_from_term(&term, load_variables);
         }
     }
 }

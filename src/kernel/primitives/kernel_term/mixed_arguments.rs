@@ -512,7 +512,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let word = PureFunctionArgument::Value(ProgramValue::PointerInteger(PointerIntegerValue {
-        numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::uint64_constant(17))),
+        numeric: Box::new(ProgramValue::uint64_literal(17)),
         pointer: Box::new(Pointer::new(
             Address::symbolic(Variable(1_008_580)),
             ProgramType::Int32Pointer,
@@ -524,7 +524,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
         "exact_word_slot".into(),
         vec![
             word.clone(),
-            PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(23))),
+            PureFunctionArgument::Value(ProgramValue::uint64_literal(23)),
             descriptor.clone(),
         ],
     );

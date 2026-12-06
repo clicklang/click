@@ -26,7 +26,7 @@ fn word_tag_addition_ignores_unrelated_facts() {
             apply_program_add(
                 &ExecutionState::new(),
                 value,
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
+                ProgramValue::uint64_literal(1),
                 None,
                 None,
                 Vec::new().into(),
@@ -54,7 +54,7 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
         let (_, value) = word();
         let tag = OldMachineTerm::var(Variable(997_080));
         // A plain variable tag: a second pointer carrier would be ambiguous.
-        let tag_value = ProgramValue::UInt64(tag.clone());
+        let tag_value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(tag.clone()));
         let mut context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::uint64_less_equal(tag, OldMachineTerm::uint64_constant(1)),
             true,

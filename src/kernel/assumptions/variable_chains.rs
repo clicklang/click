@@ -428,10 +428,7 @@ mod memory_tests {
         let near = pointer(variables[3], 4);
         let wide = memory
             .without_possible_aliasing_cells(&near, 8, &context)
-            .store(
-                near.clone(),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-            );
+            .store(near.clone(), ProgramValue::uint64_literal(7));
         let after = wide.without_possible_aliasing_cells(&pointer(variables[4], 4), 4, &context);
         assert!(
             after.cells.get(&near).is_none(),

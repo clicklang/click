@@ -1625,7 +1625,7 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
         crate::kernel::LoadKind::Bits64,
     );
     let pointer = Pointer::from_read(
-        Address::from_integer_address(bits),
+        Address::from_integer_address(bits).expect("test value reconstructs a numeric address"),
         ProgramType::VoidPointer,
         &before,
         &field,

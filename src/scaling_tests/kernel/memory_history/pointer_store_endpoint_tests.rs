@@ -54,7 +54,7 @@ fn version_pointer_store_preserves_width_history_and_scales() {
             state = step(
                 &state,
                 written.offset_by_bytes(32 + index as u32 * 8),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(index)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(index)),
             );
         }
         let stored = Address::symbolic(Variable(180_000 + count));

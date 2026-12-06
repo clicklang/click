@@ -466,7 +466,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
                 ))),
                 operator: ComparisonOperator::Equal,
                 right: SpecExpression::ProgramExpression(ProgramExpression::value(
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+                    ProgramValue::uint64_literal(0),
                 )),
             }],
         };

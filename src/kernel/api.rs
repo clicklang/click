@@ -180,18 +180,19 @@ pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<V
 /// that is a cast states its own. `None` for a constant, which has nothing
 /// left to state, and for every other value.
 pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<Proposition>> {
-    let word = match value.numeric_value() {
-        ProgramValue::Bool(word) => {
-            let (_, guard) = MachineOperandView::Old(word).boolean_conversion()?;
-            return bool_cast_range_facts(&KernelTerm::boolean_cast(
-                MachineIntegerType::Int32,
-                guard.kernel_operand(),
-            ));
-        }
-        crate::kernel::integer64_c_value!(word) => word,
-        _ => return None,
-    };
-    let (destination, guard) = MachineOperandView::Old(word).boolean_conversion()?;
+    let numeric = value.numeric_value();
+    if let ProgramValue::Bool(word) = numeric {
+        let (_, guard) = MachineOperandView::Old(word).boolean_conversion()?;
+        return bool_cast_range_facts(&KernelTerm::boolean_cast(
+            MachineIntegerType::Int32,
+            guard.kernel_operand(),
+        ));
+    }
+    let (format, word) = numeric.written_integer_operand()?;
+    if format.format().bits() > 64 {
+        return None;
+    }
+    let (destination, guard) = word.boolean_conversion()?;
     bool_cast_range_facts(&KernelTerm::bool_cast(destination, guard.kernel_operand()).ok()?)
 }
 
@@ -306,13 +307,17 @@ pub fn int64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
     })
 }
 
-pub fn uint64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt64(match bits.into() {
-        literal_word if let Some(bits) = literal_word.written_word32_bits() => {
-            OldMachineTerm::uint64_constant(u64::from(constant_u32(bits)))
-        }
-        term => term,
-    })
+/// A written unsigned 64-bit value. The original input is returned on refusal.
+pub fn uint64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachineTerm> {
+    let bits = bits.into();
+    if let Some(literal) = bits.written_word32_bits() {
+        return Ok(ProgramValue::uint64_literal(u64::from(constant_u32(
+            literal,
+        ))));
+    }
+    crate::kernel::RetainedUInt64::from_exact_word(bits.clone())
+        .map(ProgramValue::UInt64)
+        .ok_or(bits)
 }
 
 pub fn float32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
@@ -2094,9 +2099,8 @@ fn abstract_execution_state_for_join_across_with_policy(
                         &mut variables,
                         &mut budget,
                     )?)),
-                    ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::var(
-                        join_variable(&mut variables, &mut budget)?,
-                    )),
+                    ProgramType::UInt64 => MachineIntegerType::UInt64
+                        .symbolic_value(join_variable(&mut variables, &mut budget)?),
                     ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(
                         join_variable(&mut variables, &mut budget)?,
                     )),
@@ -7622,10 +7626,12 @@ pub fn integer_range_fold_predecessor_application(
             )))
         }
         PureFunctionArgument::Value(ProgramValue::UInt64(endpoint)) => {
-            PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::uint64_subtract(
-                endpoint.clone(),
-                OldMachineTerm::uint64_constant(1),
-            )))
+            let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
+            let previous = endpoint
+                .clone()
+                .operator_binary(MachineBinaryOp::Subtract, one)
+                .ok()?;
+            PureFunctionArgument::Value(ProgramValue::UInt64(previous))
         }
         _ => return None,
     };

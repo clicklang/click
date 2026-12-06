@@ -25,7 +25,9 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
     }
     let read = SpecExpression::SliceLength(Box::new(from_raw_parts(
         thin(969_900),
-        ProgramValue::UInt64(count(969_901)),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            969_901,
+        ))),
     )));
     let mut execution = ExecutionBudget::new();
     let mut budget = SpecEvaluation::logical(&mut execution);
@@ -42,7 +44,9 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
     assert_eq!(paths.len(), 1);
     assert_eq!(
         paths[0].value.clone().into_native(),
-        ProgramValue::UInt64(count(969_901))
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+            969_901
+        )))
     );
     work
 }
@@ -67,17 +71,29 @@ fn slice_component_reads_ignore_unrelated_facts() {
 fn nested_slice_rebuilds_grow_linearly() {
     let _session = crate::kernel::VerificationSession::enter();
     let costs = [4u64, 8, 16].map(|depth| {
-        let mut expression = from_raw_parts(thin(969_950), ProgramValue::UInt64(count(969_951)));
+        let mut expression = from_raw_parts(
+            thin(969_950),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                969_951,
+            ))),
+        );
         for level in 0..depth {
             expression = SpecExpression::SliceFromRawParts {
                 data: Box::new(SpecExpression::SliceData(Box::new(expression))),
-                count: value(ProgramValue::UInt64(count(970_000 + level))),
+                count: value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(count(970_000 + level)),
+                )),
             };
         }
         let expression = SpecExpression::SliceLength(Box::new(expression));
         let (value, work) =
             crate::instrumentation::measure_deterministic_work(|| evaluated(&expression));
-        assert_eq!(value, Ok(ProgramValue::UInt64(count(970_000 + depth - 1))));
+        assert_eq!(
+            value,
+            Ok(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(count(970_000 + depth - 1))
+            ))
+        );
         work
     });
     for pair in costs.windows(2) {

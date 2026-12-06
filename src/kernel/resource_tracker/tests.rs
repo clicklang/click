@@ -419,14 +419,8 @@ fn branch_join_identity_retains_inputs_through_read_projection() {
             &[&a, &b],
         )
         .unwrap();
-    let c = a.store(
-        cell.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
-    );
-    let d = b.store(
-        cell.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(10)),
-    );
+    let c = a.store(cell.clone(), ProgramValue::uint64_literal(9));
+    let d = b.store(cell.clone(), ProgramValue::uint64_literal(10));
     let changed = c
         .clone()
         .with_interface_memory_havoc(

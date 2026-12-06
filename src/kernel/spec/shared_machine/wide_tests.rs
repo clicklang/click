@@ -198,8 +198,8 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                             } else {
                                 SpecDivision::Total
                             },
-                            &a.value_from_term(left.clone()),
-                            &b.value_from_term(right.clone()),
+                            &a.value_from_term(left.clone()).expect("written test value"),
+                            &b.value_from_term(right.clone()).expect("written test value"),
                             &ExecutionFacts::default(),
                             &[],
                         );
@@ -209,10 +209,10 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                                 if shared {
                                     SpecValue::Shared(root(format, term))
                                 } else {
-                                    SpecValue::Native(MachineIntegerType::value_from_term(
-                                        format,
-                                        term.clone(),
-                                    ))
+                                    SpecValue::Native(
+                                        MachineIntegerType::value_from_term(format, term.clone())
+                                            .expect("test value admits its written operand"),
+                                    )
                                 }
                             };
                             let l = make(a, &left, ls);
@@ -231,10 +231,9 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                                     let format =
                                         MachineIntegerType::from_program_type(value.program_type())
                                             .unwrap();
-                                    let crate::kernel::integer_c_value!(term) = value else {
-                                        panic!()
-                                    };
-                                    format.value_from_term(native_term(term))
+                                    let term = crate::kernel::spec::program_value_bitvector_term(value)
+                                        .expect("written arithmetic result");
+                                    format.value_from_term(native_term(&term)).expect("written test value")
                                 };
                                 assert_eq!(
                                     normalize(&actual_value),

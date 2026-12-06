@@ -519,7 +519,7 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
     );
     let field = owner.offset_by_bytes(8);
     let queried = alias.offset_by_bytes(8);
-    let value = ProgramValue::UInt64(OldMachineTerm::uint64_constant(17));
+    let value = ProgramValue::uint64_literal(17);
     let memory = SymbolicMemory::new().materialize_named_cell(field.clone(), value.clone());
     let empty = PureFactContext::new();
     let resources =
@@ -609,7 +609,7 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
             &value
         ));
         assert!(!ResourceContext::new().permits_memory_read(&queried, 8, &context));
-        let changed_value = ProgramValue::UInt64(OldMachineTerm::uint64_constant(19));
+        let changed_value = ProgramValue::uint64_literal(19);
         let changed = memory.clone().store(field.clone(), changed_value.clone());
         assert!(!equals(
             read(&changed, queried.clone(), &context),
@@ -631,7 +631,7 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
             &value
         ));
         // An exact newer cell takes precedence over a cached alias.
-        let direct_value = ProgramValue::UInt64(OldMachineTerm::uint64_constant(23));
+        let direct_value = ProgramValue::uint64_literal(23);
         let direct = memory.clone().store(queried.clone(), direct_value.clone());
         assert_eq!(
             read(&direct, queried.clone(), &context),
@@ -887,7 +887,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
         assert!(
             canonicalized_pointer_value_from_int_cell(
                 &cursor_address,
-                &ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+                &ProgramValue::uint64_literal(0),
                 ProgramType::Int64Pointer,
                 &mut ExecutionFacts::new(),
                 &context,
@@ -1191,7 +1191,7 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
         for index in 1..=count {
             memory = memory.store(
                 address.offset_by_bytes(index * 8),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::from(index))),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(u64::from(index))),
             );
         }
         let read = Address::symbolic(Variable(99_200 + u64::from(count)));
@@ -1397,10 +1397,13 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         // measuring its earlier carrier search: this regression targets the
         // subsequent domain query of the already-produced complete value.
         let value = complete_loaded_word(
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(989_705))),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::var(Variable(989_705)),
+            )),
             &crate::kernel::ProgramPoint::starting_at(&memory),
             &word,
-        );
+        )
+        .expect("complete loaded pointer");
         assert!(matches!(value, ProgramValue::PointerInteger(_)));
         let ProgramValue::Pointer(pointer) =
             crate::kernel::eval::expression::cast_program_value_to_type(
@@ -1574,7 +1577,7 @@ fn typed_pointer_read_store_frames_use_the_selected_edge_and_owners() {
                 let before = state.program_point();
                 let memory = state.memory().clone().store(
                     write.clone(),
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(n.into())),
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(n.into())),
                 );
                 state.set_memory(memory);
                 let after = state.program_point();
@@ -1712,10 +1715,7 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
                 true,
             );
         }
-        memory = memory.store(
-            slot.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-        );
+        memory = memory.store(slot.clone(), ProgramValue::uint64_literal(7));
         context = context.assume_condition_field(
             StoredConditionTerm::address_equal(&slot, &alias.clone()),
             true,
@@ -1752,7 +1752,7 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
         };
         assert!(matches!(
             value.numeric_value(),
-            ProgramValue::UInt64(OldMachineTerm::MemoryLoad(..))
+            ProgramValue::UInt64(word) if word.written_read().is_some()
         ));
         samples.push(work);
     }

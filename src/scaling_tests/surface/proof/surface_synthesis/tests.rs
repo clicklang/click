@@ -1063,11 +1063,11 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         for id in 0..size {
             state = state.with_local(
                 format!("other_{id}"),
-                ProgramValue::UInt64(
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
                     crate::kernel::KernelTerm::thread_handle(ThreadHandleId(id))
                         .retained_machine_leaf()
                         .unwrap(),
-                ),
+                )),
             );
             points.insert(
                 ProgramPointSelector::Mark(format!("other_{id}")),
@@ -1077,10 +1077,9 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         let root = KernelTerm::thread_handle(ThreadHandleId(999002));
         state = state.with_retained_local("h", root.clone().into());
         points.insert(ProgramPointSelector::Mark("created".into()), state.clone());
-        let now = state.clone().with_local(
-            "h",
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-        );
+        let now = state
+            .clone()
+            .with_local("h", ProgramValue::uint64_literal(0));
         let _points = SynthesisRecordedPointsScope::enter(&points);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for (selected, expected) in [(&state, "h"), (&now, "at(created, h)")] {
@@ -1475,8 +1474,9 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
         region: CodeRegionRef::Loop(0),
         kind: ProgramPointKind::Head,
     };
-    let term = OldMachineTerm::var(Variable(1_205_000));
-    let word = MachineIntegerType::Int32.value_from_term(term.clone());
+    let variable = Variable(1_205_000);
+    let term = OldMachineTerm::var(variable);
+    let word = MachineIntegerType::Int32.symbolic_value(variable);
     let mut points = RecordedStates::new();
     points.insert(
         head.clone(),

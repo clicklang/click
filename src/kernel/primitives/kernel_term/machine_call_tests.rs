@@ -78,13 +78,13 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
         let OldMachineTerm::Cast { value, .. } = cast.value() else {
             panic!("written widening cast");
         };
-        let OldMachineTerm::ClickFunctionApplication { name, arguments } = value.as_ref()
-        else {
+        let OldMachineTerm::ClickFunctionApplication { name, arguments } = value.as_ref() else {
             panic!("written mixed call");
         };
         assert_eq!(name, "cast_observed_array_element");
         let PureFunctionArgument::ArrayRef {
-            point: Some(selected), ..
+            point: Some(selected),
+            ..
         } = &arguments[1]
         else {
             panic!("written array descriptor");
@@ -174,7 +174,11 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
             }],
         };
         let arguments = vec![
-            PureFunctionArgument::Value(format.value_from_term(written)),
+            PureFunctionArgument::Value(
+                format
+                    .value_from_term(written)
+                    .expect("test value admits its written operand"),
+            ),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
         let application = SharedPureApplication::intern("use_match".into(), arguments.clone());
@@ -296,7 +300,10 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
 #[test]
 fn machine_call_roots_preserve_opaque_producer_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
-    let pointer = Pointer::new(Address::symbolic(Variable(995801)), ProgramType::VoidPointer);
+    let pointer = Pointer::new(
+        Address::symbolic(Variable(995801)),
+        ProgramType::VoidPointer,
+    );
     let application = SharedPureApplication::intern(
         "pointer_arg".into(),
         vec![PureFunctionArgument::Value(ProgramValue::Pointer(
@@ -368,7 +375,11 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
         SharedPureApplication::intern(
             "read_arg".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(pointer.clone()), LoadKind::Int32),
+                OldMachineTerm::read_named(
+                    ProgramPoint::at(&memory),
+                    Box::new(pointer.clone()),
+                    LoadKind::Int32,
+                ),
             ))],
         )
     });

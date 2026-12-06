@@ -36,7 +36,12 @@ fn slice_cell_store_and_read_ignore_unrelated_cells() {
                     )),
                 )
                 // Same block, after the slice's cell.
-                .store(cell(16 + 8 * index), ProgramValue::UInt64(count(id + 3)));
+                .store(
+                    cell(16 + 8 * index),
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                        id + 3,
+                    ))),
+                );
         }
         let s = wide(961_900, 961_901);
         let ((stored, refused_read), work) =

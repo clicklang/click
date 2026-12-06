@@ -654,6 +654,7 @@ impl TermClasses {
             Field(&'a crate::kernel::AlgebraicValue),
             Machine(&'a T, W),
             RetainedMachine(&'a crate::kernel::SharedMachineIntegerTerm, W),
+            CommonMachine(&'a crate::kernel::KernelTerm, W),
             OpaqueCount(&'a T),
             Argument(&'a A),
             Value(&'a ProgramValue),
@@ -738,8 +739,11 @@ impl TermClasses {
                     continue;
                 }
                 Work::OpaqueCount(term) => {
-                    values
-                        .push(self.opaque_argument(&A::Value(ProgramValue::UInt64(term.clone()))));
+                    values.push(
+                        self.intern_node(Node::OpaqueMachineCount(MachineAtom::uint64(
+                            term.clone(),
+                        ))),
+                    );
                     continue;
                 }
                 Work::RememberInteger(term) => {
@@ -1036,6 +1040,10 @@ impl TermClasses {
                             pending.push(Work::Integer(term));
                         }
                     }
+                    continue;
+                }
+                Work::CommonMachine(root, width) => {
+                    values.push(self.intern_shared_machine(root, width));
                     continue;
                 }
                 Work::RetainedMachine(term, width) => {
@@ -1436,6 +1444,11 @@ impl TermClasses {
                 }
                 Work::Value(value) => {
                     let value = value.numeric_value();
+                    if let ProgramValue::UInt64(word) = value {
+                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::UInt64)));
+                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
+                        continue;
+                    }
                     let scalar = match value {
                         // A `Bool` travels as its 8-bit carrier (rule C1),
                         // and an 8- or 16-bit value is a value of its width.
@@ -1447,7 +1460,6 @@ impl TermClasses {
                         ProgramValue::Int32(t) => Some((ProgramType::Int32, t, W::Bits32)),
                         ProgramValue::UInt32(t) => Some((ProgramType::UInt32, t, W::Bits32)),
                         ProgramValue::Int64(t) => Some((ProgramType::Int64, t, W::Bits64)),
-                        ProgramValue::UInt64(t) => Some((ProgramType::UInt64, t, W::Bits64)),
                         ProgramValue::Int128(t) => Some((ProgramType::Int128, t, W::Bits128)),
                         ProgramValue::UInt128(t) => Some((ProgramType::UInt128, t, W::Bits128)),
                         _ => None,
@@ -2203,7 +2215,10 @@ impl TermClasses {
 
     fn opaque_argument(&mut self, argument: &A) -> u64 {
         if let A::Value(ProgramValue::UInt64(term)) = argument {
-            return self.intern_node(Node::OpaqueMachineCount(MachineAtom::uint64(term.clone())));
+            return self.intern_node(Node::OpaqueMachineCount(MachineAtom::from_numeric_operand(
+                MachineIntegerType::UInt64,
+                crate::kernel::MachineOperandView::Shared(term.operand_root()),
+            )));
         }
         // Map comparisons use stable IDs, not full algebraic values/states.
         self.intern_node(Node::OpaqueArgument(SharedPureApplication::intern(

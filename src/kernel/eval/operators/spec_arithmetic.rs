@@ -44,6 +44,9 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
         return apply_spec_shift(op, left, right, facts, inherited);
     }
     let (left, right) = promote_program_bool_scalar_operands(left.clone(), right.clone());
+    if scalar_width(&left, &right) == Some(ScalarWidth::UInt64) {
+        return retained_uint64_spec_arithmetic(op, division, left, right, facts, inherited);
+    }
     let (left, right, width) = apply_program_scalar_terms(left, right)?;
     let format = width.format();
     let mut obligations = inherited.to_vec();
@@ -83,8 +86,46 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
             ScalarWidth::Int32 => ProgramValue::Int32(term),
             ScalarWidth::UInt32 => ProgramValue::UInt32(term),
             ScalarWidth::Int64 => ProgramValue::Int64(term),
-            ScalarWidth::UInt64 => ProgramValue::UInt64(term),
+            ScalarWidth::UInt64 => unreachable!("retained logical UInt64 result"),
         }),
+        facts: facts.clone(),
+        obligations,
+    })
+}
+
+fn retained_uint64_spec_arithmetic(
+    op: MachineBinaryOp,
+    division: SpecDivision,
+    left: ProgramValue,
+    right: ProgramValue,
+    facts: &ExecutionFacts,
+    inherited: &[ProofObligation],
+) -> Option<ExpressionPath> {
+    let format = MachineIntegerType::UInt64;
+    let left = promote_uint64_operator_input(left)?;
+    let right = promote_uint64_operator_input(right)?.into_operator_root();
+    let mut obligations = inherited.to_vec();
+    if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder)
+        && division == SpecDivision::CDefined
+    {
+        let zero = KernelTerm::machine_word(format, 0);
+        let condition = StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::Equal,
+            [&right, &zero].map(MachineOperandView::Shared),
+        );
+        if let Some(domain) =
+            Proposition::arithmetic_domain(vec![Proposition::condition_is(condition, false)])
+        {
+            obligations.push(
+                ProofObligation::evaluation_domain(domain)
+                    .with_context("arithmetic expression is defined"),
+            );
+        }
+    }
+    let result = left.operator_logical_binary(op, right).ok()?;
+    Some(ExpressionPath {
+        outcome: ExpressionOutcome::Value(ProgramValue::UInt64(result)),
         facts: facts.clone(),
         obligations,
     })
@@ -128,6 +169,35 @@ pub(in crate::kernel) fn apply_spec_rust_shift(
         ProgramValue::UInt64(_) => (MachineIntegerType::UInt64, 64),
         _ => return None,
     };
+    if bits == 64
+        && let ProgramValue::UInt64(count) = right.numeric_value()
+    {
+        // Rust's unsigned intermediate is a producer of the shift, not a
+        // public result. Keep it typed through the final signed observation.
+        let left = match left {
+            // The previous shift already owns its written children. A
+            // numeric re-import can export a cast inside that operation.
+            ProgramValue::Int64(word) => KernelTerm::written_machine_operand(format, word),
+            ProgramValue::UInt64(word) => word.clone().into_operator_root(),
+            _ => unreachable!("64-bit shift carrier"),
+        };
+        let count = count.clone().into_operator_root();
+        let (root, required) =
+            crate::kernel::spec::execution_rust_shift_with_uint64_count(op, &left.into(), count)?;
+        let result = match format {
+            MachineIntegerType::UInt64 => {
+                ProgramValue::UInt64(RetainedUInt64::from_operator_result(root).ok()?)
+            }
+            _ => written_mixed_shift_result(format, root)?,
+        };
+        let mut obligations = inherited.to_vec();
+        obligations.extend(required);
+        return Some(ExpressionPath {
+            outcome: ExpressionOutcome::Value(result),
+            facts: facts.clone(),
+            obligations,
+        });
+    }
     let operand = if op == MachineBinaryOp::ShiftLeft {
         convert_value(
             left.clone(),
@@ -172,6 +242,21 @@ fn apply_spec_shift_with_count_width(
     inherited: &[ProofObligation],
     count_width: Option<u32>,
 ) -> Option<ExpressionPath> {
+    if let ProgramValue::UInt64(word) = left.numeric_value() {
+        return retained_uint64_spec_shift(op, word.clone(), right, facts, inherited, count_width);
+    }
+    if let ProgramValue::UInt64(count) = right.numeric_value() {
+        let operands = shift_operands_with_retained_count(left, count)?;
+        let format = operands.format;
+        let mut obligations = inherited.to_vec();
+        obligations.extend(operands.logical_domain(op, count_width));
+        let result = written_mixed_shift_result(format, operands.logical_result(op))?;
+        return Some(ExpressionPath {
+            outcome: ExpressionOutcome::Value(result),
+            facts: facts.clone(),
+            obligations,
+        });
+    }
     let width = scalar_width(left, left)?;
     let left = promote_program_path_value(left.clone(), width.format())?;
     let (right, unsigned_count, right_is_wide) = promote_program_shift_count(right.clone())?;
@@ -253,8 +338,42 @@ fn apply_spec_shift_with_count_width(
             ScalarWidth::Int32 => ProgramValue::Int32(term),
             ScalarWidth::UInt32 => uint32(term),
             ScalarWidth::Int64 => ProgramValue::Int64(term),
-            ScalarWidth::UInt64 => ProgramValue::UInt64(term),
+            ScalarWidth::UInt64 => unreachable!("retained logical UInt64 shift"),
         }),
+        facts: facts.clone(),
+        obligations,
+    })
+}
+
+fn retained_uint64_spec_shift(
+    op: MachineBinaryOp,
+    left: RetainedUInt64,
+    right: &ProgramValue,
+    facts: &ExecutionFacts,
+    inherited: &[ProofObligation],
+    count_width: Option<u32>,
+) -> Option<ExpressionPath> {
+    let (count, negative, too_large) =
+        retained_uint64_shift_count(right.clone(), count_width.unwrap_or(64))?;
+    let mut domain = Vec::new();
+    let mut require_false = |condition: StoredConditionTerm| {
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
+            domain.push(Proposition::condition_is(condition, false));
+        }
+    };
+    if let Some(negative) = negative {
+        require_false(negative);
+    }
+    require_false(too_large);
+    let mut obligations = inherited.to_vec();
+    if let Some(domain) = Proposition::arithmetic_domain(domain) {
+        obligations.push(
+            ProofObligation::evaluation_domain(domain).with_context("shift expression is defined"),
+        );
+    }
+    let result = left.operator_logical_binary(op, count).ok()?;
+    Some(ExpressionPath {
+        outcome: ExpressionOutcome::Value(ProgramValue::UInt64(result)),
         facts: facts.clone(),
         obligations,
     })
@@ -321,14 +440,14 @@ mod tests {
             (int32(u32::MAX), int32(1), MachineBinaryOp::ShiftLeft),
             (int32(i32::MAX as u32), int32(1), MachineBinaryOp::ShiftLeft),
             (
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
+                ProgramValue::uint64_literal(1),
                 int32(64),
                 MachineBinaryOp::ShiftLeft,
             ),
             // Narrowing the count first would silently turn this into zero.
             (
                 int32(1),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1 << 32)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(1 << 32)),
                 MachineBinaryOp::ShiftRight,
             ),
         ] {
@@ -362,13 +481,13 @@ mod tests {
             ProgramValue::Int32(OldMachineTerm::constant(8)),
             ProgramValue::UInt32(OldMachineTerm::uint32_constant(8)),
             ProgramValue::Int64(OldMachineTerm::int64_constant(8)),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(8)),
+            ProgramValue::uint64_literal(8),
         ];
         let counts = [
             ProgramValue::Int32(OldMachineTerm::constant(2)),
             ProgramValue::UInt32(OldMachineTerm::uint32_constant(2)),
             ProgramValue::Int64(OldMachineTerm::int64_constant(2)),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(2)),
+            ProgramValue::uint64_literal(2),
         ];
         for left in &values {
             for right in &counts {
@@ -423,7 +542,9 @@ mod tests {
                     MachineIntegerType::Int32 => ProgramValue::Int32(term),
                     MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
                     MachineIntegerType::Int64 => ProgramValue::Int64(term),
-                    MachineIntegerType::UInt64 => ProgramValue::UInt64(term),
+                    MachineIntegerType::UInt64 => {
+                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
+                    }
                     _ => unreachable!(),
                 };
                 let left = OldMachineTerm::var(Variable(991_000));
@@ -554,7 +675,9 @@ mod tests {
                 MachineIntegerType::Int32 => ProgramValue::Int32(term),
                 MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
                 MachineIntegerType::Int64 => ProgramValue::Int64(term),
-                MachineIntegerType::UInt64 => ProgramValue::UInt64(term),
+                MachineIntegerType::UInt64 => {
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
+                }
                 _ => unreachable!(),
             };
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {

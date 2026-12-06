@@ -87,6 +87,13 @@ impl IntegerTerm {
     }
 }
 
+impl MachineOperandView<'_> {
+    /// Read UInt64 using its written spelling, including a selected arm.
+    pub(in crate::kernel) fn written_unsigned64_constant(self) -> Option<u64> {
+        written_uint64_constant(self)
+    }
+}
+
 impl StoredConditionTerm {
     pub(in crate::kernel) fn integer_alignment_sides(&self) -> Option<[&IntegerTerm; 2]> {
         let (IntegerComparisonOperator::Equal, roots) =
@@ -1340,7 +1347,9 @@ fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
 
 /// The written unsigned reading used by the order constructor. A checked
 /// literal reading alone deliberately excludes unsized inputs.
-fn written_uint64_constant(mut word: MachineOperandView<'_>) -> Option<u64> {
+pub(in crate::kernel::primitives) fn written_uint64_constant(
+    mut word: MachineOperandView<'_>,
+) -> Option<u64> {
     use MachineCastSpelling as Cast;
     use MachineIntegerType::UInt64;
     use MachineOperandView as V;
@@ -3293,6 +3302,37 @@ impl StoredConditionTerm {
         }
     }
 
+    /// The written zero test used by an LP64 integer-to-pointer cast.
+    pub(in crate::kernel) fn pointer_word_is_zero(word: MachineOperandView<'_>) -> Self {
+        let zero = OldMachineTerm::uint64_constant(0);
+        if let MachineOperandView::Old(word) = word {
+            return Self::uint64_equal(word.clone(), zero);
+        }
+        if let Some(address) = word
+            .integer_address()
+            .and_then(|address| address.written().ok())
+        {
+            return Self::address_equal(address, &Address::null());
+        }
+        if let Some(bits) = word
+            .int64_constant()
+            .map(|bits| bits as u64)
+            .or_else(|| written_uint64_constant(word))
+        {
+            return Self::constant(bits == 0);
+        }
+        let zero = MachineOperandView::Old(&zero);
+        if let Some((address, alignment)) = word64_alignment([word, zero]) {
+            return Self::from_root(KernelTerm::word64_pointer_alignment(address, alignment))
+                .expect("alignment is Boolean");
+        }
+        Self::written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [word, zero],
+        )
+    }
+
     /// 64-bit equality reads no sign, so it is [`Self::int64_equal`].
     pub(crate) fn uint64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::int64_equal(left, right)
@@ -3737,12 +3777,16 @@ impl ProgramType {
                     term.clone(),
                 )))
             }
-            (Self::UInt64, ProgramValue::Int64(term)) => Some(ProgramValue::UInt64(
+            (Self::UInt64, ProgramValue::Int64(term)) => wrap_exact_machine_value(
+                MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_from_int64(term.clone()),
-            )),
-            (Self::Int64, ProgramValue::UInt64(term)) => Some(ProgramValue::Int64(
-                OldMachineTerm::int64_from_uint64_bits(term.clone()),
-            )),
+            ),
+            (Self::Int64, ProgramValue::UInt64(_)) => {
+                let term = crate::kernel::spec::program_value_bitvector_term(stored)?;
+                Some(ProgramValue::Int64(OldMachineTerm::int64_from_uint64_bits(
+                    term,
+                )))
+            }
             _ => None,
         }
     }
@@ -3934,17 +3978,17 @@ impl ProgramType {
 /// The variable a scalar C value is, when it is exactly one: a symbolic
 /// binder's or a call result's value, not an expression over one.
 pub(crate) fn single_variable_of_program_value(value: &ProgramValue) -> Option<Variable> {
-    match value.numeric_value() {
-        ProgramValue::Bool(word)
-        | ProgramValue::Int8(word)
-        | ProgramValue::Int16(word)
-        | ProgramValue::Int32(word)
-        | ProgramValue::UInt8(word)
-        | ProgramValue::UInt16(word)
-        | ProgramValue::UInt32(word)
-        | ProgramValue::Int64(word)
-        | ProgramValue::UInt64(word) => word.written_variable().copied(),
-        _ => None,
+    let numeric = value.numeric_value();
+    if let ProgramValue::Bool(word) = numeric {
+        return word.written_variable().copied();
+    }
+    let (carrier, operand) = numeric.written_integer_operand()?;
+    if carrier.format().bits() > 64 {
+        return None;
+    }
+    match operand {
+        MachineOperandView::Old(word) => word.written_variable().copied(),
+        MachineOperandView::Shared(_) => operand.variable().copied(),
     }
 }
 
@@ -3978,7 +4022,12 @@ impl ProgramValue {
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         let word = match self {
-            Self::UInt64(word) => word,
+            Self::UInt64(word) => {
+                return Some((
+                    MachineIntegerType::UInt64,
+                    MachineOperandView::Shared(word.operand_root()),
+                ));
+            }
             Self::Int8(word)
             | Self::Int16(word)
             | Self::Int32(word)
@@ -4009,12 +4058,13 @@ impl ProgramValue {
     pub(in crate::kernel) fn machine_operand(
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-        let integer_c_value!(word) = self else {
-            return None;
-        };
+        let (format, operand) = self.written_integer_operand()?;
         Some((
-            MachineIntegerType::from_program_type(self.program_type())?,
-            word.into(),
+            format,
+            match operand {
+                MachineOperandView::Old(word) => word.into(),
+                view => view,
+            },
         ))
     }
 
@@ -4296,10 +4346,7 @@ impl SharedPureApplication {
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        let ProgramValue::UInt64(bits) = self.integer_address_operand()?.old_form() else {
-            unreachable!("uint64 integer address");
-        };
-        Some(bits)
+        self.integer_address_operand()?.legacy_uint64_word()
     }
 }
 
@@ -4413,10 +4460,19 @@ impl Address {
 
     /// Numeric LP64 reconstruction. This application is only an address;
     /// a complete C word carries its independent provenance beside it.
-    pub(crate) fn from_integer_address(bits: OldMachineTerm) -> Self {
+    pub(crate) fn from_integer_address(bits: OldMachineTerm) -> Option<Self> {
         if bits.uint64_as_const() == Some(0) {
-            return Self::null();
+            return Some(Self::null());
         }
+        RetainedUInt64::from_numeric_address_word(bits).map(Self::from_nonzero_word_address)
+    }
+
+    pub(in crate::kernel) fn from_registered_word_address(bits: RetainedUInt64) -> Self {
+        debug_assert!(bits.written_read().is_some());
+        Self::from_nonzero_word_address(bits)
+    }
+
+    fn from_nonzero_word_address(bits: RetainedUInt64) -> Self {
         Address::new(
             AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "$integer-address".into(),
@@ -6363,7 +6419,7 @@ mod untyped_pointer_type_tests {
             Address::null(),
             ProgramType::Int32Pointer
         )));
-        assert!(!pointer.accepts(&ProgramValue::UInt64(OldMachineTerm::uint64_constant(0))));
+        assert!(!pointer.accepts(&ProgramValue::uint64_literal(0)));
         assert!(!pointer.accepts(&ProgramValue::typed_pointer(
             Address::symbolic_function(Variable(4_322)),
             ProgramType::Pointer

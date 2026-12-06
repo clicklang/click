@@ -186,12 +186,16 @@ impl super::StoredConditionTerm {
     /// for a value with no such test (a float, an abstract value).
     pub(crate) fn nonzero_test(value: &crate::kernel::ProgramValue) -> Option<Self> {
         use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue};
-        let is_zero = match value.numeric_value() {
+        let value = value.numeric_value();
+        // Rule C1a: a cast is nonzero exactly when its `Bool` holds.
+        if let Some((format, word)) = value.written_integer_operand()
+            && format.format().bits() <= 64
+            && let Some((_, guard)) = word.boolean_conversion()
+        {
+            return Some(guard);
+        }
+        let is_zero = match value {
             ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word)),
-            // Rule C1a: a cast is nonzero exactly when its `Bool` holds.
-            crate::kernel::integer64_c_value!(word) if word.bool_cast_operand().is_some() => {
-                return Some(word.bool_cast_operand()?.clone());
-            }
             // An 8- or 16-bit integer is tested at its own format.
             narrow @ (ProgramValue::Int8(word)
             | ProgramValue::Int16(word)
@@ -214,8 +218,8 @@ impl super::StoredConditionTerm {
             ProgramValue::Int64(word) => {
                 StoredConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
             }
-            ProgramValue::UInt64(word) => {
-                StoredConditionTerm::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
+            ProgramValue::UInt64(_) => {
+                StoredConditionTerm::pointer_word_is_zero(value.written_integer_operand()?.1)
             }
             value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
                 let source = MachineIntegerType::from_program_type(value.program_type())?;
@@ -273,7 +277,12 @@ impl crate::kernel::ProgramValue {
             ProgramType::UInt16 => crate::kernel::uint16(term),
             ProgramType::UInt32 => crate::kernel::uint32(term),
             ProgramType::Int64 => Self::Int64(term),
-            ProgramType::UInt64 => Self::UInt64(term),
+            ProgramType::UInt64 => {
+                return super::kernel_term::wrap_exact_machine_value(
+                    super::MachineIntegerType::UInt64,
+                    term,
+                );
+            }
             ProgramType::Int128 => Self::Int128(term),
             ProgramType::UInt128 => Self::UInt128(term),
             ProgramType::Float32 => Self::Float32(term),

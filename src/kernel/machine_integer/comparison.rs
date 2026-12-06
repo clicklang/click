@@ -806,6 +806,12 @@ fn condition_for_operand_views_in(
     // comparison of their observations has the same truth at 32 and 64 bits,
     // but it is another term, and no spelling lowers to it.
     if structural && matches!(format.format().bits(), 32 | 64) {
+        if relation == R::Equal
+            && let [V::Shared(left), V::Shared(right)] = operands
+            && left == right
+        {
+            return retained_compare(format, relation, [left.clone(), right.clone()]);
+        }
         return StoredConditionTerm::machine_compare_views(format, relation, operands);
     }
     observation_comparison(format, relation, operands).expect("typed comparison operand")

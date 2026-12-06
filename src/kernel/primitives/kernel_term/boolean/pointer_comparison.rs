@@ -103,7 +103,8 @@ mod tests {
                 &memory,
                 &crate::kernel::SymbolicMemory::global_pointer("raw-pointer"),
             ),
-            Address::from_integer_address(OldMachineTerm::var(Variable(999002))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(999002)))
+                .expect("test value reconstructs a numeric address"),
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                     "raw_pointer_call".into(),
@@ -242,10 +243,10 @@ mod tests {
             let block = AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                 "raw_pointer_metadata".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    OldMachineTerm::IntegerAddress(
+                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::IntegerAddress(
                         Box::new(Address::symbolic(Variable(999020))),
                         AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    ),
+                    )),
                 ))],
             ));
             let source = StoredConditionTerm::written_address_equal(

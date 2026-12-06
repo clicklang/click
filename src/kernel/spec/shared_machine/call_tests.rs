@@ -30,14 +30,20 @@ fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
                     .iter()
                     .map(|arg| match arg {
                         PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
-                            value.ty().value_from_term(native_term(value.value())),
+                            value
+                                .ty()
+                                .value_from_term(native_term(value.value()))
+                                .expect("test value admits its written operand"),
                         ),
                         PureFunctionArgument::Value(value) => {
-                            if let crate::kernel::integer_c_value!(term) = value {
+                            if value.written_integer_operand().is_some()
+                                && let Some(term) = crate::kernel::spec::program_value_bitvector_term(value)
+                            {
                                 PureFunctionArgument::Value(
                                     MachineIntegerType::from_program_type(value.program_type())
                                         .unwrap()
-                                        .value_from_term(native_term(term)),
+                                        .value_from_term(native_term(&term))
+                                        .expect("test value admits its written operand"),
                                 )
                             } else {
                                 arg.clone()
@@ -149,10 +155,8 @@ fn a_call_operand_observation_is_the_call_observed_alone() {
         else {
             panic!("a call operand is a machine observation")
         };
-        let alone = SharedMachineIntegerTerm::intern(
-            format,
-            KernelTermExport::machine(&root).unwrap(),
-        );
+        let alone =
+            SharedMachineIntegerTerm::intern(format, KernelTermExport::machine(&root).unwrap());
         assert_eq!(operand.id(), alone.id(), "{format:?}");
         assert_eq!(operand.shared_operand(), Some(&root), "{format:?}");
     }
@@ -167,8 +171,8 @@ fn common_call_arithmetic_preserves_native_values_and_domains() {
             let r = call(b, "right_call");
             // The parity oracle needs fully materialized native inputs;
             // production handoffs intentionally retain argument handles.
-            let native_l = a.value_from_term(KernelTermExport::machine(&l).unwrap());
-            let native_r = b.value_from_term(KernelTermExport::machine(&r).unwrap());
+            let native_l = a.value_from_term(KernelTermExport::machine(&l).unwrap()).expect("written test value");
+            let native_r = b.value_from_term(KernelTermExport::machine(&r).unwrap()).expect("written test value");
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -544,8 +548,11 @@ fn actual_call_comparisons_preserve_native_fact_forms() {
         let expression = call_expression(format, vec![]);
         let actual = produced_paths(&expression, false).pop().unwrap().value;
         let expected = produced_paths(&expression, true).pop().unwrap().value;
-        let other =
-            SpecValue::Native(format.value_from_term(OldMachineTerm::var(Variable(995832))));
+        let other = SpecValue::Native(
+            format
+                .value_from_term(OldMachineTerm::var(Variable(995832)))
+                .expect("test value admits its written operand"),
+        );
         for op in [
             ComparisonOperator::Equal,
             ComparisonOperator::NotEqual,

@@ -1898,9 +1898,11 @@ impl EqualityGraph {
                     | ProgramValue::Int32(t)
                     | ProgramValue::UInt32(t)
                     | ProgramValue::Int64(t)
-                    | ProgramValue::UInt64(t)
                     | ProgramValue::Int128(t)
                     | ProgramValue::UInt128(t) => pending.push(Work::Machine(t)),
+                    ProgramValue::UInt64(word) => {
+                        pending.push(Work::SharedMachine(word.operand_root()))
+                    }
                     ProgramValue::Parameter(term) => pending.push(Work::Algebraic(term)),
                     _ => {}
                 },
@@ -4652,7 +4654,9 @@ mod tests {
         ));
         let later = crate::kernel::intern_memory(memory.memory().clone().store(
             address.clone(),
-            ProgramValue::UInt64(OldMachineTerm::int64_constant(9)),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::int64_constant(9),
+            )),
         ));
         let ProgramValue::Pointer(changed) = later
             .memory()
@@ -4691,10 +4695,7 @@ mod tests {
                 LoadKind::Int32,
                 ProgramValue::Int32(OldMachineTerm::constant(3)),
             ),
-            (
-                LoadKind::Bits64,
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)),
-            ),
+            (LoadKind::Bits64, ProgramValue::uint64_literal(3)),
         ];
         for (kind, value) in cases {
             let first = store(value.clone(), kind);

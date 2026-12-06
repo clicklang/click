@@ -887,7 +887,9 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
     let spec = SpecProposition::Comparison {
         left: load.clone(),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(ProgramValue::UInt64(value.clone())),
+        right: SpecExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(value.clone()),
+        )),
     };
     let mut previous = None;
     for count in [16_u32, 64, 256, 1024] {
@@ -903,7 +905,10 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
                 true,
             ));
         }
-        memory = memory.store(owner.clone(), ProgramValue::UInt64(value.clone()));
+        memory = memory.store(
+            owner.clone(),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone())),
+        );
         let state = ExecutionState::new().with_memory(memory.clone());
         let arm = parent.with_fact(Proposition::condition_is(
             StoredConditionTerm::address_equal(&alias.clone(), &owner.clone()),
@@ -934,10 +939,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
             check(&state, &arm, &SpecProposition::Defined(load.clone())).is_none(),
             "logical value evidence does not authorize a C read"
         );
-        for (offset, overwrite) in [
-            (0, ProgramValue::UInt64(OldMachineTerm::uint64_constant(7))),
-            (4, int32(7)),
-        ] {
+        for (offset, overwrite) in [(0, ProgramValue::uint64_literal(7)), (4, int32(7))] {
             let address = owner.offset_by_bytes(offset);
             let changed = memory
                 .without_possible_aliasing_cells(

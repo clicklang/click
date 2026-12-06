@@ -74,6 +74,9 @@ pub(in crate::kernel) fn execution_machine_cast(
             | KernelTermNode::MemoryLoad { .. } => {
                 Some(root.checking_machine_cast_preserving_sign_pairs(T::UInt64, T::Int64))
             }
+            node if owns_written_read(node) => {
+                Some(root.checking_machine_cast_preserving_sign_pairs(T::UInt64, T::Int64))
+            }
             KernelTermNode::MachineIf { arguments }
                 if crate::kernel::BooleanOperandView::Shared(&arguments[0])
                     .constant()
@@ -85,6 +88,14 @@ pub(in crate::kernel) fn execution_machine_cast(
         };
     }
     let target = destination.program_type();
+    if mode == IntegerCastMode::Standard
+        && value.program_type() == target
+        && !value.is_pointer_integer()
+        && let Some(root) = value.shared()
+        && root.is_shared_machine_operand()
+    {
+        return Some(root.clone());
+    }
     if value.program_type() == ProgramType::Bool
         && matches!(
             mode,
@@ -110,17 +121,17 @@ pub(in crate::kernel) fn execution_machine_cast(
     // C applies the conversion table directly, including its literal spelling.
     if mode == IntegerCastMode::Modulo
         && let Some(constant) = operand
-            .literal()
-            .and_then(|word| source.constant_from_term(&word))
+            .written_literal()
+            .and_then(|literal| literal.constant_at(source))
     {
-        let word = destination.constant_term(constant.convert_modulo(destination.format()))?;
-        return Some(KernelTermImport::for_exact_field_inputs().machine(destination, &word));
+        let bits = constant.convert_modulo(destination.format()).bits();
+        return Some(KernelTerm::machine_word(destination, bits));
     }
     if source == destination {
-        return value
-            .shared()
-            .filter(|root| root.is_shared_machine_operand())
-            .cloned();
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        return root.is_shared_machine_operand().then(|| root.clone());
     }
     cast_operand(operand, source, destination)
 }
@@ -216,6 +227,17 @@ fn cast_operand(
     let imported;
     let root = match operand {
         MachineOperandView::Shared(root) => root,
+        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(point, cell, kind))
+            if (source.format().bits() == 64 || destination == MachineIntegerType::UInt64)
+                && Some(*kind) == crate::kernel::LoadKind::of_type(source.program_type())
+                && point.point().read_version_id().is_some()
+                && KernelTerm::scalar_read_address(cell.address()).is_some() =>
+        {
+            // At the owned cast boundary the written input already has its
+            // Load; importing only the descriptor would discard that handle.
+            imported = KernelTerm::owned_written_machine_operand(source, word.clone());
+            &imported
+        }
         MachineOperandView::Old(word) => {
             imported =
                 KernelTermImport::for_exact_field_inputs().machine_arithmetic(source, word)?;
@@ -226,6 +248,13 @@ fn cast_operand(
         .then(|| cast_root(root, source, destination))
 }
 
+fn owns_written_read(node: &KernelTermNode) -> bool {
+    matches!(
+        node.written_word_slot(),
+        Some(crate::kernel::WrittenWordSlot::Read(..))
+    )
+}
+
 fn cast_root(
     root: &KernelTerm,
     source: MachineIntegerType,
@@ -234,6 +263,14 @@ fn cast_root(
     // Only explicit native leaves use the native constructor. Shared prefixes
     // never cross this boundary, including when their leaf is opaque.
     let native = match root.node() {
+        node if owns_written_read(node)
+            || matches!(
+                node.written_word_slot(),
+                Some(crate::kernel::WrittenWordSlot::Leaf(..))
+            ) =>
+        {
+            None
+        }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
             root.machine_conversion_leaf().cloned()
         }
@@ -310,4 +347,64 @@ fn cast_wide(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
         ));
     }
     Some(root.checking_machine_cast_preserving_sign_pairs(source, destination))
+}
+
+#[test]
+fn execution_cast_keeps_the_registered_word_slot_cold() {
+    use crate::kernel::{Address, ExecutionValue, KernelMemoryRead, KernelTermExport, LoadKind};
+    use MachineIntegerType as T;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = crate::kernel::ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point()
+        .for_exact_read();
+    let address = Address::symbolic(Variable(997_660));
+    let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+    let read = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
+    let root = KernelTerm::owned_written_machine_operand(T::UInt64, read.clone().into_word());
+    let input = ExecutionValue::Shared(root.clone());
+    let exports = KernelTermExport::machine_export_count();
+    for (destination, mode, spelling) in [
+        (T::UInt32, IntegerCastMode::Modulo, E::UInt32From64),
+        (T::Int32, IntegerCastMode::CConversion, E::UInt32From64),
+        (T::Int16, IntegerCastMode::ResultConversion, E::Generic),
+        (T::Int64, IntegerCastMode::UInt64BitsToInt64, E::Generic),
+    ] {
+        let result = execution_machine_cast(&input, destination, mode).unwrap();
+        assert_eq!(
+            result.ty(),
+            &KernelType::Program(destination.program_type())
+        );
+        let KernelTermNode::MachineCast {
+            operand, encoding, ..
+        } = result.node()
+        else {
+            panic!("a symbolic cast keeps its written operand");
+        };
+        assert_eq!(*encoding, spelling);
+        assert_eq!(operand, &root);
+    }
+    let signed = ExecutionValue::Native(ProgramValue::Int64(read.clone().into_word()));
+    let widened = execution_machine_cast(&signed, T::UInt64, IntegerCastMode::Modulo).unwrap();
+    let KernelTermNode::MachineCast {
+        operand,
+        encoding: E::UInt64FromInt64,
+        ..
+    } = widened.node()
+    else {
+        panic!("a signed read keeps its own producer in the unsigned conversion");
+    };
+    assert_eq!(operand.ty(), &KernelType::Program(ProgramType::Int64));
+    assert!(matches!(
+        operand.node().written_word_slot(),
+        Some(crate::kernel::WrittenWordSlot::Read(held, output))
+            if held.identity() == read.identity() && output.get().is_none()
+    ));
+    assert!(matches!(
+        root.node().written_word_slot(),
+        Some(crate::kernel::WrittenWordSlot::Read(held, output))
+            if held.identity() == read.identity() && output.get().is_none()
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

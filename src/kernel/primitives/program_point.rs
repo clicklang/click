@@ -1971,33 +1971,22 @@ fn clear_overlapping_cells(cells: &mut PointReadCells, start: i64, end: i64) {
     }
 }
 
-fn integer_store_bits(step: &MemoryDerivation) -> Option<(LoadKind, &OldMachineTerm)> {
+fn integer_store_value(step: &MemoryDerivation) -> Option<&StoredMemoryValue> {
     let MemoryDerivation::Store { value, .. } = step else {
         return None;
     };
-    match value.native() {
-        ProgramValue::Int8(bits) => Some((LoadKind::Int8, bits)),
-        ProgramValue::UInt8(bits) => Some((LoadKind::UInt8, bits)),
-        ProgramValue::Int16(bits) => Some((LoadKind::Int16, bits)),
-        ProgramValue::UInt16(bits) => Some((LoadKind::UInt16, bits)),
-        ProgramValue::Int32(bits) => Some((LoadKind::Int32, bits)),
-        ProgramValue::UInt32(bits) => Some((LoadKind::UInt32, bits)),
-        ProgramValue::Int64(bits) | ProgramValue::UInt64(bits) => Some((LoadKind::Bits64, bits)),
-        ProgramValue::Int128(bits) => Some((LoadKind::Int128, bits)),
-        ProgramValue::UInt128(bits) => Some((LoadKind::UInt128, bits)),
-        _ => None,
-    }
+    (!value.has_pointer_integer_payload()
+        && MachineIntegerType::from_program_type(value.program_type()).is_some())
+    .then_some(value)
 }
 
 fn integer_store_kind(step: &MemoryDerivation) -> Option<LoadKind> {
-    if let MemoryDerivation::Store { value, .. } = step
-        && value.written_machine_read().is_some()
-    {
-        // This checks the kind written to the destination cell. The source
-        // read keeps its own descriptor, including a slice count's kind.
-        return LoadKind::of_type(value.program_type());
+    // The destination has the cell's outer type. Its source read keeps its
+    // own kind, including a slice count's kind.
+    match integer_store_value(step)?.program_type() {
+        ProgramType::Int64 | ProgramType::UInt64 => Some(LoadKind::Bits64),
+        ty => LoadKind::of_type(ty),
     }
-    integer_store_bits(step).map(|(kind, _)| kind)
 }
 
 impl PartialEq for PathLink {
@@ -3240,9 +3229,9 @@ impl ProgramPoint {
     }
 
     /// The recorded value of this indexed read's defining store.
-    pub(crate) fn indexed_integer_store_bits(&self) -> Option<OldMachineTerm> {
+    pub(in crate::kernel) fn indexed_integer_store_value(&self) -> Option<StoredMemoryValue> {
         let write = self.indexed_write()?;
-        integer_store_bits(&write).map(|(_, bits)| bits.clone())
+        integer_store_value(&write).cloned()
     }
 
     /// A detached observation can name the same store as an indexed read
@@ -3641,7 +3630,7 @@ mod tests {
         };
         let version = select(&entry).expect("an ordinary entry version");
         assert_eq!(version.read_version_id(), entry.program_point().id());
-        assert!(version.indexed_integer_store_bits().is_none());
+        assert!(version.indexed_integer_store_value().is_none());
         let pointer_entry = entry
             .program_point()
             .ordinary_typed_version(&pointer, ProgramType::Int32Pointer)
@@ -3668,9 +3657,12 @@ mod tests {
                 ));
         let new_version = select(&overwritten).expect("the defining store is indexed");
         assert_ne!(new_version, version);
-        assert_eq!(
-            new_version.indexed_integer_store_bits(),
-            Some(OldMachineTerm::constant(7))
+        assert!(
+            new_version
+                .indexed_integer_store_value()
+                .unwrap()
+                .value()
+                .matches_written_integer(&OldMachineTerm::constant(7))
         );
         let detached = ProgramPoint::detached(&new_version.seen_memory());
         assert!(new_version.names_detached_store_read(&detached, &pointer, LoadKind::Int32));
@@ -4087,11 +4079,13 @@ mod tests {
             )),
         ));
         assert!(version(&overlap, &first).is_none());
-        assert_eq!(
+        assert!(
             version(&overlap, &second)
                 .unwrap()
-                .indexed_integer_store_bits(),
-            Some(OldMachineTerm::constant(8))
+                .indexed_integer_store_value()
+                .unwrap()
+                .value()
+                .matches_written_integer(&OldMachineTerm::constant(8))
         );
 
         let gap = initial.with_uninitialized_object(Address::symbolic(Variable(38_130)), 4);
@@ -4120,12 +4114,80 @@ mod tests {
                 .indexed_integer_version(cell, LoadKind::Int32)
                 .expect("each write of the batch is indexed");
             assert_eq!(version.read_version_id(), batch.program_point_id());
-            assert_eq!(
-                version.indexed_integer_store_bits(),
-                Some(OldMachineTerm::constant(value))
+            assert!(
+                version
+                    .indexed_integer_store_value()
+                    .unwrap()
+                    .value()
+                    .matches_written_integer(&OldMachineTerm::constant(value))
             );
             assert!(version.indexed_stored_value_for_cell(cell).is_some());
         }
+    }
+
+    #[test]
+    fn indexed_uint64_store_keeps_the_held_read_across_registry_restore() {
+        use crate::kernel::eval::{capture_load_variable_registry, restore_load_variable_registry};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let empty = capture_load_variable_registry();
+        let destination = slot();
+        let source = Address::symbolic(Variable(38_131));
+        let kind = LoadKind::Bits64;
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(destination.base.clone(), 8))
+            .begin_function_entry_memory();
+        let selected = state.program_point().for_exact_read();
+        let read = crate::kernel::eval::select_exact_scalar_cell(&selected, &source, kind, 8)
+            .written_read(kind);
+        let expected = read.identity();
+        let word = crate::kernel::RetainedUInt64::from_read(read).unwrap();
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let next = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(destination.clone(), ProgramValue::UInt64(word)),
+        );
+        let version = next
+            .program_point()
+            .indexed_integer_version(&destination, kind)
+            .unwrap();
+        let registered = capture_load_variable_registry();
+
+        restore_load_variable_registry(&empty);
+        assert!(
+            version
+                .indexed_integer_store_value()
+                .unwrap()
+                .exact_written_read()
+                .is_none()
+        );
+        assert!(
+            next.memory()
+                .changed_cell_integer_fingerprints(None)
+                .is_empty()
+        );
+        restore_load_variable_registry(&registered);
+        let stored = version.indexed_integer_store_value().unwrap();
+        let (carrier, read) = stored.exact_written_read().unwrap();
+        let (point, address, load_kind) = read.written_read_parts();
+        assert_eq!(carrier, MachineIntegerType::UInt64);
+        assert!(point.written_read_key() == selected.written_read_key());
+        assert_eq!((address, load_kind), (&source, kind));
+        assert_eq!(read.identity(), expected);
+        assert_eq!(
+            crate::kernel::load_term_access_width_at(point, address, kind),
+            8
+        );
+        assert_eq!(
+            next.memory().changed_cell_integer_fingerprints(None),
+            [crate::kernel::held_read_fingerprint()]
+        );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 
     #[test]

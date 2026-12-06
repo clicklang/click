@@ -49,7 +49,10 @@ fn a_value_of_an_abstract_type_lives_in_an_allocation_of_its_size() {
         );
     let state = ExecutionState::new()
         .with_local("p", ProgramValue::pointer(Address::null()))
-        .with_local("n", ProgramValue::UInt64(size.clone()))
+        .with_local(
+            "n",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(size.clone())),
+        )
         .with_local("x", ProgramValue::Parameter(Box::new(value.clone())));
     let allocated = step(
         &state,

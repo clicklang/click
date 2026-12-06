@@ -196,8 +196,20 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
                 ProgramValue::Int64(word) => {
                     Term::ProgramValue(ProgramValue::Int64(normalize_bitvector(word)).into())
                 }
-                ProgramValue::UInt64(word) => {
-                    Term::ProgramValue(ProgramValue::UInt64(normalize_bitvector(word)).into())
+                scalar @ ProgramValue::UInt64(_) => {
+                    match scalar.written_integer_operand().expect("UInt64 word").1 {
+                        crate::kernel::MachineOperandView::Shared(root) => {
+                            machine::normalize(root).map(|root| ExecutionValue::Shared(root).into())
+                        }
+                        crate::kernel::MachineOperandView::Old(word) => {
+                            ProgramValue::from_bitvector_term(
+                                ProgramType::UInt64,
+                                normalize_bitvector(word),
+                            )
+                            .map(Into::into)
+                        }
+                    }
+                    .map_or_else(|| term.clone(), Term::ProgramValue)
                 }
                 _ => term.clone(),
             }
@@ -579,7 +591,10 @@ mod tests {
                 assert!(point.read_version_id().is_some());
                 let word = OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), kind);
                 let bits = StoredMachineTerm::new(format, word.clone());
-                let value: crate::kernel::StoredProgramValue = format.value_from_term(word).into();
+                let value: crate::kernel::StoredProgramValue = format
+                    .value_from_term(word)
+                    .expect("written test value")
+                    .into();
                 assert!(bits.root().is_none());
                 assert!(value.root().is_none());
                 let normalized_bits = normalize_stored_bitvector(&bits);

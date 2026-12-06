@@ -239,7 +239,8 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
         let mut input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
             word.clone(),
             OldMachineTerm::uint64_constant(!3),
-        ));
+        ))
+        .expect("numeric test address");
         for _ in 0..depth {
             input = call("pair", vec![argument(input.clone()), argument(input)]);
         }
@@ -290,7 +291,8 @@ fn integer_address_rewrite_ignores_unrelated_interned_applications() {
         let input = Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
             word.clone(),
             OldMachineTerm::uint64_constant(!3),
-        ));
+        ))
+        .expect("numeric test address");
         let _unrelated = (0..size)
             .map(|i| {
                 call(

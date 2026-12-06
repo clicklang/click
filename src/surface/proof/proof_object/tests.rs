@@ -173,7 +173,10 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         crate::kernel::AddressBase::ExternalArgument,
         crate::kernel::AddressOffset::constant(0),
     );
-    let complete = |word| ProgramValue::UInt64(word).complete_word(address.clone());
+    let complete = |word| {
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word))
+            .complete_word(address.clone())
+    };
 
     let declaration = ExecutionValue::Native(complete(OldMachineTerm::var(variable)));
     assert!(matches!(
@@ -193,7 +196,7 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         ExecutionState::new()
             .begin_function_entry_memory()
             .program_point()
-            .entry_integer_version(&address, LoadKind::Int32)
+            .entry_integer_version(&address, LoadKind::Bits64)
             .unwrap()
     });
     assert_ne!(points[0].read_version_id(), points[1].read_version_id());
@@ -201,7 +204,7 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         let read = ExecutionValue::Native(complete(OldMachineTerm::read_named(
             point.clone(),
             address.clone(),
-            LoadKind::Int32,
+            LoadKind::Bits64,
         )));
         let Some(DiagnosticSourceValue::Read((actual, kind))) = DiagnosticSourceValue::of(&read)
         else {
@@ -209,7 +212,7 @@ fn recorded_complete_word_names_keep_the_selected_operand_and_outer_type() {
         };
         assert_eq!(actual.parts().0.read_version_id(), point.read_version_id());
         assert_eq!(actual.parts().1, address.shared());
-        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(kind, LoadKind::Bits64);
         assert_eq!(diagnostic_result_variable(&read), None);
     }
 }
@@ -560,9 +563,18 @@ fn fixed_state_failure_names_kernel_values_held_in_live_locals() {
     let len = OldMachineTerm::var(Variable(70));
     let size = OldMachineTerm::var(Variable(94));
     let state = ExecutionState::new()
-        .with_local("len", ProgramValue::UInt64(len.clone()))
-        .with_local("chunk_size", ProgramValue::UInt64(size.clone()))
-        .with_local("__rust_mir_94", ProgramValue::UInt64(size.clone()));
+        .with_local(
+            "len",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(len.clone())),
+        )
+        .with_local(
+            "chunk_size",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(size.clone())),
+        )
+        .with_local(
+            "__rust_mir_94",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(size.clone())),
+        );
     let remainder = OldMachineTerm::uint64_remainder(len, size.clone());
     let goal = Proposition::condition_is(
         raw_machine_comparison(
@@ -584,12 +596,12 @@ fn fixed_state_failure_names_kernel_values_held_in_live_locals() {
     )];
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-            remainder,
+            crate::kernel::RetainedUInt64::from_test_word(remainder),
         ))),
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-            OldMachineTerm::uint64_constant(0),
-        ))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            ProgramValue::uint64_literal(0),
+        )),
     };
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
@@ -627,8 +639,16 @@ fn fixed_state_failure_names_kernel_values_held_in_live_locals() {
 fn missing_known_side_uses_recorded_names_in_fixed_state_errors() {
     let before = OldMachineTerm::var(Variable(70));
     let after = OldMachineTerm::var(Variable(71));
-    let entry = ExecutionState::new().with_local("remaining", ProgramValue::UInt64(before.clone()));
-    let state = ExecutionState::new().with_local("remaining", ProgramValue::UInt64(after.clone()));
+    let entry = ExecutionState::new().with_local(
+        "remaining",
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            before.clone(),
+        )),
+    );
+    let state = ExecutionState::new().with_local(
+        "remaining",
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(after.clone())),
+    );
     let side = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::UInt64,
@@ -640,9 +660,13 @@ fn missing_known_side_uses_recorded_names_in_fixed_state_errors() {
     );
     let goal = Proposition::And(Box::new(side.clone()), Box::new(side));
     let written = SyntaxProposition::Comparison {
-        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(before))),
+        left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(before),
+        ))),
         operator: ComparisonOperator::LessThan,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(after))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(after),
+        ))),
     };
     let surface = SyntaxProposition::And(Box::new(written.clone()), Box::new(written));
     let mut retained_states = RecordedStates::new();
@@ -3705,7 +3729,9 @@ fn fixed_state_witness_refines_existential_transactionally_with_constant_local_w
         );
         let retained_root = root.clone();
         let wrong_type = ProofStep::Witness(ProofWitness::single(SyntaxTerm::ProgramExpression(
-            ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::constant(7))),
+            ProgramExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::constant(7)),
+            )),
         )));
         let error = root
             .driver()

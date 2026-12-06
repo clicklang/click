@@ -1193,8 +1193,7 @@ fn execute_modeled_pthread_create_paths(
                             let failure = prepared.failure();
                             let (success, handle) = prepared.success();
                             let handle = handle.machine_root();
-                            let checked_failure_value =
-                                ProgramValue::UInt64(OldMachineTerm::uint64_constant(0));
+                            let checked_failure_value = ProgramValue::uint64_literal(0);
                             let slot = &path.values[0];
                             let checked_success = modeled_pthread_handle_store(
                                 success.parent(),
@@ -3114,10 +3113,21 @@ impl LoopExitRestatement {
                     )
                 }),
         );
-        if let (Some(OldMachineTerm::RetainedVariable(from)), Some(to)) =
-            (scalar_bitvector(held), scalar_bitvector(fresh))
-        {
-            self.renamings.push((*from.variable(), to.clone()));
+        let from = match scalar_bitvector(held) {
+            Some(crate::kernel::MachineOperandView::Old(OldMachineTerm::RetainedVariable(
+                from,
+            ))) => Some(*from.variable()),
+            Some(crate::kernel::MachineOperandView::Shared(root)) => {
+                match crate::kernel::MachineOperandView::Shared(root).written_leaf() {
+                    Some(crate::kernel::WrittenMachineLeaf::Variable(from)) => Some(from),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let (Some(from), Some(to)) = (from, scalar_bitvector(fresh)) {
+            self.renamings
+                .push((from, to.written_predicate_operand().into_owned()));
         }
     }
 
@@ -3266,10 +3276,12 @@ fn equation_states_nothing(equation: &Proposition) -> bool {
 }
 
 /// The scalar term a C value carries, for the one-variable renaming above.
-fn scalar_bitvector(value: &ProgramValue) -> Option<&OldMachineTerm> {
+fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::MachineOperandView;
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Int8(term) => Some(term),
+        ProgramValue::UInt64(word) => Some(MachineOperandView::Shared(word.operand_root())),
+        ProgramValue::Int8(term) => Some(MachineOperandView::Old(term)),
         ProgramValue::Bool(term)
         | ProgramValue::Int16(term)
         | ProgramValue::Int32(term)
@@ -3277,11 +3289,10 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<&OldMachineTerm> {
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => Some(term),
+        | ProgramValue::Float64(term) => Some(MachineOperandView::Old(term)),
         ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
     }
 }
@@ -3460,9 +3471,10 @@ fn loop_exit_local_arguments(
                     let ProgramValue::Pointer(pointer) = value else {
                         return None;
                     };
-                    Some(ProgramValue::UInt64(OldMachineTerm::integer_address(
-                        pointer.address().clone(),
-                    )))
+                    let word = crate::kernel::KernelTerm::integer_pointer_word(pointer.address());
+                    crate::kernel::RetainedUInt64::from_operator_result(word)
+                        .ok()
+                        .map(ProgramValue::UInt64)
                 } else {
                     Some(value.clone())
                 }
@@ -4154,7 +4166,8 @@ fn fresh_loop_local_value(
         ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
         ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(variable))
             .complete_word(Address::symbolic(variable)),
-        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::var(variable))
+        ProgramType::UInt64 => MachineIntegerType::UInt64
+            .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
         ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
         ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),

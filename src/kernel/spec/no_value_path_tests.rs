@@ -21,7 +21,7 @@ fn width_mismatch() -> RuntimeError {
         pointer: Address::null(),
         value_type: ProgramType::Int32,
         stored: Some(Box::new(ProgramValue::UInt64(
-            OldMachineTerm::uint64_constant(6),
+            crate::kernel::RetainedUInt64::literal(6),
         ))),
     }
 }

@@ -361,8 +361,8 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::RecordedInteger;
-pub(crate) use memory_state::held_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
+pub(crate) use memory_state::{held_read_fingerprint, held_term_fingerprint};
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
@@ -387,7 +387,7 @@ mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
+    RetainedUInt64, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
     StoredPointerOffset, StoredProgramValue,
 };
 mod resource_fields;
@@ -1195,10 +1195,9 @@ impl LoadKind {
         match self {
             // A slice read's count is the stored slice's count.
             Self::SliceCount => match value {
-                ProgramValue::Pointer(stored) => stored
-                    .written_element_count()
-                    .cloned()
-                    .map(ProgramValue::UInt64),
+                ProgramValue::Pointer(stored) => {
+                    stored.retained_element_count().map(ProgramValue::UInt64)
+                }
                 _ => None,
             },
             Self::Int8 => ProgramType::Int8.read_cell(value),
@@ -2233,27 +2232,6 @@ macro_rules! integer_c_value {
     };
 }
 pub(crate) use integer_c_value;
-
-/// Matches every arithmetic [`ProgramValue`]: `_Bool`, the integers and the floating types, binding its
-/// operand to `$term`.
-macro_rules! arithmetic_c_value {
-    ($term:pat) => {
-        $crate::kernel::ProgramValue::Bool($term)
-            | $crate::kernel::ProgramValue::Int8($term)
-            | $crate::kernel::ProgramValue::Int16($term)
-            | $crate::kernel::ProgramValue::Int32($term)
-            | $crate::kernel::ProgramValue::UInt8($term)
-            | $crate::kernel::ProgramValue::UInt16($term)
-            | $crate::kernel::ProgramValue::UInt32($term)
-            | $crate::kernel::ProgramValue::Int64($term)
-            | $crate::kernel::ProgramValue::UInt64($term)
-            | $crate::kernel::ProgramValue::Int128($term)
-            | $crate::kernel::ProgramValue::UInt128($term)
-            | $crate::kernel::ProgramValue::Float32($term)
-            | $crate::kernel::ProgramValue::Float64($term)
-    };
-}
-pub(crate) use arithmetic_c_value;
 
 /// The constructor that spelled a [`OldMachineTerm::Cast`] (and a kernel
 /// `MachineCast`): the generic conversion, or one of the six legacy
@@ -3566,7 +3544,7 @@ pub enum ProgramValue {
     UInt16(OldMachineTerm),
     UInt32(OldMachineTerm),
     Int64(OldMachineTerm),
-    UInt64(OldMachineTerm),
+    UInt64(RetainedUInt64),
     Int128(OldMachineTerm),
     UInt128(OldMachineTerm),
     /// IEEE-754 binary32 payload represented in the shared checked term arena.
@@ -5044,22 +5022,20 @@ impl AlgebraicTermNode {
         Self::written_memory_read(point, pointer, algebraic_type).into_word()
     }
 
-    /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
-    /// [`Self::memory_load_carrier_value`] left: a load at a memory and an
-    /// address, still decoded at an algebraic type. `None` when the rewrite
-    /// replaced the load.
-    pub(crate) fn memory_load_from_carrier(carrier: &ProgramValue) -> Option<Self> {
-        match carrier {
-            ProgramValue::UInt64(OldMachineTerm::MemoryLoad(
-                point,
-                pointer,
-                LoadKind::Algebraic(_),
-            )) => Some(Self::MemoryLoad {
-                point: point.point().clone(),
-                pointer: pointer.boxed(),
-            }),
-            _ => None,
+    /// Decode a rewritten descriptor at the same algebraic type. Reads of
+    /// the same bytes through an integer or different algebraic type refuse.
+    pub(crate) fn from_written_memory_read(
+        read: &WrittenMachineRead,
+        algebraic_type: &AlgebraicType,
+    ) -> Option<Self> {
+        let (point, address, kind) = read.written_read_parts();
+        if &kind.algebraic_type()?.algebraic_type() != algebraic_type || !read.is_registered() {
+            return None;
         }
+        Some(Self::MemoryLoad {
+            point: point.clone(),
+            pointer: Box::new(address.clone()),
+        })
     }
 
     /// [`Self::parameter_load`] read at `memory` itself, for tests.
@@ -5115,25 +5091,6 @@ impl AlgebraicTermNode {
                 pointer: Box::new(pointer),
             },
         }))
-    }
-
-    /// [`Self::memory_load_carrier`] as an algebraic field value, for the
-    /// value-level walkers (substitution, rewriting, variable collection),
-    /// which reach a 64-bit term through a `ProgramValue`. The `UInt64` tag
-    /// only routes such a walker to its machine-term arm, which reads no
-    /// format from it; the term inside is the decoding at the algebraic
-    /// type. The walkers count work per level, so passing the term to them
-    /// bare would change their work accounting.
-    pub(crate) fn memory_load_carrier_value(
-        point: &ProgramPoint,
-        pointer: &Address,
-        algebraic_type: &AlgebraicType,
-    ) -> AlgebraicValue {
-        AlgebraicValue::Program(ProgramValue::UInt64(Self::memory_load_carrier(
-            point,
-            pointer,
-            algebraic_type,
-        )))
     }
 }
 
@@ -5392,11 +5349,14 @@ impl AlgebraicTerm {
                     | ProgramValue::Int32(v)
                     | ProgramValue::UInt32(v)
                     | ProgramValue::Int64(v)
-                    | ProgramValue::UInt64(v)
                     | ProgramValue::Int128(v)
                     | ProgramValue::UInt128(v)
                     | ProgramValue::Float32(v)
                     | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
+                    value @ ProgramValue::UInt64(_) => {
+                        let (_, word) = value.written_integer_operand().expect("UInt64 word");
+                        visit(word);
+                    }
                 },
                 Node::Offset(offset) => match offset.view() {
                     OffsetView::Constant(_) | OffsetView::Variable(_) => {}
@@ -5714,13 +5674,28 @@ impl PureFunctionArgument {
                 None => value.clone(),
             }),
             Self::Value(value) => {
-                let (integer_c_value!(bits)) = value else {
-                    return None;
-                };
-                Some(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::from_program_type(value.program_type()).unwrap(),
-                    bits.clone(),
-                ))
+                let (format, operand) = value.written_integer_operand()?;
+                if let ProgramValue::UInt64(word) = value {
+                    if let Some(read) = word.written_read() {
+                        return Some(SharedMachineIntegerTerm::registered_read_observation(
+                            format, read,
+                        ));
+                    }
+                    if let Some(leaf) = word.written_numeric_leaf_producer() {
+                        return SharedMachineIntegerTerm::from_shared(
+                            format,
+                            leaf.with_machine_observation_type(format),
+                        );
+                    }
+                }
+                match operand {
+                    MachineOperandView::Old(bits) => {
+                        Some(SharedMachineIntegerTerm::intern(format, bits.clone()))
+                    }
+                    MachineOperandView::Shared(bits) => {
+                        SharedMachineIntegerTerm::observe_shared(format, bits.clone())
+                    }
+                }
             }
             _ => None,
         }
@@ -9967,10 +9942,12 @@ impl AllocationSize {
     }
 
     /// The `allocation` token's byte-count argument: an `int32` or a `uint64`.
-    pub(crate) fn token_value(&self) -> ProgramValue {
+    pub(crate) fn token_value(&self) -> Option<ProgramValue> {
         match self.kind {
-            AllocationSizeKind::Int32 => ProgramValue::Int32(self.bytes.old_form().clone()),
-            AllocationSizeKind::UInt64 => ProgramValue::UInt64(self.bytes.old_form().clone()),
+            AllocationSizeKind::Int32 => Some(ProgramValue::Int32(self.bytes.old_form().clone())),
+            AllocationSizeKind::UInt64 => {
+                RetainedUInt64::from_stored(&self.bytes).map(ProgramValue::UInt64)
+            }
         }
     }
 

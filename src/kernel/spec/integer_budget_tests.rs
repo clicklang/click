@@ -748,7 +748,7 @@ fn integer_to_machine_converts_exact_boundaries_without_wrapping() {
         (
             MachineIntegerType::UInt64,
             BigInt::from(u64::MAX),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::MAX)),
+            ProgramValue::uint64_literal(u64::MAX),
         ),
     ];
     for (destination, integer, expected) in cases {
@@ -872,17 +872,25 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
         .expect("symbolic conversion should produce a path");
         assert_eq!(paths.len(), 1);
         assert!(paths[0].facts.is_empty());
-        assert!(matches!(
-            &paths[0].value.clone().into_native(),
-            ProgramValue::Int8(OldMachineTerm::IntegerToMachine { destination: d, .. }) | ProgramValue::Int16(OldMachineTerm::IntegerToMachine { destination: d, .. })
+        let converted = paths[0].value.clone().into_native();
+        let conversion_matches = if let ProgramValue::UInt64(word) = &converted {
+            matches!(
+                word.operand_root().node(),
+                KernelTermNode::IntegerToMachine { destination: carrier, .. } if *carrier == destination
+            )
+        } else {
+            matches!(
+                &converted,
+                ProgramValue::Int8(OldMachineTerm::IntegerToMachine { destination: d, .. }) | ProgramValue::Int16(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::Int32(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::UInt8(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::UInt16(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::UInt32(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::Int64(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                | ProgramValue::UInt64(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                if *d == destination
-        ));
+                    if *d == destination
+            )
+        };
+        assert!(conversion_matches);
         assert_eq!(paths[0].obligations.len(), 2);
         assert!(
             paths[0]

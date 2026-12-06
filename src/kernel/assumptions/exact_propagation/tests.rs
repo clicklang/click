@@ -296,9 +296,7 @@ fn exact_propagation_does_not_match_distinct_numeric_carriers() {
     };
     let wide = Proposition::Predicate {
         name: "typed".into(),
-        arguments: vec![Term::ProgramValue(
-            (ProgramValue::UInt64(OldMachineTerm::uint64_constant(0))).into(),
-        )],
+        arguments: vec![Term::ProgramValue((ProgramValue::uint64_literal(0)).into())],
     };
     let result = atom("result");
     let rule = implies(narrow.clone(), result.clone());

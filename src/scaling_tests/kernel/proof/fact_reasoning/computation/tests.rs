@@ -143,7 +143,7 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
         let mut result_fields = bindings.iter().cloned().rev().collect::<Vec<_>>();
         let extra_field = match ty {
             AlgebraicValueType::Program(ProgramType::UInt64) => {
-                AlgebraicValue::Program(uint64(OldMachineTerm::uint64_constant(7)))
+                AlgebraicValue::Program(crate::kernel::ProgramValue::uint64_literal(7))
             }
             _ => value(992_500),
         };

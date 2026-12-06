@@ -135,7 +135,9 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         name: "promoted_digit".into(),
         arguments: vec![argument],
     };
-    let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(argument)));
+    let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
+        crate::kernel::RetainedUInt64::from_test_word(argument),
+    )));
     let retained = call(PureFunctionArgument::SharedMachine(shared));
     let promote = |value| {
         OldMachineTerm::machine_integer_cast(
@@ -156,7 +158,7 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
     );
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     let different = promote(call(PureFunctionArgument::Value(ProgramValue::UInt64(
-        OldMachineTerm::uint64_constant(8),
+        crate::kernel::RetainedUInt64::literal(8),
     ))));
     assert_ne!(key(&native), key(&different));
     let different_sort = promote(call(PureFunctionArgument::Value(ProgramValue::Int64(
@@ -167,7 +169,7 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
         MachineIntegerType::Int8,
         MachineIntegerType::Int32,
         call(PureFunctionArgument::Value(ProgramValue::UInt64(
-            OldMachineTerm::uint64_constant(7),
+            crate::kernel::RetainedUInt64::literal(7),
         ))),
     );
     assert_ne!(key(&native), key(&different_cast));
@@ -187,7 +189,7 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
                 OldMachineTerm::uint64_constant(7),
             ))
         } else {
-            PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)))
+            PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
         }],
     };
     let promote = |value| {

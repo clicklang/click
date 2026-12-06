@@ -381,7 +381,7 @@ fn normalizing_64_bit_allocation_tokens_in_distinct_heap_blocks_is_linear() {
     for size in SIZES {
         let _session = crate::kernel::VerificationSession::enter();
         let resources = (0..size as u64).fold(ResourceContext::new(), |resources, identity| {
-            let count = OldMachineTerm::var(Variable((1 << 40) + identity));
+            let count = OldMachineTerm::var(Variable((1 << 30) + identity));
             resources.unchecked_with_fact(ResourceFact::own_heap_allocation(
                 heap_cell(identity, 0),
                 &wide_allocation_size(&count),
@@ -546,7 +546,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
+        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 30) + identity));
         let index = OldMachineTerm::var(Variable(1 << 41));
         // The allocation's admission bound and the store's index bound.
         let assumptions = PureFactContext::new()
@@ -599,7 +599,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
                     ProgramType::UInt32Pointer,
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt64(
-                    index.clone(),
+                    crate::kernel::RetainedUInt64::from_test_word(index.clone()),
                 ))),
             ),
             value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
@@ -638,7 +638,7 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 40) + identity));
+        let count = |identity: u64| OldMachineTerm::var(Variable((1 << 30) + identity));
         let bytes = |identity: u64| {
             OldMachineTerm::uint64_multiply(count(identity), OldMachineTerm::uint64_constant(8))
         };
@@ -2131,10 +2131,8 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
         for size in [0, 64, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = scaling_cell("global:wide-observer", 0);
-            let memory = SymbolicMemory::new().store(
-                pointer.clone(),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)),
-            );
+            let memory =
+                SymbolicMemory::new().store(pointer.clone(), ProgramValue::uint64_literal(3));
             let load = |memory| {
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -2145,7 +2143,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             let before = load(memory.clone());
             let after = load(memory.store(
                 scaling_cell("global:beside-wide-observer", 0),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
+                ProgramValue::uint64_literal(9),
             ));
             let observer = OldMachineTerm::var(Variable(985_002));
             let mut facts = PureFactContext::new().assume_condition_field(

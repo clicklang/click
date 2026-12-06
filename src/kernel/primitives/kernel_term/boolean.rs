@@ -691,6 +691,14 @@ fn graph_predicate_operand(
 }
 
 fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
+    if root.ty() == &KernelType::Program(ProgramType::UInt64)
+        && matches!(
+            root.node().written_word_slot(),
+            Some(WrittenWordSlot::Read(..))
+        )
+    {
+        return MachineOperandView::Shared(root);
+    }
     match root.node() {
         KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
         _ => MachineOperandView::Shared(root),
@@ -866,8 +874,17 @@ impl KernelTermExport {
     }
 
     pub(in crate::kernel) fn condition_machine_operand(
-        term: &KernelTerm,
+        mut term: &KernelTerm,
     ) -> Result<OldMachineTerm, &'static str> {
+        while let Some(argument) = term.captured_machine_argument() {
+            let Some(producer) = argument.written_root() else {
+                return argument
+                    .retained_written_operand()
+                    .cloned()
+                    .ok_or("captured machine argument");
+            };
+            term = producer;
+        }
         // Fixed-size atoms have their exact written form already. Only a
         // compound guard operand needs the remaining Boolean export boundary.
         if let Some(written) = term.retained_machine_input() {
@@ -1393,13 +1410,16 @@ mod tests {
                 MachineIntegerType::UInt64,
                 MachineIntegerType::UInt128,
             ] {
-                let source = PureFunctionArgument::Value(super::super::machine::wrap_exact(
-                    destination,
-                    OldMachineTerm::BoolCast {
-                        to: destination,
-                        value: condition.clone(),
-                    },
-                ));
+                let source = PureFunctionArgument::Value(
+                    super::super::machine::wrap_exact(
+                        destination,
+                        OldMachineTerm::BoolCast {
+                            to: destination,
+                            value: condition.clone(),
+                        },
+                    )
+                    .expect("written test value"),
+                );
                 let term = KernelTermImport::default().argument(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));
                 assert_eq!(term.children()[0].ty(), &KernelType::Bool);

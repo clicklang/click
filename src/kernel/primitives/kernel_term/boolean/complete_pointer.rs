@@ -253,7 +253,8 @@ mod tests {
         for pointer in [
             Address::symbolic(Variable(999101)),
             Address::null(),
-            Address::from_integer_address(OldMachineTerm::var(Variable(999102))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(999102)))
+                .expect("test value reconstructs a numeric address"),
             Address::new(
                 AddressBase::ExternalObject(Variable(999101)),
                 AddressOffset::constant(0),
@@ -358,9 +359,10 @@ mod tests {
             (wide(3), wide(4)),
             (
                 pointer.clone(),
-                pointer
-                    .clone()
-                    .with_address(Address::from_integer_address(OldMachineTerm::var(read))),
+                pointer.clone().with_address(
+                    Address::from_integer_address(OldMachineTerm::var(read))
+                        .expect("test value reconstructs a numeric address"),
+                ),
             ),
         ] {
             let expected =

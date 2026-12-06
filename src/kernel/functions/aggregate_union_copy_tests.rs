@@ -281,10 +281,7 @@ fn aggregate_copy_names_forgotten_integer_fields_by_their_typed_stores() {
     let _session = crate::kernel::VerificationSession::enter();
     let source = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let target = SymbolicMemory::frame_local_pointer(1, "forgotten_record_copy");
-    for value in [
-        crate::kernel::uint8(17),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(42)),
-    ] {
+    for value in [crate::kernel::uint8(17), ProgramValue::uint64_literal(42)] {
         let ty = value.program_type();
         let bytes = ty.byte_width();
         let layout = AggregateLayout::new(bytes, bytes, vec![AggregateField::new("value", 0, ty)]);

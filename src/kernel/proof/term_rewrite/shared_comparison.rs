@@ -2280,11 +2280,11 @@ mod tests {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "opaque_argument".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    OldMachineTerm::read_named(
+                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                         Box::new(Address::symbolic(Variable(87654402))),
                         LoadKind::Bits64,
-                    ),
+                    )),
                 ))],
             ))
             .into();

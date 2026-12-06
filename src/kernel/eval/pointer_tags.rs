@@ -933,9 +933,23 @@ pub(in crate::kernel) fn cast_tagged_address_to_pointer(
     obligations: &mut Vec<ProofObligation>,
     target_type: ProgramType,
 ) -> Result<Option<Pointer>, String> {
+    cast_tagged_address_to_pointer_view(
+        MachineOperandView::Old(term),
+        assumptions,
+        obligations,
+        target_type,
+    )
+}
+
+pub(in crate::kernel) fn cast_tagged_address_to_pointer_view(
+    term: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+    target_type: ProgramType,
+) -> Result<Option<Pointer>, String> {
     let mut used = UsedFacts::new();
     let form = match form_of(
-        MachineOperandView::Old(term),
+        term,
         assumptions,
         &mut Undecided::Oblige(obligations),
         &mut used,
@@ -1286,7 +1300,9 @@ mod exact_word_address_tests {
         let ProgramValue::UInt64(address) = encoded.numeric_value() else {
             panic!("encoded address")
         };
-        let address = address.clone();
+        let address = address
+            .export_written_word()
+            .expect("written pointer projection");
         let tagged =
             OldMachineTerm::uint64_bitwise_or(address.clone(), OldMachineTerm::uint64_constant(1));
         let cleared =
