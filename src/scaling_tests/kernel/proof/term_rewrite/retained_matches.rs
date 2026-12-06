@@ -281,3 +281,160 @@ fn machine_match_guard_carriers_keep_both_reads_and_visit_shared_bodies_once() {
         }
     }
 }
+
+/// `match Arm(field) { Arm(x) => (x + 0) + (x + 1) + .. }` with `uses`
+/// occurrences of `x`, where `field` is a sum of `size` distinct variables.
+fn integer_field_match(size: usize, uses: usize) -> KernelMatch {
+    let mut field = IntegerTerm::var(Variable(997_000));
+    for offset in 1..size as u64 {
+        field = IntegerTerm::Add(
+            IntegerTerm::var(Variable(997_000 + offset)).into(),
+            field.into(),
+        );
+    }
+    let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
+    scrutinee.node = AlgebraicTermNode::Constructor {
+        variant: "Arm".into(),
+        fields: vec![AlgebraicValue::Integer(field)],
+    };
+    let binder = IntegerTerm::var(Variable(996_999));
+    let mut body = IntegerTerm::Add(binder.clone().into(), IntegerTerm::constant_i64(0).into());
+    for offset in 1..uses as i64 {
+        let used = IntegerTerm::Add(
+            binder.clone().into(),
+            IntegerTerm::constant_i64(offset).into(),
+        );
+        body = IntegerTerm::Add(used.into(), body.into());
+    }
+    let native = IntegerTerm::AlgebraicMatch {
+        scrutinee: Box::new(scrutinee),
+        arms: vec![AlgebraicIntegerMatchArm {
+            variant: "Arm".into(),
+            bindings: vec![AlgebraicValue::Integer(binder)],
+            binding_names: Default::default(),
+            body: body.into(),
+        }],
+    };
+    KernelMatch::import_integer(&mut KernelTermImport::default(), &native).unwrap()
+}
+
+#[test]
+fn substituting_a_large_integer_field_costs_the_same_per_use_at_any_field_size() {
+    const FEW: usize = 1;
+    const MANY: usize = 9;
+    let per_use = [4, 16, 64].map(|size| {
+        let work = [FEW, MANY].map(|uses| {
+            let _session = VerificationSession::enter();
+            let matched = integer_field_match(size, uses);
+            let (reduced, work) = crate::instrumentation::measure_deterministic_work(|| {
+                TermRewrite::empty().reduce_retained_match(&matched)
+            });
+            assert!(reduced.unwrap().is_some(), "size={size}, uses={uses}");
+            work
+        });
+        (work[1] - work[0]) / (MANY - FEW)
+    });
+    assert!(
+        per_use.windows(2).all(|pair| pair[0] == pair[1]),
+        "work per use grew with field size: {per_use:?}"
+    );
+}
+
+/// `match Arm(field) { Arm(x) => Pair(x, Pair(x, .. x)) }` with `uses`
+/// occurrences of `x`, where `field` is `Node` nested `size` deep.
+fn algebraic_field_match(size: usize, uses: usize) -> KernelMatch {
+    let chain_key = AlgebraicValueType::Algebraic {
+        name: "Chain".into(),
+        arguments: vec![],
+    };
+    let chain_variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
+        AlgebraicVariantType {
+            name: "Empty".into(),
+            fields: vec![],
+        },
+        AlgebraicVariantType {
+            name: "Node".into(),
+            fields: vec![chain_key.clone()],
+        },
+        AlgebraicVariantType {
+            name: "Pair".into(),
+            fields: vec![chain_key.clone(), chain_key.clone()],
+        },
+    ]
+    .into();
+    let mut outer = KernelMatch::test_scrutinee(vec![chain_key.clone()]);
+    let mut schemas = BTreeMap::from([(chain_key.clone(), chain_variants.clone())]);
+    schemas.insert(
+        outer.algebraic_type.value_type(),
+        outer.algebraic_type.variants.clone(),
+    );
+    let schemas = std::sync::Arc::new(AlgebraicSchemas::new(schemas));
+    outer.algebraic_type.schemas = schemas.clone();
+    let chain = AlgebraicType {
+        rigid: false,
+        name: "Chain".into(),
+        arguments: vec![],
+        variants: chain_variants,
+        schemas,
+    };
+    let constructor = |variant: &str, fields: Vec<AlgebraicTerm>| AlgebraicTerm {
+        algebraic_type: chain.clone(),
+        node: AlgebraicTermNode::Constructor {
+            variant: variant.into(),
+            fields: fields.into_iter().map(AlgebraicValue::Algebraic).collect(),
+        },
+    };
+    let mut field = constructor("Empty", vec![]);
+    for _ in 0..size {
+        field = constructor("Node", vec![field]);
+    }
+    outer.node = AlgebraicTermNode::Constructor {
+        variant: "Arm".into(),
+        fields: vec![AlgebraicValue::Algebraic(field)],
+    };
+    let binder = AlgebraicTerm {
+        algebraic_type: chain.clone(),
+        node: AlgebraicTermNode::Variable(Variable(996_998)),
+    };
+    let mut body = binder.clone();
+    for _ in 1..uses {
+        body = constructor("Pair", vec![binder.clone(), body]);
+    }
+    let mut import = KernelTermImport::default();
+    let ty = KernelType::Algebraic(chain);
+    KernelMatch::new(
+        ty.clone(),
+        import.algebraic(&outer),
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![import.match_field(&AlgebraicValue::Algebraic(binder))],
+                binding_names: Default::default(),
+            },
+            import.algebraic(&body),
+        )],
+    )
+    .unwrap()
+}
+
+#[test]
+fn substituting_a_large_algebraic_field_costs_the_same_per_use_at_any_field_size() {
+    const FEW: usize = 1;
+    const MANY: usize = 9;
+    let per_use = [4, 16, 64].map(|size| {
+        let work = [FEW, MANY].map(|uses| {
+            let _session = VerificationSession::enter();
+            let matched = algebraic_field_match(size, uses);
+            let (reduced, work) = crate::instrumentation::measure_deterministic_work(|| {
+                TermRewrite::empty().reduce_retained_match(&matched)
+            });
+            assert!(reduced.unwrap().is_some(), "size={size}, uses={uses}");
+            work
+        });
+        (work[1] - work[0]) / (MANY - FEW)
+    });
+    assert!(
+        per_use.windows(2).all(|pair| pair[0] == pair[1]),
+        "work per use grew with field size: {per_use:?}"
+    );
+}
