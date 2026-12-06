@@ -1593,6 +1593,26 @@ fn example_name(examples: &Path, directory: &Path) -> String {
         .join("/")
 }
 
+/// Examples whose clauses, written or raised from facts, elaborate with
+/// no `Untyped` part (`instrumentation::collect_untyped_clauses`), the
+/// census that tracks removing that form. A Rust reference `byte: &u8`
+/// read as `byte[0]` steps by its declared pointee.
+#[test]
+fn example_clauses_elaborate_without_untyped_parts() {
+    let examples_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
+    for name in ["rust-iter-references"] {
+        let project = examples_dir.join(name);
+        let (outcome, untyped) = limits::spawn(
+            "example untyped census",
+            format!("example-{name}"),
+            move || instrumentation::collect_untyped_clauses(|| run_example_project(&project)),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        outcome.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(untyped.is_empty(), "{name}: {untyped:#?}");
+    }
+}
+
 fn run_example_in_thread(project: &Path) -> Result<(), String> {
     let project = project.to_path_buf();
     // The thread names its example, as an mdtest's names its fixture, so a
