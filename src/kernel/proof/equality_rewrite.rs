@@ -481,22 +481,6 @@ fn rewrite_with_admitted_equality(
     if exact.is_ok() {
         return exact;
     }
-    // Equal observations at one machine format also give an exact word
-    // equality. Preserve their selected producer when entering nested reads.
-    if let Proposition::ConditionIs(condition, truth) = equality
-        && let Some(KernelTermNode::IntegerCompare { operator, .. }) =
-            condition.root().map(KernelTerm::node)
-        && matches!(
-            (*operator, *truth),
-            (IntegerComparisonOperator::Equal, true) | (IntegerComparisonOperator::NotEqual, false)
-        )
-        && let Some(native) = condition
-            .root()
-            .and_then(|root| native_comparison_of_computed_observations(root, *truth))
-        && let Ok(rewritten) = rewrite_with_admitted_equality_reading(goal, &native, true)
-    {
-        return Ok(rewritten);
-    }
     // Equality of mathematical integers implies equality of their residues.
     // This direction needs no in-range premise (unlike an order comparison).
     // Only the cited expression is visited, under the modular rule's bound.

@@ -5347,7 +5347,9 @@ fn execute_execution_statement_leaf_paths(
                     let outcome = match path.outcome {
                         ExpressionOutcome::Value(value) => {
                             if value.shared().is_some()
-                                && value.float().is_some()
+                                && (value.float().is_some()
+                                    || (value.program_type() == ProgramType::UInt64
+                                        && !value.is_pointer_integer()))
                                 && value_type.is_none_or(|ty| ty == value.program_type())
                             {
                                 let mut next = state.clone();

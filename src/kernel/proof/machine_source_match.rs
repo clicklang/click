@@ -179,6 +179,10 @@ impl<'a> MachineSourceMatcher<'a> {
                 {
                     Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
                 }
+                node if let Some(WrittenWordSlot::Read(read, _)) = node.written_word_slot() => {
+                    let (point, address, kind) = read.written_read_parts();
+                    Shape::Read(point.selected_read_key()?, address.shared().clone(), kind)
+                }
                 _ if let Some(WrittenWordSlot::MixedCall(call)) =
                     term.node().written_word_slot() =>
                 {
@@ -283,8 +287,21 @@ mod tests {
             SharedMachineIntegerTerm::observe_shared(format, written.clone()).unwrap();
         let observed = observation.shared_operand().unwrap();
         assert_ne!(&written, observed);
+        let owned = KernelTerm::from_owned_machine_read(
+            format,
+            WrittenMachineRead::named(
+                ProgramPoint::at(&before),
+                Box::new(slot.clone()),
+                LoadKind::Int32,
+            ),
+        );
         let exports = KernelTermExport::machine_export_count();
-        for (source, equivalent) in [(&written, observed), (observed, &written)] {
+        for (source, equivalent) in [
+            (&written, observed),
+            (observed, &written),
+            (&owned, observed),
+            (observed, &owned),
+        ] {
             let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(source));
             assert_eq!(matcher.matches(format, equivalent), Some(true));
             for different in [

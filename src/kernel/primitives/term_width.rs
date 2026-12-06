@@ -489,6 +489,7 @@ pub(in crate::kernel) fn retained_uint64_width_mismatch(
     let mut pending = vec![(root, Bits64, "ProgramValue::UInt64")];
     let mut visited = std::collections::HashSet::new();
     while let Some((node, expected, site)) = pending.pop() {
+        let node = node.retained_observation_producer();
         if !visited.insert((node.id(), expected)) {
             continue;
         }
@@ -544,6 +545,14 @@ pub(in crate::kernel) fn retained_uint64_width_mismatch(
             }
             KernelTermNode::MemoryLoad { kind, .. } => CarrierWidth::of_load(*kind),
             kind => match kind.written_word_slot() {
+                Some(WrittenWordSlot::Compound(compound)) => {
+                    if let Some(mismatch) =
+                        written_cast_width_mismatch(compound.parts(), expected, site)?
+                    {
+                        return Some(Some(mismatch));
+                    }
+                    continue;
+                }
                 Some(WrittenWordSlot::Read(read, _)) => {
                     CarrierWidth::of_load(read.written_read_parts().2)
                 }
@@ -563,6 +572,50 @@ pub(in crate::kernel) fn retained_uint64_width_mismatch(
         }
     }
     Some(None)
+}
+
+fn written_cast_width_mismatch(
+    parts: &[WrittenCompoundPart],
+    mut expected: CarrierWidth,
+    mut site: &'static str,
+) -> Option<Option<WidthMismatch>> {
+    let (leaf, casts) = parts.split_last()?;
+    for part in casts {
+        let WrittenCompoundPart::Cast(encoding, source, destination) = part else {
+            return None;
+        };
+        let found = CarrierWidth::of_machine_type(*destination);
+        if found != expected {
+            return Some(Some(WidthMismatch {
+                site,
+                expected,
+                found,
+            }));
+        }
+        expected = CarrierWidth::of_machine_type(*source);
+        site = match encoding {
+            MachineCastSpelling::Generic => "MachineIntegerCast operand",
+            MachineCastSpelling::UInt32From64 => "64-to-32-bit conversion",
+            MachineCastSpelling::UInt64FromInt64 => "64-bit conversion",
+            _ => "32-to-64-bit conversion",
+        };
+    }
+    let found = match leaf {
+        WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, _)) => {
+            CarrierWidth::of_load(read.written_read_parts().2)
+        }
+        WrittenCompoundPart::Atom(atom) => match atom.leaf() {
+            WrittenMachineLeaf::Literal(format, _) => CarrierWidth::of_machine_type(format),
+            WrittenMachineLeaf::Variable(_) => return Some(None),
+            WrittenMachineLeaf::ThreadHandle(_) => CarrierWidth::Bits64,
+        },
+        _ => return None,
+    };
+    Some((found != expected).then_some(WidthMismatch {
+        site,
+        expected,
+        found,
+    }))
 }
 
 /// A `_Bool` constant outside `0..=1`: a `Bool` rides zero-extended in a
