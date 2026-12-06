@@ -2111,7 +2111,7 @@ fn rbtree_erase_color_general_red_left_requires_parent_blackening() {
         "rb_set_black(parent);",
         "parent->__rb_parent_color = parent->__rb_parent_color;",
         2,
-        "`have` failed for `id->__rb_parent_color == click::integer::uint64_wrapping_add(at(red_flip, id->__rb_parent_color), 1u64)`",
+        "`have` failed for `id->__rb_parent_color == click::integer::uint64_wrapping_add(at(statement(1).statement(1).statement(14).statement(1).statement(1).entry, id->__rb_parent_color), 1u64)`",
     );
 }
 
@@ -2147,7 +2147,7 @@ fn rbtree_erase_color_general_root_left_requires_the_null_parent_cursor() {
         "parent = rb_parent(node);",
         "parent = node;",
         2,
-        "`have` failed for `parent == at(decode_parent, ((load<uint64>(node) & ~3) as (struct rb_node *)))`",
+        "`have` failed for `parent == at(statement(1).statement(1).statement(14).statement(1).statement(1).statement(2).entry, ((load<uint64>(node) & ~3) as (struct rb_node *)))`",
     );
 }
 

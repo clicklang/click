@@ -39,8 +39,7 @@ int32 caller(int32 *next, int32 *visited, int32 n, int32 cur) {
         apply(click::separation::separate_restrict(memory(visited[0..n]), memory(next[0..n]), memory(visited[cur]), memory(next[0..n])));
     }
     step();
-    mark entry;
-    have at(entry, next[cur]) == old(next[cur]) by {
+    have at(statement(1).entry, next[cur]) == old(next[cur]) by {
         have contains(memory(next[0..n]), memory(next[cur])) by {
             apply(click::separation::contains_element(next, 0, n, cur));
         }
@@ -54,7 +53,7 @@ int32 caller(int32 *next, int32 *visited, int32 n, int32 cur) {
         preserve(memory(next[cur]), statement(0));
     }
     let { result: r } = step(visit);
-    have r == 0 implies visited[at(entry, next[cur])] != 0 by { close(); }
+    have r == 0 implies visited[at(statement(1).entry, next[cur])] != 0 by { close(); }
     branch { true => { step(); close(); } false => {} }
     step(); close();
 }

@@ -16,8 +16,7 @@ void keep(int32 *p) {
     views p[0..1];
     ensures true;
 } by {
-    mark before;
-    apply(visible(at(before, p)));
+    apply(visible(at(region(0).entry, p)));
     step_until(function.exit);
 }
 ```

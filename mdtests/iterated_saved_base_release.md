@@ -34,9 +34,8 @@ void release(int32* data, int32* occupied, int32 capacity, int32 index) {
 } by {
     unfold(arena_cells(data, occupied, capacity));
     unfold(cell);
-    mark before;
     step();
-    fold(at(before, arena_cells(data, occupied, capacity))[index]);
+    fold(at(statement(0).entry, arena_cells(data, occupied, capacity))[index]);
     fold(arena_cells(data, occupied, capacity));
 }
 ```

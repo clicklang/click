@@ -49,7 +49,6 @@ fn sum(bytes: &[u8]) -> i32 {
         invariant total == prefix(bytes, bytes.len() - iter.len());
         maintain by {
             if 0u64 < iter.len() {
-                mark iteration;
                 have to_integer(total) <= 255000 by {
                     deduce(
                         to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len())),
@@ -79,34 +78,34 @@ fn sum(bytes: &[u8]) -> i32 {
                     close();
                 }
                 step_until(loop(0).statement(0).entry);
-                have iter.len() == at(iteration, iter.len()) - 1u64;
-                have iter.as_slice().as_ptr() == (bytes.as_ptr() + (bytes.len() - at(iteration, iter.len()))) + 1u64;
-                apply(pointer_association(bytes.as_ptr(), bytes.len() - at(iteration, iter.len()), 1u64));
-                have at(iteration, *iter.as_slice().as_ptr()) == byte;
-                have at(iteration, bytes[(bytes.len() - iter.len())]) == byte;
+                have iter.len() == at(region(17).entry, iter.len()) - 1u64;
+                have iter.as_slice().as_ptr() == (bytes.as_ptr() + (bytes.len() - at(region(17).entry, iter.len()))) + 1u64;
+                apply(pointer_association(bytes.as_ptr(), bytes.len() - at(region(17).entry, iter.len()), 1u64));
+                have at(region(17).entry, *iter.as_slice().as_ptr()) == byte;
+                have at(region(17).entry, bytes[(bytes.len() - iter.len())]) == byte;
                 have defined(total + byte as i32) by {
                     deduce(0 <= total, to_integer(total) <= 255000);
                 }
-                mark before_total_write;
+                let before_total_write = statement(1).statement(0).entry;
                 have to_integer(total + byte as i32) == to_integer(total) + to_integer(byte as i32);
                 have 0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32) by {
                     deduce(0 <= total);
                 }
                 step_until(assignment(total, 1).entry); step();
                 step_until(loop.back_edge);
-                have to_integer(iter.len()) == to_integer(at(iteration, iter.len())) - 1;
+                have to_integer(iter.len()) == to_integer(at(region(17).entry, iter.len())) - 1;
                 have to_integer(iter.len()) <= to_integer(bytes.len());
                 apply(integer::uint64_subtract_to_integer(bytes.len(), iter.len()));
-                have to_integer(at(iteration, iter.len())) <= to_integer(bytes.len());
-                apply(integer::uint64_subtract_to_integer(bytes.len(), at(iteration, iter.len())));
-                apply(integer::uint64_add_to_integer(bytes.len() - at(iteration, iter.len()), 1u64));
-                have to_integer(bytes.len() - iter.len()) == to_integer((bytes.len() - at(iteration, iter.len())) + 1u64);
+                have to_integer(at(region(17).entry, iter.len())) <= to_integer(bytes.len());
+                apply(integer::uint64_subtract_to_integer(bytes.len(), at(region(17).entry, iter.len())));
+                apply(integer::uint64_add_to_integer(bytes.len() - at(region(17).entry, iter.len()), 1u64));
+                have to_integer(bytes.len() - iter.len()) == to_integer((bytes.len() - at(region(17).entry, iter.len())) + 1u64);
                 have iter.len() <= bytes.len();
                 have iter.as_slice().as_ptr() == bytes.as_ptr() + (bytes.len() - iter.len()) by {
-                    rewrite((bytes.len() - iter.len()), (bytes.len() - at(iteration, iter.len())) + 1u64);
+                    rewrite((bytes.len() - iter.len()), (bytes.len() - at(region(17).entry, iter.len())) + 1u64);
                     close();
                 }
-                have iter.len() < at(iteration, iter.len());
+                have iter.len() < at(region(17).entry, iter.len());
                 have to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32) by { close(); }
                 have 0 <= total by {
                     deduce(
