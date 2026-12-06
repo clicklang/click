@@ -161,9 +161,11 @@ impl ExactMixedCallKey {
         }
         if let Some(view) = FloatOperandView::from_shared(root) {
             let value = match root.node() {
-                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => view
-                    .format()
-                    .value(OldMachineTerm::FloatArithmetic(StoredFloatArithmetic::from_root(root))),
+                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
+                    view.format().value(OldMachineTerm::FloatArithmetic(
+                        StoredFloatArithmetic::from_root(root),
+                    ))
+                }
                 KernelTermNode::FloatLiteral { .. }
                 | KernelTermNode::Variable(_)
                 | KernelTermNode::ImportedScalar(_) => root.float_native_value()?.clone(),
@@ -281,9 +283,12 @@ impl ExactLeaf {
             OldMachineTerm::IntegerAddress(address, _) => Some(Self::Scalar(Box::new(
                 ExactWrittenKey::ProjectedAddress(address.as_ref().clone()),
             ))),
-            OldMachineTerm::IntegerToMachine { value, destination } => Some(Self::Scalar(
-                Box::new(ExactWrittenKey::IntegerConversion(value.clone(), *destination)),
-            )),
+            OldMachineTerm::IntegerToMachine { value, destination } => {
+                Some(Self::Scalar(Box::new(ExactWrittenKey::IntegerConversion(
+                    value.clone(),
+                    *destination,
+                ))))
+            }
             word => WrittenOperandLeaf::from_word(word).map(Self::Word),
         }
     }
@@ -443,9 +448,9 @@ pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWritte
         WrittenWordSlot::Address(address, ..) => {
             Some(ExactWrittenKey::ProjectedAddress(address.as_ref().clone()))
         }
-        WrittenWordSlot::IntegerConversion(value, destination, _) => {
-            Some(ExactWrittenKey::IntegerConversion(value.clone(), *destination))
-        }
+        WrittenWordSlot::IntegerConversion(value, destination, _) => Some(
+            ExactWrittenKey::IntegerConversion(value.clone(), *destination),
+        ),
         WrittenWordSlot::FloatArithmetic(operation, _) => {
             Some(ExactWrittenKey::FloatArithmetic(operation.clone()))
         }
@@ -497,9 +502,13 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
         KernelTermNode::IntegerAddress { address, .. } => {
             ExactWrittenKey::ProjectedAddress(address.written().ok()?.clone())
         }
-        KernelTermNode::IntegerToMachine { destination, operand } => {
-            ExactWrittenKey::IntegerConversion(SharedIntegerTerm::from_root(operand.clone()), *destination)
-        }
+        KernelTermNode::IntegerToMachine {
+            destination,
+            operand,
+        } => ExactWrittenKey::IntegerConversion(
+            SharedIntegerTerm::from_root(operand.clone()),
+            *destination,
+        ),
         KernelTermNode::Call { name, arguments } => {
             ExactWrittenKey::MixedCall(ExactMixedCallKey::for_roots(name, arguments)?)
         }
