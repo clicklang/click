@@ -286,7 +286,11 @@ slot from the constant offset difference; the full pointer matcher must
 validate that candidate. If no slot is identified, the run remains a possible
 alias unless its whole range is proved separate. An unknown symbolic index
 never causes lookup to enumerate every element, including during refolding
-and failed old-value searches.
+and failed old-value searches. When the facts place a symbolic index on a
+run's live slots, a C read keeps its symbolic read and gains the run's own
+load at that index as a side equation; only a specification read takes the
+run's load as its value (`symbolic_index_run_load`, scaling test
+`a_bounded_symbolic_table_read_keeps_its_read_at_each_table_length`).
 
 Wide scalar reads use selected pointer equalities without entering the int32
 congruence graph. Equal addresses give equal eight-byte reads in one state,
