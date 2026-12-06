@@ -556,6 +556,17 @@ impl Elaborator<'_> {
                 ProgramExpression::PointerOffsetBytes { .. } => {
                     self.contract_pointer_element_type(operand, typing)
                 }
+                // `&e` points at a value of `e`'s type.
+                ProgramExpression::AddressOf(_) => self
+                    .program_expression_array_element_type(lowered, typing)
+                    .or_else(|| {
+                        let place =
+                            crate::surface::contract_expression_as_program_expression(operand)?;
+                        self.program_expression_array_element_type(
+                            &ProgramExpression::AddressOf(Box::new(place)),
+                            typing,
+                        )
+                    }),
                 _ => self.program_expression_array_element_type(lowered, typing),
             },
             SyntaxTerm::ProgramBinding(name) => typing
@@ -595,6 +606,22 @@ impl Elaborator<'_> {
                 .ok()?
                 .program_type()
                 .pointee_type(),
+            // A row of a multidimensional array, written with fewer
+            // subscripts than it has dimensions, steps by the array's
+            // element; a complete element read as a pointer, by its pointee.
+            SyntaxTerm::ArrayIndex {
+                base,
+                indexes,
+                dimensions,
+                ..
+            } => {
+                let element = self.contract_pointer_element_type(base, typing)?;
+                if indexes.len() < dimensions.len() {
+                    Some(element)
+                } else {
+                    element.pointee_type()
+                }
+            }
             // `base[i]` read as a pointer, as `at(P, out[0])` is: the
             // pointee of the pointer element `base` steps by.
             SyntaxTerm::Index(base, _) => self

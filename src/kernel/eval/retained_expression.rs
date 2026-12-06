@@ -4404,6 +4404,60 @@ mod tests {
         include!("../../scaling_tests/kernel/eval/retained_expression/tests.rs");
     }
     #[test]
+    fn signed_read_condition_keeps_both_native_paths_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_009_149));
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let word = OldMachineTerm::read_named(ProgramPoint::at(&memory), cell, LoadKind::Bits64);
+        let root = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
+        let expression = ProgramExpression::Ternary {
+            condition: Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                root.clone(),
+            ))),
+            then_branch: Box::new(crate::kernel::program_expression::int32_literal(1)),
+            else_branch: Box::new(crate::kernel::program_expression::int32_literal(0)),
+        };
+        let state = ExecutionState::new();
+        let context = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let paths = evaluate_expression_value_paths(
+            &state,
+            &expression,
+            &context,
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for path in &paths {
+            assert!(path.facts.iter().any(|fact| {
+                matches!(fact.proposition(), Proposition::ConditionIs(condition, _) if
+                    matches!(condition.kernel_operand().node(),
+                        KernelTermNode::BoolCompare {
+                            format: MachineIntegerType::Int64,
+                            relation: CompareRelation::Equal,
+                            arguments,
+                        } if arguments[0] == root))
+            }));
+        }
+
+        let native = super::super::expression::evaluate_native_expression_paths(
+            &state,
+            &expression,
+            &context,
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            paths
+                .into_iter()
+                .map(ExecutionValuePath::into_native)
+                .collect::<Vec<_>>(),
+            native,
+        );
+    }
+
+    #[test]
     fn signed_word_step_result_keeps_the_selected_read_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(1_009_148));

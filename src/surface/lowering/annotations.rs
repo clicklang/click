@@ -3315,6 +3315,9 @@ pub(in crate::surface) fn elaborate_contract_range_types(
     let click_functions = ClickFunctionEnvironment::new(&[]);
     let struct_sizes = file.struct_sizes.clone();
     let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
+    // A bodiless function's contract names the program's linked globals,
+    // gathered once for every such block.
+    let linked_globals = std::cell::OnceCell::new();
     let blocks = file
         .function_blocks
         .iter_mut()
@@ -3337,7 +3340,12 @@ pub(in crate::surface) fn elaborate_contract_range_types(
         let function = match functions.get(&block.signature.name) {
             Some((_, function)) if !named_contract && !block.is_external() => function,
             _ => {
-                external = crate::surface::verification::external_c_function(block);
+                external = crate::surface::verification::external_c_function(block)
+                    .with_linked_globals(linked_globals.get_or_init(|| {
+                        crate::languages::interface::LinkedGlobals::of(
+                            functions.values().map(|(_, function)| function),
+                        )
+                    }));
                 &external
             }
         };
@@ -3586,7 +3594,8 @@ fn declared_parameter(
     )
 }
 
-/// The pointers a resource body asserts to exist, in every match arm.
+/// The pointers a resource body asserts to exist and the program-typed
+/// fields it declares, in every match arm.
 fn body_witnesses(
     body: &CompositeResourceBody,
 ) -> Vec<crate::languages::interface::ImportedParameter> {
@@ -3600,6 +3609,16 @@ fn body_witnesses(
                 None,
             )
         })
+        // A field of a program type names its value, as a parameter does.
+        .chain(body.fields.iter().filter_map(|field| {
+            Some(
+                crate::languages::interface::ImportedParameter::from_binding(
+                    field.click_type.interface_type()?,
+                    field.name.as_str(),
+                    None,
+                ),
+            )
+        }))
         .collect::<Vec<_>>();
     if let Some(matched) = &body.matched {
         for arm in &matched.arms {
