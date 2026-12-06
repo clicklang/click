@@ -12914,6 +12914,8 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
         expand_c_tactic_source_at(click_source, &[("compare_swap2.c", c_source)], line, column);
     let expanded = expanded.expect("post-execution predicate goal should expand");
     assert!(expanded.contains("unfold(sorted_pair("), "{expanded}");
+    assert!(expanded.contains("have p[0] <= p[1] by {"), "{expanded}");
+    assert!(expanded.contains("implies sorted_pair("), "{expanded}");
     assert!(
         (expanded.contains("click::integer::") || expanded.contains("normalize")),
         "{expanded}"

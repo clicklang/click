@@ -17,9 +17,12 @@ int32 ordered() { ensures result == 1; } by {
     let { result: cmp } = step(memcmp);
     have bytes::equal_range(left, right, 0u64, 0u64) by {
         unfold(bytes::equal_range(left, right, 0u64, 0u64));
-        intro() {
-            close();
+        have (0u64..0u64).all(|k| { left[k] == right[k] }) by {
+            intro() {
+                close();
+            }
         }
+        close();
     }
     apply(bytes::comparison_positive_after_prefix(left, right, 2u64, 0u64, cmp));
 }

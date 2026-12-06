@@ -36,16 +36,19 @@ int32 duplicate_byte(uint8 p[2]) {
     step();
     have byte_permutation(p, old(p), 0, 2) by {
         unfold(byte_permutation(p, old(p), 0, 2));
-        intro() {
-            if x == 0u8 {
-                rewrite(x, 0u8);
-                rewrite(permutation::count(p, 0, 2, 0u8), 0);
-                rewrite(permutation::count(old(p), 0, 2, 0u8), 1);
-                close();
-            } else {
-                close();
+        have forall (x: uint8) { permutation::count(p, 0, 2, x) == permutation::count(old(p), 0, 2, x) } by {
+            intro() {
+                if x == 0u8 {
+                    rewrite(x, 0u8);
+                    rewrite(permutation::count(p, 0, 2, 0u8), 0);
+                    rewrite(permutation::count(old(p), 0, 2, 0u8), 1);
+                    close();
+                } else {
+                    close();
+                }
             }
         }
+        close();
     }
 }
 ```

@@ -3958,59 +3958,6 @@ fn opens_outcome_claim_scope(tactic: &ProofTactic) -> bool {
     )
 }
 
-// A definition step focuses a claim only when it names an occurrence in that
-// claim's current goal. Opening a premise remains an ordinary fact operation.
-fn unfolds_outcome_goal(
-    tactic: &ProofTactic,
-    claims: &[FunctionClaimRef<'_>],
-    closures: &[ClaimClosure],
-    predicates: &PredicateEnvironment,
-) -> bool {
-    let target = match tactic {
-        ProofTactic::UnfoldProposition(target) => target.clone(),
-        ProofTactic::UnfoldFunction(application) if predicates.get(&application.name).is_some() => {
-            SyntaxProposition::PredicateCall {
-                name: application.name.clone(),
-                arguments: application.arguments.clone(),
-            }
-        }
-        _ => return false,
-    };
-    let mut goals = claims.iter().zip(closures).filter_map(|(claim, closure)| {
-        if closure.is_closed() {
-            return None;
-        }
-        match claim.clause().ensure() {
-            Ensure::Proposition(goal) => Some(goal),
-            _ => None,
-        }
-    });
-    let Some(goal) = goals.next() else {
-        return false;
-    };
-    if goals.next().is_some() {
-        return false;
-    }
-    fn contains(goal: &SyntaxProposition, target: &SyntaxProposition) -> bool {
-        if goal == target {
-            return true;
-        }
-        match goal {
-            SyntaxProposition::And(a, b)
-            | SyntaxProposition::Or(a, b)
-            | SyntaxProposition::Implies(a, b) => contains(a, target) || contains(b, target),
-            SyntaxProposition::Not(body)
-            | SyntaxProposition::At {
-                proposition: body, ..
-            }
-            | SyntaxProposition::ForAll { body, .. }
-            | SyntaxProposition::Exists { body, .. } => contains(body, target),
-            _ => false,
-        }
-    }
-    contains(goal, &target)
-}
-
 pub(super) fn finish_ordered_proof<'a>(
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof: Proof<'a>,
@@ -5053,13 +5000,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                                 | ProofTactic::Rewrite(_)
                                                 | ProofTactic::LetSatisfy(_)
                                                 | ProofTactic::Instantiate { .. }
-                                        )
-                                    || unfolds_outcome_goal(
-                                        tactic,
-                                        claims,
-                                        &closures,
-                                        spec_definitions.predicates,
-                                    ) =>
+                                        ) =>
                             {
                                 // Goal refinements open the claim's own proof.
                                 // An obtain in that proof can use its local facts.

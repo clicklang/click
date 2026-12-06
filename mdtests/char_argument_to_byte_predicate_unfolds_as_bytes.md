@@ -50,12 +50,15 @@ void copy_u(uint8* dst, const uint8* src) {
         unfold(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
         have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
             unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
-            intro() {
-                instantiate(forall (k1: uint64) { true and k1 < 4u64 implies dst[0u64 + k1] == old(src[0u64 + k1]) }, k);
-                instantiate(forall (k1: uint64) { k1 < 4u64 implies src[k1] == old(src[k1]) }, k);
-                rewrite(src[k], old(src[k]));
-                close();
+            have (0u64..4u64).all(|k| { *(&dst[0u64 + k] as (uint8 *)) == *(&src[0u64 + k] as (uint8 *)) }) by {
+                intro() {
+                    instantiate(forall (k1: uint64) { true and k1 < 4u64 implies dst[0u64 + k1] == old(src[0u64 + k1]) }, k);
+                    instantiate(forall (k1: uint64) { k1 < 4u64 implies src[k1] == old(src[k1]) }, k);
+                    rewrite(src[k], old(src[k]));
+                    close();
+                }
             }
+            close();
         }
         close();
     }
@@ -95,12 +98,15 @@ void copy_c(char* dst, const char* src) {
         unfold(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
         have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
             unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
-            intro() {
-                instantiate(forall (k1: uint64) { true and k1 < 4u64 implies *(&dst[0u64 + k1] as (uint8 *)) == old(*(&src[0u64 + k1] as (uint8 *))) }, k);
-                instantiate(forall (k: uint64) { k < 4u64 implies *(&src[k] as (uint8 *)) == old(*(&src[k] as (uint8 *))) }, k);
-                rewrite(*(&src[k] as (uint8 *)), old(*(&src[k] as (uint8 *))));
-                    close();
+            have (0u64..4u64).all(|k| { *(&dst[0u64 + k] as (uint8 *)) == *(&src[0u64 + k] as (uint8 *)) }) by {
+                intro() {
+                    instantiate(forall (k1: uint64) { true and k1 < 4u64 implies *(&dst[0u64 + k1] as (uint8 *)) == old(*(&src[0u64 + k1] as (uint8 *))) }, k);
+                    instantiate(forall (k: uint64) { k < 4u64 implies *(&src[k] as (uint8 *)) == old(*(&src[k] as (uint8 *))) }, k);
+                    rewrite(*(&src[k] as (uint8 *)), old(*(&src[k] as (uint8 *))));
+                        close();
+                }
             }
+            close();
         }
         close();
     }

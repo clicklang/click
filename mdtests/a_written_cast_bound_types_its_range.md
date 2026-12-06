@@ -25,7 +25,10 @@ int32 a_written_cast_range_bound(uint8 p[], int32 n) {
         let found = obtain(exists (found: uint64) {
             0u64 <= found and found < n as uint64 and p[found] == 'x'
         });
-        witness(found);
+        have (0u64..n as uint64).any(|k| { p[k] == 'x' }) by {
+            witness(found);
+            close();
+        }
         close();
     }
 }
