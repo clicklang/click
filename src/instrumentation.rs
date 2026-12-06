@@ -441,6 +441,9 @@ pub fn with_default_tactic_limits<R>(operation: impl FnOnce() -> R) -> R {
 struct RunWorkLimit {
     used: usize,
     limit: usize,
+    /// The phase of a multi-phase command this budget belongs to, named in
+    /// its exhaustion message; `None` for a whole-run budget.
+    phase: Option<&'static str>,
     stop_context: Option<String>,
 }
 
@@ -460,10 +463,31 @@ impl Drop for RunWorkLimitGuard {
 /// the same units on any machine under any load, so this verdict, unlike the
 /// crash-containment bound of [`with_deadline`], cannot change with load.
 pub fn with_run_work_limit<R>(limit: usize, operation: impl FnOnce() -> R) -> R {
+    push_run_work_limit(limit, None, operation)
+}
+
+/// Runs `operation` under its own deterministic work budget of `limit`
+/// units, as [`with_run_work_limit`] does for a whole run, for one phase of a
+/// command whose phases are budgeted separately (`click expand` generates a
+/// certificate, then checks it). The exhaustion message names `phase`.
+pub fn with_phase_work_limit<R>(
+    phase: &'static str,
+    limit: usize,
+    operation: impl FnOnce() -> R,
+) -> R {
+    push_run_work_limit(limit, Some(phase), operation)
+}
+
+fn push_run_work_limit<R>(
+    limit: usize,
+    phase: Option<&'static str>,
+    operation: impl FnOnce() -> R,
+) -> R {
     RUN_WORK_LIMITS.with(|limits| {
         limits.borrow_mut().push(RunWorkLimit {
             used: 0,
             limit,
+            phase,
             stop_context: None,
         })
     });
@@ -525,8 +549,12 @@ fn charge_run_work(units: usize) -> bool {
             if budget.used > budget.limit {
                 can_continue = false;
                 budget.stop_context.get_or_insert_with(|| {
+                    let owner = match budget.phase {
+                        Some(phase) => format!("the {phase} phase exhausted its deterministic"),
+                        None => "the run exhausted its deterministic whole-run".to_string(),
+                    };
                     format!(
-                        "the run exhausted its deterministic whole-run work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
+                        "{owner} work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
                         budget.used, budget.limit, active_work_description(),
                     )
                 });

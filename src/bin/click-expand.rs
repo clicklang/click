@@ -16,7 +16,7 @@ use click::surface::{
     verify_project_at, verify_sources_at,
 };
 
-const USAGE: &str = "usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]\n       click expand --claim <PATH:LINE[:COLUMN]|program.termination> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>\n\n--claim selects a claim by its name, the position its keyword is written at, or by any line its clause or proof covers. Expansion is checked before output. Whole-claim expansions are checked with proof search disabled. With --output, write the rewrite beside the input. With --in-place, atomically replace the input after targeted verification succeeds.\n\nThe whole command, generating the expansion and checking it, has a deterministic budget of --work-limit units (default 50000000), beside every tactic's own work budget. --time-limit (default 10m) is only a wall-clock crash-containment bound for a hung or CPU-starved run, not a verdict about the proof.";
+const USAGE: &str = "usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]\n       click expand --claim <PATH:LINE[:COLUMN]|program.termination> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>\n\n--claim selects a claim by its name, the position its keyword is written at, or by any line its clause or proof covers. Expansion is checked before output. Whole-claim expansions are checked with proof search disabled. With --output, write the rewrite beside the input. With --in-place, atomically replace the input after targeted verification succeeds.\n\nGenerating the expansion and checking it each have their own deterministic budget of --work-limit units (default 50000000, `click verify`'s), beside every tactic's own work budget; a budget that runs out names its phase. --time-limit (default 10m) is only a wall-clock crash-containment bound for a hung or CPU-starved run, not a verdict about the proof.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Arguments {
@@ -45,7 +45,7 @@ pub(crate) fn entry_with(arguments: impl IntoIterator<Item = String>) -> Result<
         return Ok(());
     }
     let arguments = parse_arguments(raw)?;
-    cli::with_run_limits("click expand", arguments.limits, || {
+    cli::with_phased_run_limits("click expand", arguments.limits, || {
         let expanded = run_bounded(&arguments)?;
         check_expansion_deadline("writing the verified expansion")?;
         let destination = if arguments.in_place {
@@ -143,7 +143,7 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
 
 #[cfg(test)]
 fn run(arguments: &Arguments) -> Result<String, String> {
-    cli::with_run_limits("click expand", arguments.limits, || run_bounded(arguments))
+    cli::with_phased_run_limits("click expand", arguments.limits, || run_bounded(arguments))
 }
 
 fn run_bounded(arguments: &Arguments) -> Result<String, String> {
@@ -159,12 +159,12 @@ fn run_bounded(arguments: &Arguments) -> Result<String, String> {
             arguments.click_path.display()
         )
     })?;
-    let (project, inputs) = read_lone_sidecar_inputs(&arguments.click_path, &click_source)?;
-    if let Some(output) = &arguments.output {
-        check_sidecar_output(&arguments.click_path, output, &inputs)?;
-    }
-    let selected = generate_expansion(|| {
-        expand_selection(
+    let (project, inputs, selected) = generate_expansion(arguments.limits.work, || {
+        let (project, inputs) = read_lone_sidecar_inputs(&arguments.click_path, &click_source)?;
+        if let Some(output) = &arguments.output {
+            check_sidecar_output(&arguments.click_path, output, &inputs)?;
+        }
+        let selected = expand_selection(
             Some(&project),
             &click_source,
             &inputs,
@@ -173,7 +173,8 @@ fn run_bounded(arguments: &Arguments) -> Result<String, String> {
                 path: &arguments.click_path,
                 line_offset: 0,
             },
-        )
+        )?;
+        Ok((project, inputs, selected))
     })?;
     verified_expansion(Some(&project), &click_source, selected, &inputs, arguments)
 }
@@ -239,13 +240,13 @@ fn run_mdtest(arguments: &Arguments) -> Result<String, String> {
             arguments.click_path.display()
         )
     })?;
-    let inputs = prepare_mdtest_inputs(&mdtest)?;
-    let project = Some(read_mdtest_click_project(
-        &arguments.click_path,
-        &mdtest,
-        click_source,
-    )?);
-    let selected = generate_expansion(|| {
+    let (project, inputs, selected) = generate_expansion(arguments.limits.work, || {
+        let inputs = prepare_mdtest_inputs(&mdtest)?;
+        let project = Some(read_mdtest_click_project(
+            &arguments.click_path,
+            &mdtest,
+            click_source,
+        )?);
         let selection = match &arguments.selection {
             Selection::Tactic { line, column } => Selection::Tactic {
                 line: mdtest.click_line(*line)?,
@@ -257,13 +258,14 @@ fn run_mdtest(arguments: &Arguments) -> Result<String, String> {
             path: &arguments.click_path,
             line_offset: mdtest.click_start_line.saturating_sub(1),
         };
-        expand_selection(
+        let selected = expand_selection(
             project.as_ref(),
             click_source,
             &inputs,
             &selection,
             &location,
-        )
+        )?;
+        Ok((project, inputs, selected))
     })?;
     let expanded =
         verified_expansion(project.as_ref(), click_source, selected, &inputs, arguments)?;
@@ -398,16 +400,42 @@ fn expand_selection(
     }
 }
 
-fn generate_expansion<R>(operation: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
-    let (result, events) = click::instrumentation::collect(operation);
-    if click::instrumentation::deadline_exceeded() {
-        return Err(expansion_limit_error(
-            "generating the selected tactic certificate",
-            &events,
-        ));
-    }
-    result
+/// The generation phase: reading the inputs, selecting the tactic and
+/// generating its certificate, under its own work budget
+/// ([`cli::within_phase_work_limit`]).
+fn generate_expansion<R>(
+    work: usize,
+    operation: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    cli::within_phase_work_limit(GENERATION_PHASE, work, || {
+        let (result, events) = click::instrumentation::collect(operation);
+        if click::instrumentation::deadline_exceeded() {
+            return phase_verdict(Err(expansion_limit_error(
+                "generating the selected tactic certificate",
+                &events,
+            )));
+        }
+        result
+    })
 }
+
+/// A phase's result, read inside the phase: a failure after its own work
+/// budget ran out is a work-limit verdict, as `click verify` reports one.
+fn phase_verdict<R>(result: Result<R, String>) -> Result<R, String> {
+    match result {
+        Err(message)
+            if click::instrumentation::run_work_exhaustion().is_some()
+                && !message.starts_with("work limit reached:") =>
+        {
+            Err(format!("work limit reached:\n  {message}"))
+        }
+        result => result,
+    }
+}
+
+/// The phases of `click expand`, each with its own `--work-limit` budget.
+const GENERATION_PHASE: &str = "expansion generation";
+const CHECKING_PHASE: &str = "expansion check";
 
 fn check_expansion_deadline(stage: &str) -> Result<(), String> {
     if click::instrumentation::deadline_exceeded() {
@@ -491,14 +519,18 @@ fn verified_expansion(
         source: expanded,
         whole_claim,
     } = selected;
-    verify_expansion(
-        project,
-        click_source,
-        &expanded,
-        inputs,
-        &claim,
-        whole_claim,
-    )
+    // The checking phase: the generated proof must verify within its own
+    // budget, whatever generating it cost.
+    cli::within_phase_work_limit(CHECKING_PHASE, arguments.limits.work, || {
+        phase_verdict(verify_expansion(
+            project,
+            click_source,
+            &expanded,
+            inputs,
+            &claim,
+            whole_claim,
+        ))
+    })
     .map_err(|error| {
         let path = arguments.click_path.display();
         let selection = match &arguments.selection {
@@ -748,6 +780,28 @@ mod tests {
             click::surface::verify_c_sources(parsed.click_source.as_deref().unwrap(), &sources)
                 .expect("fresh ordinary verification must reconstruct supplier evidence");
         }
+    }
+
+    /// Generating this certificate and checking it each spend most of one
+    /// verification's budget, so the expansion fits only because each phase
+    /// has its own budget.
+    #[test]
+    #[ignore = "nightly: about a minute in a release build; a 15,000-line certificate"]
+    fn a_large_certificate_expands_within_separate_phase_budgets() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/string-get-size/string_get_size.click");
+        let arguments = parse_arguments(
+            [
+                "--claim",
+                "string_get_size.click:104:3",
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_string),
+        )
+        .unwrap();
+        assert_eq!(arguments.limits, RunLimits::expand());
+        let expanded = run(&arguments).expect("generation and checking each fit their budget");
+        assert!(expanded.lines().count() > 10_000);
     }
 
     #[test]
@@ -2147,7 +2201,7 @@ theorem fallback(x: int32) {
         let claim = &claim(source, &[], "ensures x == 0 implies x == 0");
         verify_expansion(None, source, source, &inputs, claim, false).unwrap();
         assert!(verify_expansion(None, source, source, &inputs, claim, true).is_err());
-        let expanded = generate_expansion(|| {
+        let expanded = generate_expansion(RunLimits::expand().work, || {
             click::surface::expand_c_claim_source_by_label(source, &[], claim)
                 .map_err(|error| error.report())
         })
@@ -2195,7 +2249,7 @@ theorem selected(x: int32) {
     }
 
     #[test]
-    fn generated_proof_check_stops_at_the_whole_run_work_budget() {
+    fn generated_proof_check_stops_at_its_phase_work_budget() {
         let c_source = "int32 identity(int32 x) { return x; }";
         let click_source = r#"verifying "identity.c";
 int32 identity(int32 x) {
@@ -2216,14 +2270,13 @@ int32 identity(int32 x) {
         };
 
         check().expect("the generated proof verifies within the default budgets");
-        let first = click::instrumentation::with_run_work_limit(10, check)
-            .expect_err("ten units cannot check a generated proof");
-        let second = click::instrumentation::with_run_work_limit(10, check)
-            .expect_err("ten units cannot check a generated proof");
+        let bounded = || cli::within_phase_work_limit(CHECKING_PHASE, 10, check);
+        let first = bounded().expect_err("ten units cannot check a generated proof");
+        let second = bounded().expect_err("ten units cannot check a generated proof");
         assert!(
             first.starts_with("expansion stopped while checking the generated certificate:")
                 && first.contains(
-                    "exhausted its deterministic whole-run work budget after 11 units (10 limit)"
+                    "the expansion check phase exhausted its deterministic work budget after 11 units (10 limit)"
                 ),
             "{first}"
         );
@@ -2231,8 +2284,9 @@ int32 identity(int32 x) {
         assert!(!first.contains("report this as a bug"), "{first}");
     }
 
-    #[test]
-    fn an_exhausted_whole_run_work_budget_writes_no_artifact() {
+    /// A directory holding the identity sidecar, its expansion's output
+    /// path, and the location of its `ensures` tactic.
+    fn identity_expansion_target() -> (PathBuf, PathBuf, PathBuf, String, &'static str) {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let directory = env::temp_dir().join(format!(
             "click-expand-work-limit-{}-{sequence}",
@@ -2262,18 +2316,32 @@ int32 identity(int32 x) {
             position.line,
             position.column
         );
+        (directory, click_path, output_path, location, click_source)
+    }
 
-        let error = entry_with([
+    fn expand_identity(work_limit: usize, output: &Path, location: &str) -> Result<(), String> {
+        entry_with([
             "--work-limit".to_string(),
-            "20".to_string(),
+            work_limit.to_string(),
             "--output".to_string(),
-            output_path.display().to_string(),
-            location,
+            output.display().to_string(),
+            location.to_string(),
         ])
-        .expect_err("an exhausted work budget must fail before output");
+    }
+
+    #[test]
+    fn an_exhausted_phase_work_budget_writes_no_artifact() {
+        let (directory, click_path, output_path, location, click_source) =
+            identity_expansion_target();
+
+        let error = expand_identity(20, &output_path, &location)
+            .expect_err("an exhausted work budget must fail before output");
 
         assert!(
-            error.contains("exhausted its deterministic whole-run work budget")
+            error.starts_with("work limit reached:")
+                && error.contains(
+                    "the expansion generation phase exhausted its deterministic work budget"
+                )
                 && error.contains("(20 limit)")
                 && !error.contains("crash-containment"),
             "{error}"
@@ -2283,6 +2351,26 @@ int32 identity(int32 x) {
             "a failed expansion wrote an artifact"
         );
         assert_eq!(fs::read_to_string(&click_path).unwrap(), click_source);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Generation and checking each get `--work-limit`: an expansion whose
+    /// two phases together spend more than the limit, while each spends less,
+    /// is written.
+    #[test]
+    fn generation_and_checking_each_have_their_own_work_budget() {
+        let (directory, _, output_path, location, _) = identity_expansion_target();
+        let total = click::instrumentation::with_phase_work_limit("measure", usize::MAX, || {
+            expand_identity(cli::DEFAULT_EXPANSION_WORK_LIMIT, &output_path, &location)
+                .expect("the identity expansion fits the default budgets");
+            click::instrumentation::run_work_used().unwrap()
+        });
+        fs::remove_file(&output_path).unwrap();
+
+        expand_identity(total - 1, &output_path, &location)
+            .expect("neither phase alone spends the two phases' total");
+
+        assert!(output_path.exists());
         fs::remove_dir_all(directory).unwrap();
     }
 }
