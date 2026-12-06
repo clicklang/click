@@ -11274,7 +11274,9 @@ fn synthesize_pointer_equality_operand(
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`, unless a C local holds exactly this conversion: the
     // assignment that made it retains that local's name for it.
-    if let Some(operand) = value.integer_cast_operand() {
+    if let Some((operand, target_type, pointee_struct)) =
+        crate::surface::diagnostics::integer_pointer_cast(value)
+    {
         if let Some(local) = state
             .locals()
             .pointer_objects_in_block(&value.base)
@@ -11352,8 +11354,8 @@ fn synthesize_pointer_equality_operand(
             };
             synthesize_integer_pointer_cast(
                 word,
-                value.program_type(),
-                pointee_struct_tag(value),
+                target_type,
+                pointee_struct.clone(),
                 mask_on_left,
                 read_at_cast,
             )
@@ -11437,12 +11439,6 @@ fn synthesize_pointer_equality_operand(
 /// as a C expression at that point. A literal mask can move with the read.
 /// The struct a pointer's declared object class names, which a written
 /// conversion spells as `(struct tag *)`.
-fn pointee_struct_tag(pointer: &crate::kernel::Pointer) -> Option<String> {
-    match pointer.object_class()? {
-        crate::kernel::effective_type::CAccessClass::Struct(class) => Some(class.tag().to_string()),
-        _ => None,
-    }
-}
 
 fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
