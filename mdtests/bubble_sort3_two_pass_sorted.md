@@ -432,7 +432,14 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
     have sorted(p, 3) by {
         unfold(sorted(p, 3));
         unfold(sorted_range(p, 0, 3));
-        enumerate();
+        have forall (i: int32) {
+            forall (j: int32) {
+                0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies p[i] <= p[j]
+            }
+        } by {
+            enumerate();
+        }
+        close();
     }
     close();
 }
