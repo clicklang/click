@@ -10191,9 +10191,14 @@ impl AnnotationLowerer<'_> {
             ProgramPointSelector::ProgramPoint(program_point) => {
                 self.resolve_program_point_ref(program_point, environment)
             }
-            ProgramPointSelector::Mark(name) if self.retained_states.is_some() => Err(format!(
-                "unknown proof mark `{name}`; add `mark {name};` after the proof reaches that frontier"
-            )),
+            ProgramPointSelector::Mark(name) if self.retained_states.is_some() => Err(self
+                .retained_states
+                .and_then(|retained_states| retained_states.unavailable_point_refusal(selector))
+                .unwrap_or_else(|| {
+                    format!(
+                        "unknown proof mark `{name}`; add `mark {name};` after the proof reaches that frontier"
+                    )
+                })),
             ProgramPointSelector::Mark(name) => Err(format!(
                 "proof-local mark `{name}` is available only in an execution proof"
             )),
@@ -10252,7 +10257,7 @@ impl AnnotationLowerer<'_> {
                 if self.retained_states.is_some() =>
             {
                 if let Some(refusal) = self.retained_states.and_then(|retained_states| {
-                    retained_states.ambiguous_exit_refusal(&ProgramPointSelector::ProgramPoint(
+                    retained_states.unavailable_point_refusal(&ProgramPointSelector::ProgramPoint(
                         program_point.clone(),
                     ))
                 }) {

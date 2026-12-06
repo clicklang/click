@@ -1,7 +1,8 @@
-# A mark in one arm is unknown after the join
+# A mark in one arm is refused after the join
 
 Only the `true` arm marks `m`, so after the `branch` joins its arms no path
-state carries `m` alike and `at(m, r)` is an unknown mark.
+state carries `m` alike. `at(m, r)` is refused naming the join, not as a mark
+that was never made.
 
 ```c filename=join.c
 int g(int c) {
@@ -29,5 +30,5 @@ int32 g(int32 c) {
 ```
 
 ```expect
-fail: unknown proof mark `m`
+fail: proof mark `m` was recorded inside one arm of a branch, so it is not available after the arms join
 ```
