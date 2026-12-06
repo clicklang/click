@@ -1238,7 +1238,7 @@ reference.
 `region(2).entry` or a proof mark, rather than at the current point. A path reaches each point at
 most once, so the form has one meaning. In a proposition position,
 `at(x, P)` states the whole proposition `P` at `x`. See
-[`at(...)`](language/index.md#at).
+[`at(...)`](program-points.md).
 
 ### `defined`
 
