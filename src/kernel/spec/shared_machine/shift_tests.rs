@@ -285,6 +285,37 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &word, &wide).is_none());
 }
 
+/// A narrow left shift by a 32-bit count is one term however it is written:
+/// the Surface Rust shift and the Rust frontend's program shift (decision G4)
+/// both build the narrow type's native shift, and the Surface form keeps its
+/// count-range obligation.
+#[test]
+fn a_narrow_rust_left_shift_is_the_native_shift_the_frontend_builds() {
+    let _session = VerificationSession::enter();
+    for format in [
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int8,
+        MachineIntegerType::UInt16,
+        MachineIntegerType::Int16,
+    ] {
+        for count_format in [MachineIntegerType::UInt32, MachineIntegerType::Int32] {
+            let value = input(format, &OldMachineTerm::var(Variable(995495)), true);
+            let count = input(count_format, &OldMachineTerm::var(Variable(995496)), true);
+            let surface = shifts::rust(MachineBinaryOp::ShiftLeft, &value, &count).unwrap();
+            let program =
+                narrow::execution_shift_left(format, &value, &count).expect("native narrow shift");
+            assert_eq!(surface.value, program, "{format:?} << {count_format:?}");
+            assert!(
+                surface
+                    .obligations
+                    .iter()
+                    .any(|o| !PureFactContext::new().proves_exact(o.proposition())),
+                "{format:?} << {count_format:?} keeps its count obligation"
+            );
+        }
+    }
+}
+
 mod scaling_tests {
     include!("../../../scaling_tests/kernel/spec/shared_machine_shifts.rs");
 }
