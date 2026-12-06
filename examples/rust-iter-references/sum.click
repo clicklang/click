@@ -50,6 +50,7 @@ fn sum(bytes: &[u8]) -> i32 {
         maintain by {
             step(); step();
             if 0u64 < iter.len() {
+                mark iteration;
                 have bytes.len() - iter.len() < bytes.len();
                 have to_integer((bytes.len() - iter.len())) <= 1000 by {
                     have to_integer(iter.len()) <= to_integer(bytes.len());
@@ -75,36 +76,38 @@ fn sum(bytes: &[u8]) -> i32 {
                 // `next` binds `byte` to the element, then moves the slice on.
                 step_until(assignment(byte, 0).entry);
                 step();
-                have byte == bytes.as_ptr() + (bytes.len() - at(statement(1).region(7).entry, iter.len()));
+                have byte == bytes.as_ptr() + (bytes.len() - at(iteration, iter.len()));
                 step(); step();
-                have iter.len() == at(statement(1).region(7).entry, iter.len()) - 1u64;
-                have iter.as_slice().as_ptr() == (bytes.as_ptr() + (bytes.len() - at(statement(1).region(7).entry, iter.len()))) + 1u64;
-                apply(pointer_association(bytes.as_ptr(), bytes.len() - at(statement(1).region(7).entry, iter.len()), 1u64));
-                have iter.as_slice().as_ptr() == bytes.as_ptr() + ((bytes.len() - at(statement(1).region(7).entry, iter.len())) + 1u64) by {
-                    rewrite(bytes.as_ptr() + ((bytes.len() - at(statement(1).region(7).entry, iter.len())) + 1u64), (bytes.as_ptr() + (bytes.len() - at(statement(1).region(7).entry, iter.len()))) + 1u64);
+                have iter.len() == at(iteration, iter.len()) - 1u64;
+                have iter.as_slice().as_ptr() == (bytes.as_ptr() + (bytes.len() - at(iteration, iter.len()))) + 1u64;
+                apply(pointer_association(bytes.as_ptr(), bytes.len() - at(iteration, iter.len()), 1u64));
+                have iter.as_slice().as_ptr() == bytes.as_ptr() + ((bytes.len() - at(iteration, iter.len())) + 1u64) by {
+                    rewrite(bytes.as_ptr() + ((bytes.len() - at(iteration, iter.len())) + 1u64), (bytes.as_ptr() + (bytes.len() - at(iteration, iter.len()))) + 1u64);
                     close();
                 }
                 step_until(read(0).entry);
                 have viewable(bytes[0u64..bytes.len()]) by {
                     observe(bytes[0u64..bytes.len()]);
                 }
-                have bytes.len() - at(statement(1).region(7).entry, iter.len()) < bytes.len();
-                have contains(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - at(statement(1).region(7).entry, iter.len()))])) by {
-                    apply(click::separation::contains_element(bytes.as_ptr(), 0u64, bytes.len(), bytes.len() - at(statement(1).region(7).entry, iter.len())));
+                have bytes.len() - at(iteration, iter.len()) < bytes.len();
+                have contains(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - at(iteration, iter.len()))])) by {
+                    apply(click::separation::contains_element(bytes.as_ptr(), 0u64, bytes.len(), bytes.len() - at(iteration, iter.len())));
                 }
-                have viewable(memory(bytes[(bytes.len() - at(statement(1).region(7).entry, iter.len()))])) by {
-                    apply(click::separation::viewable_restrict(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - at(statement(1).region(7).entry, iter.len()))])));
+                have viewable(memory(bytes[(bytes.len() - at(iteration, iter.len()))])) by {
+                    apply(click::separation::viewable_restrict(memory(bytes[0u64..bytes.len()]), memory(bytes[(bytes.len() - at(iteration, iter.len()))])));
                 }
-                have *byte == bytes[(bytes.len() - at(statement(1).region(7).entry, iter.len()))] by {
-                    apply(read_same_byte(bytes.as_ptr() + (bytes.len() - at(statement(1).region(7).entry, iter.len())), byte));
+                have *byte == bytes[(bytes.len() - at(iteration, iter.len()))] by {
+                    apply(read_same_byte(bytes.as_ptr() + (bytes.len() - at(iteration, iter.len())), byte));
                     close();
                 }
-                have bytes[(bytes.len() - at(statement(1).region(7).entry, iter.len()))] == at(statement(1).region(7).entry, bytes[(bytes.len() - iter.len())]) by {
+                have bytes[(bytes.len() - at(iteration, iter.len()))] == at(iteration, bytes[(bytes.len() - iter.len())]) by {
                     close();
                 }
+                mark before_byte_read;
                 let { result: loaded_byte } = step();
-                have at(statement(1).statement(0).region(3).entry, *byte) == loaded_byte;
-                have at(statement(1).region(7).entry, bytes[(bytes.len() - iter.len())]) == loaded_byte by {
+                mark loaded;
+                have at(before_byte_read, *byte) == loaded_byte;
+                have at(iteration, bytes[(bytes.len() - iter.len())]) == loaded_byte by {
                     close();
                 }
                 have 0 <= to_integer(loaded_byte as i32);
@@ -112,17 +115,17 @@ fn sum(bytes: &[u8]) -> i32 {
                 have defined(total + loaded_byte as i32);
                 have to_integer(total + loaded_byte as i32) == to_integer(total) + to_integer(loaded_byte as i32);
                 have 0 <= to_integer(total + loaded_byte as i32);
-                have to_integer(total + loaded_byte as i32) <= 255 * at(statement(1).region(7).entry, to_integer((bytes.len() - iter.len()) + 1u64));
-                have (bytes.len() - iter.len()) == (bytes.len() - at(statement(1).region(7).entry, iter.len())) + 1u64;
-                have to_integer(bytes.len() - iter.len()) == to_integer((bytes.len() - at(statement(1).region(7).entry, iter.len())) + 1u64);
+                have to_integer(total + loaded_byte as i32) <= 255 * at(iteration, to_integer((bytes.len() - iter.len()) + 1u64));
+                have (bytes.len() - iter.len()) == (bytes.len() - at(iteration, iter.len())) + 1u64;
+                have to_integer(bytes.len() - iter.len()) == to_integer((bytes.len() - at(iteration, iter.len())) + 1u64);
                 step_until(assignment(total, 1).entry); step();
                 step_until(loop.back_edge);
                 have iter.len() <= bytes.len();
                 have iter.as_slice().as_ptr() == bytes.as_ptr() + (bytes.len() - iter.len()) by {
-                    rewrite((bytes.len() - iter.len()), (bytes.len() - at(statement(1).region(7).entry, iter.len())) + 1u64);
+                    rewrite((bytes.len() - iter.len()), (bytes.len() - at(iteration, iter.len())) + 1u64);
                     close();
                 }
-                have iter.len() < at(statement(1).region(7).entry, iter.len());
+                have iter.len() < at(iteration, iter.len());
             } else {
                 have iter.len() == 0u64;
                 step(); step(); step();
