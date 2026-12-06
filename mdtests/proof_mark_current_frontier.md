@@ -16,9 +16,8 @@ int32 set_twice(int32 x) {
 verifying "proof_mark_current_frontier.c";
 
 int32 set_twice(int32 x) {
-    ensures result == at(after_first_write, x) + 1 by {
+    ensures result == at(statement(1).entry, x) + 1 by {
         step();
-        mark after_first_write;
     }
 }
 ```

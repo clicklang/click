@@ -19,19 +19,18 @@ struct node *caller(struct node *p, struct node *q, struct node *parent) {
     requires separate(memory(p->word), memory(q->tag));
     ensures result == parent;
 } by {
-    mark before;
     step();
     have separate(statement(0).footprint, memory(p->word)) by {
         deduce(separate(memory(p->word), memory(q->tag)));
     }
-    have p->word == at(before, p->word) by {
+    have p->word == at(statement(0).entry, p->word) by {
         preserve(memory(p->word), statement(0));
     }
-    have *((&p->word) as (int32 **)) == at(before, *((&p->word) as (int32 **))) by {
+    have *((&p->word) as (int32 **)) == at(statement(0).entry, *((&p->word) as (int32 **))) by {
         preserve(memory(p->word), statement(0));
     }
     have ((p->word & ~3) as (struct node *)) == parent by {
-        rewrite(p->word, at(before, p->word));
+        rewrite(p->word, at(statement(0).entry, p->word));
         close();
     }
     step();

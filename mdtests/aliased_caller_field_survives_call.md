@@ -39,24 +39,22 @@ void probe(struct node *p, struct node *q) {
             have p == id by close();
             step();
             have separate(memory(p->other), memory(q->tag));
-            mark before;
             step();
             have separate(statement(1).footprint, memory(p->other)) by {
                 deduce(separate(memory(p->other), memory(q->tag)));
             }
-            have p->other == at(before, p->other) by {
+            have p->other == at(statement(1).entry, p->other) by {
                 preserve(memory(p->other), statement(1));
             }
-            mark after_call;
             step();
             have separate(statement(2).footprint, memory(p->other)) by {
                 deduce(separate(memory(p->other), memory(q->other)));
             }
-            have p->other == at(after_call, p->other) by {
+            have p->other == at(statement(2).entry, p->other) by {
                 preserve(memory(p->other), statement(2));
             }
-            have p->other == at(before, p->other) by {
-                rewrite(p->other, at(after_call, p->other));
+            have p->other == at(statement(1).entry, p->other) by {
+                rewrite(p->other, at(statement(2).entry, p->other));
                 close();
             }
             step_until(function.exit); close();

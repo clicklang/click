@@ -28,12 +28,11 @@ void caller(struct node* child, int32* slot) {
     produces c: box(child);
 } by {
     have separate(b, memory(*slot)) by { close(); }
-    mark before_call;
     let { c: c } = step(touch, { b: b });
-    have contains(at(before_call, b), statement(0).footprint) by { close(); }
+    have contains(at(statement(0).entry, b), statement(0).footprint) by { close(); }
     apply(separation::contains_refl(memory(*slot)));
-    apply(separation::separate_restrict(at(before_call, b), memory(*slot), statement(0).footprint, memory(*slot)));
-    have *slot == at(before_call, *slot) by {
+    apply(separation::separate_restrict(at(statement(0).entry, b), memory(*slot), statement(0).footprint, memory(*slot)));
+    have *slot == at(statement(0).entry, *slot) by {
         preserve(memory(*slot), statement(0));
     }
 }

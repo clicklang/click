@@ -32,14 +32,13 @@ int64 read_signed(int64 value) {
     ensures result == value;
 } by {
     step_until(statement(5).entry);
-    mark written;
     step();
     have *p == value by close();
     have separate(memory(*q), memory(*p)) by close();
     have separate(statement(5).footprint, memory(*p)) by {
         deduce(separate(memory(*q), memory(*p)));
     }
-    have *p == at(written, *p) by {
+    have *p == at(statement(5).entry, *p) by {
         preserve(memory(*p), statement(5));
     }
     step_until(function.exit);
@@ -50,14 +49,13 @@ uint64 read_unsigned(uint64 value) {
     ensures result == value;
 } by {
     step_until(statement(5).entry);
-    mark written;
     step();
     have *p == value by close();
     have separate(memory(*q), memory(*p)) by close();
     have separate(statement(5).footprint, memory(*p)) by {
         deduce(separate(memory(*q), memory(*p)));
     }
-    have *p == at(written, *p) by {
+    have *p == at(statement(5).entry, *p) by {
         preserve(memory(*p), statement(5));
     }
     step_until(function.exit);

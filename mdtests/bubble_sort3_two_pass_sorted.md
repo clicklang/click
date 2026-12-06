@@ -196,7 +196,6 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
     }
     have j == 2 by close();
     have p[j] == p[2] by { rewrite(j, 2); close(); }
-    mark first_pass_done;
     step();
     loop {
         decreases (1 - j);
@@ -217,27 +216,27 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
             have forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] } by {
                 intro() {
                     intro() {
-                        have at(first_pass_done, k < j) by close();
-                        instantiate(at(first_pass_done, forall (m: int32) {
+                        have at(statement(4).entry, k < j) by close();
+                        instantiate(at(statement(4).entry, forall (m: int32) {
                             0 <= m and 0 <= m and m < j implies p[m] <= p[j]
                         }), k);
                         have separate(memory(j), memory(p[k])) by close();
                         have separate(statement(4).footprint, memory(p[k])) by {
                             deduce(separate(memory(j), memory(p[k])));
                         }
-                        have p[k] == at(first_pass_done, p[k]) by {
+                        have p[k] == at(statement(4).entry, p[k]) by {
                             preserve(memory(p[k]), statement(4));
                         }
                         have separate(memory(j), memory(p[2])) by close();
                         have separate(statement(4).footprint, memory(p[2])) by {
                             deduce(separate(memory(j), memory(p[2])));
                         }
-                        have p[2] == at(first_pass_done, p[2]) by {
+                        have p[2] == at(statement(4).entry, p[2]) by {
                             preserve(memory(p[2]), statement(4));
                         }
-                        rewrite(p[k], at(first_pass_done, p[k]));
-                        rewrite(p[2], at(first_pass_done, p[2]));
-                        rewrite(at(first_pass_done, p[2]), at(first_pass_done, p[j]));
+                        rewrite(p[k], at(statement(4).entry, p[k]));
+                        rewrite(p[2], at(statement(4).entry, p[2]));
+                        rewrite(at(statement(4).entry, p[2]), at(statement(4).entry, p[j]));
                         close();
                     }
                 }
@@ -263,7 +262,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 1);
                     close();
                 }
-                mark before_swap;
+                let before_swap = statement(5).statement(0).entry;
                 step();
                 step();
                 have j == 0;
@@ -376,7 +375,6 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 1);
                     close();
                 }
-                mark before_swap;
                 step();
                 step();
                 step();

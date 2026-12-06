@@ -24,8 +24,7 @@ void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
     requires separate(memory(a[0..n]), memory(b[0..n]));
     ensures zeros(a, 0, n) == old(zeros(a, 0, n));
 } by {
-    mark entry;
-    have zeros(at(entry, a), 0, n) == zeros(at(entry, a), 0, n) by close();
+    have zeros(at(statement(0).entry, a), 0, n) == zeros(at(statement(0).entry, a), 0, n) by close();
     have contains(memory(b[0..n]), memory(b[j])) by {
         apply(click::separation::contains_element(b, 0, n, j));
     }
@@ -39,8 +38,8 @@ void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
     have 0 <= n by { close(); }
     have viewable(a[0..n]) by { observe(a[0..n]); close(); }
     step();
-    have zeros(at(entry, a), 0, n) == zeros(a, 0, n) by {
-        have forall (k: int32) { 0 <= k and k < n implies a[k] == at(entry, a[k]) } by {
+    have zeros(at(statement(0).entry, a), 0, n) == zeros(a, 0, n) by {
+        have forall (k: int32) { 0 <= k and k < n implies a[k] == at(statement(0).entry, a[k]) } by {
             intro() {
                 intro() {
                     have contains(memory(a[0..n]), memory(a[k])) by {
@@ -60,7 +59,7 @@ void mark_other(int32 *a, int32 *b, int32 j, int32 n) {
             }
         }
         have viewable(a[0..n]) by { observe(a[0..n]); close(); }
-        apply(same_zeros(a, at(entry, a), 0, n, n));
+        apply(same_zeros(a, at(statement(0).entry, a), 0, n, n));
         close();
     }
 }

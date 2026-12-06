@@ -53,9 +53,7 @@ int32 caller(int32* occ, int32* other, int32 n) {
     };
 } by {
     have separate(memory(other[0..1]), memory(occ[0..n])) by { close(); }
-    mark a;
     step();
-    mark b;
     step();
     have forall (k: int32) {
         0 <= k and k < n implies occ[k] == 0
@@ -70,19 +68,19 @@ int32 caller(int32* occ, int32* other, int32 n) {
                 have separate(statement(1).footprint, memory(occ[k])) by {
                     apply(separation::separate_restrict(memory(other[0..1]), memory(occ[0..n]), statement(1).footprint, memory(occ[k])));
                 }
-                have occ[k] == at(b, occ[k]) by {
+                have occ[k] == at(statement(1).entry, occ[k]) by {
                     preserve(memory(occ[k]), statement(1));
                 }
                 have contains(memory(other[0..1]), statement(0).footprint) by { close(); }
                 have separate(statement(0).footprint, memory(occ[k])) by {
                     apply(separation::separate_restrict(memory(other[0..1]), memory(occ[0..n]), statement(0).footprint, memory(occ[k])));
                 }
-                have at(b, occ[k]) == at(a, occ[k]) by {
+                have at(statement(1).entry, occ[k]) == at(statement(0).entry, occ[k]) by {
                     preserve(memory(occ[k]), statement(0));
                 }
-                have at(a, occ[k]) == 0 by {
+                have at(statement(0).entry, occ[k]) == 0 by {
                     instantiate(forall (j: int32) {
-                        0 <= j and j < n implies at(a, occ[j]) == 0
+                        0 <= j and j < n implies at(statement(0).entry, occ[j]) == 0
                     }, k);
                     close();
                 }

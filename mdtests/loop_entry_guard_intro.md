@@ -47,7 +47,7 @@ int32 loop_entry_guard_intro(int32 p[3]) {
             }
         }
         maintain by {
-            mark before_store;
+            let before_store = statement(2).statement(0).entry;
             step();
             step();
             have to_integer(i) == to_integer(at(before_store, i) + 1);

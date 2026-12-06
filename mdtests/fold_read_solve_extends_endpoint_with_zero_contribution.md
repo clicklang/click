@@ -82,10 +82,9 @@ void set_end(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures zeros(v, 0, i + 1) == old(zeros(v, 0, i));
 } by {
-    mark entry;
     step();
     have forall (k: int32) {
-        0 <= k and k < i implies v[k] == at(entry, v[k])
+        0 <= k and k < i implies v[k] == at(statement(0).entry, v[k])
     } by {
         intro() {
             intro() {
@@ -104,7 +103,7 @@ void set_end(int32 *v, int32 i, int32 n) {
     have viewable(v[0..n]) by { observe(v[0..n]); close(); }
     have 0 <= 0 by { close(); }
     have i <= i by { close(); }
-    apply(zeros_frame(v, at(entry, v), 0, n, i, i));
+    apply(zeros_frame(v, at(statement(0).entry, v), 0, n, i, i));
     have zeros(v, 0, i + 1) == zeros(v, 0, i) by {
         unfold(zeros(v, 0, i + 1));
         close();

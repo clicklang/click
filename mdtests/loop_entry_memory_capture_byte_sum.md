@@ -100,7 +100,7 @@ int32 walk(const uint8* p, int32 n) {
    }
    apply(separation::contains_refl(memory(total)));
    apply(separation::separate_restrict(memory(total), memory(old(p)[0..old(n)]), memory(total), memory(p[0..n])));
-   mark before_pointer;
+   let before_pointer = statement(1).statement(0).entry;
    step_until(assignment(total, 1).entry);
    have at(before_pointer, p) == old(p) + (old(n) - n) by close();
    have defined(at(before_pointer, p[0])) by close();
@@ -130,7 +130,7 @@ int32 walk(const uint8* p, int32 n) {
    }
    have defined(total + (at(before_pointer, p[0] as int32)));
    have defined(total + at(before_pointer, p[0] as int32)) by close();
-   mark before_sum;
+   let before_sum = statement(1).statement(0).region(1).entry;
    step(); step();
    have to_integer(n) == to_integer(at(before_pointer, n) - 1) by close();
    have n == at(before_pointer, n) - 1;

@@ -31,7 +31,7 @@ int32 fill_tail_keeps_first(int32 p[], int32 n) {
         invariant i >= 1 and i <= n;
         invariant p[0] == old(p[0]);
         maintain by {
-            mark before_store;
+            let before_store = statement(2).statement(0).entry;
             have i != 0 by { close(); }
             have separate(memory(p[i]), memory(p[0])) by {
                 apply(click::separation::separate_elements(p, i, 0));

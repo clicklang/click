@@ -79,9 +79,8 @@ int32 bump_first(int32 p[]) {
     owns p[0..1];
     ensures p[0] == old(p[0]) + 1;
 } by {
-    mark before_write;
     step();
-    have p[0] == at(before_write, p[0]) + 1 by close();
+    have p[0] == at(statement(0).entry, p[0]) + 1 by close();
 }
 ```
 

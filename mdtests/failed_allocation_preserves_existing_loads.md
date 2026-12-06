@@ -46,7 +46,6 @@ int32 failed_allocation_preserves_existing_loads(int32 data[], int32 length) {
     } else {
         step_until(statement(3).entry);
         have separate(memory(fresh[0..length]), memory(data[0..length])) by close();
-        mark before_free;
         step();
         have forall (k: int32) { 0 <= k and k < length implies data[k] == old(data[k]) } by {
             intro() {
@@ -54,11 +53,11 @@ int32 failed_allocation_preserves_existing_loads(int32 data[], int32 length) {
                     have separate(statement(3).footprint, memory(data[k])) by {
                         deduce(separate(memory(fresh[0..length]), memory(data[0..length])), 0 <= k, k < length);
                     }
-                    have data[k] == at(before_free, data[k]) by {
+                    have data[k] == at(statement(3).entry, data[k]) by {
                         preserve(memory(data[k]), statement(3));
                     }
-                    instantiate(forall (k: int32) { 0 <= k and k < length implies at(before_free, data[k]) == old(data[k]) }, k);
-                    rewrite(data[k], at(before_free, data[k]));
+                    instantiate(forall (k: int32) { 0 <= k and k < length implies at(statement(3).entry, data[k]) == old(data[k]) }, k);
+                    rewrite(data[k], at(statement(3).entry, data[k]));
                     close();
                 }
             }

@@ -166,7 +166,7 @@ void inner(struct rb_node* node) {
                     step(); step();
                     have gparent == g by { close(); }
                     step(); step(); step();
-                    mark after_store;
+                    let after_store = statement(1).statement(4).entry;
                     have at(after_store, parent->rb_right == 0) by { close(); }
                     step(); step();
                     have separate(memory(parent->rb_right), memory(node->rb_left)) by { close(); }

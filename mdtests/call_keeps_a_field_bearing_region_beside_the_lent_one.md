@@ -77,29 +77,28 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
     apply(separation::contains_trans(memory(pool->data[first_at..first_end]), memory(pool->data[first_at]), memory(*(pool->data + first_at))));
     apply(separation::separate_restrict(memory(pool->data) * b, memory(pool->data[first_at..first_end]), memory(pool->data) * b, memory(*(pool->data + first_at))));
     have pool->data[first_at] == 11 by { close(); }
-    mark before_second_put;
     step(put, { r: b });
-    have contains(memory(pool->data) * at(before_second_put, b), statement(1).footprint) by { close(); }
+    have contains(memory(pool->data) * at(statement(1).entry, b), statement(1).footprint) by { close(); }
     apply(separation::contains_refl(memory(first->at)));
     apply(separation::separate_restrict(
-        memory(pool->data) * at(before_second_put, b), memory(first->at),
+        memory(pool->data) * at(statement(1).entry, b), memory(first->at),
         statement(1).footprint, memory(first->at)));
-    have first->at == at(before_second_put, first->at) by {
+    have first->at == at(statement(1).entry, first->at) by {
         preserve(memory(first->at), statement(1));
     }
-    have pool->data == at(before_second_put, pool->data);
-    apply(separation::contains_refl(memory(at(before_second_put, pool->data + first_at)[0])));
+    have pool->data == at(statement(1).entry, pool->data);
+    apply(separation::contains_refl(memory(at(statement(1).entry, pool->data + first_at)[0])));
     apply(separation::separate_restrict(
-        memory(pool->data) * at(before_second_put, b), memory(at(before_second_put, pool->data + first_at)[0]),
-        statement(1).footprint, memory(at(before_second_put, pool->data + first_at)[0])));
-    have (let saved: int32* = at(before_second_put, pool->data + first_at); saved[0])
-        == at(before_second_put, pool->data[first_at]) by {
-        preserve(memory(at(before_second_put, pool->data + first_at)[0]), statement(1));
+        memory(pool->data) * at(statement(1).entry, b), memory(at(statement(1).entry, pool->data + first_at)[0]),
+        statement(1).footprint, memory(at(statement(1).entry, pool->data + first_at)[0])));
+    have (let saved: int32* = at(statement(1).entry, pool->data + first_at); saved[0])
+        == at(statement(1).entry, pool->data[first_at]) by {
+        preserve(memory(at(statement(1).entry, pool->data + first_at)[0]), statement(1));
     }
     have first->at == first_at by { close(); }
     have pool->data[first->at] == 11 by {
         rewrite(first->at, first_at);
-        rewrite(pool->data, at(before_second_put, pool->data));
+        rewrite(pool->data, at(statement(1).entry, pool->data));
         close();
     }
     let a = fold(pool_slot(first, pool), { at: first_at, end: first_end });

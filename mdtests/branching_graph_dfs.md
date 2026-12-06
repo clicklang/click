@@ -127,7 +127,6 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         }
         false => {}
     }
-    mark before_mark;
     step();
 
     have forall (k: int32) {
@@ -169,7 +168,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         }
     }
 
-    have forall (k: int32) { 0 <= k and k < cur implies at(before_mark, visited[k]) == visited[k] } by {
+    have forall (k: int32) { 0 <= k and k < cur implies at(statement(2).entry, visited[k]) == visited[k] } by {
         intro() {
             intro() {
                 have 0 <= k by { close(); }
@@ -182,7 +181,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
             }
         }
     }
-    have forall (k: int32) { cur < k and k < n implies at(before_mark, visited[k]) == visited[k] } by {
+    have forall (k: int32) { cur < k and k < n implies at(statement(2).entry, visited[k]) == visited[k] } by {
         intro() {
             intro() {
                 have 0 <= k by { close(); }
@@ -196,11 +195,11 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         }
     }
     have viewable(visited[0..n]) by { observe(visited[0..n]); }
-    apply(unmarked_point_update(at(before_mark, visited), visited, 0, n, n, cur));
+    apply(unmarked_point_update(at(statement(2).entry, visited), visited, 0, n, n, cur));
     apply(unmarked_nonnegative(visited, 0, n, n));
-    have unmarked(visited, 0, n) < unmarked(at(before_mark, visited), 0, n) by {
+    have unmarked(visited, 0, n) < unmarked(at(statement(2).entry, visited), 0, n) by {
         deduce(
-            to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(before_mark, visited), 0, n) - 1)
+            to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(statement(2).entry, visited), 0, n) - 1)
         );
     }
     observe(bounded_successors(left, right, n));
@@ -210,9 +209,8 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         }, cur);
         close();
     }
-    mark after_mark;
 
-    have forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(after_mark, left[k]) } by {
+    have forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(statement(3).entry, left[k]) } by {
         intro() {
             intro() {
                 have separate(memory(visited[0..n]), memory(left[0..n])) by {
@@ -237,7 +235,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
             }
         }
     }
-    have forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(after_mark, right[k]) } by {
+    have forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(statement(3).entry, right[k]) } by {
         intro() {
             intro() {
                 have separate(memory(visited[0..n]), memory(right[0..n])) by {
@@ -269,7 +267,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         }, cur);
         close();
     }
-    have 0 <= to and to < n implies at(after_mark, visited[to]) == old(visited[to]) by {
+    have 0 <= to and to < n implies at(statement(3).entry, visited[to]) == old(visited[to]) by {
         intro() {
             have to != cur by { deduce(cur != to); }
             instantiate(forall (k: int32) {
@@ -281,58 +279,58 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     let { result: left_result } = step(dfs);
     have 0 <= to and to < n implies visited[to] == old(visited[to]) by {
         intro() {
-            have visited[to] == at(after_mark, visited[to]);
-            have at(after_mark, visited[to]) == old(visited[to]);
+            have visited[to] == at(statement(3).entry, visited[to]);
+            have at(statement(3).entry, visited[to]) == old(visited[to]);
             close();
         }
     }
     have visited[cur] != 0 by {
         instantiate(forall (k: int32) {
-            0 <= k and k < n and at(after_mark, visited[k]) != 0 implies visited[k] != 0
+            0 <= k and k < n and at(statement(3).entry, visited[k]) != 0 implies visited[k] != 0
         }, cur);
-        have 0 <= cur and cur < n and at(after_mark, visited[cur]) != 0 by { close(); }
-        apply(0 <= cur and cur < n and at(after_mark, visited[cur]) != 0 implies visited[cur] != 0);
+        have 0 <= cur and cur < n and at(statement(3).entry, visited[cur]) != 0 by { close(); }
+        apply(0 <= cur and cur < n and at(statement(3).entry, visited[cur]) != 0 implies visited[cur] != 0);
     }
 
     have forall (k: int32) {
-        0 <= k and k < n and at(after_mark, visited[k]) != 0 implies visited[k] != 0
+        0 <= k and k < n and at(statement(3).entry, visited[k]) != 0 implies visited[k] != 0
     } by { close(); }
-    apply(marked_transitive(old(visited), at(after_mark, visited), visited, n));
+    apply(marked_transitive(old(visited), at(statement(3).entry, visited), visited, n));
 
     have unmarked(visited, 0, n) <= old(unmarked(visited, 0, n)) by {
         deduce(
-            unmarked(visited, 0, n) <= unmarked(at(after_mark, visited), 0, n),
-            to_integer(unmarked(at(after_mark, visited), 0, n))
-                == to_integer(unmarked(at(before_mark, visited), 0, n) - 1),
-            unmarked(at(before_mark, visited), 0, n)
+            unmarked(visited, 0, n) <= unmarked(at(statement(3).entry, visited), 0, n),
+            to_integer(unmarked(at(statement(3).entry, visited), 0, n))
+                == to_integer(unmarked(at(statement(2).entry, visited), 0, n) - 1),
+            unmarked(at(statement(2).entry, visited), 0, n)
                 == old(unmarked(visited, 0, n))
         );
     }
     branch {
         true => {
             have exists (path: Path) {
-                walk(at(after_mark, left), at(after_mark, right), at(after_mark, left[cur]), path) == to
+                walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), path) == to
             } by {
                 apply(left_result != 0 implies exists (path: Path) {
-                    walk(at(after_mark, left), at(after_mark, right), at(after_mark, left[cur]), path) == to
+                    walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), path) == to
                 });
             }
             let rest = obtain(exists (rest: Path) {
-                walk(at(after_mark, left), at(after_mark, right), at(after_mark, left[cur]), rest) == to
+                walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), rest) == to
             });
-            have walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)) == to by {
-                unfold(walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)));
+            have walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)) == to by {
+                unfold(walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)));
                 close();
             }
-            apply(walk_frame(old(left), old(right), at(after_mark, left), at(after_mark, right), n, cur, Path::Left(rest)));
+            apply(walk_frame(old(left), old(right), at(statement(3).entry, left), at(statement(3).entry, right), n, cur, Path::Left(rest)));
             have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
                 witness(Path::Left(rest));
                 deduce(
-                    walk(old(left), old(right), cur, Path::Left(rest)) == walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)),
-                    walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)) == to
+                    walk(old(left), old(right), cur, Path::Left(rest)) == walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)),
+                    walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)) == to
                 );
             }
-            have 0 <= to and to < n and at(after_mark, visited[to]) == 0;
+            have 0 <= to and to < n and at(statement(3).entry, visited[to]) == 0;
             step();
             close();
         }
@@ -343,10 +341,10 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     apply(unmarked_nonnegative(visited, 0, n, n));
     have unmarked(visited, 0, n) < old(unmarked(visited, 0, n)) by {
         deduce(
-            unmarked(visited, 0, n) <= unmarked(at(after_mark, visited), 0, n),
-            to_integer(unmarked(at(after_mark, visited), 0, n))
-                == to_integer(unmarked(at(before_mark, visited), 0, n) - 1),
-            unmarked(at(before_mark, visited), 0, n)
+            unmarked(visited, 0, n) <= unmarked(at(statement(3).entry, visited), 0, n),
+            to_integer(unmarked(at(statement(3).entry, visited), 0, n))
+                == to_integer(unmarked(at(statement(2).entry, visited), 0, n) - 1),
+            unmarked(at(statement(2).entry, visited), 0, n)
                 == old(unmarked(visited, 0, n))
         );
     }
@@ -356,28 +354,27 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         }, cur);
         close();
     }
-    mark before_right;
     have forall (k: int32) {
-        0 <= k and k < n and at(after_mark, visited[k]) == 0 and at(before_right, visited[k]) != 0 implies
-            at(before_right, visited[at(after_mark, left[k])]) != 0 and at(before_right, visited[at(after_mark, right[k])]) != 0
+        0 <= k and k < n and at(statement(3).entry, visited[k]) == 0 and at(statement(4).entry, visited[k]) != 0 implies
+            at(statement(4).entry, visited[at(statement(3).entry, left[k])]) != 0 and at(statement(4).entry, visited[at(statement(3).entry, right[k])]) != 0
     } by {
         apply(left_result == 0 implies forall (k: int32) {
-        0 <= k and k < n and at(after_mark, visited[k]) == 0 and at(before_right, visited[k]) != 0 implies
-            at(before_right, visited[at(after_mark, left[k])]) != 0 and at(before_right, visited[at(after_mark, right[k])]) != 0
+        0 <= k and k < n and at(statement(3).entry, visited[k]) == 0 and at(statement(4).entry, visited[k]) != 0 implies
+            at(statement(4).entry, visited[at(statement(3).entry, left[k])]) != 0 and at(statement(4).entry, visited[at(statement(3).entry, right[k])]) != 0
     });
     }
-    have at(after_mark, left[cur]) == old(left[cur]) by {
-        instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(after_mark, left[k]) }, cur);
+    have at(statement(3).entry, left[cur]) == old(left[cur]) by {
+        instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(statement(3).entry, left[k]) }, cur);
         close();
     }
-    have at(before_right, visited[at(after_mark, left[cur])]) != 0 by {
-        apply(left_result == 0 implies at(before_right, visited[at(after_mark, left[cur])]) != 0);
+    have at(statement(4).entry, visited[at(statement(3).entry, left[cur])]) != 0 by {
+        apply(left_result == 0 implies at(statement(4).entry, visited[at(statement(3).entry, left[cur])]) != 0);
     }
 
-    have forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(before_right, left[k]) } by {
+    have forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(statement(4).entry, left[k]) } by {
         intro() {
             intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(after_mark, left[k]) }, k);
+                instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(statement(3).entry, left[k]) }, k);
                 have separate(memory(visited[0..n]), memory(left[0..n])) by {
                     apply(click::separation::separate_symm(memory(left[0..n]), memory(visited[0..n])));
                 }
@@ -395,10 +392,10 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
             }
         }
     }
-    have forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(before_right, right[k]) } by {
+    have forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(statement(4).entry, right[k]) } by {
         intro() {
             intro() {
-                instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(after_mark, right[k]) }, k);
+                instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(statement(3).entry, right[k]) }, k);
                 have separate(memory(visited[0..n]), memory(right[0..n])) by {
                     apply(click::separation::separate_symm(memory(right[0..n]), memory(visited[0..n])));
                 }
@@ -418,7 +415,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     }
 
     have forall (k: int32) {
-        0 <= k and k < n and old(visited[k]) != 0 implies at(before_right, visited[k]) != 0
+        0 <= k and k < n and old(visited[k]) != 0 implies at(statement(4).entry, visited[k]) != 0
     } by { close(); }
     have 0 <= old(right[cur]) and old(right[cur]) < n by {
         instantiate(forall (k: int32) {
@@ -429,62 +426,62 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     let { result: right_result } = step(dfs);
     have 0 <= to and to < n implies visited[to] == old(visited[to]) by {
         intro() {
-            have visited[to] == at(before_right, visited[to]);
-            have at(before_right, visited[to]) == old(visited[to]);
+            have visited[to] == at(statement(4).entry, visited[to]);
+            have at(statement(4).entry, visited[to]) == old(visited[to]);
             close();
         }
     }
     have visited[cur] != 0 by {
         instantiate(forall (k: int32) {
-            0 <= k and k < n and at(before_right, visited[k]) != 0 implies visited[k] != 0
+            0 <= k and k < n and at(statement(4).entry, visited[k]) != 0 implies visited[k] != 0
         }, cur);
-        have 0 <= cur and cur < n and at(before_right, visited[cur]) != 0 by { close(); }
-        apply(0 <= cur and cur < n and at(before_right, visited[cur]) != 0 implies visited[cur] != 0);
+        have 0 <= cur and cur < n and at(statement(4).entry, visited[cur]) != 0 by { close(); }
+        apply(0 <= cur and cur < n and at(statement(4).entry, visited[cur]) != 0 implies visited[cur] != 0);
     }
 
     have forall (k: int32) {
-        0 <= k and k < n and at(before_right, visited[k]) != 0 implies visited[k] != 0
+        0 <= k and k < n and at(statement(4).entry, visited[k]) != 0 implies visited[k] != 0
     } by { close(); }
-    apply(marked_transitive(old(visited), at(before_right, visited), visited, n));
+    apply(marked_transitive(old(visited), at(statement(4).entry, visited), visited, n));
 
     have unmarked(visited, 0, n) <= old(unmarked(visited, 0, n)) by {
         deduce(
             unmarked(visited, 0, n)
-                <= unmarked(at(before_right, visited), 0, n),
-            unmarked(at(before_right, visited), 0, n)
+                <= unmarked(at(statement(4).entry, visited), 0, n),
+            unmarked(at(statement(4).entry, visited), 0, n)
                 <= old(unmarked(visited, 0, n))
         );
     }
     if right_result != 0 {
         have exists (path: Path) {
-            walk(at(before_right, left), at(before_right, right), at(before_right, right[cur]), path) == to
+            walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), path) == to
         } by {
             apply(right_result != 0 implies exists (path: Path) {
-                walk(at(before_right, left), at(before_right, right), at(before_right, right[cur]), path) == to
+                walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), path) == to
             });
         }
         let right_rest = obtain(exists (right_rest: Path) {
-            walk(at(before_right, left), at(before_right, right), at(before_right, right[cur]), right_rest) == to
+            walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), right_rest) == to
         });
-        have walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)) == to by {
-            unfold(walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)));
+        have walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to by {
+            unfold(walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)));
             close();
         }
-        apply(walk_frame(old(left), old(right), at(before_right, left), at(before_right, right), n, cur, Path::Right(right_rest)));
+        apply(walk_frame(old(left), old(right), at(statement(4).entry, left), at(statement(4).entry, right), n, cur, Path::Right(right_rest)));
         have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
             witness(Path::Right(right_rest));
             deduce(
-                walk(old(left), old(right), cur, Path::Right(right_rest)) == walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)),
-                walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)) == to
+                walk(old(left), old(right), cur, Path::Right(right_rest)) == walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)),
+                walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to
             );
         }
-        have 0 <= to and to < n and at(before_right, visited[to]) == 0;
+        have 0 <= to and to < n and at(statement(4).entry, visited[to]) == 0;
         have old(visited[to]) == 0 by {
             if old(visited[to]) != 0 {
                 instantiate(forall (k: int32) {
-                    0 <= k and k < n and old(visited[k]) != 0 implies at(before_right, visited[k]) != 0
+                    0 <= k and k < n and old(visited[k]) != 0 implies at(statement(4).entry, visited[k]) != 0
                 }, to);
-                apply(0 <= to and to < n and old(visited[to]) != 0 implies at(before_right, visited[to]) != 0);
+                apply(0 <= to and to < n and old(visited[to]) != 0 implies at(statement(4).entry, visited[to]) != 0);
                 close();
             } else { close(); }
         }
@@ -493,49 +490,49 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         close();
     } else {
         have forall (k: int32) {
-            0 <= k and k < n and at(before_right, visited[k]) == 0 and visited[k] != 0 implies
-                visited[at(before_right, left[k])] != 0 and visited[at(before_right, right[k])] != 0
+            0 <= k and k < n and at(statement(4).entry, visited[k]) == 0 and visited[k] != 0 implies
+                visited[at(statement(4).entry, left[k])] != 0 and visited[at(statement(4).entry, right[k])] != 0
         } by {
             apply(right_result == 0 implies forall (k: int32) {
-            0 <= k and k < n and at(before_right, visited[k]) == 0 and visited[k] != 0 implies
-                visited[at(before_right, left[k])] != 0 and visited[at(before_right, right[k])] != 0
+            0 <= k and k < n and at(statement(4).entry, visited[k]) == 0 and visited[k] != 0 implies
+                visited[at(statement(4).entry, left[k])] != 0 and visited[at(statement(4).entry, right[k])] != 0
         });
         }
-        have visited[at(before_right, right[cur])] != 0 by {
-            apply(right_result == 0 implies visited[at(before_right, right[cur])] != 0);
+        have visited[at(statement(4).entry, right[cur])] != 0 by {
+            apply(right_result == 0 implies visited[at(statement(4).entry, right[cur])] != 0);
         }
         have forall (k: int32) {
-                0 <= k and k < n and at(before_right, visited[k]) == 0 and visited[k] != 0 implies
+                0 <= k and k < n and at(statement(4).entry, visited[k]) == 0 and visited[k] != 0 implies
                     visited[old(left[k])] != 0 and visited[old(right[k])] != 0
             } by {
             intro() {
                 intro() {
                     instantiate(forall (k: int32) {
-                        0 <= k and k < n and at(before_right, visited[k]) == 0 and visited[k] != 0 implies
-                            visited[at(before_right, left[k])] != 0 and visited[at(before_right, right[k])] != 0
+                        0 <= k and k < n and at(statement(4).entry, visited[k]) == 0 and visited[k] != 0 implies
+                            visited[at(statement(4).entry, left[k])] != 0 and visited[at(statement(4).entry, right[k])] != 0
                     }, k);
-                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(before_right, left[k]) }, k);
-                    rewrite(old(left[k]), at(before_right, left[k]));
-                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(before_right, right[k]) }, k);
-                    rewrite(old(right[k]), at(before_right, right[k]));
+                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(statement(4).entry, left[k]) }, k);
+                    rewrite(old(left[k]), at(statement(4).entry, left[k]));
+                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(statement(4).entry, right[k]) }, k);
+                    rewrite(old(right[k]), at(statement(4).entry, right[k]));
                     close();
                 }
             }
         }
         have forall (k: int32) {
-                0 <= k and k < n and at(after_mark, visited[k]) == 0 and at(before_right, visited[k]) != 0 implies
-                    at(before_right, visited[old(left[k])]) != 0 and at(before_right, visited[old(right[k])]) != 0
+                0 <= k and k < n and at(statement(3).entry, visited[k]) == 0 and at(statement(4).entry, visited[k]) != 0 implies
+                    at(statement(4).entry, visited[old(left[k])]) != 0 and at(statement(4).entry, visited[old(right[k])]) != 0
             } by {
             intro() {
                 intro() {
                     instantiate(forall (k: int32) {
-                        0 <= k and k < n and at(after_mark, visited[k]) == 0 and at(before_right, visited[k]) != 0 implies
-                            at(before_right, visited[at(after_mark, left[k])]) != 0 and at(before_right, visited[at(after_mark, right[k])]) != 0
+                        0 <= k and k < n and at(statement(3).entry, visited[k]) == 0 and at(statement(4).entry, visited[k]) != 0 implies
+                            at(statement(4).entry, visited[at(statement(3).entry, left[k])]) != 0 and at(statement(4).entry, visited[at(statement(3).entry, right[k])]) != 0
                     }, k);
-                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(after_mark, left[k]) }, k);
-                    rewrite(old(left[k]), at(after_mark, left[k]));
-                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(after_mark, right[k]) }, k);
-                    rewrite(old(right[k]), at(after_mark, right[k]));
+                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(left[k]) == at(statement(3).entry, left[k]) }, k);
+                    rewrite(old(left[k]), at(statement(3).entry, left[k]));
+                    instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(statement(3).entry, right[k]) }, k);
+                    rewrite(old(right[k]), at(statement(3).entry, right[k]));
                     close();
                 }
             }
@@ -555,54 +552,54 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                         0 <= k and k < n implies 0 <= old(right[k]) and old(right[k]) < n
                     }, k);
                     if k == cur {
-                        have at(before_right, visited[old(left[k])]) != 0 by {
+                        have at(statement(4).entry, visited[old(left[k])]) != 0 by {
                             rewrite(k, cur);
                             close();
                         }
                         instantiate(forall (k: int32) {
-                            0 <= k and k < n and at(before_right, visited[k]) != 0 implies visited[k] != 0
+                            0 <= k and k < n and at(statement(4).entry, visited[k]) != 0 implies visited[k] != 0
                         }, old(left[k]));
                         have visited[old(right[k])] != 0 by {
                             rewrite(k, cur);
-                            instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(before_right, right[k]) }, cur);
-                            rewrite(old(right[cur]), at(before_right, right[cur]));
+                            instantiate(forall (k: int32) { 0 <= k and k < n implies old(right[k]) == at(statement(4).entry, right[k]) }, cur);
+                            rewrite(old(right[cur]), at(statement(4).entry, right[cur]));
                             close();
                         }
                         close();
                     } else {
-                        if at(before_right, visited[k]) == 0 {
+                        if at(statement(4).entry, visited[k]) == 0 {
                             instantiate(forall (k: int32) {
-                                0 <= k and k < n and at(before_right, visited[k]) == 0 and visited[k] != 0 implies
+                                0 <= k and k < n and at(statement(4).entry, visited[k]) == 0 and visited[k] != 0 implies
                                     visited[old(left[k])] != 0 and visited[old(right[k])] != 0
                             }, k);
                             close();
                         } else {
-                            instantiate(at(after_mark, forall (i: int32) {
+                            instantiate(at(statement(3).entry, forall (i: int32) {
                                 0 <= i and i < n and i != cur implies visited[i] == old(visited[i])
                             }), k);
-                            have at(after_mark, visited[k]) == old(visited[k]) by {
+                            have at(statement(3).entry, visited[k]) == old(visited[k]) by {
                                 apply(0 <= k and k < n and k != cur implies
-                                    at(after_mark, visited[k]) == old(visited[k]));
+                                    at(statement(3).entry, visited[k]) == old(visited[k]));
                             }
-                            have at(after_mark, visited[k]) == 0 by {
-                                rewrite(at(after_mark, visited[k]), old(visited[k]));
+                            have at(statement(3).entry, visited[k]) == 0 by {
+                                rewrite(at(statement(3).entry, visited[k]), old(visited[k]));
                                 close();
                             }
                             instantiate(forall (k: int32) {
-                                0 <= k and k < n and at(after_mark, visited[k]) == 0 and at(before_right, visited[k]) != 0 implies
-                                    at(before_right, visited[old(left[k])]) != 0 and at(before_right, visited[old(right[k])]) != 0
+                                0 <= k and k < n and at(statement(3).entry, visited[k]) == 0 and at(statement(4).entry, visited[k]) != 0 implies
+                                    at(statement(4).entry, visited[old(left[k])]) != 0 and at(statement(4).entry, visited[old(right[k])]) != 0
                             }, k);
-                            apply(0 <= k and k < n and at(after_mark, visited[k]) == 0 and at(before_right, visited[k]) != 0 implies
-                                at(before_right, visited[old(left[k])]) != 0 and at(before_right, visited[old(right[k])]) != 0);
+                            apply(0 <= k and k < n and at(statement(3).entry, visited[k]) == 0 and at(statement(4).entry, visited[k]) != 0 implies
+                                at(statement(4).entry, visited[old(left[k])]) != 0 and at(statement(4).entry, visited[old(right[k])]) != 0);
                             instantiate(forall (k: int32) {
-                                0 <= k and k < n and at(before_right, visited[k]) != 0 implies visited[k] != 0
+                                0 <= k and k < n and at(statement(4).entry, visited[k]) != 0 implies visited[k] != 0
                             }, old(left[k]));
-                            apply(0 <= old(left[k]) and old(left[k]) < n and at(before_right, visited[old(left[k])]) != 0 implies
+                            apply(0 <= old(left[k]) and old(left[k]) < n and at(statement(4).entry, visited[old(left[k])]) != 0 implies
                                 visited[old(left[k])] != 0);
                             instantiate(forall (k: int32) {
-                                0 <= k and k < n and at(before_right, visited[k]) != 0 implies visited[k] != 0
+                                0 <= k and k < n and at(statement(4).entry, visited[k]) != 0 implies visited[k] != 0
                             }, old(right[k]));
-                            apply(0 <= old(right[k]) and old(right[k]) < n and at(before_right, visited[old(right[k])]) != 0 implies
+                            apply(0 <= old(right[k]) and old(right[k]) < n and at(statement(4).entry, visited[old(right[k])]) != 0 implies
                                 visited[old(right[k])] != 0);
                             close();
                         }

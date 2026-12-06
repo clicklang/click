@@ -28,7 +28,6 @@ int32 immediate(int32 u) {
     ensures result == 3 or result == 7;
 } by {
     step(); step(); step();
-    mark before_store;
     step();
     have a[0] == 3 or a[0] == 7 by {
         if u == 0 {
@@ -42,10 +41,10 @@ int32 immediate(int32 u) {
             have separate(statement(3).footprint, memory(a[0])) by {
                 deduce(separate(memory(a[u]), memory(a[0])));
             }
-            have a[0] == at(before_store, a[0]) by {
+            have a[0] == at(statement(3).entry, a[0]) by {
                 preserve(memory(a[0]), statement(3));
             }
-            have a[0] == 3 by { rewrite(a[0], at(before_store, a[0])); close(); }
+            have a[0] == 3 by { rewrite(a[0], at(statement(3).entry, a[0])); close(); }
             close();
         }
     }
@@ -57,7 +56,6 @@ int32 later(int32 u) {
 } by {
     step(); step(); step(); step();
     have a[0] == 3 by { close(); }
-    mark before_store;
     step();
     have a[u] == 7 by { close(); }
     have a[0] == 3 or a[0] == 7 by {
@@ -72,16 +70,15 @@ int32 later(int32 u) {
             have separate(statement(4).footprint, memory(a[0])) by {
                 deduce(separate(memory(a[u]), memory(a[0])));
             }
-            have a[0] == at(before_store, a[0]) by {
+            have a[0] == at(statement(4).entry, a[0]) by {
                 preserve(memory(a[0]), statement(4));
             }
-            have a[0] == 3 by { rewrite(a[0], at(before_store, a[0])); close(); }
+            have a[0] == 3 by { rewrite(a[0], at(statement(4).entry, a[0])); close(); }
             close();
         }
     }
-    mark stored;
     step();
-    have a[0] == at(stored, a[0]) by { close(); }
+    have a[0] == at(statement(5).entry, a[0]) by { close(); }
     step();
     close();
 }

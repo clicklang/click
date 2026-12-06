@@ -47,9 +47,8 @@ int32 planned(int32 u) {
 } by {
     step();
     step();
-    mark before_store;
     step();
-    have u != 0 implies g[0] == at(before_store, g[0]) by {
+    have u != 0 implies g[0] == at(statement(1).region(1).entry, g[0]) by {
         if u == 0 {
             close();
         } else {
@@ -59,7 +58,7 @@ int32 planned(int32 u) {
             have separate(statement(1).footprint, memory(g[0])) by {
                 deduce(separate(memory(g[u]), memory(g[0])));
             }
-            have g[0] == at(before_store, g[0]) by {
+            have g[0] == at(statement(1).region(1).entry, g[0]) by {
                 preserve(memory(g[0]), statement(1));
             }
             close();
@@ -76,9 +75,8 @@ int32 stepped(int32 u) {
 } by {
     step();
     step();
-    mark before_store;
     step();
-    have u != 0 implies g[0] == at(before_store, g[0]) by {
+    have u != 0 implies g[0] == at(statement(1).region(1).entry, g[0]) by {
         if u == 0 {
             close();
         } else {
@@ -88,7 +86,7 @@ int32 stepped(int32 u) {
             have separate(statement(1).footprint, memory(g[0])) by {
                 deduce(separate(memory(g[u]), memory(g[0])));
             }
-            have g[0] == at(before_store, g[0]) by {
+            have g[0] == at(statement(1).region(1).entry, g[0]) by {
                 preserve(memory(g[0]), statement(1));
             }
             close();

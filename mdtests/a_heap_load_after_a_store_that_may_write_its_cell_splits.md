@@ -54,7 +54,6 @@ int32 read_back(int32 u) {
     } else {
         step_until(statement(5).entry);
         have buf[0] == 3 by close();
-        mark before_store;
         step();
         if u == 0 {
             step_until(function.exit);
@@ -83,7 +82,7 @@ int32 read_back(int32 u) {
             have separate(statement(5).footprint, memory(buf[0])) by {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
-            have buf[0] == at(before_store, buf[0]) by {
+            have buf[0] == at(statement(5).entry, buf[0]) by {
                 preserve(memory(buf[0]), statement(5));
             }
             have buf[0] == 3 by close();
@@ -103,7 +102,6 @@ int32 read_back_stepped(int32 u) {
     } else {
         step_until(statement(5).entry);
         have buf[0] == 3 by close();
-        mark before_store;
         step();
         if u == 0 {
             step_until(function.exit);
@@ -132,7 +130,7 @@ int32 read_back_stepped(int32 u) {
             have separate(statement(5).footprint, memory(buf[0])) by {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
-            have buf[0] == at(before_store, buf[0]) by {
+            have buf[0] == at(statement(5).entry, buf[0]) by {
                 preserve(memory(buf[0]), statement(5));
             }
             have buf[0] == 3 by close();

@@ -23,13 +23,12 @@ void mark_at(int32 *v, int32 *m, int32 n) {
     owns v[0..n];
     requires separate(memory(v[0..n]), memory(m[0..1]));
 } by {
-    mark entry;
-    have exists (end: int32) { end == at(entry, m[0]) } by {
-        witness(at(entry, m[0]));
+    have exists (end: int32) { end == at(statement(0).entry, m[0]) } by {
+        witness(at(statement(0).entry, m[0]));
         close();
     }
-    let end = obtain(exists (end: int32) { end == at(entry, m[0]) });
-    have zeros(at(entry, v), 0, end) == zeros(at(entry, v), 0, end) by close();
+    let end = obtain(exists (end: int32) { end == at(statement(0).entry, m[0]) });
+    have zeros(at(statement(0).entry, v), 0, end) == zeros(at(statement(0).entry, v), 0, end) by close();
     have 0 <= 0 by { close(); }
     have 0 <= end by { close(); }
     have end <= n by { close(); }
@@ -58,13 +57,13 @@ void mark_at(int32 *v, int32 *m, int32 n) {
         apply(click::separation::separate_restrict(memory(v[0..n]), memory(m[0..1]), memory(v[m[0]]), memory(m[0..1])));
     }
     step() by { close(); }
-    have zeros(at(entry, v), 0, end) == zeros(v, 0, end) by {
-        have forall (k: int32) { 0 <= k and k < end implies v[k] == at(entry, v[k]) } by {
+    have zeros(at(statement(0).entry, v), 0, end) == zeros(v, 0, end) by {
+        have forall (k: int32) { 0 <= k and k < end implies v[k] == at(statement(0).entry, v[k]) } by {
             intro() {
                 intro() {
-                    instantiate(at(entry, forall (j: int32) { 0 <= j and j < end implies separate(memory(v[m[0]]), memory(v[j])) }), k);
+                    instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < end implies separate(memory(v[m[0]]), memory(v[j])) }), k);
                     have separate(statement(0).footprint, memory(v[k])) by {
-                        deduce(at(entry, separate(memory(v[m[0]]), memory(v[k]))));
+                        deduce(at(statement(0).entry, separate(memory(v[m[0]]), memory(v[k]))));
                     }
                     preserve(memory(v[k]), statement(0));
                 }
@@ -75,7 +74,7 @@ void mark_at(int32 *v, int32 *m, int32 n) {
             apply(click::separation::viewable_restrict(memory(v[0..n]), memory(v[0..end])));
         }
         have end <= 1073741823 by { close(); }
-        apply(same_zeros(v, at(entry, v), 0, end, end));
+        apply(same_zeros(v, at(statement(0).entry, v), 0, end, end));
         close();
     }
 }

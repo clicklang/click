@@ -18,12 +18,11 @@ void put(int32* p, int32* q) {
     ensures *p == 9;
 } by {
     step();
-    mark first;
     have *p == 7 by { close(); }
     have *q == 7 by { rewrite(q, p); close(); }
     step();
     have *p == 9 by { close(); }
-    have at(first, *p) == 7 by { close(); }
+    have at(statement(1).entry, *p) == 7 by { close(); }
 }
 ```
 

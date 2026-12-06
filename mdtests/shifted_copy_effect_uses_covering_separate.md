@@ -41,7 +41,7 @@ int32 shifted_copy_effect_uses_covering_separate(int32 dst[], int32 src[], int32
         owns (dst + 1)[0..n - 1];
         invariant forall (k: int32) { 0 <= k and k < n implies src[k] == old(src[k]) };
         maintain by {
-            mark iteration;
+            let iteration = statement(2).statement(0).entry;
             step();
             step();
             have forall (k: int32) { 0 <= k and k < n implies src[k] == old(src[k]) } by {

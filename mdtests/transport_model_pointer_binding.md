@@ -37,7 +37,6 @@ int32 update(int32* p) {
                 initialize by close();
                 maintain by {
                     unfold(state);
-                    mark iteration;
                     have p[0] == 7 by { close(); }
                     have p == alias by { close(); }
                     have separate(memory(p[1]), memory(p[0])) by {
@@ -47,10 +46,10 @@ int32 update(int32* p) {
                     have separate(statement(0).statement(0).footprint, memory(p[0])) by {
                         deduce(separate(memory(p[1]), memory(p[0])));
                     }
-                    have p[0] == at(iteration, p[0]) by {
+                    have p[0] == at(statement(0).statement(0).entry, p[0]) by {
                         preserve(memory(p[0]), statement(0).statement(0));
                     }
-                    have p[0] == 7 by { rewrite(p[0], at(iteration, p[0])); close(); }
+                    have p[0] == 7 by { rewrite(p[0], at(statement(0).statement(0).entry, p[0])); close(); }
                     have alias[0] == 7 by { rewrite(alias, p); close(); }
                     let state = fold(first(p), {model: View::At(alias)});
                     step();

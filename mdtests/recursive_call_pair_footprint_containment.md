@@ -24,12 +24,11 @@ void caller(struct node* child, struct node* other, int32* slot) {
     have separate(list(child), memory(*slot)) by { close(); }
     have separate(list(other), memory(*slot)) by { close(); }
     apply(separation::separate_star(list(child), list(other), memory(*slot)));
-    mark before_call;
     step();
     have contains(list(child) * list(other), statement(0).footprint) by { close(); }
     apply(separation::contains_refl(memory(*slot)));
     apply(separation::separate_restrict(list(child) * list(other), memory(*slot), statement(0).footprint, memory(*slot)));
-    have *slot == at(before_call, *slot) by {
+    have *slot == at(statement(0).entry, *slot) by {
         preserve(memory(*slot), statement(0));
     }
 }

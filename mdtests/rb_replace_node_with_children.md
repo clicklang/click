@@ -299,24 +299,23 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have (victim->rb_right->__rb_parent_color & 1u64) == 0u64 by close();
     have separate(memory(victim->rb_left->__rb_parent_color), memory(victim->rb_right->__rb_parent_color)) by close();
     have separate(memory(victim->rb_left->__rb_parent_color), memory(victim->rb_right)) by close();
-    mark copied;
     step_until(statement(3).entry);
     // Read the left child's parent at the update that wrote it.
     have separate(statement(2).statement(0).footprint, memory(new->rb_left)) by close();
     have at(statement(2).statement(0).exit, new->rb_left) == at(statement(2).statement(0).entry, new->rb_left) by {
         preserve(memory(new->rb_left), statement(2).statement(0));
     }
-    have new->rb_left == at(copied, new->rb_left) by close();
+    have new->rb_left == at(statement(2).entry, new->rb_left) by close();
     have separate(statement(2).statement(0).footprint, memory(new->rb_right)) by close();
     have at(statement(2).statement(0).exit, new->rb_right) == at(statement(2).statement(0).entry, new->rb_right) by {
         preserve(memory(new->rb_right), statement(2).statement(0));
     }
-    have new->rb_right == at(copied, new->rb_right) by close();
+    have new->rb_right == at(statement(2).entry, new->rb_right) by close();
     // The read names its version; the store gives its value.
-    have victim->rb_left->__rb_parent_color == (at(copied, victim->rb_left->__rb_parent_color & 1u64) | address(new)) by close();
+    have victim->rb_left->__rb_parent_color == (at(statement(2).entry, victim->rb_left->__rb_parent_color & 1u64) | address(new)) by close();
     have victim->rb_left->__rb_parent_color == address(new) by {
-        rewrite(victim->rb_left->__rb_parent_color, at(copied, victim->rb_left->__rb_parent_color & 1u64) | address(new));
-        rewrite(at(copied, victim->rb_left->__rb_parent_color & 1u64), 0u64);
+        rewrite(victim->rb_left->__rb_parent_color, at(statement(2).entry, victim->rb_left->__rb_parent_color & 1u64) | address(new));
+        rewrite(at(statement(2).entry, victim->rb_left->__rb_parent_color & 1u64), 0u64);
         close();
     }
     have victim->rb_left->__rb_parent_color == address(new) by close();
@@ -329,23 +328,22 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have at(statement(2).statement(0).exit, victim->rb_right) == at(statement(2).statement(0).entry, victim->rb_right) by {
         preserve(memory(victim->rb_right), statement(2).statement(0));
     }
-    have victim->rb_right == at(copied, victim->rb_right) by close();
+    have victim->rb_right == at(statement(2).entry, victim->rb_right) by close();
     have separate(statement(2).statement(0).footprint, memory(victim->rb_right->__rb_parent_color)) by close();
     have at(statement(2).statement(0).exit, victim->rb_right->__rb_parent_color) == at(statement(2).statement(0).entry, victim->rb_right->__rb_parent_color) by {
         preserve(memory(victim->rb_right->__rb_parent_color), statement(2).statement(0));
     }
-    have victim->rb_right->__rb_parent_color == at(copied, victim->rb_right->__rb_parent_color) by close();
+    have victim->rb_right->__rb_parent_color == at(statement(2).entry, victim->rb_right->__rb_parent_color) by close();
     have (victim->rb_right->__rb_parent_color & 1u64) == 0u64 by {
-        rewrite(victim->rb_right->__rb_parent_color, at(copied, victim->rb_right->__rb_parent_color));
-        deduce(at(copied, (victim->rb_right->__rb_parent_color & 1u64) == 0u64));
+        rewrite(victim->rb_right->__rb_parent_color, at(statement(2).entry, victim->rb_right->__rb_parent_color));
+        deduce(at(statement(2).entry, (victim->rb_right->__rb_parent_color & 1u64) == 0u64));
     }
-    mark after_left;
     step_until(statement(4).entry);
     // The read names its version; the store gives its value.
-    have at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) == (at(after_left, victim->rb_right->__rb_parent_color & 1u64) | address(new)) by close();
+    have at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) == (at(statement(3).entry, victim->rb_right->__rb_parent_color & 1u64) | address(new)) by close();
     have at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) == address(new) by {
-        rewrite(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color), at(after_left, victim->rb_right->__rb_parent_color & 1u64) | address(new));
-        rewrite(at(after_left, victim->rb_right->__rb_parent_color & 1u64), 0u64);
+        rewrite(at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color), at(statement(3).entry, victim->rb_right->__rb_parent_color & 1u64) | address(new));
+        rewrite(at(statement(3).entry, victim->rb_right->__rb_parent_color & 1u64), 0u64);
         close();
     }
     have victim->rb_right->__rb_parent_color == address(new) by close();
@@ -358,18 +356,18 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have at(statement(3).statement(0).exit, victim->rb_left) == at(statement(3).statement(0).entry, victim->rb_left) by {
         preserve(memory(victim->rb_left), statement(3).statement(0));
     }
-    have victim->rb_left == at(after_left, victim->rb_left) by close();
+    have victim->rb_left == at(statement(3).entry, victim->rb_left) by close();
     have separate(statement(3).statement(0).footprint, memory(victim->rb_left->__rb_parent_color)) by close();
     have at(statement(3).statement(0).exit, victim->rb_left->__rb_parent_color) == at(statement(3).statement(0).entry, victim->rb_left->__rb_parent_color) by {
         preserve(memory(victim->rb_left->__rb_parent_color), statement(3).statement(0));
     }
-    have victim->rb_left->__rb_parent_color == at(after_left, victim->rb_left->__rb_parent_color) by close();
+    have victim->rb_left->__rb_parent_color == at(statement(3).entry, victim->rb_left->__rb_parent_color) by close();
     have victim->rb_left->__rb_parent_color == address(new) by close();
     have separate(statement(3).statement(0).footprint, memory(new->rb_right)) by close();
     have at(statement(3).statement(0).exit, new->rb_right) == at(statement(3).statement(0).entry, new->rb_right) by {
         preserve(memory(new->rb_right), statement(3).statement(0));
     }
-    have new->rb_right == at(copied, new->rb_right) by close();
+    have new->rb_right == at(statement(2).entry, new->rb_right) by close();
     have new->rb_right == victim->rb_right by close();
     have new->rb_right->__rb_parent_color == address(new) by {
         rewrite(new->rb_right, victim->rb_right);
@@ -379,7 +377,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have at(statement(3).statement(0).exit, new->rb_left) == at(statement(3).statement(0).entry, new->rb_left) by {
         preserve(memory(new->rb_left), statement(3).statement(0));
     }
-    have new->rb_left == at(copied, new->rb_left) by close();
+    have new->rb_left == at(statement(2).entry, new->rb_left) by close();
     have separate(statement(2).statement(0).footprint, memory(new->__rb_parent_color)) by close();
     have at(statement(2).statement(0).exit, new->__rb_parent_color) == at(statement(2).statement(0).entry, new->__rb_parent_color) by {
         preserve(memory(new->__rb_parent_color), statement(2).statement(0));
@@ -388,10 +386,9 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have at(statement(3).statement(0).exit, new->__rb_parent_color) == at(statement(3).statement(0).entry, new->__rb_parent_color) by {
         preserve(memory(new->__rb_parent_color), statement(3).statement(0));
     }
-    have new->__rb_parent_color == at(copied, new->__rb_parent_color) by close();
+    have new->__rb_parent_color == at(statement(2).entry, new->__rb_parent_color) by close();
     have separate(memory(root->rb_node), memory(new->rb_left->__rb_parent_color)) by close();
     have separate(memory(root->rb_node), memory(new->rb_right->__rb_parent_color)) by close();
-    mark reparented;
     step_until(function.exit);
     // The root write preserves the copied links and both child tags.
     have separate(statement(4).footprint, memory(new->rb_left)) by close();
@@ -422,18 +419,18 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
     have at(statement(4).exit, victim->rb_right->__rb_parent_color) == at(statement(4).entry, victim->rb_right->__rb_parent_color) by {
         preserve(memory(victim->rb_right->__rb_parent_color), statement(4));
     }
-    have new->rb_left == at(reparented, new->rb_left) by close();
-    have new->rb_right == at(reparented, new->rb_right) by close();
-    have new->__rb_parent_color == at(reparented, new->__rb_parent_color) by close();
-    have new->rb_left->__rb_parent_color == at(reparented, new->rb_left->__rb_parent_color) by close();
-    have at(reparented, new->rb_right) == at(reparented, victim->rb_right) by close();
-    have victim->rb_right == at(reparented, victim->rb_right) by close();
+    have new->rb_left == at(statement(4).entry, new->rb_left) by close();
+    have new->rb_right == at(statement(4).entry, new->rb_right) by close();
+    have new->__rb_parent_color == at(statement(4).entry, new->__rb_parent_color) by close();
+    have new->rb_left->__rb_parent_color == at(statement(4).entry, new->rb_left->__rb_parent_color) by close();
+    have at(statement(4).entry, new->rb_right) == at(statement(4).entry, victim->rb_right) by close();
+    have victim->rb_right == at(statement(4).entry, victim->rb_right) by close();
     have new->rb_right == victim->rb_right by {
-        rewrite(new->rb_right, at(reparented, new->rb_right));
-        rewrite(victim->rb_right, at(reparented, victim->rb_right));
+        rewrite(new->rb_right, at(statement(4).entry, new->rb_right));
+        rewrite(victim->rb_right, at(statement(4).entry, victim->rb_right));
         close();
     }
-    have new->rb_right->__rb_parent_color == at(reparented, new->rb_right->__rb_parent_color) by {
+    have new->rb_right->__rb_parent_color == at(statement(4).entry, new->rb_right->__rb_parent_color) by {
         rewrite(new->rb_right, victim->rb_right);
         close();
     }

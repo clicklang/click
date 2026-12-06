@@ -100,62 +100,61 @@ void mark(int32 *next, int32 *visited) {
     requires walk(next, 0, Nat::Succ(Nat::Zero)) == 0;
     ensures walk(next, 0, Nat::Succ(Nat::Zero)) == 0;
 } by {
-    mark entry;
-    have at(entry, next[0]) == 0;
+    have at(statement(0).entry, next[0]) == 0;
     step();
     have separate(statement(0).footprint, memory(next[0])) by {
         deduce(separate(memory(next[0..1]), memory(visited[0..1])));
     }
-    have next[0] == at(entry, next[0]) by {
+    have next[0] == at(statement(0).entry, next[0]) by {
         preserve(memory(next[0]), statement(0));
     }
-    have at(entry, next[0]) == next[0] by { close(); }
+    have at(statement(0).entry, next[0]) == next[0] by { close(); }
     have forall (k: int32) {
-        0 <= k and k < 1 implies at(entry, next[k]) == next[k]
+        0 <= k and k < 1 implies at(statement(0).entry, next[k]) == next[k]
     } by {
         intro() {
             intro() {
                 have k == 0 by { deduce(0 <= k, k < 1); }
-                deduce(k == 0, at(entry, next[0]) == next[0]);
+                deduce(k == 0, at(statement(0).entry, next[0]) == next[0]);
             }
         }
     }
     have forall (k: int32) {
         0 <= k and k < 1 implies
-            0 <= at(entry, next[k]) and at(entry, next[k]) < 1
+            0 <= at(statement(0).entry, next[k]) and at(statement(0).entry, next[k]) < 1
     } by {
         intro() {
             intro() {
                 have k == 0 by { deduce(0 <= k, k < 1); }
-                have at(entry, next[k]) == 0 by {
+                have at(statement(0).entry, next[k]) == 0 by {
                     rewrite(k, 0);
                     close();
                 }
-                have 0 <= at(entry, next[k]) by {
-                    rewrite(at(entry, next[k]), 0);
+                have 0 <= at(statement(0).entry, next[k]) by {
+                    rewrite(at(statement(0).entry, next[k]), 0);
                     close();
                 }
-                have at(entry, next[k]) < 1 by {
-                    rewrite(at(entry, next[k]), 0);
+                have at(statement(0).entry, next[k]) < 1 by {
+                    rewrite(at(statement(0).entry, next[k]), 0);
                     close();
                 }
                 close();
             }
         }
     }
-    have at(entry, viewable(next[0..1]));
+    have at(statement(0).entry, viewable(next[0..1]));
     have viewable(next[0..1]) by { observe(next[0..1]); }
     have 0 <= 0;
     have 0 < 1;
     have 1 <= 1073741823;
     have 0 <= 1 - 0;
     have 1 - 0 <= 1073741823;
-    apply(walk_frame(at(entry, next), next, 1, 0, Nat::Succ(Nat::Zero)));
-    have at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
+    apply(walk_frame(at(statement(0).entry, next), next, 1, 0, Nat::Succ(Nat::Zero)));
+    have at(statement(0).entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
     have walk(next, 0, Nat::Succ(Nat::Zero)) == 0 by {
         deduce(
-            at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0,
-            walk(at(entry, next), 0, Nat::Succ(Nat::Zero))
+            at(statement(0).entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0,
+            walk(at(statement(0).entry, next), 0, Nat::Succ(Nat::Zero))
                 == walk(next, 0, Nat::Succ(Nat::Zero))
         );
     }

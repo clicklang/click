@@ -18,9 +18,8 @@ int32 bump(int32* p) {
     requires p[0] < 2147483647;
     ensures p[0] == old(p[0]) + 1;
 } by {
-    mark before_write;
     step();
-    have p[0] == at(before_write, p[0]) + 1;
+    have p[0] == at(statement(0).entry, p[0]) + 1;
 }
 ```
 

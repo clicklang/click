@@ -91,7 +91,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
             have end <= arena->capacity;
             have 0 <= i;
             have i < arena->capacity;
-            mark opened;
+            let opened = statement(1).statement(0).entry;
             have contains(memory(*arena), memory(arena->occupied)) by { close(); }
             have separate(memory(arena->occupied), memory(arena->occupied[i])) by {
                 apply(selected_array_cell(memory(*arena), memory(arena->occupied),

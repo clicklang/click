@@ -24,12 +24,11 @@ int32 dec(int32 n) {
     requires n == 1;
     ensures result == old(n) - 1;
 } by {
-    mark start;
     step();
     have n == 0;
     have old(n) == 1;
     have at(function.entry, n) == 1;
-    have at(start, n) == 1;
+    have at(statement(0).entry, n) == 1;
     have at(region(0).entry, n) == 1;
     step();
     close();

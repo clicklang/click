@@ -55,14 +55,13 @@ Square::Square(int32 s) {
 } by {
     step();
     have this->base.tag == 7 by close();
-    mark before_side;
     step();
     have separate(region(1).footprint, memory(this->base.tag)) by close();
-    have this->base.tag == at(before_side, this->base.tag) by {
+    have this->base.tag == at(region(1).entry, this->base.tag) by {
         preserve(memory(this->base.tag), region(1));
     }
     have this->base.tag == 7 by {
-        rewrite(this->base.tag, at(before_side, this->base.tag));
+        rewrite(this->base.tag, at(region(1).entry, this->base.tag));
         close();
     }
     step_until(function.exit);

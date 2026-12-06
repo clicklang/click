@@ -15,7 +15,6 @@ void change(int32* p, int32* q) {
     requires separate(memory(*p), memory(*q));
     ensures defined(*p);
 } by {
-    mark before;
     step();
     have separate(statement(0).footprint, memory(*p)) by {
         deduce(separate(memory(*p), memory(*q)));

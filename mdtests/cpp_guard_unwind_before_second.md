@@ -88,7 +88,6 @@ int32 guarded_before_second(
             have first.pointer == &first_cell;
             have first.saved == old(first_cell);
             step();
-            mark before_second_destructor;
             step();
             have second_cell == old(second_cell);
             have separate(memory(first), memory(second_cell)) by { close(); }
@@ -101,11 +100,11 @@ int32 guarded_before_second(
                 memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell)
             ) by { close(); }
             have separate(memory(first.pointer), call(4).footprint) by { close(); }
-            have first.pointer == at(before_second_destructor, first.pointer) by {
+            have first.pointer == at(call(4).entry, first.pointer) by {
                 preserve(memory(first.pointer), call(4));
             }
             have separate(memory((first as (int32 *))[2..3]), call(4).footprint) by { close(); }
-            have first.saved == at(before_second_destructor, first.saved) by {
+            have first.saved == at(call(4).entry, first.saved) by {
                 preserve(memory((first as (int32 *))[2..3]), call(4));
             }
             step_until(function.exit);
