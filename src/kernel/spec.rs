@@ -7764,7 +7764,10 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         } else if body_type == ProgramType::Bool {
                             value.common_operand()
                         } else {
-                            return Err(ExecutionLimit::Paths);
+                            return Err(ExecutionLimit::UnsupportedMatchArmResult {
+                                pointer: body_type.pointee_type().is_some()
+                                    || matches!(body_type, ProgramType::FunctionPointer(_)),
+                            });
                         };
                         lowered_arms.push(crate::kernel::KernelMatchArm::import(
                             &mut KernelTermImport::default(),

@@ -8745,6 +8745,13 @@ pub enum ExecutionLimit {
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
     SymbolicPointerConditional,
+    /// A `match` over a value that is not yet a constructor, whose arms
+    /// produce a value the retained match term cannot carry: anything but a
+    /// machine integer, a float, a `Bool` or a type parameter. `pointer`
+    /// says whether that value is a pointer, the case readers meet.
+    UnsupportedMatchArmResult {
+        pointer: bool,
+    },
     /// A conjunction whose right side owes evaluation domains read under
     /// more than [`GUARDED_CONJUNCTION_LIMIT`] earlier conjuncts. Each such
     /// domain carries its whole guard, so a longer chain is refused rather
@@ -8834,6 +8841,12 @@ impl ExecutionLimit {
             Self::MixedBoolArms => "a conditional with an integer and a `Bool` arm".to_string(),
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
+            }
+            Self::UnsupportedMatchArmResult { pointer: true } => {
+                "a `match` whose arms produce a pointer".to_string()
+            }
+            Self::UnsupportedMatchArmResult { pointer: false } => {
+                "a `match` whose arms produce a value of an unsupported type".to_string()
             }
             Self::GuardedConjunctionTooLong => format!(
                 "a conjunction guarding evaluation domains by more than {GUARDED_CONJUNCTION_LIMIT} conjuncts"
