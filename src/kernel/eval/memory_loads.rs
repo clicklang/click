@@ -1932,6 +1932,9 @@ fn evaluate_retained_memory_load_case(
         && pointer.has_symbolic_block()
         && allow_symbolic_external_load;
     let selected_through_alias = std::cell::Cell::new(false);
+    // A run slot only the facts select keeps the written read in any block:
+    // the read without the facts names that address too.
+    let selected_by_facts = std::cell::Cell::new(false);
     let mut alias_selected: Option<ExecutionValue> = None;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
@@ -2052,6 +2055,7 @@ fn evaluate_retained_memory_load_case(
             // they are visited in the whole map's order.
             let candidates = AliasCandidates::of_block(&pointer.base);
             let normalized = std::cell::OnceCell::new();
+            let normalized_without_facts = std::cell::OnceCell::new();
             let point = (reads_written_state
                 && !crate::kernel::assumptions::implicit_consulted_premises_capturing()
                 && !crate::kernel::assumptions::reasoning_interrupted())
@@ -2066,10 +2070,10 @@ fn evaluate_retained_memory_load_case(
             });
             // A cell is equal to the read only when it is without the facts:
             // one the facts equate is an alias case of the split below. A
-            // run's slot at an index the facts decide is still read here
-            // under them: a run is never split by slot, and that fold moves
-            // to checking separately. The scan visits every cell before the
-            // first run.
+            // run, which is never split by slot, names the read's slot only
+            // where that holds without the facts too; a slot the facts alone
+            // select enters as a side equation of the written read. The scan
+            // visits every cell before the first run.
             //
             // A later case of a split program read adds one disequality to
             // the fact-free set its earlier case scanned under. Over a
@@ -2110,26 +2114,32 @@ fn evaluate_retained_memory_load_case(
                     equal && !alias_cache.resolution_distinct(&pointer, stored_pointer, context)
                 },
                 |run| {
+                    use crate::kernel::reasoning::memory_resolution::{
+                        RunAccess, run_access, run_slots_equal_to_load,
+                    };
                     in_runs.set(true);
-                    let answer =
-                        crate::kernel::reasoning::memory_resolution::run_slots_equal_to_load(
-                            run,
-                            &pointer,
-                            &normalized,
-                            assumptions,
-                        );
-                    // A slot the read's own spelling reaches, at a shift or
-                    // an index of the run's base, is read directly; only a
-                    // read spelled over another base reaches it through an
-                    // alias. A slot the facts select by its index is a fold,
-                    // not an alias, and is decided separately.
-                    if !matches!(answer.0, SlotSet::Nothing)
-                        && matches!(
-                            crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
-                            crate::kernel::reasoning::memory_resolution::RunAccess::Other
-                        )
-                    {
+                    // The term reads a slot only where the read names it
+                    // without the facts (`split` holds the case conditions).
+                    // A slot the read's own spelling reaches, at a shift of
+                    // the run's base, is read directly; one a read spelled
+                    // over another base reaches is an alias, and the read
+                    // keeps its written address.
+                    let chosen =
+                        run_slots_equal_to_load(run, &pointer, &normalized_without_facts, split);
+                    if !matches!(chosen.0, SlotSet::Nothing) {
+                        if matches!(run_access(run, &pointer), RunAccess::Other) {
+                            selected_through_alias.set(true);
+                        }
+                        return chosen;
+                    }
+                    // A slot only the facts select (an index they fix to a
+                    // constant, or an alias they state) does not choose the
+                    // term either: the read keeps its written address and
+                    // the slot's value enters as a side equation.
+                    let answer = run_slots_equal_to_load(run, &pointer, &normalized, assumptions);
+                    if !matches!(answer.0, SlotSet::Nothing) {
                         selected_through_alias.set(true);
+                        selected_by_facts.set(true);
                     }
                     answer
                 },
@@ -2146,10 +2156,28 @@ fn evaluate_retained_memory_load_case(
         let keeps_written_type = value_type.pointee_type().is_some()
             || MachineIntegerType::from_program_type(value_type)
                 .is_some_and(|format| format.format().bits() < 64);
-        if selected_through_alias.get() && keeps_written_cell && keeps_written_type {
+        // DEFECT, waiting on the pointer work: a pointer slot the facts alone
+        // select that holds a string-literal pointer still takes the slot's
+        // value, so the facts choose the term. A contract that sizes a string
+        // (`cstr_at` in `string_literal_instance_values`) reads the literal
+        // from its argument's written address and does not follow the side
+        // equation to it; `string_get_size` prints such a table entry. This
+        // exception goes once that lookup follows a proven equality.
+        let folds_string_literal = selected_by_facts.get()
+            && value.pointer().is_some_and(|pointer| {
+                matches!(pointer.address().base, AddressBase::StringLiteral { .. })
+            });
+        let keeps_written_cell =
+            keeps_written_cell || (selected_by_facts.get() && purpose != LoadPurpose::Logical);
+        if selected_through_alias.get()
+            && keeps_written_cell
+            && keeps_written_type
+            && !folds_string_literal
+        {
             // Facts reached this cell through an alias of the written
-            // address. The read stays at the written address, and the
-            // cell's value enters as a side equation below.
+            // address, or by an index they fix. The read stays at the
+            // written address, and the cell's value enters as a side
+            // equation below.
             alias_selected = Some(value);
         } else if let Some(value) = canonicalized_pointer_value_from_int_cell(
             &pointer,
@@ -2458,7 +2486,7 @@ fn evaluate_retained_memory_load_case(
     // not choose the term: the read keeps the symbolic read below, and the
     // run's load enters as its side equation. A specification read denotes
     // the value and takes the run's load itself.
-    let mut run_selected = None;
+    let mut run_selected = alias_selected.take();
     if let Some(value) = symbolic_index_run_load(
         &memory,
         &pointer,
@@ -10572,10 +10600,10 @@ mod tests {
                 StoredConditionTerm::address_equal(&alias.clone(), &owner.offset_by_bytes(12)),
                 true,
             );
-        // The indexed read reaches its slot by its own index; the alias
-        // reaches it only through the facts, so it keeps its written address
-        // and the slot's 7 enters as a read equation.
-        for (pointer, folds) in [(indexed, true), (alias, false)] {
+        // The indexed read reaches its slot only through a fact fixing its
+        // index, and the alias only through a stated equality, so each keeps
+        // its written address and the slot's 7 enters as a read equation.
+        for pointer in [indexed, alias] {
             assert!(memory.known_retained_value(&pointer).is_none());
             let paths = evaluate_memory_load_paths(
                 &memory,
@@ -10592,17 +10620,13 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("expected one scalar program read: {paths:?}");
             };
-            if folds {
-                assert_eq!(path.outcome, ExpressionOutcome::Value(int32(7)));
-            } else {
-                assert_ne!(path.outcome, ExpressionOutcome::Value(int32(7)));
-                assert!(
-                    path.facts
-                        .iter()
-                        .any(ExecutionPureFact::is_logical_read_equation),
-                    "the slot must enter as a read equation"
-                );
-            }
+            assert_ne!(path.outcome, ExpressionOutcome::Value(int32(7)));
+            assert!(
+                path.facts
+                    .iter()
+                    .any(ExecutionPureFact::is_logical_read_equation),
+                "the slot must enter as a read equation"
+            )
         }
     }
 

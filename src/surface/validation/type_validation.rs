@@ -449,7 +449,14 @@ fn validate_scoped_integer_proposition_one(
                     );
             let has_lambda = contains_scoped_expression_shape(left, ScopedExpressionShape::Lambda)
                 || contains_scoped_expression_shape(right, ScopedExpressionShape::Lambda);
+            // The kind scan gives a conditional with a C-valued branch no
+            // kind, so it cannot tell an Integer branch beside a C one;
+            // the scoped pass types each branch and refuses that mix.
+            let has_untyped_conditional = (left_kind.is_none() || right_kind.is_none())
+                && (contains_scoped_expression_shape(left, ScopedExpressionShape::Conditional)
+                    || contains_scoped_expression_shape(right, ScopedExpressionShape::Conditional));
             if !has_lambda
+                && (!has_untyped_conditional || has_algebraic_match)
                 && (!has_range_fold || has_algebraic_match)
                 && (!check_operands || has_algebraic_match)
             {
@@ -887,6 +894,7 @@ enum ScopedExpressionShape {
     Lambda,
     RangeFold,
     AlgebraicMatch,
+    Conditional,
 }
 
 fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpressionShape) -> bool {
@@ -983,7 +991,8 @@ fn contains_scoped_expression_shape(expression: &SyntaxTerm, shape: ScopedExpres
             else_branch,
             ..
         } => {
-            contains_scoped_expression_shape(then_branch, shape)
+            shape == ScopedExpressionShape::Conditional
+                || contains_scoped_expression_shape(then_branch, shape)
                 || contains_scoped_expression_shape(else_branch, shape)
         }
         SyntaxTerm::Let { value, body, .. } => {

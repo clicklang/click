@@ -957,6 +957,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             branch_join_target: None,
             retained_states: None,
             loop_records: None,
+            reads_retired_instances: false,
         };
         let Some(body) = definition.body() else {
             continue;
@@ -1137,6 +1138,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     let all_predicates = spec_definitions
         .predicates
@@ -1236,6 +1238,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     let all_predicates = spec_definitions
         .predicates
@@ -1772,6 +1775,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2325,6 +2329,7 @@ fn annotate_function(
         branch_join_target: None,
         retained_states: None,
         loop_records: record_loops.then(Vec::new),
+        reads_retired_instances: false,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2673,6 +2678,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
         loop_records: None,
+        reads_retired_instances: false,
     };
     // The fact was elaborated where it is written, at the branch, so its C
     // locals are typed from the names in scope there.
@@ -2743,6 +2749,7 @@ fn fixed_state_elaboration<'a>(
         inherits_resource_derived_frame: false,
         retained_states: Some(retained_states),
         loop_records: None,
+        reads_retired_instances: true,
     };
     // The proof's current locals are fixed values in every context: a name a
     // state or the entry does not bind keeps its current value, as the
@@ -3289,6 +3296,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     // The requirement is elaborated once, binder bodies included, before
     // it is lowered, from the function's declarations alone, as its
@@ -3375,7 +3383,127 @@ pub(in crate::surface) fn elaborate_contract_range_types(
                     }),
             ),
         );
+        elaborate_region_range_types(block, function, definitions);
     }
+}
+
+/// Elaborate the plain ranges of each loop or proof region's resource
+/// clauses where the region is entered, with the C names in scope there, as
+/// its invariants are elaborated (`elaborate_loop_invariants`).
+fn elaborate_region_range_types(
+    block: &mut FunctionBlock,
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+) {
+    if block
+        .structural_clauses
+        .iter()
+        .all(|clause| clause.resources().is_empty())
+    {
+        return;
+    }
+    let layout = match function.prelowered_kernel_function() {
+        Some(_) => None,
+        None => SourceExecutionLayout::for_function(function).ok(),
+    };
+    let mut clauses = block.structural_clauses.to_vec();
+    for clause in &mut clauses {
+        elaborate_structural_clause_range_types(clause, layout.as_ref(), function, definitions);
+    }
+    block.structural_clauses = clauses.into();
+}
+
+/// Elaborate the plain ranges of `clause`'s declared resources in the scope
+/// of the region it is bound to, so each range carries the element type of
+/// its base. A loop clause names the locals in scope at that loop's head.
+pub(in crate::surface) fn elaborate_structural_clause_range_types(
+    clause: &mut StructuralClause,
+    layout: Option<&SourceExecutionLayout>,
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+) {
+    if clause.resources().is_empty() {
+        return;
+    }
+    let bindings = layout.and_then(|layout| {
+        let entry = layout.execution_region_entry(*clause.region()).ok()?;
+        layout.site(entry)?.source_bindings()
+    });
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = bindings.cloned();
+    declarations.statement_declarations = None;
+    let context = match clause.region() {
+        CodeRegion::Loop(loop_index) => SpecElaborationContext::for_loop_invariant(*loop_index),
+        _ => SpecElaborationContext::default(),
+    };
+    let values = PersistentBinderMap::default();
+    let scope = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &context.integer_values,
+        algebraic_values: &context.algebraic_values,
+        values: &values,
+        contract_result_in_scope: false,
+        contract_exception_type: None,
+        retained_states: None,
+        point: None,
+        current_state: None,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states: None,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&scope);
+    for resource in &mut clause.resources {
+        for_each_clause_segment(resource, &mut |segment| {
+            elaborate_range_type(&elaborator, segment, &typing)
+        });
+    }
+}
+
+/// Elaborate the plain ranges of a proof script's resource clause at its
+/// position in `function`, as `elaborate_proof_clause` elaborates a proof
+/// proposition there: the C names in scope are `scope`, and locals take
+/// their types from `current_state` where the proof has one.
+pub(in crate::surface) fn elaborate_proof_resource_range_types(
+    resource: &mut ResourceClause,
+    function: &crate::languages::interface::ImportedFunction,
+    scope: Option<&syntax::CSourceBindings>,
+    result_in_scope: bool,
+    retained_states: Option<&RecordedStates>,
+    current_state: Option<&ExecutionState>,
+    definitions: SpecDefinitions<'_>,
+) {
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = scope.cloned();
+    declarations.statement_declarations = None;
+    let integer_values = PersistentBinderMap::default();
+    let algebraic_values = PersistentBinderMap::default();
+    let values = PersistentBinderMap::default();
+    let declared = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &integer_values,
+        algebraic_values: &algebraic_values,
+        values: &values,
+        contract_result_in_scope: result_in_scope,
+        contract_exception_type: None,
+        retained_states,
+        point: None,
+        current_state,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&declared);
+    for_each_clause_segment(resource, &mut |segment| {
+        elaborate_range_type(&elaborator, segment, &typing)
+    });
 }
 
 /// Elaborate the plain ranges of each theorem's clauses and each resource
@@ -3569,7 +3697,8 @@ fn for_each_clause_segment(
         | ResourceClause::Quantified { resource, .. } => for_each_clause_segment(resource, visit),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => visit(segment),
         ResourceClause::MemoryAggregate { segments, .. } => segments.iter_mut().for_each(visit),
-        ResourceClause::Declared { .. } | ResourceClause::Iterated(_) => {}
+        ResourceClause::Iterated(clause) => visit(&mut clause.element),
+        ResourceClause::Declared { .. } => {}
     }
 }
 
@@ -3658,6 +3787,7 @@ fn function_contract_summary_with_source(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     // Each clause is elaborated once, from the function's declarations,
     // before it is lowered.
@@ -4408,6 +4538,13 @@ struct AnnotationLowerer<'a> {
     /// The states a proof recorded at program points and marks, when the
     /// proposition is stated inside a proof.
     retained_states: Option<&'a RecordedStates>,
+    /// Whether a bare `X.f` that the current state no longer holds reads the
+    /// value `X` last held before this path retired it. Only fixed-state
+    /// proof clauses (`elaborate_fixed_state_*`) set it: a proof term names
+    /// a value regardless of fold, unfold or consumption. Contracts, loop
+    /// invariants and branch interface facts keep held-only reads, so a
+    /// callee can't certify a field of an instance it gave away.
+    reads_retired_instances: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -6980,7 +7117,47 @@ impl AnnotationLowerer<'_> {
                 )
             });
         }
-        Ok(None)
+        Ok(self.retired_bare_resource_field(identity, access, environment))
+    }
+
+    /// The value a bare `X.f` in a fixed-state proof clause reads when the
+    /// current state no longer holds `X` but this path retired it: the value
+    /// `X` last held. Otherwise `None`, and the read stays the held-only
+    /// projection. One held lookup and one retired lookup; the term depends
+    /// only on which instances the state holds or retired, never on facts.
+    fn retired_bare_resource_field(
+        &self,
+        identity: crate::kernel::InstanceRef,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Option<AlgebraicValue> {
+        if !self.reads_retired_instances
+            || environment.at_function_entry
+            || access.point_scope != crate::surface::PointScope::Lexical
+            || !access.children.is_empty()
+            || access.field_index == crate::kernel::ResourceFieldProjection::WITNESS
+        {
+            return None;
+        }
+        let current = self.local_type_state?;
+        let projected_name = access.projected_name();
+        if current
+            .projected_resource_field(
+                identity,
+                &access.children,
+                access.field_index,
+                projected_name.as_deref(),
+            )
+            .is_some()
+        {
+            return None;
+        }
+        let instance = current.retired_resource_instance(identity)?;
+        crate::kernel::record_transport_field(instance, access.field_index);
+        instance
+            .fields()
+            .get(access.field_index)
+            .map(crate::kernel::ResourceFieldValue::into_native)
     }
 
     /// The instance and field index `at(point, name.field)` reads in the

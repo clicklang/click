@@ -3395,6 +3395,37 @@ mod tests {
         );
     }
 
+    /// A pointer loaded in a later session is that session's address, even
+    /// while an earlier session's address for the same point sequence and
+    /// cell is alive. Both loads hash alike, since a point hashes by its
+    /// sequence alone, but they name points of different sessions; when they
+    /// compared equal, the process-wide term interner handed the later
+    /// session the earlier term, whose point is in no table the later session
+    /// holds.
+    #[test]
+    fn a_later_sessions_loaded_pointer_is_not_an_earlier_sessions() {
+        let loaded = || {
+            let start = ExecutionState::new()
+                .with_memory(SymbolicMemory::new().with_block("local:slot", 4));
+            let point = stored(&start, 7).program_point().for_exact_read();
+            Load::at(point, &slot())
+        };
+        let earlier = {
+            let _session = crate::kernel::VerificationSession::enter();
+            loaded()
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let later = loaded();
+        assert_eq!(later.id(), earlier.id(), "both sessions fill one slot");
+        assert_ne!(
+            later.address(),
+            earlier.address(),
+            "a later session's loaded pointer is an earlier session's address"
+        );
+        assert_eq!(Load::at(later.point().clone(), &slot()), later);
+    }
+
     /// A point's `Debug` names the point, not the path behind it: formatting
     /// a point after many joins stays as short as formatting the first one.
     /// A derived `Debug` walked every predecessor and memory, unshared, and
