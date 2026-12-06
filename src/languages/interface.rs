@@ -749,6 +749,12 @@ impl GlobalDeclarations {
         self.0.array_elements.get(name).copied()
     }
 
+    /// Whether `name` is a global or static aggregate: a struct, or an
+    /// array whose elements are structs or arrays.
+    pub(crate) fn is_aggregate(&self, name: &crate::kernel::BindingName) -> bool {
+        self.0.aggregates.contains(name)
+    }
+
     /// Whether `name` is a global or static object of any type: a scalar,
     /// an array, a struct, or an array of structs.
     pub(crate) fn declares(&self, name: &crate::kernel::BindingName) -> bool {

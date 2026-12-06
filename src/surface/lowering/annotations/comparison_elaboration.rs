@@ -3544,6 +3544,12 @@ impl Elaborator<'_> {
                     message: integer_binding_as_c_value(&name),
                 },
                 None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
+                // A global or static aggregate, such as an array of
+                // structs, is read as a `uint8` pointer to its storage.
+                None if self.declarations.is_global_aggregate(&name) => SurfaceTerm::Name {
+                    name,
+                    ty: LeafType::Program(ProgramType::UInt8Pointer),
+                },
                 None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),

@@ -587,6 +587,15 @@ impl Declarations<'_> {
                 .is_some_and(|globals| globals.declares(&name))
     }
 
+    /// Whether `name` is a global or static aggregate, which a C name reads
+    /// as a `uint8` pointer to its storage, as evaluation reads any
+    /// aggregate object.
+    pub(super) fn is_global_aggregate(&self, name: &str) -> bool {
+        self.global_declarations
+            .as_ref()
+            .is_some_and(|globals| globals.is_aggregate(&name.into()))
+    }
+
     pub(super) fn global_object_type(
         &self,
         name: &crate::kernel::BindingName,

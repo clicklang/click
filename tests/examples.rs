@@ -1596,11 +1596,12 @@ fn example_name(examples: &Path, directory: &Path) -> String {
 /// Examples whose clauses, written or raised from facts, elaborate with
 /// no `Untyped` part (`instrumentation::collect_untyped_clauses`), the
 /// census that tracks removing that form. A Rust reference `byte: &u8`
-/// read as `byte[0]` steps by its declared pointee.
+/// read as `byte[0]` steps by its declared pointee. A global array of
+/// structs, as `load<int32>(counters)` reads it, is a `uint8` pointer.
 #[test]
 fn example_clauses_elaborate_without_untyped_parts() {
     let examples_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
-    for name in ["rust-iter-references"] {
+    for name in ["rust-iter-references", "multifile-registry"] {
         let project = examples_dir.join(name);
         let (outcome, untyped) = limits::spawn(
             "example untyped census",
