@@ -96,7 +96,8 @@ pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
             | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
             KernelTermNode::MachineLiteral(_)
             | KernelTermNode::ThreadHandle(_)
-            | KernelTermNode::ApplicationCount(_) => {}
+            | KernelTermNode::ApplicationCount(_)
+            | KernelTermNode::IntegerToMachine { .. } => {}
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}
@@ -108,6 +109,7 @@ pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
                     | WrittenWordSlot::Read(..)
                     | WrittenWordSlot::Binary(..)
                     | WrittenWordSlot::Address(..)
+                    | WrittenWordSlot::IntegerConversion(..)
                     | WrittenWordSlot::Count(..),
                 ) => {}
                 Some(WrittenWordSlot::MixedCall(_))

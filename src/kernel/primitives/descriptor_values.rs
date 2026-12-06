@@ -399,6 +399,12 @@ impl RetainedUInt64 {
             source = *from;
             child = value;
         }
+        if let OldMachineTerm::IntegerToMachine { destination, .. } = child {
+            return *destination == source;
+        }
+        if matches!(child, OldMachineTerm::IntegerAddress(..)) {
+            return source.format().bits() == 64;
+        }
         if let OldMachineTerm::MemoryLoad(point, _, kind) = child {
             return point.point().read_version_id().is_some()
                 && (LoadKind::of_type(source.program_type()) == Some(*kind)
@@ -517,6 +523,21 @@ impl RetainedUInt64 {
         }
         if matches!(word, OldMachineTerm::MemoryLoad(..)) {
             return Self::from_read(WrittenMachineRead::from_word(word).ok()?).ok();
+        }
+        if let OldMachineTerm::Cast {
+            spelling,
+            from,
+            to,
+            value,
+        } = &word
+            && to.format().bits() == 64
+            && let Some(leaf @ (WrittenOperandLeaf::Variable(_) | WrittenOperandLeaf::Literal(_))) =
+                WrittenOperandLeaf::from_word(value)
+            && Self::accepts_exact_leaf(&leaf)
+        {
+            let operand = KernelTerm::owned_written_machine_operand(*from, value.as_ref().clone());
+            let root = KernelTerm::machine_cast_shared(*spelling, *from, *to, operand);
+            return Self::from_operator_result(root).ok();
         }
         match &word {
             OldMachineTerm::RetainedBinary { format, .. } if format.format().bits() == 64 => {}

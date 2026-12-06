@@ -218,6 +218,7 @@ enum ExactLeaf {
     Call(ExactCallKey),
     MixedCall(ExactMixedCallKey),
     Arithmetic(RetainedArithmeticWord),
+    Scalar(Box<ExactWrittenKey<'static>>),
 }
 
 impl ExactLeaf {
@@ -228,6 +229,7 @@ impl ExactLeaf {
             Self::Call(key) => key.rank(),
             Self::MixedCall(_) => MIXED_CALL_RANK,
             Self::Arithmetic(word) => word.rank(),
+            Self::Scalar(atom) => atom.rank(),
         }
     }
 
@@ -238,6 +240,7 @@ impl ExactLeaf {
             (Self::Call(left), Self::Call(right)) => left.compare(right),
             (Self::MixedCall(left), Self::MixedCall(right)) => left.cmp(right),
             (Self::Arithmetic(left), Self::Arithmetic(right)) => left.cmp(right),
+            (Self::Scalar(left), Self::Scalar(right)) => left.cmp(right),
             _ => self.rank().cmp(&other.rank()),
         }
     }
@@ -249,6 +252,7 @@ impl ExactLeaf {
             Self::Call(call) => call.hash(state),
             Self::MixedCall(call) => call.hash(state),
             Self::Arithmetic(word) => word.hash(state),
+            Self::Scalar(atom) => atom.hash(state),
         }
     }
 
@@ -274,6 +278,12 @@ impl ExactLeaf {
                     .ok()
                     .map(Self::Arithmetic)
             }
+            OldMachineTerm::IntegerAddress(address, _) => Some(Self::Scalar(Box::new(
+                ExactWrittenKey::ProjectedAddress(address.as_ref().clone()),
+            ))),
+            OldMachineTerm::IntegerToMachine { value, destination } => Some(Self::Scalar(
+                Box::new(ExactWrittenKey::IntegerConversion(value.clone(), *destination)),
+            )),
             word => WrittenOperandLeaf::from_word(word).map(Self::Word),
         }
     }
@@ -314,6 +324,9 @@ impl ExactCastKey {
                     RetainedArithmeticWord::from_cast_source(operation.operator_root()).ok()?,
                 )
             }
+            WrittenCompoundPart::Leaf(
+                slot @ (WrittenWordSlot::Address(..) | WrittenWordSlot::IntegerConversion(..)),
+            ) => ExactLeaf::Scalar(Box::new(owned_atom_from_slot(slot)?)),
             WrittenCompoundPart::Leaf(WrittenWordSlot::Produced(producer)) => {
                 ExactLeaf::Arithmetic(
                     RetainedArithmeticWord::from_cast_source(producer.root()?.clone()).ok()?,
@@ -427,6 +440,12 @@ pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWritte
         WrittenWordSlot::MixedCall(call) => {
             ExactMixedCallKey::for_slots(call).map(ExactWrittenKey::MixedCall)
         }
+        WrittenWordSlot::Address(address, ..) => {
+            Some(ExactWrittenKey::ProjectedAddress(address.as_ref().clone()))
+        }
+        WrittenWordSlot::IntegerConversion(value, destination, _) => {
+            Some(ExactWrittenKey::IntegerConversion(value.clone(), *destination))
+        }
         WrittenWordSlot::FloatArithmetic(operation, _) => {
             Some(ExactWrittenKey::FloatArithmetic(operation.clone()))
         }
@@ -475,6 +494,12 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
         KernelTermNode::ThreadHandle(_) => {
             ExactWrittenKey::Word(WrittenOperandLeaf::Shared(SharedMachineLeaf(root.clone())))
         }
+        KernelTermNode::IntegerAddress { address, .. } => {
+            ExactWrittenKey::ProjectedAddress(address.written().ok()?.clone())
+        }
+        KernelTermNode::IntegerToMachine { destination, operand } => {
+            ExactWrittenKey::IntegerConversion(SharedIntegerTerm::from_root(operand.clone()), *destination)
+        }
         KernelTermNode::Call { name, arguments } => {
             ExactWrittenKey::MixedCall(ExactMixedCallKey::for_roots(name, arguments)?)
         }
@@ -495,6 +520,9 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
         ExactWrittenKey::Read(load, kind) => ExactLeaf::Read(load, kind),
         ExactWrittenKey::Call(key) => ExactLeaf::Call(key.into_owned()),
         ExactWrittenKey::MixedCall(call) => ExactLeaf::MixedCall(call),
+        atom @ (ExactWrittenKey::ProjectedAddress(_) | ExactWrittenKey::IntegerConversion(..)) => {
+            ExactLeaf::Scalar(Box::new(atom))
+        }
         ExactWrittenKey::Cast(key) => {
             casts.extend_from_slice(&key.casts);
             key.into_owned().leaf
