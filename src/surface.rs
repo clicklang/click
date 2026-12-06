@@ -5317,7 +5317,7 @@ impl RecordedStates {
         let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
         let index = *self.algebraic_call_results.get(&key)?;
         (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
-            .then_some(CodeRegionRef::Region(index))
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
     /// The call that returned the pointer at `pointer`'s address: one index
@@ -5356,11 +5356,25 @@ impl RecordedStates {
     }
 
     fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
-        first_recorded_call(&self.machine_call_results, value.clone(), |index| {
+        let region = first_recorded_call(&self.machine_call_results, value.clone(), |index| {
             self.call_results.get(&index).is_some_and(|result| {
                 same_recorded_machine_value(result, value.retained()) == Some(true)
             })
-        })
+        })?;
+        Some(self.source_call_region(region))
+    }
+
+    /// A recorded call's region as the source wrote it, by the call's
+    /// retained provenance: `statement(0).call(f, 0)`. A body without a
+    /// source path for the region keeps its numbered `region(N)`.
+    fn source_call_region(&self, region: CodeRegionRef) -> CodeRegionRef {
+        let CodeRegionRef::Region(index) = region else {
+            return region;
+        };
+        self.source_layout
+            .as_ref()
+            .and_then(|layout| layout.result_code_region(index))
+            .unwrap_or(region)
     }
 
     /// The declared type of the recorded call result that names `term`:
@@ -5369,13 +5383,21 @@ impl RecordedStates {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<ProgramType> {
-        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+        let CodeRegionRef::Region(index) = self.call_region_naming_integer(term)? else {
             return None;
         };
         Some(self.call_results.get(&index)?.value().program_type())
     }
 
     fn call_result_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<CodeRegionRef> {
+        Some(self.source_call_region(self.call_region_naming_integer(term)?))
+    }
+
+    /// The numbered region of the recorded call that returned `term`.
+    fn call_region_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
