@@ -8107,7 +8107,14 @@ fn synthesize_cell_place(
         value_type
     };
     let address = if value_type == ProgramType::UInt8 {
-        synthesize_observation_operand(address, ProgramType::UInt8Pointer)?
+        retype_pointer_arithmetic(
+            address,
+            ProgramType::UInt8Pointer,
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?
     } else {
         address
     };
@@ -11515,10 +11522,128 @@ fn synthesize_pointer_equality_address(
             | SyntaxTerm::Add(..)
             | SyntaxTerm::Subtract(..)
     ) {
-        synthesize_observation_operand(expression, program_type)
+        retype_pointer_arithmetic(
+            expression,
+            program_type,
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     } else {
         spelled_at_character_view(expression, program_type)
     }
+}
+
+/// `expression`, raised for `pointer`, written at `program_type`. An
+/// expression that reads no other point is cast whole,
+/// `(p + i) as (int32 *)`. The parser refuses a pointer cast of an operand
+/// that reads another point, so one that does is written from `pointer`'s
+/// undisplaced base, cast inside its own point, and the element index at
+/// `program_type`'s width: `old(p as (int32 *)) + i`. That index is the one
+/// whose scaled width reaches `pointer` from that base.
+fn retype_pointer_arithmetic(
+    expression: SyntaxTerm,
+    program_type: ProgramType,
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::surface::parser::cast_operand_reads_another_point;
+    use crate::surface::proof::raise_lower_audit::note_reason;
+    if !cast_operand_reads_another_point(&expression)
+        || matches!(expression, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    {
+        // `old(p + i)` and `at(x, p + i)` cast inside their point.
+        return synthesize_observation_operand(expression, program_type);
+    }
+    let width = program_type.pointee_type()?.byte_width();
+    let base_in_its_point = |base: &SyntaxTerm| {
+        !cast_operand_reads_another_point(base)
+            || matches!(base, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+    };
+    // A byte view of a sum whose every scaled term steps one byte: the sum,
+    // and each sum nested in its base, already steps bytes, so its innermost
+    // base cast to the view is the same pointer.
+    fn cast_innermost_base(
+        expression: &SyntaxTerm,
+        program_type: ProgramType,
+        base_in_its_point: &dyn Fn(&SyntaxTerm) -> bool,
+    ) -> Option<SyntaxTerm> {
+        match expression {
+            SyntaxTerm::Add(base, index) => Some(SyntaxTerm::Add(
+                Box::new(cast_innermost_base(base, program_type, base_in_its_point)?),
+                index.clone(),
+            )),
+            base if base_in_its_point(base) => {
+                synthesize_observation_operand(base.clone(), program_type)
+            }
+            _ => None,
+        }
+    }
+    if width == 1
+        && byte_stepped(&pointer.offset)
+        && matches!(expression, SyntaxTerm::Add(..))
+        && let Some(cast) = cast_innermost_base(&expression, program_type, &base_in_its_point)
+    {
+        return Some(cast);
+    }
+    let origin = pointer.with_offset(AddressOffset::constant(0));
+    let Some(index) = synthesis_element_index(pointer, &origin, width) else {
+        note_reason(|| {
+            let variant = |text: String| {
+                text.split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            format!(
+                "pointer arithmetic reading another point: no index of width {width} reaches it \
+                 from its base (base {}, offset {})",
+                variant(format!("{:?}", pointer.base)),
+                variant(format!("{:?}", pointer.offset))
+            )
+        });
+        return None;
+    };
+    let base =
+        synthesize_surface_pointer_expression(&origin, parameter_binding, state, bound_variables)?;
+    if !base_in_its_point(&base) {
+        note_reason(|| {
+            "pointer arithmetic reading another point: its base reads more than one point".into()
+        });
+        return None;
+    }
+    let index = pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?;
+    Some(SyntaxTerm::Add(
+        Box::new(synthesize_observation_operand(base, program_type)?),
+        Box::new(index),
+    ))
+}
+
+/// Whether `offset` has a scaled term and every one steps one byte, so no
+/// element width but one reaches it.
+fn byte_stepped(offset: &AddressOffset) -> bool {
+    fn walk(offset: &AddressOffset, scaled: &mut bool) -> bool {
+        match offset.view() {
+            OffsetView::Add(left, right) => walk(left, scaled) && walk(right, scaled),
+            OffsetView::Int32Scaled { byte_width, .. }
+            | OffsetView::Int64Scaled { byte_width, .. } => {
+                *scaled = true;
+                byte_width == 1
+            }
+            OffsetView::Constant(_) => true,
+            _ => false,
+        }
+    }
+    let mut scaled = false;
+    walk(offset, &mut scaled) && scaled
 }
 
 fn is_materialized_address(pointer: &Address) -> bool {
