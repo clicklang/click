@@ -1288,8 +1288,8 @@ constant-bounded universal, such as a `sorted(p, 3)` postcondition: the
 expanded proof spells one `have` per non-vacuous instance (typically using
 `intro`, `instantiate(...)`, and `close()` with any needed frame proofs),
 and `enumerate()` checks exactly those instances against the goal's own
-guard-derived ranges. A goal stated as a predicate call is unfolded to the
-body that binds the instances, and proof search proves nearest pairs
+guard-derived ranges. For a predicate goal, the closer opens a separate proof
+of the body that binds the instances. Proof search proves nearest pairs
 first so a wider span can cite its neighbours. Instances are lowered lazily: a missing instance stops `enumerate` before
 visiting the rest of the numeric range, and search also stops generating
 instances at its first failed proof. The finite-universal planner and its

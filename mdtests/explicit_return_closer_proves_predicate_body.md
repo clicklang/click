@@ -1,7 +1,7 @@
-# An explicit return closer keeps the unfolded predicate goal
+# An explicit return closer proves a predicate through its body
 
-The contract names the predicate, while the proof establishes its body.
-The local unfold must refine the current claim, so its closer sees the body.
+The local unfold adds the definition equivalence. The closer proves the body
+and uses that equivalence to establish the original predicate claim.
 
 ```c filename=echo.c
 int32 echo(int32 x) { return x; }
