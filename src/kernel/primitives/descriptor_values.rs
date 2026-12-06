@@ -377,6 +377,23 @@ impl RetainedUInt64 {
                 && (LoadKind::of_type(source.program_type()) == Some(*kind)
                     || kind.written_integer_format() == Some(source));
         }
+        // Pointer differences and other wide arithmetic can carry unsigned
+        // written bits through a signed 64-bit value and then cast back.
+        if source.format().bits() == 64
+            && matches!(
+                child,
+                OldMachineTerm::RetainedBinary {
+                    format: MachineIntegerType::UInt64,
+                    ..
+                }
+            )
+        {
+            let root = KernelTerm::owned_written_machine_operand(
+                MachineIntegerType::UInt64,
+                child.clone(),
+            );
+            return retained_arithmetic_word::has_written_arithmetic_children(&root);
+        }
         WrittenOperandLeaf::from_word(child).is_some_and(|leaf| Self::accepts_exact_leaf(&leaf))
     }
 
