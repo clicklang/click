@@ -3009,13 +3009,13 @@ impl Elaborator<'_> {
                 }),
             };
         }
-        // A cast of an application of a function that returns no C value is
-        // refused, as lowering refuses the application it casts.
+        // A cast of an operand with no C value, an Integer binder or an
+        // application of a function that returns none, is refused.
         if let SyntaxTerm::CUnary {
             operand,
             lowered: ProgramExpression::Cast { .. },
         } = &term
-            && let Some(message) = self.application_without_c_value(operand)
+            && let Some(message) = self.refusal_as_c_value(operand, typing)
         {
             return SurfaceTerm::Refused { message };
         }
@@ -3492,9 +3492,7 @@ impl Elaborator<'_> {
                 },
                 // An Integer binder has no C value.
                 None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
-                    message: format!(
-                        "Integer binding `{name}` is not valid in a C-valued expression"
-                    ),
+                    message: integer_binding_as_c_value(&name),
                 },
                 None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
@@ -3514,6 +3512,9 @@ impl Elaborator<'_> {
                 Some(ty) => SurfaceTerm::Name {
                     name,
                     ty: LeafType::Program(ty),
+                },
+                None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
+                    message: integer_binding_as_c_value(&name),
                 },
                 None if typing.binding_click_type(name.as_str()).is_none()
                     && !typing.binds_value(name.as_str())
@@ -5505,11 +5506,24 @@ impl Elaborator<'_> {
     /// The native Surface form of an operand on its own, as a native
     /// comparison's operand is elaborated: one that is an Integer, an
     /// algebraic value or a sequence has no native form here.
-    /// Lowering's refusal of `term` as a C value, when it applies a
-    /// non-generic Click function that returns none: past the checks
-    /// lowering makes first, a slice operation, a specialized callback and
-    /// the argument count.
-    fn application_without_c_value(&self, term: &SyntaxTerm) -> Option<String> {
+    /// The refusal of `term` as a C value: an Integer binder, or an
+    /// application of a non-generic Click function that returns none, past
+    /// the checks lowering makes first (a slice operation, a specialized
+    /// callback and the argument count).
+    fn refusal_as_c_value(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<String> {
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) = term
+        {
+            return typing
+                .is_integer_binding(name.as_str())
+                .then(|| integer_binding_as_c_value(name));
+        }
         let SyntaxTerm::Call { name, arguments } = term else {
             return None;
         };
@@ -5667,4 +5681,9 @@ impl Elaborator<'_> {
             right: Box::new(self.native_surface_term(*right, typing)),
         }
     }
+}
+
+/// The refusal of an Integer binder read as a C value, which has none.
+fn integer_binding_as_c_value(name: &str) -> String {
+    format!("Integer binding `{name}` is not valid in a C-valued expression")
 }
