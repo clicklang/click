@@ -114,6 +114,10 @@ pub(in crate::surface) struct SynthesisStructOwners {
     /// The function's struct layouts by tag: the fields a C name declared
     /// to point to one has.
     structs: crate::languages::c::syntax::DeclarationMap<crate::languages::interface::RecordLayout>,
+    /// The nominal layouts a native frontend prepared, by record name: a
+    /// symbolic layout's fields are found here by the layout's name.
+    prepared_record_layouts:
+        std::sync::Arc<BTreeMap<String, crate::languages::interface::RecordLayout>>,
     cast_parameters: BTreeMap<String, (String, crate::languages::interface::RecordLayout)>,
     callback_sources: std::sync::Arc<BTreeMap<crate::kernel::BindingName, syntax::CExpression>>,
     /// The function's global and static arrays by kernel and source name: the source name and
@@ -300,6 +304,7 @@ impl LocalStructLayoutScope {
             storage_fields,
             locals,
             structs: function.structs().clone(),
+            prepared_record_layouts: function.prepared_record_layouts().clone(),
             cast_parameters,
             callback_sources: function.callback_statement_sources().clone(),
             storage_arrays,
@@ -8078,6 +8083,15 @@ fn synthesize_cell_place(
     if let Some(field) = field.and_then(&spelled) {
         return Some(field);
     }
+    if let Some(field) = synthesize_symbolic_layout_field_load(
+        pointer,
+        value_type,
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
+        return Some(field);
+    }
     // A byte read of an element of a parameter or local `uint8` pointer is
     // spelled `p[k]`, as the C source reads it, with no byte view of the
     // address.
@@ -8130,6 +8144,87 @@ fn synthesize_cell_place(
         address
     };
     Some((synthesize_memory_load(address, load_type), load_type))
+}
+
+/// A read of a field of a symbolic-layout struct, `base->f`, through any
+/// pointer synthesis can spell. The field is named by the `offsetof(L, f)`
+/// term its address retains, and the base is the address before that term,
+/// raised by the pointer routes; the read lowers as the parser lowers the
+/// written `base->f`. A base no route spells leaves the read unraised.
+fn synthesize_symbolic_layout_field_load(
+    pointer: &Address,
+    value_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<(SyntaxTerm, ProgramType)> {
+    let (rest, layout, field_index) =
+        crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
+    let record = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        let owners = slot.borrow();
+        let owners = owners.as_ref()?;
+        owners
+            .structs
+            .get(layout.name())
+            .or_else(|| owners.prepared_record_layouts.get(layout.name()))
+            .filter(|record| record.symbolic_layout() == Some(layout))
+            .cloned()
+    })?;
+    let field_name = layout.field_name(field_index);
+    let field = record.field(field_name)?;
+    // An embedded aggregate or array field has no value of its own to read.
+    if field.struct_name().is_some() && !field.interface_type().is_pointer()
+        || field.union_name().is_some()
+        || field.array_element_width().is_some()
+    {
+        return None;
+    }
+    let declared = field.interface_type().to_kernel_type();
+    if !place_names_read_at(value_type, declared) {
+        return None;
+    }
+    let object = pointer.with_offset(rest.cloned().unwrap_or_else(|| AddressOffset::constant(0)));
+    let base =
+        synthesize_surface_pointer_expression(&object, parameter_binding, state, bound_variables)?;
+    let lowered_base = match &base {
+        SyntaxTerm::Old(inner)
+        | SyntaxTerm::Exact(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } => crate::surface::lowering::contract_expression_as_program_expression(inner),
+        _ => crate::surface::lowering::contract_expression_as_program_expression(&base),
+    }?;
+    let field_pointer =
+        crate::kernel::program_expression::pointer_offset_bytes(lowered_base, field.offset());
+    let field_pointer = if field.byte_width() == 0 {
+        field_pointer
+    } else {
+        ProgramExpression::Subobject {
+            pointer: Box::new(field_pointer),
+            width: field.byte_width(),
+        }
+    };
+    Some((
+        SyntaxTerm::Field {
+            pointee_struct: field
+                .struct_name()
+                .map(str::to_string)
+                .filter(|_| field.interface_type().is_pointer()),
+            base: Box::new(base),
+            field: field_name.into(),
+            field_type: Some(field.interface_type()),
+            lowered: ProgramExpression::TypedLoad {
+                pointer: Box::new(field_pointer),
+                value_type: declared,
+                volatile: false,
+                pointee_constant: field.pointee_is_constant(),
+                access_class: None,
+                source: Default::default(),
+            },
+            offset_bytes: field.offset(),
+        },
+        declared,
+    ))
 }
 
 /// The value field of a by-value struct parameter's input object at

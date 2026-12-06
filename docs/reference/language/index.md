@@ -4191,8 +4191,10 @@ assumption-free load equality relates them.
 `p[i]`, `h->next` or `*q`
 (`mdtests/an_exact_read_takes_a_field_or_a_dereference.md`). The read's type
 comes from the place.
-It reads an integer, `bool` or pointer cell; a pointer read's provenance and
-bounds owner are the same exact read. `exact` applies to the outermost read
+It reads an integer, `bool` or pointer cell, or a cell holding a value of a
+type parameter, such as a class template's `T` field `exact(this->head->value)`
+(`mdtests/cpp_an_exact_read_of_a_generic_field_is_its_value.md`); a pointer
+read's provenance and bounds owner are the same exact read. `exact` applies to the outermost read
 only: `exact(p[i]->next)` reads `->next` exactly through the ordinary read of
 `p[i]`, and `exact(exact(p[i])->next)` reads both exactly.
 
