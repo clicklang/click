@@ -711,11 +711,12 @@ fn memories_equal_by_derivation(
                     &right.pointer.offset,
                     assumptions,
                 )))
-                && program_values_proven_equal_for_memory_resolution(
-                    &left.value,
-                    &right.value,
-                    assumptions,
-                )
+                && (left.value == right.value
+                    || program_values_proven_equal_for_memory_resolution(
+                        left.value.native_for_equivalence(),
+                        right.value.native_for_equivalence(),
+                        assumptions,
+                    ))
         })
 }
 
