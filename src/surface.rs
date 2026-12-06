@@ -6784,7 +6784,7 @@ impl SpecElaborationContext {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Debug)]
 pub struct ContractSegment {
     state: ContractSegmentState,
     base: ProgramExpression,
@@ -6795,6 +6795,37 @@ pub struct ContractSegment {
     /// claim that they are initialized. The callee's proof starts with them
     /// unwritten; a produced range reaches the caller unwritten.
     uninitialized: bool,
+    /// The type of the cells a plain range steps through: the pointee of its
+    /// base's type, as the elaborator gives it from the declarations of the
+    /// function whose contract the range belongs to. `None` until that
+    /// elaboration runs, and for ranges whose cells another surface form
+    /// types (a field, a struct range, an object). Derived from the base, so
+    /// equality and hashing ignore it.
+    element_type: Option<ProgramType>,
+}
+
+impl PartialEq for ContractSegment {
+    fn eq(&self, other: &Self) -> bool {
+        self.state == other.state
+            && self.base == other.base
+            && self.start == other.start
+            && self.end == other.end
+            && self.surface == other.surface
+            && self.uninitialized == other.uninitialized
+    }
+}
+
+impl Eq for ContractSegment {}
+
+impl std::hash::Hash for ContractSegment {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.state.hash(state);
+        self.base.hash(state);
+        self.start.hash(state);
+        self.end.hash(state);
+        self.surface.hash(state);
+        self.uninitialized.hash(state);
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -6898,17 +6929,30 @@ impl ContractSegment {
             })
     }
 
-    pub(crate) fn field_element_width(&self) -> Option<u32> {
+    /// The width of the elements this range steps by, where its surface
+    /// form or the elaboration of its base gives one: a field's width, a
+    /// struct range's struct size, or the width of the cell type a plain
+    /// range's elaborated base points to.
+    pub(crate) fn stored_element_width(&self) -> Option<u32> {
         if self.spans_symbolic_object() {
             return Some(1);
         }
         match &self.surface {
             ContractSegmentSurface::Field { element_width, .. } => *element_width,
             ContractSegmentSurface::StructRange { layout, .. } => Some(layout.layout.size_bytes()),
-            ContractSegmentSurface::Range { .. }
-            | ContractSegmentSurface::Object(_)
-            | ContractSegmentSurface::ObjectPlace { .. } => None,
+            ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => None,
         }
+    }
+
+    /// The cell type elaboration gave a plain range's base, where it ran.
+    pub(crate) fn elaborated_element_type(&self) -> Option<ProgramType> {
+        self.element_type
+    }
+
+    /// This range with the cell type elaboration gave its base.
+    pub(in crate::surface) fn set_elaborated_element_type(&mut self, element_type: ProgramType) {
+        self.element_type = Some(element_type);
     }
 
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {

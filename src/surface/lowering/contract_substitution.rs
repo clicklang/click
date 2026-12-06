@@ -1738,6 +1738,7 @@ fn substitute_contract_segment(
         surface => surface.clone(),
     };
     Ok(ContractSegment {
+        element_type: segment.element_type,
         uninitialized: segment.uninitialized,
         state: segment.state,
         base: substitute_program_expression_in(&segment.base, substitutions)?,
@@ -2053,6 +2054,7 @@ pub(in crate::surface) fn apply_contract_lets_to_segment(
         surface => surface,
     };
     let segment = ContractSegment {
+        element_type: segment.element_type,
         uninitialized: segment.uninitialized,
         state: segment.state,
         base: substitute_program_expression(&segment.base, &substitutions)?,

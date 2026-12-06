@@ -3304,6 +3304,111 @@ fn resolved_function_block(
         })
 }
 
+/// Elaborate the base of every plain range in each function contract from
+/// that function's declarations, as its clauses are, and store the cell
+/// type the base points to on the range. Lowering reads the range's cells
+/// at that type wherever the range goes: entry seeding, the caller's
+/// obligation, and the range instantiated at a call.
+pub(in crate::surface) fn elaborate_contract_range_types(
+    file: &mut ClickFile,
+    functions: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+) {
+    let predicates = PredicateEnvironment::new(&[]);
+    let click_functions = ClickFunctionEnvironment::new(&[]);
+    let struct_sizes = file.struct_sizes.clone();
+    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
+    for block in file.function_blocks.iter_mut().chain(
+        file.tactic_definitions
+            .iter_mut()
+            .map(TacticDefinition::function_block_mut),
+    ) {
+        let Some((_, function)) = functions.get(&block.signature.name) else {
+            continue;
+        };
+        let elaborator = Elaborator::of_function(function, definitions);
+        let mut context = SpecElaborationContext::for_function_contract();
+        let declared = |context: &SpecElaborationContext, segment: &mut ContractSegment| {
+            let scope =
+                declared_scope::DeclaredScope::of_context(&elaborator.declarations, context, None);
+            elaborate_range_type(&elaborator, segment, &TypingEnvironment::in_scope(&scope));
+        };
+        for requirement in &mut block.requires {
+            match requirement {
+                Requirement::LoadableSegment { segment } => declared(&context, segment),
+                Requirement::Resource(clause) => {
+                    for_each_clause_segment(clause, &mut |segment| declared(&context, segment))
+                }
+                Requirement::Proposition(_) => {}
+            }
+        }
+        context.contract_result_in_scope = true;
+        for clause in &mut block.constructs {
+            for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
+        }
+        for ensure in block
+            .ensures
+            .iter_mut()
+            .chain(&mut block.exceptional_ensures)
+        {
+            if let Ensure::Resource(clause) = &mut ensure.ensure {
+                for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
+            }
+        }
+    }
+}
+
+/// Store on a plain range the type of the cells its elaborated base points
+/// to, when that is a scalar or pointer cell.
+fn elaborate_range_type(
+    elaborator: &Elaborator<'_>,
+    segment: &mut ContractSegment,
+    typing: &TypingEnvironment<'_>,
+) {
+    let ContractSegmentSurface::Range { base, .. } = &segment.surface else {
+        return;
+    };
+    if segment.spans_symbolic_object() {
+        return;
+    }
+    let Some(element_type) = elaborator.contract_pointer_element_type(base, typing) else {
+        return;
+    };
+    let cell = element_type.is_pointer()
+        || matches!(
+            element_type,
+            ProgramType::Int8
+                | ProgramType::Int16
+                | ProgramType::Int32
+                | ProgramType::Int64
+                | ProgramType::Int128
+                | ProgramType::UInt8
+                | ProgramType::UInt16
+                | ProgramType::UInt32
+                | ProgramType::UInt64
+                | ProgramType::UInt128
+                | ProgramType::Float32
+                | ProgramType::Float64
+        );
+    if cell {
+        segment.set_elaborated_element_type(element_type);
+    }
+}
+
+/// Every range a resource clause owns or views.
+fn for_each_clause_segment(
+    clause: &mut ResourceClause,
+    visit: &mut impl FnMut(&mut ContractSegment),
+) {
+    match clause {
+        ResourceClause::Conditional { resource, .. }
+        | ResourceClause::Named { resource, .. }
+        | ResourceClause::Quantified { resource, .. } => for_each_clause_segment(resource, visit),
+        ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => visit(segment),
+        ResourceClause::MemoryAggregate { segments, .. } => segments.iter_mut().for_each(visit),
+        ResourceClause::Declared { .. } | ResourceClause::Iterated(_) => {}
+    }
+}
+
 pub(in crate::surface) fn function_contract_summary(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
@@ -9050,7 +9155,7 @@ impl AnnotationLowerer<'_> {
         ) {
             return Ok(4);
         }
-        if let Some(width) = segment.field_element_width() {
+        if let Some(width) = segment.stored_element_width() {
             return Ok(width);
         }
         // Whole-object and field syntax has already lowered its storage

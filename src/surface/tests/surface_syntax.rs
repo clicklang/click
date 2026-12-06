@@ -888,6 +888,7 @@ fn parses_checked_signature_and_contract_clauses() {
         &[
             Requirement::LoadableSegment {
                 segment: ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Variable(("p".to_string()).into()),
@@ -901,6 +902,7 @@ fn parses_checked_signature_and_contract_clauses() {
                 },
             },
             Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("p".to_string()).into()),
@@ -2539,6 +2541,7 @@ fn parses_loadable_segment_syntax() {
         function.requires(),
         &[Requirement::LoadableSegment {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("p".to_string()).into()),
@@ -2593,6 +2596,7 @@ fn parses_loadable_segment_proposition() {
         &[
             Requirement::LoadableSegment {
                 segment: ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Add(
@@ -2813,6 +2817,7 @@ fn parses_pilot_struct_pointer_signature_and_field_load() {
         function.requires(),
         &[Requirement::LoadableSegment {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("obj".to_string()).into()),
@@ -3090,6 +3095,7 @@ fn parses_pilot_struct_field_owned_segment() {
     assert_eq!(
         segment,
         &ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: ProgramExpression::Variable(("obj".to_string()).into()),
@@ -3812,7 +3818,7 @@ fn resource_array_size_excludes_struct_padding() {
     };
     assert_eq!(segment.start, ProgramExpression::value(int32(0)));
     assert_eq!(segment.end, ProgramExpression::value(int32(3)));
-    assert_eq!(segment.field_element_width(), Some(1));
+    assert_eq!(segment.stored_element_width(), Some(1));
 }
 
 /// A resource owns a child resource with `owns`, the clause it uses for

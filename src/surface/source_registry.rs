@@ -739,6 +739,7 @@ mod tests {
         let requirements = vec![
             proposition("p"),
             Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("p".to_string()).into()),
@@ -816,6 +817,7 @@ mod tests {
                     right: SyntaxTerm::IntegerLiteral("0".to_string()),
                 }),
                 Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Variable(("p".to_string()).into()),
@@ -1071,6 +1073,7 @@ mod tests {
                     }),
                 )),
                 Requirement::Resource(ResourceClause::OwnMemory(ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Variable(("p".to_string()).into()),

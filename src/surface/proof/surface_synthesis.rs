@@ -556,6 +556,7 @@ fn synthesize_struct_loadable_segment(
             }
             return Some(SyntaxProposition::Loadable {
                 segment: ContractSegment {
+                    element_type: None,
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: owner.base,
@@ -585,6 +586,7 @@ fn synthesize_struct_loadable_segment(
         let end = ProgramExpression::value(int32(end));
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: cast.clone(),
@@ -2374,6 +2376,7 @@ fn synthesize_zero_based_loadable_segment(
     {
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: named.lowered,
@@ -2425,6 +2428,7 @@ fn synthesize_zero_based_loadable_segment(
     let surface_base = SyntaxTerm::ProgramExpression(semantic_base.clone());
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: semantic_base,
@@ -2483,6 +2487,7 @@ fn synthesize_wide_zero_based_loadable_segment(
     ));
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.lowered,
@@ -2594,6 +2599,7 @@ fn synthesize_exact_external_zero_based_byte_range(
     let start = ProgramExpression::value(int32(0));
     Ok(Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.clone(),
@@ -2684,6 +2690,7 @@ fn synthesize_named_range_loadable_segment(
         let end = raise(MachineOperandView::Shared(&end))?;
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: named.lowered,
@@ -2740,6 +2747,7 @@ fn synthesize_named_range_loadable_segment(
     )?)?;
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.lowered,
@@ -2844,6 +2852,7 @@ fn synthesize_external_symbolic_element_range(
         let end = ProgramExpression::value(int32(1));
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: semantic_base,
@@ -2873,6 +2882,7 @@ fn synthesize_external_symbolic_element_range(
     let named = ProgramExpression::Variable(surface_local_name(name));
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.clone(),
@@ -7359,6 +7369,7 @@ pub(super) fn synthesize_surface_resource_subject(
         });
     };
     Some(ResourceSubject::Memory(ContractSegment {
+        element_type: None,
         uninitialized: false,
         state: ContractSegmentState::Current,
         base: semantic_base,
@@ -7453,6 +7464,7 @@ fn synthesize_member_array_range(
             let end_surface =
                 synthesize_surface_bitvector(end, parameter_binding, state, bound_variables)?;
             return Some(ResourceSubject::Memory(ContractSegment {
+                element_type: None,
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: member,
@@ -7479,6 +7491,7 @@ fn synthesize_member_array_range(
         let zero = crate::kernel::program_expression::int32_literal(0);
         let one = crate::kernel::program_expression::int32_literal(1);
         return Some(ResourceSubject::Memory(ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: address.clone(),

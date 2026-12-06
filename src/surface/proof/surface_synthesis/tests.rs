@@ -1679,6 +1679,7 @@ fn full_external_guarded_range_surface() -> SyntaxProposition {
     let index = index_binder.reference();
     let quantified_range = SyntaxProposition::Loadable {
         segment: ContractSegment {
+            element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: ProgramExpression::Variable("bytes".into()),

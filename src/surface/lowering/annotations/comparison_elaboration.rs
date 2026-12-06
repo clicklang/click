@@ -4582,7 +4582,7 @@ impl Elaborator<'_> {
         ) {
             return Some(4);
         }
-        if let Some(width) = segment.field_element_width() {
+        if let Some(width) = segment.stored_element_width() {
             return Some(width);
         }
         if !matches!(segment.surface, Surface::Range { .. }) {
