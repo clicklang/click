@@ -3628,9 +3628,9 @@ fn expand_declared_resource_expression_children(
                 .map(recurse)
                 .collect::<Result<_, _>>()?,
         ),
-        SyntaxTerm::CUnary { operand, lowered } => SyntaxTerm::CUnary {
+        SyntaxTerm::CUnary { operand, op } => SyntaxTerm::CUnary {
             operand: Box::new(recurse(*operand)?),
-            lowered,
+            op,
         },
         SyntaxTerm::MemoryLoad {
             pointer,

@@ -551,23 +551,27 @@ impl Elaborator<'_> {
                 .interface_type()?
                 .pointee_type()
                 .map(InterfaceType::to_kernel_type),
-            SyntaxTerm::CUnary { operand, lowered } => match lowered {
-                ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
-                ProgramExpression::PointerOffsetBytes { .. } => {
+            SyntaxTerm::CUnary { operand, op } => match op {
+                CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
+                CUnaryOp::PointerOffsetBytes(_) => {
                     self.contract_pointer_element_type(operand, typing)
                 }
+                CUnaryOp::TypedLoad(shape) => typed_load_array_element_type(shape.value_type),
                 // `&e` points at a value of `e`'s type.
-                ProgramExpression::AddressOf(_) => self
-                    .program_expression_array_element_type(lowered, typing)
+                CUnaryOp::AddressOf { .. } => contract_expression_as_program_expression(expression)
+                    .and_then(|lowered| {
+                        self.program_expression_array_element_type(&lowered, typing)
+                    })
                     .or_else(|| {
-                        let place =
-                            crate::surface::contract_expression_as_program_expression(operand)?;
+                        let place = contract_expression_as_program_expression(operand)?;
                         self.program_expression_array_element_type(
                             &ProgramExpression::AddressOf(Box::new(place)),
                             typing,
                         )
                     }),
-                _ => self.program_expression_array_element_type(lowered, typing),
+                _ => contract_expression_as_program_expression(expression).and_then(|lowered| {
+                    self.program_expression_array_element_type(&lowered, typing)
+                }),
             },
             SyntaxTerm::ProgramBinding(name) => typing
                 .bound_array_element_type(name)
@@ -676,13 +680,16 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<&'static str> {
         let spelling = match operand {
-            SyntaxTerm::CUnary { operand, lowered } => self
-                .pointee_less_program_operand(lowered, typing)
-                .or_else(|| {
-                    matches!(lowered, ProgramExpression::PointerOffsetBytes { .. })
-                        .then(|| self.pointee_less_operand(operand, typing))
-                        .flatten()
-                }),
+            SyntaxTerm::CUnary { operand, op } => match op {
+                CUnaryOp::Cast(shape) => pointee_less_pointer_spelling(shape.target_type),
+                CUnaryOp::TypedLoad(shape) => pointee_less_pointer_spelling(shape.value_type),
+                CUnaryOp::PointerOffsetBytes(_) => {
+                    contract_expression_as_program_expression(operand)
+                        .and_then(|pointer| self.pointee_less_program_operand(&pointer, typing))
+                        .or_else(|| self.pointee_less_operand(operand, typing))
+                }
+                _ => None,
+            },
             SyntaxTerm::ProgramExpression(lowered) => {
                 self.pointee_less_program_operand(lowered, typing)
             }
@@ -816,14 +823,14 @@ impl Elaborator<'_> {
                 .pointee_type(),
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.pointee_type(),
-            SyntaxTerm::CUnary { operand, lowered } => match lowered {
-                ProgramExpression::Cast { target_type, .. } => target_type.pointee_type(),
-                ProgramExpression::PointerOffsetBytes { .. } => {
-                    self.pointee_element_type(operand, typing)
-                }
-                _ => self
-                    .declarations
-                    .program_expression_array_element_type(lowered, typing),
+            SyntaxTerm::CUnary { operand, op } => match op {
+                CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
+                CUnaryOp::PointerOffsetBytes(_) => self.pointee_element_type(operand, typing),
+                CUnaryOp::TypedLoad(shape) => typed_load_array_element_type(shape.value_type),
+                _ => contract_expression_as_program_expression(expression).and_then(|lowered| {
+                    self.declarations
+                        .program_expression_array_element_type(&lowered, typing)
+                }),
             },
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -912,14 +919,13 @@ impl Elaborator<'_> {
             _ => None,
         };
         let refused = match expression {
-            SyntaxTerm::CUnary { operand, lowered } => refused_program(lowered).or_else(|| {
-                matches!(
-                    lowered,
-                    ProgramExpression::Load(_) | ProgramExpression::Index(..)
-                )
-                .then(|| self.pointee_less_operand(operand, typing))
-                .flatten()
-            }),
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::Load,
+            } => contract_expression_as_program_expression(operand)
+                .and_then(|pointer| self.pointee_less_program_operand(&pointer, typing))
+                .or_else(|| self.pointee_less_operand(operand, typing)),
+            SyntaxTerm::CUnary { .. } => None,
             SyntaxTerm::ProgramExpression(lowered) => refused_program(lowered),
             SyntaxTerm::ArrayIndex { base, lowered, .. } => {
                 refused_program(lowered).or_else(|| self.pointee_less_operand(base, typing))
@@ -962,11 +968,32 @@ impl Elaborator<'_> {
                 &ProgramExpression::Variable((name.clone()).into()),
                 typing,
             ),
-            SyntaxTerm::CUnary { lowered, .. }
-            | SyntaxTerm::QualifiedC { lowered, .. }
+            SyntaxTerm::QualifiedC { lowered, .. }
             | SyntaxTerm::ProgramExpression(lowered)
             | SyntaxTerm::Field { lowered, .. } => {
                 self.program_expression_array_element_width(lowered, typing)
+            }
+            SyntaxTerm::CUnary { operand, op } => {
+                match contract_expression_as_program_expression(expression) {
+                    Some(lowered) => self.program_expression_array_element_width(&lowered, typing),
+                    // An operand with no C form, such as a pure value: the
+                    // operation's own type answers, or the operand's pointer
+                    // that `byte_offset` moves.
+                    None => match op {
+                        CUnaryOp::Cast(shape) => Ok(shape
+                            .target_type
+                            .pointee_type()
+                            .map(ProgramType::byte_width)),
+                        CUnaryOp::TypedLoad(shape) => {
+                            Ok(typed_load_array_element_type(shape.value_type)
+                                .map(ProgramType::byte_width))
+                        }
+                        CUnaryOp::PointerOffsetBytes(_) => {
+                            self.contract_pointer_element_width(operand, typing)
+                        }
+                        _ => Ok(None),
+                    },
+                }
             }
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.contract_pointer_element_width(inner, typing)
@@ -1319,12 +1346,16 @@ impl Elaborator<'_> {
             SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
             // A typed load, `load<int32>(p)`, has the type it states.
             SyntaxTerm::MemoryLoad { value_type, .. }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
-            | SyntaxTerm::CUnary {
-                lowered: ProgramExpression::TypedLoad { value_type, .. },
+            | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. }) => {
+                Ok(Some(ClickType::Program(
+                    generics::interface_type_from_program_type(*value_type),
+                )))
+            }
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::TypedLoad(shape),
                 ..
             } => Ok(Some(ClickType::Program(
-                generics::interface_type_from_program_type(*value_type),
+                generics::interface_type_from_program_type(shape.value_type),
             ))),
             SyntaxTerm::AlgebraicVariable { algebraic_type, .. }
             | SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
@@ -1426,8 +1457,7 @@ impl Elaborator<'_> {
                 ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
             )
             | SyntaxTerm::CUnary {
-                lowered:
-                    ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
                 ..
             } => Ok(self
                 .contract_expression_click_type(argument, typing)

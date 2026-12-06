@@ -176,11 +176,11 @@ fn observed_reordered_indicator_sum(surface: &SyntaxProposition) -> Option<Synta
     let uncast = |expression: &SyntaxTerm| match expression {
         SyntaxTerm::CUnary {
             operand,
-            lowered:
-                ProgramExpression::Cast {
+            op:
+                CUnaryOp::Cast(CastShape {
                     target_type: crate::kernel::ProgramType::Int32,
                     ..
-                },
+                }),
         } => Some(operand.clone()),
         _ => None,
     };
@@ -2455,16 +2455,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             integer_composition::observed_argument(source)
                                 .unwrap_or_else(|| source.clone()),
                         ),
-                        lowered: ProgramExpression::Cast {
-                            expression: Box::new(ProgramExpression::value(int32(0))),
-                            target_type: machine.ty().program_type(),
-                            integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                            pointee_struct: None,
-                            pointee_struct_size: None,
-                            pointee_volatile: false,
-                            pointee_constant: false,
-                            explicit_qualification: false,
-                        },
+                        op: CUnaryOp::Cast(CastShape::new(
+                            machine.ty().program_type(),
+                            crate::kernel::IntegerCastMode::CConversion,
+                        )),
                     };
                     if machine.ty() == MachineIntegerType::UInt64
                         && matches!(value, IntegerTerm::Add(..))
@@ -8285,8 +8279,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     match expression {
                         SyntaxTerm::Index(..)
                         | SyntaxTerm::CUnary {
-                            lowered: ProgramExpression::Load(_),
-                            ..
+                            op: CUnaryOp::Load, ..
                         }
                         | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_)) => {
                             Some(expression)
@@ -8338,8 +8331,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 expression = match expression {
                     SyntaxTerm::Index(..)
                     | SyntaxTerm::CUnary {
-                        lowered: ProgramExpression::Load(_),
-                        ..
+                        op: CUnaryOp::Load, ..
                     }
                     | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_)) => {
                         return Some(expression);
@@ -8347,7 +8339,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     SyntaxTerm::BitwiseNot(operand) => operand,
                     SyntaxTerm::CUnary {
                         operand,
-                        lowered: ProgramExpression::Cast { target_type, .. },
+                        op: CUnaryOp::Cast(CastShape { target_type, .. }),
                     } if MachineIntegerType::from_program_type(*target_type).is_some() => operand,
                     SyntaxTerm::BitwiseAnd(left, right)
                     | SyntaxTerm::BitwiseOr(left, right)
@@ -8405,7 +8397,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 && matches!(
                     expression,
                     SyntaxTerm::CUnary {
-                        lowered: ProgramExpression::Load(_),
+                        op: CUnaryOp::Load,
                         ..
                     } | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_))
                 )
@@ -8433,7 +8425,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             SyntaxTerm::Index(base, index) => Some(indexed_cell(base, index)),
             SyntaxTerm::CUnary {
                 operand,
-                lowered: ProgramExpression::Load(_),
+                op: CUnaryOp::Load,
             } => Some(pointed_cell(operand.as_ref().clone())),
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) => Some(pointed_cell(
                 SyntaxTerm::ProgramExpression(pointer.as_ref().clone()),
@@ -10900,8 +10892,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ) | SyntaxTerm::Field { .. }
                             | SyntaxTerm::MemoryLoad { .. }
                             | SyntaxTerm::CUnary {
-                                lowered: ProgramExpression::TypedLoad { .. }
-                                    | ProgramExpression::Load(_),
+                                op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
                                 ..
                             }
                             | SyntaxTerm::Index(..)
@@ -11457,16 +11448,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 Box::new(upper.clone()),
                                 Box::new(lower.clone()),
                             )),
-                            lowered: ProgramExpression::Cast {
-                                expression: Box::new(ProgramExpression::value(int32(0))),
-                                target_type: ProgramType::UInt32,
-                                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                                pointee_struct: None,
-                                pointee_struct_size: None,
-                                pointee_volatile: false,
-                                pointee_constant: false,
-                                explicit_qualification: false,
-                            },
+                            op: CUnaryOp::Cast(CastShape::new(
+                                ProgramType::UInt32,
+                                crate::kernel::IntegerCastMode::CConversion,
+                            )),
                         };
                         let positive = SyntaxProposition::Comparison {
                             left: SyntaxTerm::ProgramExpression(ProgramExpression::value(

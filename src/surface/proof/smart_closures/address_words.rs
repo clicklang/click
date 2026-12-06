@@ -32,7 +32,7 @@ fn sub(a: E, b: E) -> E {
 fn address(pointer: E) -> E {
     let mut result = cast_word(pointer);
     if let E::CUnary {
-        lowered: ProgramExpression::Cast { integer_mode, .. },
+        op: CUnaryOp::Cast(CastShape { integer_mode, .. }),
         ..
     } = &mut result
     {
@@ -43,23 +43,15 @@ fn address(pointer: E) -> E {
 fn cast_word(operand: E) -> E {
     // Native operators keep their authoritative C tree. A bare Surface Add
     // would otherwise be reinterpreted as an exact Integer operation.
-    let native = crate::surface::lowering::contract_expression_as_program_expression(&operand);
-    let lowered_operand = native
-        .clone()
-        .unwrap_or_else(|| ProgramExpression::value(int32(0)));
-    let operand = native.map(E::ProgramExpression).unwrap_or(operand);
+    let operand = crate::surface::lowering::contract_expression_as_program_expression(&operand)
+        .map(E::ProgramExpression)
+        .unwrap_or(operand);
     E::CUnary {
         operand: Box::new(operand),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(lowered_operand),
-            target_type: ProgramType::UInt64,
-            integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            ProgramType::UInt64,
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
     }
 }
 fn address_pointer(e: &E) -> Option<E> {
@@ -72,11 +64,11 @@ fn address_pointer(e: &E) -> Option<E> {
         }) => Some(E::ProgramExpression(expression.as_ref().clone())),
         E::CUnary {
             operand,
-            lowered:
-                ProgramExpression::Cast {
+            op:
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     ..
-                },
+                }),
         } => Some(operand.as_ref().clone()),
         _ => None,
     }
@@ -104,7 +96,7 @@ fn named_word(e: &E) -> bool {
             | ProgramExpression::TypedLoad { .. },
         )
         | E::CUnary {
-            lowered: ProgramExpression::Load(_) | ProgramExpression::TypedLoad { .. },
+            op: CUnaryOp::Load | CUnaryOp::TypedLoad(_),
             ..
         } => true,
         E::At { expression, .. } | E::Old(expression) => named_word(expression),
@@ -119,11 +111,11 @@ fn alignment_mask(expression: &E) -> Option<(E, &E)> {
         // `uint64` cast; the low bits the mask keeps are the word's own.
         E::CUnary {
             operand,
-            lowered:
-                ProgramExpression::Cast {
+            op:
+                CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::UInt64,
                     ..
-                },
+                }),
         } => alignment_mask(operand),
         E::At {
             selector,
@@ -541,11 +533,11 @@ impl Words<'_, '_> {
         match e {
             E::CUnary {
                 operand,
-                lowered:
-                    ProgramExpression::Cast {
+                op:
+                    CUnaryOp::Cast(CastShape {
                         target_type: ProgramType::UInt64,
                         ..
-                    },
+                    }),
             } => self.normalize(operand, depth + 1),
             E::Add(a, b) | E::Subtract(a, b) => self.normalize_sum(e, a, b, depth),
             E::BitwiseAnd(a, b) => self.normalize_and(e, a, b, depth),
@@ -1157,11 +1149,11 @@ mod tests {
                 E::Call { name, arguments } if name == "to_integer" => value(&arguments[0], values),
                 E::CUnary {
                     operand,
-                    lowered:
-                        ProgramExpression::Cast {
+                    op:
+                        CUnaryOp::Cast(CastShape {
                             target_type: ProgramType::UInt64,
                             ..
-                        },
+                        }),
                 } => value(operand, values),
                 E::Add(a, b) => value(a, values).wrapping_add(value(b, values)),
                 E::Subtract(a, b) => value(a, values).wrapping_sub(value(b, values)),

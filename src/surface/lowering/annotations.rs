@@ -271,7 +271,7 @@ mod declared_scope;
 mod elaborator;
 mod predicate_scope;
 mod typing_environment;
-use declarations::Declarations;
+use declarations::{Declarations, typed_load_array_element_type};
 use elaborator::Elaborator;
 pub(in crate::surface) use elaborator::{ElaboratedProofClause, elaborate_proof_clause};
 use typing_environment::{PointInputs, TypingEnvironment};
@@ -7997,21 +7997,21 @@ impl AnnotationLowerer<'_> {
                 exact: false,
             }),
             SyntaxTerm::CUnary {
-                lowered: lowered @ ProgramExpression::FunctionAddress(_),
+                op: CUnaryOp::FunctionAddress(key),
                 ..
             } => self.lower_contract_expression_to_spec(
-                &SyntaxTerm::ProgramExpression(lowered.clone()),
+                &SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(key.clone())),
                 environment,
             ),
-            SyntaxTerm::CUnary { operand, lowered } => {
+            SyntaxTerm::CUnary { operand, op } => {
                 let value = self.lower_contract_expression_to_spec(operand, environment)?;
-                match lowered {
-                    ProgramExpression::Cast {
+                match op {
+                    CUnaryOp::Cast(CastShape {
                         target_type,
                         pointee_struct,
                         integer_mode,
                         ..
-                    } => {
+                    }) => {
                         if *target_type == ProgramType::UInt8Pointer
                             && pointee_struct.is_none()
                             && *integer_mode != crate::kernel::IntegerCastMode::PointerCoercion
@@ -8039,33 +8039,28 @@ impl AnnotationLowerer<'_> {
                         }
                         Ok(cast_to_spec(value, *target_type, *integer_mode))
                     }
-                    ProgramExpression::PointerOffsetBytes { bytes, .. } => {
-                        Ok(SpecExpression::PointerOffset {
-                            pointer: Box::new(value),
-                            elements: Box::new(layout_offset_elements(*bytes)),
-                            byte_width: 1,
-                        })
-                    }
-                    ProgramExpression::Subobject { width, .. } => Ok(SpecExpression::Subobject {
+                    CUnaryOp::PointerOffsetBytes(bytes) => Ok(SpecExpression::PointerOffset {
+                        pointer: Box::new(value),
+                        elements: Box::new(layout_offset_elements(*bytes)),
+                        byte_width: 1,
+                    }),
+                    CUnaryOp::Subobject { width } => Ok(SpecExpression::Subobject {
                         pointer: Box::new(value),
                         width: *width,
                     }),
-                    ProgramExpression::TypedLoad { value_type, .. } => {
-                        Ok(SpecExpression::MemoryLoad {
-                            point: environment.current_point.clone(),
-                            pointer: Box::new(value),
-                            value_type: *value_type,
-                            exact: false,
-                        })
-                    }
-                    ProgramExpression::Load(_) => Ok(SpecExpression::MemoryLoad {
+                    CUnaryOp::TypedLoad(shape) => Ok(SpecExpression::MemoryLoad {
+                        point: environment.current_point.clone(),
+                        pointer: Box::new(value),
+                        value_type: shape.value_type,
+                        exact: false,
+                    }),
+                    CUnaryOp::Load => Ok(SpecExpression::MemoryLoad {
                         point: environment.current_point.clone(),
                         pointer: Box::new(value),
                         value_type: self.contract_array_element_type(operand, environment)?,
                         exact: false,
                     }),
-                    ProgramExpression::AddressOf(_)
-                    | ProgramExpression::CheckedObjectAddress(_) => {
+                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress => {
                         // Rebuild from the authoritative surface operand,
                         // including values already bound into a postcondition.
                         // Keep the address operation and selected member bounds.
@@ -8091,7 +8086,7 @@ impl AnnotationLowerer<'_> {
                         rebound_environment.contract_result_in_scope = false;
                         self.lower_program_expression_to_spec(&lowered, &rebound_environment)
                     }
-                    _ => Err("invalid C unary operation".to_string()),
+                    CUnaryOp::FunctionAddress(_) => unreachable!("matched above"),
                 }
             }
 

@@ -151,7 +151,9 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
                 lowered: place.clone(),
                 offset_bytes: 8.into(),
             }),
-            lowered: ProgramExpression::AddressOf(Box::new(member("result"))),
+            op: CUnaryOp::split(&ProgramExpression::AddressOf(Box::new(member("result"))))
+                .expect("an address is a unary C operation")
+                .0,
         };
         let lowered = lowerer
             .lower_contract_expression_to_spec(&expression, &context)

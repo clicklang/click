@@ -720,13 +720,12 @@ impl Parser {
                 ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
             )
             | SyntaxTerm::CUnary {
-                lowered:
-                    ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_),
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress,
                 ..
             } => true,
             SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. })
             | SyntaxTerm::CUnary {
-                lowered: ProgramExpression::Cast { target_type, .. },
+                op: CUnaryOp::Cast(CastShape { target_type, .. }),
                 ..
             } if target_type.is_pointer()
                 || matches!(target_type, ProgramType::Float32 | ProgramType::Float64) =>
@@ -778,7 +777,7 @@ impl Parser {
             SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. })
             | SyntaxTerm::MemoryLoad { value_type, .. }
             | SyntaxTerm::CUnary {
-                lowered: ProgramExpression::TypedLoad { value_type, .. },
+                op: CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }),
                 ..
             }
             | SyntaxTerm::Field {
@@ -788,11 +787,16 @@ impl Parser {
                 value_type.is_pointer()
                     || matches!(value_type, ProgramType::Float32 | ProgramType::Float64)
             }
-            SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. })
-            | SyntaxTerm::CUnary {
-                lowered: cast @ ProgramExpression::Cast { .. },
+            SyntaxTerm::ProgramExpression(cast @ ProgramExpression::Cast { .. }) => {
+                self.address_casts.contains(cast)
+            }
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Cast(_),
                 ..
-            } => self.address_casts.contains(cast),
+            } => match contract_expression_as_program_expression(expression) {
+                Some(cast) => self.address_casts.contains(&cast),
+                None => self.address_terms.contains(expression),
+            },
             _ => false,
         }
     }
@@ -966,7 +970,17 @@ impl Parser {
                         .then_some(self.current_result_interface_type)
                         .flatten()
                 }),
-            SyntaxTerm::ProgramExpression(lowered) | SyntaxTerm::CUnary { lowered, .. } => {
+            SyntaxTerm::CUnary { op, .. } => match op {
+                CUnaryOp::Cast(CastShape {
+                    target_type: value_type,
+                    ..
+                })
+                | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }) => Some(
+                    crate::surface::generics::interface_type_from_program_type(*value_type),
+                ),
+                _ => None,
+            },
+            SyntaxTerm::ProgramExpression(lowered) => {
                 match lowered {
                     ProgramExpression::Variable(name) if name.named().is_none() => name
                         .program_type()

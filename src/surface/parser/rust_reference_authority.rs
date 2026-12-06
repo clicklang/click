@@ -301,7 +301,7 @@ pub(in crate::surface) fn declared_type_of(
         SyntaxTerm::ProgramExpression(expression) => program(expression),
         SyntaxTerm::CUnary {
             operand,
-            lowered: ProgramExpression::Load(_),
+            op: CUnaryOp::Load,
         } => declared_type_of(operand, values)?.owned_cell()?,
         SyntaxTerm::Old(inner)
         | SyntaxTerm::At {

@@ -3017,16 +3017,10 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         operand: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             int32(7),
         ))),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::value(int32(7))),
-            target_type: ProgramType::Int32,
-            integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(
+            ProgramType::Int32,
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
     };
     let goal_surface = SyntaxProposition::Comparison {
         left: converted_argument.clone(),

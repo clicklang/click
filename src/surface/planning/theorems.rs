@@ -452,14 +452,8 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
                                     .extend(pa.iter().zip(aa).map(|(p, a)| Pair::Expression(p, a)));
                             }
                             (
-                                E::CUnary {
-                                    operand: p,
-                                    lowered: pl,
-                                },
-                                E::CUnary {
-                                    operand: a,
-                                    lowered: al,
-                                },
+                                E::CUnary { operand: p, op: pl },
+                                E::CUnary { operand: a, op: al },
                             ) if pl == al => pending.push(Pair::Expression(p, a)),
                             (
                                 E::Field {

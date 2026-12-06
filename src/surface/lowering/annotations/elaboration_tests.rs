@@ -900,16 +900,7 @@ fn a_cast_of_a_native_operand_casts_its_typed_operand() {
     };
     let cast = SyntaxTerm::CUnary {
         operand: Box::new(c_variable("x")),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Variable("x".into())),
-            target_type: ProgramType::Int64,
-            integer_mode: Default::default(),
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(ProgramType::Int64, Default::default())),
     };
     let Ok(SurfaceProposition::Comparison { left, .. }) =
         declared.elaborate_comparison(cast, ComparisonOperator::Equal, c_variable("y"))
@@ -940,16 +931,7 @@ fn a_range_fold_ending_at_a_uint64_cast_ranges_over_uint64() {
     };
     let end = SyntaxTerm::CUnary {
         operand: Box::new(c_variable("x")),
-        lowered: ProgramExpression::Cast {
-            expression: Box::new(ProgramExpression::Variable("x".into())),
-            target_type: ProgramType::UInt64,
-            integer_mode: Default::default(),
-            pointee_struct: None,
-            pointee_struct_size: None,
-            pointee_volatile: false,
-            pointee_constant: false,
-            explicit_qualification: false,
-        },
+        op: CUnaryOp::Cast(CastShape::new(ProgramType::UInt64, Default::default())),
     };
     let fold = SyntaxTerm::RangeFold {
         start: Box::new(literal("0")),

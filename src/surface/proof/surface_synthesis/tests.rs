@@ -300,7 +300,7 @@ fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
         };
         let cast_type = match base.as_ref() {
             SyntaxTerm::CUnary {
-                lowered: ProgramExpression::Cast { target_type, .. },
+                op: CUnaryOp::Cast(CastShape { target_type, .. }),
                 ..
             } => Some(target_type),
             _ => None,
@@ -5664,14 +5664,13 @@ fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
             operand: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 "p".into(),
             ))),
-            lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(ProgramExpression::value(int32(0))),
+            op: CUnaryOp::TypedLoad(TypedLoadShape {
                 value_type,
                 volatile: false,
                 pointee_constant: false,
                 access_class: None,
                 source: Default::default(),
-            },
+            }),
         },
         operator: ComparisonOperator::LessEqual,
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(limit)),
@@ -9590,7 +9589,7 @@ fn a_written_narrow_boolean_cast_raises_its_selected_guard() {
     assert!(!word.node().written_boolean_cast_has_native_output());
     let Some(SyntaxTerm::CUnary {
         operand,
-        lowered: ProgramExpression::Cast { target_type, .. },
+        op: CUnaryOp::Cast(CastShape { target_type, .. }),
     }) = raise_kernel_term(word, ParameterBinding::default(), &state, &names)
     else {
         panic!("the written cast and its guard");
@@ -13992,14 +13991,12 @@ fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
         cast,
         crate::surface::lowering::click_cast_term(local(), ProgramType::UInt32, false, false)
     );
-    let SyntaxTerm::CUnary {
-        lowered: ProgramExpression::Cast { expression, .. },
-        ..
-    } = &cast
+    let Some(ProgramExpression::Cast { expression, .. }) =
+        crate::surface::lowering::contract_expression_as_program_expression(&cast)
     else {
-        panic!("a cast raises as a C unary node: {cast:?}");
+        panic!("a cast of a C operand has a C form: {cast:?}");
     };
-    assert_eq!(**expression, ProgramExpression::Variable("x".into()));
+    assert_eq!(*expression, ProgramExpression::Variable("x".into()));
 
     let pointer = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into()));
     assert_eq!(
@@ -14007,21 +14004,24 @@ fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
         crate::surface::lowering::byte_offset_term(pointer(), 8)
     );
 
-    // An operand with no C form keeps the documented placeholder.
+    // A cast of an operand with no C form keeps the operand and the cast,
+    // and has no C form of its own.
     let call = || SyntaxTerm::Call {
         name: "depth".into(),
         arguments: vec![local()],
     };
+    let cast = synthesize_observation_operand(call(), ProgramType::Int32).unwrap();
     let SyntaxTerm::CUnary {
-        lowered: ProgramExpression::Cast { expression, .. },
-        ..
-    } = synthesize_observation_operand(call(), ProgramType::Int32).unwrap()
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = &cast
     else {
         panic!("a cast raises as a C unary node");
     };
+    assert_eq!(**operand, call());
     assert_eq!(
-        *expression,
-        crate::kernel::program_expression::int32_literal(0)
+        crate::surface::lowering::contract_expression_as_program_expression(&cast),
+        None
     );
 }
 
