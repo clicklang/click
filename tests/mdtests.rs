@@ -1905,6 +1905,7 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "stdlib_list_length_rejects_successor.md",
         "a_maintain_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md",
         "a_rewritten_field_read_is_named_as_its_rewritten_source_lowers.md",
+        "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
