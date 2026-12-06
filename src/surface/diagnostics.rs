@@ -4451,12 +4451,12 @@ fn describe_model_field_version_stop(
         ),
         resource_tracker::Change::ModelReplaced { by } => {
             let cause = match by {
-                Some(crate::kernel::model_fields::ModelMint::CallReturn { callee }) => format!(
+                Some(crate::kernel::model_fields::ModelMint::CallReturn { callee, .. }) => format!(
                     "the call to `{callee}` returned ownership of `{owner}` with a new model, and \
                      `{callee}` promises nothing about this field. If it keeps the field, state \
                      {promise} on `{callee}`."
                 ),
-                Some(crate::kernel::model_fields::ModelMint::Produced { callee }) => format!(
+                Some(crate::kernel::model_fields::ModelMint::Produced { callee, .. }) => format!(
                     "the call to `{callee}` produced `{owner}`, so its model is fresh here. Only \
                      an {promise} on `{callee}` relates it to an earlier one."
                 ),

@@ -1530,12 +1530,12 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// A model-field value its binder no longer holds is spelled by the
-    /// mint that introduced it: the contract's `b.tag` as `old(b.tag)` once
-    /// `b` is consumed, and the first call's `c.tag` at that call's exit once
-    /// the second call consumes `c`.
+    /// A model-field value its binder no longer holds is still spelled by
+    /// that binder while no later step rebinds the name: the contract's
+    /// `b.tag` stays `b.tag` once `b` is consumed. Once the second call
+    /// rebinds `c`, the first call's `c.tag` is spelled at that call's exit.
     #[test]
-    fn a_consumed_model_field_is_raised_by_its_mint() {
+    fn a_consumed_model_field_is_raised_by_its_binder_or_its_mint() {
         let c = "struct node { struct node *next; };\n\
                  void touch(struct node *child) {}\n\
                  void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
@@ -1584,8 +1584,9 @@ void caller(struct node* child, int32* slot) {
             })
             .collect::<Vec<_>>();
         assert!(
-            rows.iter()
-                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("old(b.tag)")),
+            rows.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("b.tag > 0")
+                && !raised.contains("old(b.tag)")),
             "{rows:#?}"
         );
         assert!(
