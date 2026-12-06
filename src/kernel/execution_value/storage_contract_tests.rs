@@ -2761,3 +2761,126 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
         }
     }
 }
+
+#[test]
+fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
+    use crate::kernel::eval::{
+        capture_load_variable_registry, restore_load_variable_registry,
+        scalar_read_for_exact_cell_at,
+    };
+    use crate::kernel::memory_history::{AtomicMemoryLoadEqualityEvidence, touch_load_equality};
+
+    for (carrier, wrong, wrap) in [
+        (
+            MachineIntegerType::Int8,
+            LoadKind::UInt8,
+            ProgramValue::Int8 as fn(OldMachineTerm) -> ProgramValue,
+        ),
+        (
+            MachineIntegerType::UInt32,
+            LoadKind::Int32,
+            ProgramValue::UInt32,
+        ),
+    ] {
+        let _session = VerificationSession::enter();
+        let before_reads = capture_load_variable_registry();
+        let ty = carrier.program_type();
+        let bytes = ty.byte_width();
+        let kind = LoadKind::of_type(ty).unwrap();
+        let source = SymbolicMemory::local_pointer("source");
+        let cell = SymbolicMemory::local_pointer("destination");
+        let marker = SymbolicMemory::local_pointer("marker");
+        let initial = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_block(source.base.clone(), bytes)
+                    .with_block(cell.base.clone(), bytes)
+                    .with_block(marker.base.clone(), 1),
+            )
+            .begin_function_entry_memory();
+        let original = initial.program_point().for_exact_read();
+        let literal = |bits: u32| {
+            wrap(
+                crate::kernel::machine_integer::range::constant_word(carrier, &bits.into())
+                    .unwrap(),
+            )
+        };
+        let store = |state: &ExecutionState, address: &Address, value| {
+            state
+                .clone()
+                .with_memory(state.memory().clone().store(address.clone(), value))
+        };
+        let held = scalar_read_for_exact_cell_at(&original, &source, kind, bytes);
+        let first = store(&initial, &cell, wrap(held.clone()));
+        let replaced = store(&first, &cell, literal(0));
+        let changed = store(&replaced, &marker, crate::kernel::uint8(1));
+        let second = store(&changed, &cell, wrap(held.clone()));
+        let source_changed = store(&second, &source, literal(1));
+        let different = scalar_read_for_exact_cell_at(
+            &source_changed.program_point().for_exact_read(),
+            &source,
+            kind,
+            bytes,
+        );
+        assert_ne!(held, different, "distinct writes version the source read");
+        let third = store(&source_changed, &cell, wrap(different));
+        let first = first.program_point().for_exact_read();
+        let second = second.program_point().for_exact_read();
+        let third = third.program_point().for_exact_read();
+        for point in [&first, &second, &third] {
+            scalar_read_for_exact_cell_at(point, &cell, kind, bytes);
+            scalar_read_for_exact_cell_at(point, &cell, wrong, bytes);
+        }
+        let logged = |point: &ProgramPoint| {
+            let step = point.seen_memory().derivation().expect("logged store");
+            let crate::kernel::primitives::MemoryDerivation::Store { value, .. } = step.as_ref()
+            else {
+                panic!("stored narrow read");
+            };
+            value.clone()
+        };
+        let is_cold = |stored: &StoredMemoryValue| {
+            matches!(&stored.0.value, StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Read { root, .. },
+                output, ..
+            } if root.get().is_none() && output.get().is_none())
+                && stored.0.word_output.get().is_none()
+        };
+        let cells = [&first, &second, &third].map(logged);
+        let loads = crate::kernel::interned_load_contents();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(cells.iter().all(is_cold));
+        assert!(matches!(
+            touch_load_equality(&first, &second, &cell, kind),
+            Some(AtomicMemoryLoadEqualityEvidence::ShownValue)
+        ));
+        assert!(touch_load_equality(&first, &third, &cell, kind).is_none());
+        assert!(cells.iter().all(is_cold));
+        assert_eq!(crate::kernel::interned_load_contents(), loads);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        // The opposite signedness still uses the ordinary reinterpretation.
+        assert!(matches!(
+            touch_load_equality(&first, &second, &cell, wrong),
+            Some(AtomicMemoryLoadEqualityEvidence::ShownValue)
+        ));
+        assert!(touch_load_equality(&first, &third, &cell, wrong).is_none());
+        assert!(touch_load_equality(&first, &second, &cell, LoadKind::Float64).is_none());
+        let registered = capture_load_variable_registry();
+        restore_load_variable_registry(&before_reads);
+        assert!(
+            cells[0]
+                .narrow_read_carrier(cells[0].written_machine_read().unwrap())
+                .is_none()
+        );
+        restore_load_variable_registry(&registered);
+        assert_eq!(
+            cells[0].narrow_read_carrier(cells[0].written_machine_read().unwrap()),
+            Some(carrier)
+        );
+        assert!(matches!(
+            touch_load_equality(&first, &second, &cell, kind),
+            Some(AtomicMemoryLoadEqualityEvidence::ShownValue)
+        ));
+    }
+}
