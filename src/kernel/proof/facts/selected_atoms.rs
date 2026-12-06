@@ -55,10 +55,8 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                 KernelTermNode::ApplicationCount(count) => PersistentSet::default().with_value(
                     BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
                 ),
-                KernelTermNode::MemoryLoad { .. } => PersistentSet::default().with_value(
-                    bitvector_equality_atom_key(term.machine_read_leaf().expect("read leaf"))
-                        .expect("read atom"),
-                ),
+                KernelTermNode::MemoryLoad { .. } => PersistentSet::default()
+                    .with_value(root_atom(MachineOperandView::Shared(term)).expect("read atom")),
                 // Native conversions are opaque. Fold children are collected
                 // below with one query-local seen set.
                 KernelTermNode::ThreadHandle(_)
@@ -223,7 +221,9 @@ pub(super) fn root_atom(operand: MachineOperandView<'_>) -> Option<BitvectorEqua
                 .written_word32()
                 .map(BitvectorEqualityAtomKey::Constant),
             KernelTermNode::MemoryLoad { .. } => {
-                bitvector_equality_atom_key(root.machine_read_leaf().expect("read leaf"))
+                let (point, address, kind) =
+                    root.written_read_descriptor().expect("read descriptor");
+                Some(bitvector_read_atom_key(point, &address, kind))
             }
             _ => None,
         },
@@ -233,6 +233,30 @@ pub(super) fn root_atom(operand: MachineOperandView<'_>) -> Option<BitvectorEqua
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_read_atoms_match_native_keys_without_opening_the_leaf() {
+        let _session = VerificationSession::enter();
+        let memory = intern_memory(SymbolicMemory::new());
+        let point = ProgramPoint::at(&memory);
+        let address = Address::symbolic(Variable(1_005_436));
+        for (format, kind) in [
+            (MachineIntegerType::Int64, LoadKind::Bits64),
+            (MachineIntegerType::Int32, LoadKind::Int32),
+        ] {
+            let word = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
+            let expected = bitvector_equality_atom_key(&word).unwrap();
+            let term = KernelTermImport::default().machine(format, &word);
+            assert!(!term.has_cached_machine_leaf());
+            assert_eq!(
+                root_atom(MachineOperandView::Shared(&term)),
+                Some(expected.clone())
+            );
+            let atoms = syntax_atoms(&term).expect("read atoms");
+            assert_eq!(atoms.iter().collect::<Vec<_>>(), vec![&expected]);
+            assert!(!term.has_cached_machine_leaf());
+        }
+    }
 
     #[test]
     fn machine_predicate_atoms_follow_the_guard_and_both_written_arms() {

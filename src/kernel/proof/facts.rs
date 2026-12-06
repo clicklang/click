@@ -3142,6 +3142,22 @@ fn collect_algebraic_term_roots(term: &AlgebraicTerm, terms: &mut BTreeSet<Algeb
     }
 }
 
+/// Keep the equality selector's memory arena, written address, and decoding
+/// key when a caller already has the selected read descriptor.
+fn bitvector_read_atom_key(
+    point: &ProgramPoint,
+    address: &Address,
+    kind: LoadKind,
+) -> BitvectorEqualityAtomKey {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    address.hash(&mut hasher);
+    kind.hash(&mut hasher);
+    BitvectorEqualityAtomKey::MemoryLoad {
+        memory: point.seen_memory().arena_id(),
+        pointer_hash: hasher.finish(),
+    }
+}
+
 fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualityAtomKey> {
     match term {
         // A `uint32` constant is its word's `Constant` (rule K1).
@@ -3203,15 +3219,11 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
                 machine_identities,
             })
         }
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            std::hash::Hash::hash(pointer.as_ref(), &mut hasher);
-            std::hash::Hash::hash(kind, &mut hasher);
-            Some(BitvectorEqualityAtomKey::MemoryLoad {
-                memory: memory.seen_memory().arena_id(),
-                pointer_hash: std::hash::Hasher::finish(&hasher),
-            })
-        }
+        OldMachineTerm::MemoryLoad(point, pointer, kind) => Some(bitvector_read_atom_key(
+            point.point(),
+            pointer.address(),
+            *kind,
+        )),
         OldMachineTerm::PureApplicationCount(application) => Some(
             BitvectorEqualityAtomKey::PureApplicationCount(application.clone()),
         ),
