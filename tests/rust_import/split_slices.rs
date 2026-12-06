@@ -251,3 +251,35 @@ fn a_theorem_argument_names_the_local_that_shadows_a_slice_parameter() {
         "{rendered}"
     );
 }
+
+/// A theorem's parameter names the theorem's argument inside its clauses,
+/// even when the program has a live local of the same spelling where the
+/// theorem is applied: after `let (bytes, _rest) = bytes.split_at(2)`,
+/// `apply(sum_empty(bytes.as_ptr()))` for `theorem sum_empty(bytes:
+/// uint8[])` adds `sum(bytes.as_ptr(), 0u64) == 0` about the argument, the
+/// same term the goal's `sum(bytes.as_ptr(), 0u64)` names, so `rewrite`
+/// finds it as an exact fact. A parameter spelled differently is the
+/// control.
+#[test]
+fn a_theorem_parameter_is_not_captured_by_a_program_local_of_its_spelling() {
+    let p = gate_fixtures::project(
+        "shadowed-split",
+        "pub fn head(bytes: &[u8]) -> usize {\n    let (bytes, _rest) = bytes.split_at(2);\n    bytes.len()\n}\n",
+    );
+    let claim = |parameter: &str| {
+        format!(
+            "verifying \"borrow.rs\";\n\
+             function sum(b: uint8[], end: uint64) -> Integer {{ (0..end).fold(0, |acc, k| {{ acc + to_integer(b[k]) }}) }}\n\
+             theorem sum_empty({parameter}: uint8[]) {{ ensures sum({parameter}, 0u64) == 0 by {{ unfold(sum({parameter}, 0u64)); close(); }} }}\n\
+             fn head(bytes: &[u8]) -> usize {{\n    requires 2u64 <= bytes.len();\n    requires bytes.len() <= 9u64;\n    ensures true;\n}} by {{\n    \
+             step_until(statement(1).entry);\n    \
+             have sum(bytes.as_ptr(), 0u64) + 1 == 1 by {{ apply(sum_empty(bytes.as_ptr())); rewrite(sum(bytes.as_ptr(), 0u64), 0); deduce(); }}\n    \
+             step_until(function.exit);\n}}\n"
+        )
+    };
+    let prepared = p.prepared().unwrap();
+    for parameter in ["b", "bytes"] {
+        ProgramVerificationSession::new_program_prepared(&claim(parameter), &prepared)
+            .unwrap_or_else(|error| panic!("parameter `{parameter}`: {error:?}"));
+    }
+}
