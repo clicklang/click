@@ -1378,9 +1378,20 @@ fn exact_written_read_borrows_only_a_held_registration() {
 
 #[test]
 fn union_read_canonicalization_reuses_the_cold_owned_memo_result() {
+    for source in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+        for destination in [ProgramType::Int64, ProgramType::UInt64] {
+            check_wide_union_read_canonicalization(source, destination);
+        }
+    }
+}
+
+fn check_wide_union_read_canonicalization(
+    source_carrier: MachineIntegerType,
+    destination: ProgramType,
+) {
     use crate::kernel::eval::{scalar_read_for_exact_cell_at, written_read_observation};
     use crate::kernel::memory_history::{
-        atomic_canonicalization_keeps_owned_uint64, atomic_canonicalization_term_visits,
+        atomic_canonicalization_keeps_owned_read, atomic_canonicalization_term_visits,
         canonical_memory_deep, reset_atomic_canonicalization_term_visits,
     };
 
@@ -1396,19 +1407,20 @@ fn union_read_canonicalization_reuses_the_cold_owned_memo_result() {
     let expected_read = WrittenMachineRead::from_word(source_word.clone()).unwrap();
     let initial_memory = initial.memory().clone().store_retained(
         intermediate.clone(),
-        KernelTerm::owned_imported_scalar(ProgramType::UInt64, source_word.clone()).into(),
+        KernelTerm::owned_imported_scalar(source_carrier.program_type(), source_word.clone())
+            .into(),
     );
     let state = initial.with_memory(initial_memory);
     let input = scalar_read_for_exact_cell_at(&state.program_point(), &intermediate, kind, 8);
-    let root = KernelTerm::owned_imported_scalar(ProgramType::UInt64, input.clone());
+    let root = KernelTerm::owned_imported_scalar(destination, input.clone());
     let make_union = |name, observed| {
         let cell = SymbolicMemory::local_pointer(name);
         let mut memory = SymbolicMemory::new().store_retained_union_views(
             cell.clone(),
             8,
-            vec![(cell.clone(), ProgramType::UInt64, root.clone().into())],
+            vec![(cell.clone(), destination, root.clone().into())],
         );
-        let key = (cell, ProgramType::UInt64);
+        let key = (cell, destination);
         if observed {
             std::sync::Arc::make_mut(&mut memory.union_cells)
                 .insert(key.clone(), StoredMemoryValue::observed(root.clone()));
@@ -1430,11 +1442,15 @@ fn union_read_canonicalization_reuses_the_cold_owned_memo_result() {
         assert_eq!((address, read_kind), (&source, kind));
         assert_eq!(read.identity(), expected_read.identity());
         assert_eq!(written_read_observation(read).bytes, 8);
-        assert_eq!(actual.program_type(), ProgramType::UInt64);
+        assert_eq!(actual.program_type(), destination);
         assert_eq!(actual.is_observed(), index == 1);
-        let expected = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            source_word.clone(),
-        ));
+        let expected = match destination {
+            ProgramType::UInt64 => ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(source_word.clone()),
+            ),
+            ProgramType::Int64 => ProgramValue::Int64(source_word.clone()),
+            _ => unreachable!("64-bit union view"),
+        };
         let expected = if index == 1 {
             StoredMemoryValue::observed(expected)
         } else {
@@ -1449,7 +1465,10 @@ fn union_read_canonicalization_reuses_the_cold_owned_memo_result() {
             assert!(output.get().is_none());
             assert!(value.0.word_output.get().is_none());
         }
-        assert!(atomic_canonicalization_keeps_owned_uint64(&input));
+        assert!(atomic_canonicalization_keeps_owned_read(
+            &input,
+            source_carrier
+        ));
         assert_eq!(atomic_canonicalization_term_visits(), 1);
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);

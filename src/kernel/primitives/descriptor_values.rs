@@ -949,7 +949,14 @@ impl StoredMachineTerm {
         }
     }
     pub(in crate::kernel) fn from_uint64_read(read: WrittenMachineRead) -> Self {
-        Self(RetainedProgramValue::from_uint64_read(read))
+        Self::from_written_read(MachineIntegerType::UInt64, read)
+    }
+
+    pub(in crate::kernel) fn from_written_read(
+        carrier: MachineIntegerType,
+        read: WrittenMachineRead,
+    ) -> Self {
+        Self(RetainedProgramValue::from_machine_read(carrier, read))
     }
 
     pub(in crate::kernel) fn format(&self) -> MachineIntegerType {
