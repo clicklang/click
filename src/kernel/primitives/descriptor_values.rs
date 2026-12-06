@@ -392,13 +392,58 @@ impl RetainedUInt64 {
                     operand,
                 } if node.ty() == &byte => pending.push(operand),
                 KernelTermNode::MachineLiteral(_) if node.ty() == &byte => {}
+                kind if node.ty() == &byte
+                    && let Some(WrittenWordSlot::Compound(compound)) = kind.written_word_slot()
+                    && matches!(
+                        compound.parts().first(),
+                        Some(WrittenCompoundPart::Match(..))
+                    ) =>
+                {
+                    for part in compound.parts() {
+                        crate::instrumentation::record_deterministic_work(1);
+                        match part {
+                            WrittenCompoundPart::Match(scrutinee, arms)
+                                if RetainedMatchWord::algebraic_leaf(
+                                    &scrutinee.kernel_operand(),
+                                )
+                                .is_some()
+                                    && arms.iter().all(|arm| {
+                                        arm.bindings.iter().all(|binding| {
+                                            binding.machine_variable().is_some_and(|name| {
+                                                !crate::kernel::is_load_variable(&name)
+                                            })
+                                        })
+                                    }) => {}
+                            WrittenCompoundPart::Atom(atom) => match atom.leaf() {
+                                WrittenMachineLeaf::Literal(MachineIntegerType::UInt8, _) => {}
+                                WrittenMachineLeaf::Variable(name)
+                                    if !crate::kernel::is_load_variable(&name) => {}
+                                _ => return false,
+                            },
+                            WrittenCompoundPart::Choice(guard)
+                            | WrittenCompoundPart::Leaf(WrittenWordSlot::BoolCast(
+                                MachineIntegerType::UInt8,
+                                guard,
+                                _,
+                            )) => pending.push(guard.producer_view().root()),
+                            _ => return false,
+                        }
+                    }
+                }
                 _ if let Some((_, operands)) = node.machine_predicate_roots() => {
                     for operand in operands {
                         match operand.node() {
                             KernelTermNode::MachineLiteral(_) => {}
                             KernelTermNode::Variable(variable)
                                 if !crate::kernel::is_load_variable(variable) => {}
-                            KernelTermNode::Match(_) if operand.ty() == &byte => {
+                            kind if operand.ty() == &byte
+                                && (matches!(kind, KernelTermNode::Match(_))
+                                    || matches!(
+                                        kind.written_word_slot(),
+                                        Some(WrittenWordSlot::Compound(compound))
+                                            if matches!(compound.parts().first(), Some(WrittenCompoundPart::Match(..)))
+                                    )) =>
+                            {
                                 pending.push(operand)
                             }
                             _ => return false,

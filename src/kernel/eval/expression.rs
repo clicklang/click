@@ -4003,6 +4003,8 @@ fn read_retained_lvalue_paths_without_ranges(
                             .is_some()));
                 let entry_read = uses_recorded_point.then_some(&point).and_then(|point| {
                     let entry = match lvalue.value_type {
+                        ProgramType::UInt32 if !SpecificationAccessScope::is_active() => point
+                            .entry_integer_version(pointer, LoadKind::of_type(lvalue.value_type)?),
                         ProgramType::Int8
                         | ProgramType::UInt8
                         | ProgramType::Int16
