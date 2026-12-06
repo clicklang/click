@@ -126,9 +126,10 @@ impl Elaborator<'_> {
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Loadable { segment },
                 )) => {
-                    if let Some(element_width) = self.segment_element_width(segment, typing) {
+                    let segment = self.typed_segment(segment, typing);
+                    if let Some(element_width) = self.segment_element_width(&segment, typing) {
                         *node = SurfaceProposition::Loadable {
-                            segment: Box::new(segment.clone()),
+                            segment: Box::new(segment),
                             element_width,
                         };
                     }
@@ -4639,10 +4640,13 @@ impl Elaborator<'_> {
                     None => None,
                 },
             },
-            ResourceSubject::Memory(segment) => R::Memory {
-                element_width: self.segment_element_width(segment, typing)?,
-                segment: Box::new(segment.clone()),
-            },
+            ResourceSubject::Memory(segment) => {
+                let segment = self.typed_segment(segment, typing);
+                R::Memory {
+                    element_width: self.segment_element_width(&segment, typing)?,
+                    segment: Box::new(segment),
+                }
+            }
             ResourceSubject::Declared {
                 kind,
                 name,
@@ -4660,6 +4664,27 @@ impl Elaborator<'_> {
             // checked protected type from the syntax.
             ResourceSubject::Authority(_) => return None,
         })
+    }
+
+    /// `segment` with the cell type its base elaborates to where it is read:
+    /// at entry for an `old` range.
+    fn typed_segment(
+        &self,
+        segment: &crate::surface::ContractSegment,
+        typing: &TypingEnvironment<'_>,
+    ) -> crate::surface::ContractSegment {
+        let mut segment = segment.clone();
+        match segment.state {
+            crate::surface::ContractSegmentState::Current => {
+                super::elaborate_range_type(self, &mut segment, typing)
+            }
+            crate::surface::ContractSegmentState::Old => {
+                if let Ok(entry) = typing.at_entry(&self.point_inputs()) {
+                    super::elaborate_range_type(self, &mut segment, &typing.over(&*entry));
+                }
+            }
+        }
+        segment
     }
 
     /// The width of the element a contract segment steps by, from the

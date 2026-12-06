@@ -11842,7 +11842,7 @@ impl StructuralClause {
         self.otherwise_proof.as_ref()
     }
 
-    fn bound_to_loop(&self, loop_index: usize) -> Self {
+    pub(in crate::surface) fn bound_to_loop(&self, loop_index: usize) -> Self {
         let mut bound = self.clone();
         bound.region = CodeRegion::Loop(loop_index);
         bound
