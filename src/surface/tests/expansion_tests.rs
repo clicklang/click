@@ -29963,7 +29963,8 @@ test_batches! {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_88")]
 fn a_sum_reading_entry_memory_is_retyped_at_its_base() {
-    let (source, sources) = mdtest_sources("mdtests/a_frame_holds_across_a_write_at_a_64_bit_index.md");
+    let (source, sources) =
+        mdtest_sources("mdtests/a_frame_holds_across_a_write_at_a_64_bit_index.md");
     let sources = sources
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
