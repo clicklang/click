@@ -115,6 +115,9 @@ fn exact_readable_type(value_type: ProgramType) -> bool {
             | ProgramType::UInt64
             | ProgramType::Float32
             | ProgramType::Float64
+            // A value of a type parameter, as a generic record's `T` field:
+            // the kernel keys its reads by a point as it does a scalar's.
+            | ProgramType::Parameter(_)
     ) || value_type.is_pointer()
 }
 

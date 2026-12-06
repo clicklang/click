@@ -1127,6 +1127,15 @@ program's layout and does not depend on what the process saw first.
 `sizeof(Cell<T>)`, which the parser reads through the declaring program's own
 record (`struct_layouts`) back to that program's layout.
 
+A read at `base + offsetof(L, f)` raises as the field read `base->f` through
+any base synthesis can spell, not only a parameter or local: the field is
+named by the offset term the address retains, and its record is found by the
+layout's name in the function's prepared record layouts
+(`synthesize_symbolic_layout_field_load`). It never raises as byte arithmetic
+under `load<T>`. An exact read of a `T` cell is the algebraic load of `T`
+keyed by the point, the term an ordinary read takes when no earlier point
+names the cell (`AlgebraicTermNode::parameter_load`).
+
 The prefix is language policy, decided by the importer. A C++ class
 template keeps its ABI offsets up to its first field that depends on `T` (a
 `T` value or an embedded symbolic record), after an eight-byte vtable

@@ -836,6 +836,19 @@ fn exact_logical_read_value(
             KernelTerm::float_read(format, point.for_exact_read(), pointer.shared().clone()).into(),
         );
     }
+    // A value of a type parameter is the load of its type keyed by the
+    // point, the term its ordinary read takes when no earlier point names it
+    // (`AlgebraicTermNode::parameter_load`).
+    if let ProgramType::Parameter(parameter) = value_type {
+        return Some(
+            AlgebraicTermNode::parameter_load_at(
+                point.for_exact_read(),
+                pointer.clone(),
+                parameter,
+            )
+            .into(),
+        );
+    }
     if !logical_read_names_its_version(value_type) {
         return None;
     }

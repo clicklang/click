@@ -1171,6 +1171,14 @@ impl ImportedFunction {
         }
     }
 
+    /// The nominal layouts a native frontend prepared, shared across its
+    /// functions, by record name.
+    pub(crate) fn prepared_record_layouts(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, RecordLayout>> {
+        &self.prepared_record_layouts
+    }
+
     pub(crate) fn record_layout(&self, name: &str) -> Option<&RecordLayout> {
         crate::instrumentation::record_deterministic_work(1);
         self.prepared_record_layouts

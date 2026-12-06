@@ -9006,6 +9006,60 @@ fn cpp_allocation_rewrites_expand_and_replay() {
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
+/// `Stack<T>::pop` reads the head's `next` and `value` fields through
+/// `this->head`, a field of the object, not a parameter or local. Each read
+/// is raised by its field from the `offsetof(Node<T>, f)` its address
+/// retains, never as a byte-arithmetic `load<T>`, and the `T` read's
+/// `exact` lowers to the same read.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: imported C++ generic field expansion"]
+fn cpp_generic_field_reads_through_an_object_field_expand_and_replay() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/cpp_generic_stack_is_a_container.md");
+    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+    let program = inputs.program_inputs();
+    let source = fixture.click_source.as_deref().unwrap();
+    let function = "__cpp_q_X8_537461636b3c543e_I3_pop";
+    let claim = "ensures after.items == rest(old(before.items));\n    ensures to_integer(this->count) == length(after.items);\n} ‸by";
+    let project = crate::surface::ClickProject::new(
+        "proof.click",
+        [crate::surface::ClickModuleSource::new(
+            "proof.click",
+            source,
+            [],
+        )],
+    );
+    let expanded = expand_claim_by_label(
+        None,
+        source,
+        &program,
+        &crate::surface::claim_with_inputs(source, &program, claim),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()))
+    .source;
+    assert!(
+        expanded.contains("rewrite(this->head, old(this->head->next));"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("exact(old(this->head->next)->value)"),
+        "{expanded}"
+    );
+    assert!(!expanded.contains("offsetof(Node<T>"), "{expanded}");
+    let project = project.with_entry_source(&expanded);
+    check_audit_claim(
+        &claim_in_expanded_project(&project, source, &program, claim),
+        true,
+        || {
+            crate::surface::verify_project_functions(&project, &program, [function.to_owned()])
+                .map_err(|error| error.report())
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
