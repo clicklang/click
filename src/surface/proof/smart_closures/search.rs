@@ -12714,14 +12714,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if openings.is_empty() {
             return None;
         }
-        let SyntaxProposition::Implies(antecedent, _) = cursor else {
+        // The guard is read from the goal `intro` left, which names each
+        // binder as `intro` bound it; the written goal may name a binder a
+        // capture-avoiding substitution freshened, which nothing binds.
+        let SyntaxProposition::Implies(antecedent, _) = proof.surface_goal()?.clone() else {
             return None;
         };
         let introduced = proof.driver().apply_step(ProofStep::Intro).ok()?;
         openings.push((proof, introduced.clone()));
         proof = introduced;
         let mut guard_surfaces = Vec::new();
-        collect_surface_conjunct_leaves(antecedent, &mut guard_surfaces);
+        collect_surface_conjunct_leaves(&antecedent, &mut guard_surfaces);
         for guard in &guard_surfaces {
             proof = Self::publish_selected_fact(&proof, &(guard.clone())).ok()?;
         }
