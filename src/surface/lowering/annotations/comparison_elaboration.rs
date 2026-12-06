@@ -26,6 +26,11 @@ impl AnnotationLowerer<'_> {
     }
 }
 
+/// Lowering's refusal of a cast to `uint8 *` of an operand that is no
+/// scalar object pointer.
+const BYTE_VIEW_OF_NO_SCALAR_POINTER: &str =
+    "native byte-view cast expects a scalar object pointer operand";
+
 /// Lowering's refusal of an algebraic value read as a C value.
 const ALGEBRAIC_AS_NATIVE: &str =
     "an algebraic value is valid only as a comparison operand or match scrutinee";
@@ -3090,6 +3095,21 @@ impl Elaborator<'_> {
                 integer_mode: *integer_mode,
             };
         }
+        // A byte view of a native operand that is no scalar object pointer
+        // is refused, after its operand, as lowering refuses it.
+        if let SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::Cast(_),
+        } = &term
+            && let Some(operand) = self.native_operand(operand, typing)
+        {
+            return match operand {
+                refused @ SurfaceTerm::Refused { .. } => refused,
+                _ => SurfaceTerm::Refused {
+                    message: BYTE_VIEW_OF_NO_SCALAR_POINTER.to_string(),
+                },
+            };
+        }
         // A member offset or subobject the front end resolved, of a native
         // pointer operand.
         if let SyntaxTerm::CUnary {
@@ -5657,6 +5677,12 @@ impl Elaborator<'_> {
             return typing
                 .is_integer_binding(name.as_str())
                 .then(|| integer_binding_as_c_value(name));
+        }
+        // A resource field with no C type, such as an Integer field, has no
+        // C value.
+        if let SyntaxTerm::ResourceField(access) = term {
+            return (!matches!(access.click_type, Some(ClickType::Program(_))))
+                .then(|| "expected a scalar resource field".to_string());
         }
         // Native arithmetic lowers its operands in order, so an operand
         // with no C value refuses it.
