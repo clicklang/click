@@ -4159,7 +4159,16 @@ impl Elaborator<'_> {
                 ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
                     match self.native_operand(&argument, typing) {
                         Some(term) => crate::surface::SurfaceArgument::Native(term),
-                        None => crate::surface::SurfaceArgument::Untyped(argument),
+                        // An argument with no C value for a C parameter is
+                        // refused.
+                        None => match self.refusal_as_c_value(&argument, typing) {
+                            Some(message) => {
+                                crate::surface::SurfaceArgument::Native(SurfaceTerm::Refused {
+                                    message,
+                                })
+                            }
+                            None => crate::surface::SurfaceArgument::Untyped(argument),
+                        },
                     }
                 }
                 _ => crate::surface::SurfaceArgument::Untyped(argument),
