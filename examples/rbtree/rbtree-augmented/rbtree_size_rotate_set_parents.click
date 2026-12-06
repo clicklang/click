@@ -218,6 +218,9 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have new->__rb_parent_color == at(s3, new->__rb_parent_color) by {
                 preserve(memory(new->__rb_parent_color), statement(2));
             }
+            have load<uint64 *>(new) == at(s3, load<uint64 *>(new)) by {
+                preserve(memory(new->__rb_parent_color), statement(2));
+            }
             mark words;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
@@ -298,10 +301,15 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have new->__rb_parent_color == at(s3, new->__rb_parent_color) by {
                 preserve(memory(new->__rb_parent_color), statement(2));
             }
+            have load<uint64 *>(new) == at(s3, load<uint64 *>(new)) by {
+                preserve(memory(new->__rb_parent_color), statement(2));
+            }
             mark words;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
             have parent == sized_context_parent(old(c.model), 0) by close();
+            have at(s3, ((new->__rb_parent_color & ~3) as (struct rb_node *))) == parent by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == at(s3, ((new->__rb_parent_color & ~3) as (struct rb_node *))) by close();
             have ((new->__rb_parent_color & ~3) as (struct rb_node*)) == parent by close();
             let copied_tag = fold(sized_copied_parent_tag(new, parent), { word: new->__rb_parent_color });
             let { after: after } = step(insert::__rb_change_child, { before: d });
@@ -378,10 +386,15 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have new->__rb_parent_color == at(s3, new->__rb_parent_color) by {
                 preserve(memory(new->__rb_parent_color), statement(2));
             }
+            have load<uint64 *>(new) == at(s3, load<uint64 *>(new)) by {
+                preserve(memory(new->__rb_parent_color), statement(2));
+            }
             mark words;
             have at(words, new->__rb_parent_color) == old(old->__rb_parent_color) by close();
             have at(words, old->__rb_parent_color) == address(new) + color by close();
             have parent == sized_context_parent(old(c.model), 0) by close();
+            have at(s3, ((new->__rb_parent_color & ~3) as (struct rb_node *))) == parent by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == at(s3, ((new->__rb_parent_color & ~3) as (struct rb_node *))) by close();
             have ((new->__rb_parent_color & ~3) as (struct rb_node*)) == parent by close();
             let copied_tag = fold(sized_copied_parent_tag(new, parent), { word: new->__rb_parent_color });
             let { after: after } = step(insert::__rb_change_child, { before: d });
