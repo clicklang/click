@@ -88,6 +88,14 @@ pub(in crate::kernel) fn execution_machine_cast(
         };
     }
     let target = destination.program_type();
+    if mode == IntegerCastMode::Standard
+        && value.program_type() == target
+        && !value.is_pointer_integer()
+        && let Some(root) = value.shared()
+        && root.is_shared_machine_operand()
+    {
+        return Some(root.clone());
+    }
     if value.program_type() == ProgramType::Bool
         && matches!(
             mode,
