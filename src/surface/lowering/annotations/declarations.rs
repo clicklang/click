@@ -406,9 +406,18 @@ impl Declarations<'_> {
             {
                 pointer.program_type().pointee_type()
             }
-            ProgramExpression::StringLiteral(identity) => {
-                typing.point_string_literal_element_type(identity)
-            }
+            // A string literal's elements are its plain `char`, as the state
+            // the scope reads records it; a literal exists from entry, so
+            // the entry state answers where that state is not at hand.
+            ProgramExpression::StringLiteral(identity) => typing
+                .point_string_literal_element_type(identity)
+                .or_else(|| {
+                    self.entry_state?
+                        .literal_values
+                        .get(identity)?
+                        .program_type()
+                        .pointee_type()
+                }),
             ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) => match target.as_ref() {
                 ProgramExpression::TypedLoad { value_type, .. } => Some(*value_type),
