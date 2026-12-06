@@ -58,7 +58,7 @@ fn conditional_origins_form_a_shared_graph_instead_of_expanded_prefix_sets() {
                 .map(|i| ProgramParameter::new(format!("p{i}"), ProgramType::Int32Pointer))
                 .collect(),
         );
-        interface.contract_ensures = vec![SpecProposition::Defined(typed(expression))];
+        interface.set_contract_ensures(vec![SpecProposition::Defined(typed(expression))]);
         let (required, work) = crate::instrumentation::measure_deterministic_work(|| {
             declared_requirements(&interface)
         });

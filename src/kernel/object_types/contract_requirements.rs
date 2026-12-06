@@ -415,7 +415,7 @@ mod tests {
                 ProgramParameter::new("q", ProgramType::Int32Pointer),
             ],
         );
-        interface.contract_ensures = vec![proposition];
+        interface.set_contract_ensures(vec![proposition]);
         interface.object_type_requirements = declared_requirements(&interface);
         interface
     }
@@ -506,7 +506,7 @@ mod tests {
 
     fn returning(clause: SpecProposition) -> FunctionContractInterface {
         let mut interface = FunctionContractInterface::new(ProgramType::Int32Pointer, vec![]);
-        interface.contract_ensures = vec![clause];
+        interface.set_contract_ensures(vec![clause]);
         interface
     }
     fn return_check() -> SpecProposition {

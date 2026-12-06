@@ -4614,6 +4614,7 @@ fn execute_verified_function_applications_with_suspension(
                     .contract_ensures()
                     .iter()
                     .filter(|ensure| return_coordinate_ensure(ensure)),
+                EnsureLowering::Whole,
                 &coordinate_context,
                 budget,
             )?;
@@ -5106,6 +5107,7 @@ fn execute_verified_function_applications_with_suspension(
                         .contract_ensures()
                         .iter()
                         .filter(|ensure| !early_coordinates || !return_coordinate_ensure(ensure)),
+                    EnsureLowering::Whole,
                     &effective_assumptions,
                     budget,
                 )?;
@@ -5270,13 +5272,18 @@ fn execute_verified_function_applications_with_suspension(
             "verified function rule application",
             "verified call ensure lowering",
         );
+        // An ensure, or the predicate identity published beside it, that
+        // quotes the population state is lowered once the caller's population
+        // ledger is finished, below: the population checks that finish it read
+        // the other ensures' facts.
         add_verified_function_ensure_facts_selected_with_interface(
             &mut facts,
             &obligations,
             &post_contract_state,
             &canonical_entry_contract_state,
             interface,
-            interface.contract_ensures().iter(),
+            interface.contract_ensures_quoting_population(false),
+            EnsureLowering::DeferPopulationIdentity,
             &effective_assumptions,
             budget,
         )?;
@@ -5297,6 +5304,7 @@ fn execute_verified_function_applications_with_suspension(
         }
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
+        let mut population_ensure_lowerings = Vec::new();
         for additional in additional_calls {
             let mut additional_facts = additional.facts;
             let entry_fact_count = additional_facts.len();
@@ -5309,6 +5317,9 @@ fn execute_verified_function_applications_with_suspension(
                 additional.interface,
                 &additional.argument_values,
             );
+            let selected = |ensure: &&SpecProposition| {
+                additional_ensure_selected(independent_guarantees_only, ensure)
+            };
             add_verified_function_ensure_facts_selected_with_interface(
                 &mut additional_facts,
                 &additional.obligations,
@@ -5317,20 +5328,54 @@ fn execute_verified_function_applications_with_suspension(
                 additional.interface,
                 additional
                     .interface
-                    .contract_ensures()
-                    .iter()
-                    .filter(|ensure| {
-                        !independent_guarantees_only
-                            || spec_proposition_is_state_independent(ensure)
-                            || spec_proposition_supports_stateful_memory_refinement(ensure)
-                    }),
+                    .contract_ensures_quoting_population(false)
+                    .filter(selected),
+                EnsureLowering::DeferPopulationIdentity,
                 &additional.effective_assumptions,
                 budget,
             )?;
+            if additional
+                .interface
+                .contract_ensures_quoting_population(true)
+                .chain(
+                    additional
+                        .interface
+                        .contract_ensures_with_population_identity(),
+                )
+                .any(|ensure| selected(&ensure))
+            {
+                population_ensure_lowerings.push((
+                    additional_facts
+                        .iter()
+                        .take(entry_fact_count)
+                        .cloned()
+                        .collect::<ExecutionFacts>(),
+                    additional.obligations,
+                    additional_post,
+                    additional.entry_contract_state,
+                    additional.interface,
+                    additional.effective_assumptions,
+                    independent_guarantees_only,
+                ));
+            }
             facts.extend(additional_facts.into_iter().skip(entry_fact_count));
         }
 
         if let Some(completions) = suspended.as_deref_mut() {
+            // A worker's guarantees are published at its join, against the
+            // ledger the worker completion carries; lower its population
+            // ensures at the state the others were lowered at.
+            add_population_ensure_facts(
+                &mut facts,
+                &obligations,
+                &post_contract_state,
+                &canonical_entry_contract_state,
+                interface,
+                &effective_assumptions,
+                &population_ensure_lowerings,
+                None,
+                budget,
+            )?;
             // Only the exact child authorities produced by the checked worker
             // borrow plan may cross this boundary. A nested or invented use
             // remains subject to ordinary thread confinement.
@@ -5699,6 +5744,20 @@ fn execute_verified_function_applications_with_suspension(
         };
         return_state.next_local_frame = post_state.next_local_frame;
         return_state.next_local_lifetime = post_state.next_local_lifetime;
+        // The caller continues from the finished population ledger: an
+        // ensure or predicate identity that quotes the population state names
+        // that state.
+        add_population_ensure_facts(
+            &mut facts,
+            &obligations,
+            &post_contract_state,
+            &canonical_entry_contract_state,
+            interface,
+            &effective_assumptions,
+            &population_ensure_lowerings,
+            Some(&return_state),
+            budget,
+        )?;
         let outcome = FunctionOutcome::Return {
             value: ExecutionValue::from(result)
                 .retain_pointer_result()
@@ -5884,13 +5943,17 @@ fn exceptional_direct_function_path(
         .set_typed(CONTRACT_EXCEPTION, payload.clone(), payload_type);
     let post_contract_state =
         with_bound_contract_interface_argument_views(&post_state, interface, argument_values);
+    // An ensure or predicate identity that quotes the population state is
+    // lowered at the ledger the caller continues from, once the throw state
+    // is built below.
     add_verified_function_ensure_facts_selected_with_interface(
         &mut facts,
         &obligations,
         &post_contract_state,
         entry_contract_state,
         interface,
-        interface.exceptional_ensures().iter(),
+        interface.exceptional_ensures_quoting_population(false),
+        EnsureLowering::DeferPopulationIdentity,
         effective_assumptions,
         budget,
     )?;
@@ -5969,6 +6032,42 @@ fn exceptional_direct_function_path(
         caller_state.population_effects.creation.as_ref(),
         post_state.population_effects.creation.as_ref(),
     );
+    // The ensures and predicate identities that quote the population state
+    // are lowered at the ledger the throw continues from.
+    if interface
+        .exceptional_ensures_quoting_population(true)
+        .chain(interface.exceptional_ensures_with_population_identity())
+        .next()
+        .is_some()
+    {
+        let mut at_ledger = post_contract_state.clone();
+        if at_ledger.population_effects.creation != throw_state.population_effects.creation {
+            Arc::make_mut(&mut at_ledger.population_effects).creation =
+                throw_state.population_effects.creation.clone();
+        }
+        add_verified_function_ensure_facts_selected_with_interface(
+            &mut facts,
+            &obligations,
+            &at_ledger,
+            entry_contract_state,
+            interface,
+            interface.exceptional_ensures_quoting_population(true),
+            EnsureLowering::Whole,
+            effective_assumptions,
+            budget,
+        )?;
+        add_verified_function_ensure_facts_selected_with_interface(
+            &mut facts,
+            &obligations,
+            &at_ledger,
+            entry_contract_state,
+            interface,
+            interface.exceptional_ensures_with_population_identity(),
+            EnsureLowering::PopulationIdentityOnly,
+            effective_assumptions,
+            budget,
+        )?;
+    }
     let outcome = FunctionOutcome::Throw {
         value: payload.into(),
         state: Box::new(throw_state),
@@ -10177,6 +10276,7 @@ fn add_verified_function_ensure_facts(
         entry_contract_state,
         function.contract_interface(),
         function.contract_ensures().iter(),
+        EnsureLowering::Whole,
         effective_assumptions,
         budget,
     )
@@ -10219,6 +10319,153 @@ fn return_coordinate_ensure(ensure: &SpecProposition) -> bool {
     })
 }
 
+/// A call's ensures that quote the population state, deferred until the
+/// population ledger the caller continues from is finished: for each
+/// additional applicable interface, its entry facts, obligations, post state,
+/// entry state, interface and assumptions.
+type PopulationEnsureLowering<'a> = (
+    ExecutionFacts,
+    Vec<ProofObligation>,
+    ExecutionState,
+    ExecutionState,
+    &'a FunctionContractInterface,
+    PureFactContext,
+    bool,
+);
+
+/// Whether an additional applicable interface's ensure is published beside
+/// the selected interface's. With a resource-transferring selected interface,
+/// only guarantees independent of its input ledger are.
+fn additional_ensure_selected(independent_guarantees_only: bool, ensure: &SpecProposition) -> bool {
+    !independent_guarantees_only
+        || spec_proposition_is_state_independent(ensure)
+        || spec_proposition_supports_stateful_memory_refinement(ensure)
+}
+
+/// Lower the ensures and predicate identities that quote the population
+/// state, of the selected interface and of each deferred additional
+/// interface, at its post state
+/// carrying the population ledger of `continues` (the state the caller
+/// continues from), or at the post state unchanged when there is none.
+#[allow(clippy::too_many_arguments)]
+fn add_population_ensure_facts(
+    facts: &mut ExecutionFacts,
+    obligations: &[ProofObligation],
+    post_contract_state: &ExecutionState,
+    entry_contract_state: &ExecutionState,
+    interface: &FunctionContractInterface,
+    effective_assumptions: &PureFactContext,
+    additional: &[PopulationEnsureLowering<'_>],
+    continues: Option<&ExecutionState>,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<()> {
+    let at_ledger = |state: &ExecutionState| {
+        let mut state = state.clone();
+        if let Some(continues) = continues
+            && state.population_effects.creation != continues.population_effects.creation
+        {
+            Arc::make_mut(&mut state.population_effects).creation =
+                continues.population_effects.creation.clone();
+        }
+        state
+    };
+    let population_free = interface
+        .contract_ensures_quoting_population(true)
+        .next()
+        .is_none()
+        && interface
+            .contract_ensures_with_population_identity()
+            .next()
+            .is_none();
+    if population_free && additional.is_empty() {
+        return Ok(());
+    }
+    let post_at_ledger = at_ledger(post_contract_state);
+    add_verified_function_ensure_facts_selected_with_interface(
+        facts,
+        obligations,
+        &post_at_ledger,
+        entry_contract_state,
+        interface,
+        interface.contract_ensures_quoting_population(true),
+        EnsureLowering::Whole,
+        effective_assumptions,
+        budget,
+    )?;
+    add_verified_function_ensure_facts_selected_with_interface(
+        facts,
+        obligations,
+        &post_at_ledger,
+        entry_contract_state,
+        interface,
+        interface.contract_ensures_with_population_identity(),
+        EnsureLowering::PopulationIdentityOnly,
+        effective_assumptions,
+        budget,
+    )?;
+    for (
+        entry_facts,
+        additional_obligations,
+        post,
+        entry,
+        additional_interface,
+        assumptions,
+        independent_guarantees_only,
+    ) in additional
+    {
+        let mut additional_facts = entry_facts.clone();
+        let entry_fact_count = additional_facts.len();
+        let selected = |ensure: &&SpecProposition| {
+            additional_ensure_selected(*independent_guarantees_only, ensure)
+        };
+        let post_at_ledger = at_ledger(post);
+        add_verified_function_ensure_facts_selected_with_interface(
+            &mut additional_facts,
+            additional_obligations,
+            &post_at_ledger,
+            entry,
+            additional_interface,
+            additional_interface
+                .contract_ensures_quoting_population(true)
+                .filter(selected),
+            EnsureLowering::Whole,
+            assumptions,
+            budget,
+        )?;
+        add_verified_function_ensure_facts_selected_with_interface(
+            &mut additional_facts,
+            additional_obligations,
+            &post_at_ledger,
+            entry,
+            additional_interface,
+            additional_interface
+                .contract_ensures_with_population_identity()
+                .filter(selected),
+            EnsureLowering::PopulationIdentityOnly,
+            assumptions,
+            budget,
+        )?;
+        facts.extend(additional_facts.into_iter().skip(entry_fact_count));
+    }
+    Ok(())
+}
+
+/// Which facts a call publishes for each ensure it lowers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EnsureLowering {
+    /// The ensure and its registered predicate identity, both at the given
+    /// state.
+    Whole,
+    /// The ensure, and its registered predicate identity unless that quotes
+    /// the population state: the call publishes that one once the caller's
+    /// population ledger is finished.
+    DeferPopulationIdentity,
+    /// Only the registered predicate identity, which quotes the population
+    /// state: the given state carries the ledger the caller continues from.
+    PopulationIdentityOnly,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     facts: &mut ExecutionFacts,
     obligations: &[ProofObligation],
@@ -10226,6 +10473,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     entry_contract_state: &ExecutionState,
     interface: &FunctionContractInterface,
     ensures: impl Iterator<Item = &'a SpecProposition>,
+    lowering: EnsureLowering,
     effective_assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<()> {
@@ -10267,13 +10515,17 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
             .clone()
             .allow_symbolic_contract_loads()
             .defer_non_exact_loadability_obligations();
-        let ensure_paths = lower_spec_proposition_at_state_with_loop_entry(
-            post_contract_state,
-            ensure,
-            Some(entry_contract_state),
-            &lowering_assumptions,
-            budget,
-        )?;
+        let ensure_paths = if lowering == EnsureLowering::PopulationIdentityOnly {
+            Vec::new()
+        } else {
+            lower_spec_proposition_at_state_with_loop_entry(
+                post_contract_state,
+                ensure,
+                Some(entry_contract_state),
+                &lowering_assumptions,
+                budget,
+            )?
+        };
         for ensure_path in ensure_paths {
             // Certified lowering facts are consequences of the selected
             // path, such as a checked count's entry-owned lower bound. Keep
@@ -10372,10 +10624,21 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // Preserve the source identity of a named predicate ensure. The
         // expanded `ensure` above is the operational authority; this exact
         // registered pair is its definitional surface identity.
+        // The marks name the identities that quote the population state
+        // (`FunctionContractInterface::contract_ensures_with_population_identity`).
         if let Some(unfolding) = interface
             .predicate_unfoldings()
             .iter()
             .find(|unfolding| unfolding.body() == ensure)
+            && match lowering {
+                EnsureLowering::Whole => true,
+                EnsureLowering::DeferPopulationIdentity => {
+                    !crate::kernel::spec::predicate_dependencies::identity_quotes_population_state(
+                        unfolding.predicate(),
+                    )
+                }
+                EnsureLowering::PopulationIdentityOnly => true,
+            }
         {
             let predicate_paths = lower_spec_proposition_at_state_with_loop_entry(
                 post_contract_state,

@@ -39,6 +39,52 @@ pub(in crate::kernel) fn observes_resource_state(proposition: &SpecProposition) 
     !matches!(walked, Walked::Completed)
 }
 
+/// Whether a predicate application quotes the population state it is
+/// evaluated at: its hidden state argument is that state's
+/// [`ExecutionState::resource_state_source`]. A function-contract fact is
+/// independent of the population and keeps the canonical empty state.
+pub(in crate::kernel) fn predicate_quotes_population_state(
+    name: &str,
+    resource_state_dependent: bool,
+) -> bool {
+    resource_state_dependent && FunctionContract::surface_name_from_predicate(name).is_none()
+}
+
+/// Whether a registered predicate identity (a [`PredicateUnfolding`]'s
+/// predicate, a `Predicate` node) quotes the population state it is lowered
+/// at. Reads only that node.
+pub(in crate::kernel) fn identity_quotes_population_state(predicate: &SpecProposition) -> bool {
+    matches!(
+        predicate,
+        SpecProposition::Predicate { name, resource_state_dependent, .. }
+            if predicate_quotes_population_state(name, *resource_state_dependent)
+    )
+}
+
+/// Whether lowering `proposition` builds a predicate that quotes the
+/// population state ([`predicate_quotes_population_state`]). Computed once
+/// when a contract interface's ensures are set; a call reads the mark.
+pub(in crate::kernel) fn quotes_population_state(proposition: &SpecProposition) -> bool {
+    use super::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
+    let walked = walk_spec(
+        SpecNode::Proposition(proposition),
+        WalkBudget::Deadline,
+        |node| match node {
+            SpecNode::Proposition(SpecProposition::Predicate {
+                name,
+                resource_state_dependent,
+                ..
+            }) if predicate_quotes_population_state(name, *resource_state_dependent) => {
+                Visit::Stop(())
+            }
+            _ => Visit::Descend,
+        },
+    );
+    // An incomplete walk cannot show the ensure is independent of the
+    // population state.
+    !matches!(walked, Walked::Completed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

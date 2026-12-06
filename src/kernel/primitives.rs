@@ -211,7 +211,7 @@ impl KernelProposition {
 mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
-pub(crate) use contracts::{InterfaceDifference, InterfacePart};
+pub(crate) use contracts::{InterfaceDifference, InterfacePart, PopulationEnsureMarks};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
@@ -7122,6 +7122,14 @@ pub struct FunctionContractInterface {
     /// `Throw` outcomes, where the kernel-only exceptional-result binding
     /// names the declared payload. No source frontend exposes this carrier yet.
     pub(crate) exceptional_ensures: Vec<SpecProposition>,
+    /// For each of `contract_ensures` and of `exceptional_ensures`, whether
+    /// lowering it builds a predicate that quotes the population state
+    /// (`spec::predicate_dependencies::quotes_population_state`), or the
+    /// registered predicate identity a call publishes beside it does.
+    /// Marked when the clauses or `predicate_unfoldings` are set;
+    /// substitution and identity renaming rewrite both elementwise and keep
+    /// each predicate's dependency, so the marks stay valid.
+    pub(super) population_ensures: PopulationEnsureMarks,
     /// Explicit checked effect information, or source-oriented metadata for
     /// resource-derived frames. Resource-derived memory authority is computed
     /// from the checked transition; this vector remains available to body and

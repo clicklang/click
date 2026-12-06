@@ -6580,9 +6580,10 @@ fn lower_spec_predicate_proposition_at_state_in(
     // it is independent of the caller's current resource-population state.
     // Keeping the uniform predicate state argument canonical lets a closed
     // pure theorem establish the same fact at every later application site.
-    let predicate_state = if !resource_state_dependent
-        || FunctionContract::surface_name_from_predicate(name).is_some()
-    {
+    let predicate_state = if !predicate_dependencies::predicate_quotes_population_state(
+        name,
+        resource_state_dependent,
+    ) {
         ExecutionState::new()
     } else {
         state.resource_state_source()

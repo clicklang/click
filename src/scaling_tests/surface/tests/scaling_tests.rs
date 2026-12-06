@@ -12707,3 +12707,96 @@ fn region_byte_views_type_from_their_own_region() {
         }
     }
 }
+
+/// A chain of calls whose contract ensures a predicate over a resource count
+/// publishes each call's predicate at the population state the caller
+/// continues from. The work per call stays bounded as the chain grows, and
+/// every audited predicate fact round-trips.
+#[test]
+fn chained_count_predicate_ensures_quote_the_continuing_population_state() {
+    use crate::instrumentation::measure_deterministic_work;
+    let touch = "struct pool { int32 checked_out; };\nvoid pool_touch(struct pool* pool) { }\n";
+    let source = r#"authorized resource pool_object(pool: struct pool*, object: int32) {}
+predicate valid_pool(pool: struct pool*) {
+    pool->checked_out == count(pool_object(pool, _))
+}
+verifying "touch.c";
+verifying "chain.c";
+void pool_touch(struct pool* pool) {
+    requires valid_pool(pool);
+    owns pool->checked_out;
+    owns authority(pool_object(pool, _));
+    ensures valid_pool(pool);
+} by {
+    unfold(at(function.entry, valid_pool(pool)));
+    step_until(function.exit);
+    have valid_pool(pool) by {
+        unfold(valid_pool(pool));
+        close();
+    }
+}
+void pool_chain(struct pool* pool) {
+    requires valid_pool(pool);
+    owns pool->checked_out;
+    owns authority(pool_object(pool, _));
+    ensures valid_pool(pool);
+} by {
+    unfold(at(function.entry, valid_pool(pool)));
+    step_until(function.exit);
+}
+"#;
+    let chain_of = |calls: usize| {
+        format!(
+            "struct pool {{ int32 checked_out; }};\nvoid pool_touch(struct pool* pool);\nvoid pool_chain(struct pool* pool) {{\n{}}}\n",
+            "    pool_touch(pool);\n".repeat(calls)
+        )
+    };
+    // The first verification in a process pays one-time setup.
+    verify_c_sources(
+        source,
+        &[("touch.c", touch), ("chain.c", chain_of(1).as_str())],
+    )
+    .unwrap();
+    let mut samples = Vec::new();
+    for calls in [1, 4, 16] {
+        let chain = chain_of(calls);
+        let mut work = 0;
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            let (result, measured) = measure_deterministic_work(|| {
+                verify_c_sources(source, &[("touch.c", touch), ("chain.c", chain.as_str())])
+            });
+            result.unwrap_or_else(|error| panic!("{calls} calls: {}", error.message()));
+            work = measured;
+        });
+        // The calls' facts are audited at the caller's `step` (tactic column).
+        let call_records = lines
+            .iter()
+            .filter(|line| {
+                line.split('\t').nth(4) == Some("step") && line.contains("valid_pool(pool)")
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !call_records.is_empty(),
+            "{calls} calls: the ensured predicate is audited: {lines:#?}"
+        );
+        let differing = call_records
+            .iter()
+            .filter(|line| !line.starts_with("same\t"))
+            .collect::<Vec<_>>();
+        assert!(
+            differing.is_empty(),
+            "{calls} calls: every predicate record at a call round-trips: {differing:#?}"
+        );
+        samples.push((calls, work));
+    }
+    let per_call = |(small, large): ((usize, usize), (usize, usize))| {
+        large.1.saturating_sub(small.1) / (large.0 - small.0)
+    };
+    let early = per_call((samples[0], samples[1]));
+    let late = per_call((samples[1], samples[2]));
+    eprintln!("chained call work (calls, work): {samples:?}");
+    assert!(
+        late <= early * 2,
+        "work per call grows with the chain: {samples:?}"
+    );
+}
