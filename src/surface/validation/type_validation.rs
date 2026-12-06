@@ -3432,7 +3432,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::ApplyFact(_) | ProofTactic::ApplyFactUsing { .. } => "apply",
         ProofTactic::Synthetic(inner) => tactic_name(inner),
         ProofTactic::Mark(_) => "mark",
-        ProofTactic::PointLet { .. } => "let <point>",
+        ProofTactic::PointLet { .. } => "let",
         ProofTactic::Step
         | ProofTactic::StepBind(_)
         | ProofTactic::StepContract(_)

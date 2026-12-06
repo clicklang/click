@@ -341,6 +341,7 @@ the one execution transition that fails.
 | Form | Class | Audience | Purpose | Details |
 | --- | --- | --- | --- | --- |
 | `mark name;` | simple | Specialized | Name the current execution state. | [Reference](#proof-marks) |
+| `let name = <point>;` | simple | Specialized | Name a program point for `at(name, ...)`. | [Reference](#point-names) |
 | `step()` | simple | Core | Execute one checked statement transition. | [Reference](#single-statements) |
 | `let { result: name } = step()` | simple | Specialized | Bind a checked assignment, call, or scalar step result. | [Reference](#binding-a-statement-result) |
 | `step_until(statement(i).entry)` | smart | Specialized | Execute up to a selected source point, or to `function.exit`, without splitting. | [Reference](#execution-to-a-point) |
@@ -400,6 +401,32 @@ state of that path's checked outcome.
   with `unknown proof mark`. Loop invariants use `at(loop(n).entry, e)`.
 - Inside a `have ... by { ... }` body or a pure theorem, `mark` is refused.
   Write the mark in the execution script.
+
+### Point names
+
+**Form:** `let name = <point>;`
+
+**Specialized.** Write it to name a program point used more than once, such as
+`let before_store = statement(4).statement(1).entry;`. A later
+`at(name, e)` reads `e` at that point exactly as if the point were written
+there; the item changes no state and does not advance C.
+
+**Accepts** any point `at(...)` accepts (`statement(i)` chains, `region(N)`,
+`loop(i)`, `call(f, j)`, `function`, and a label's `.entry`, `.exit` or
+`.head`), in a C function's execution script.
+
+- The name ends with its block, like any proof binder: one written inside a
+  `branch` arm, proof `if` arm or `have` body is gone after it. The newest
+  binding of a name wins.
+- Expansion writes each use as the point itself and keeps the `let` line.
+
+**Outside it**, with what to write instead:
+
+- A name used after its block has ended fails with `unknown point name`.
+  Write the `let` in the enclosing block, or write the point.
+- A name that spells a C parameter or object fails with `names a C variable
+  here`. Choose another name.
+- In a pure theorem it is refused, as `mark` is.
 - A mark names a point the path has already reached, not a point in the C
   region tree that execution can be sent to. `step_until(name.entry)` does not target
   a mark; use `step_until(statement(i).entry)`.

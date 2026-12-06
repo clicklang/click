@@ -7329,6 +7329,11 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
+        id: "point-let",
+        syntax: "let name = <point>;",
+        class: "simple",
+    },
+    PublicTacticForm {
         id: "step",
         syntax: "step()",
         class: "simple",
