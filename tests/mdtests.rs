@@ -1869,7 +1869,8 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// passed for a C parameter are refused as lowering refuses them. A C name
 /// nothing binds is unbound in an Integer position as in a native one, and a
 /// `match` over an arm binding outside its arm is refused with its
-/// scrutinee.
+/// scrutinee. A rewrite that substitutes `to_integer(..)` into a C index is
+/// refused, as lowering refuses the call there.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1898,6 +1899,7 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "an_unfolded_match_names_its_arm_bindings.md",
         "unfold_function_integer_unbound.md",
         "loop_decreases_model_function_must_decrease.md",
+        "unmarked_count_lemmas.click",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
