@@ -8611,7 +8611,7 @@ fn describe_contract_expression_grouping_casts(
         SyntaxTerm::CUnary { operand, op } => {
             let operand = describe_contract_expression(operand);
             match op {
-                CUnaryOp::FunctionAddress(_) => format!("&{operand}"),
+                CUnaryOp::FunctionAddress { .. } => format!("&{operand}"),
                 CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::VoidPointer,
                     integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,

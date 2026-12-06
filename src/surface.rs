@@ -52,7 +52,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
     match expression {
         SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(name))
         | SyntaxTerm::CUnary {
-            op: CUnaryOp::FunctionAddress(name),
+            op: CUnaryOp::FunctionAddress { key: name, .. },
             ..
         } => Some(name),
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(expression)) => {

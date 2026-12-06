@@ -2105,11 +2105,18 @@ INVENTORY
   26 unique smart source sites
 ```
 
-It then walks those unique `file:line:column` locations in path and source
-order. A bounded verifier worker is started lazily when the cursor reaches a
-sidecar or mdtest, so resuming in a later file does not initialize earlier
-files. The resulting certified function environment stays alive while the
-audit handles that file.
+It then visits the sources in path order, printing `SESSION [k/M] FILE` as
+each starts. A bounded verifier worker verifies each source once. That one
+verification also records the claims the implicit closer, implicit loop
+closer, or an implicit script tail ran on; each such claim with no smart site
+becomes one audit site, merged with the source's smart sites in source order.
+`--claim`, `--changed-since` and `--start-at` then select from that file's
+sites, so resuming in a later file does not verify earlier files. A source
+that is neither discovered nor holds a selected smart site is not verified. A
+`--claim` that names a location is checked once its file's session finishes,
+and a claim named by label once a second file holds it or the run ends. The
+resulting certified function environment stays alive while the audit handles
+that file, and `CLAIM [i/N]` counts the claims selected in it.
 
 Each selected claim is audited as a batch:
 

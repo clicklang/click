@@ -10992,6 +10992,270 @@ theorem float64_pointer_add_associate_uint64(p: double*, i: uint64, j: uint64) {
 
 **Verified use:** the scalar-width strict replay matrix in [`pointer_offsets.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/pointer_offsets.rs); representative named applications in [`pointer_offset_explicit_bridge.md`](https://github.com/clicklang/click/blob/master/mdtests/pointer_offset_explicit_bridge.md).
 
+These declarations define `&` bit by bit and derive the low-mask laws from that definition by induction on the mask width.
+
+### `integer::uint64_and_bits`
+
+```click
+axiom uint64_and_bits(a: uint64, b: uint64) {
+    ensures to_integer(a & b) == 2 * to_integer((a / 2u64) & (b / 2u64)) + to_integer(a % 2u64) * to_integer(b % 2u64);
+}
+```
+
+**Axiom:** trusted, not proved. It defines `&` bit by bit: the low bit of `a & b` is the product of the operands' low bits, and the remaining bits are the `&` of the halved operands. The modular oracle in [`address_words.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/address_words.rs) checks it with the other word laws.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::power_of_two`
+
+```click
+function power_of_two(k: int32) -> Integer
+    decreases k
+{
+    if k <= 0 { 1 } else { 2 * integer::power_of_two(k - 1) }
+}
+```
+
+**Meaning:** 2^k for `k >= 0`, and 1 below. It evaluates at a constant `k`, so `close()` proves `integer::power_of_two(7) == 128`.
+
+**Kind:** function. Parameter types and the result type are normative in the declaration above.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
+
+### `integer::uint64_shift_down`
+
+```click
+function uint64_shift_down(x: uint64, k: int32) -> Integer
+    decreases k
+{
+    if k <= 0 { to_integer(x) } else { integer::uint64_shift_down(x / 2u64, k - 1) }
+}
+```
+
+**Meaning:** `x` divided by 2^k, rounding down, for `k >= 0`. It is total, so the low-mask induction can state it under its quantifiers.
+
+**Kind:** function. Parameter types and the result type are normative in the declaration above.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
+
+### `integer::power_of_two_positive`
+
+```click
+theorem power_of_two_positive(k: int32) {
+    requires k >= 0;
+    ensures 1 <= integer::power_of_two(k) by {
+        let ih = induct(k);
+        if k <= 0 {
+            unfold(integer::power_of_two(k));
+            close();
+        } else {
+            have 0 < k by { close(); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(k));
+            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(ih(k - 1));
+            unfold(integer::power_of_two(k));
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on `k`.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_reassemble`
+
+```click
+theorem uint64_and_low_mask_reassemble(a: Integer, h: Integer, b: Integer, t: Integer, y: Integer, x: Integer) {
+    requires a == 2 * h + b;
+    requires h + t == y;
+    requires x == y * 2 + b;
+    ensures a + 2 * t == x by { close(); }
+}
+```
+
+**Proved:** by `close()`; the Integer arithmetic step of the low-mask induction.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_bound`
+
+```click
+theorem uint64_and_low_mask_bound(a: Integer, h: Integer, b: Integer, p: Integer) {
+    requires a == 2 * h + b;
+    requires h <= p - 1;
+    requires b <= 1;
+    ensures a <= 2 * p - 1 by { close(); }
+}
+```
+
+**Proved:** by `close()`; the Integer bound step of the low-mask induction.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_bit`
+
+```click
+theorem uint64_and_low_mask_bit(k: int32, j: int32, x: uint64, m: uint64) {
+    requires j >= 0;
+    requires j == k - 1;
+    requires k >= 1;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    requires to_integer(m / 2u64) == integer::power_of_two(j) - 1 implies to_integer((x / 2u64) & (m / 2u64)) + integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j) == to_integer(x / 2u64) and to_integer((x / 2u64) & (m / 2u64)) <= integer::power_of_two(j) - 1;
+    ensures to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 by {
+        have not (k <= 0) by { close(); }
+        have k - 1 == j by { close(); }
+        have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
+        unfold(integer::power_of_two(k));
+        have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
+        have integer::uint64_shift_down(x / 2u64, k - 1) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
+        unfold(integer::uint64_shift_down(x, k));
+        have integer::uint64_shift_down(x, k) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
+        have to_integer(m) == (integer::power_of_two(j) - 1) * 2 + 1 by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(m), 2, integer::power_of_two(j) - 1, 1));
+        apply(integer::nonnegative_quotient_from_remainder(to_integer(m), 2, integer::power_of_two(j) - 1, 1));
+        apply(integer::uint64_remainder_to_integer(m, 2u64));
+        apply(integer::uint64_divide_to_integer(m, 2u64));
+        have to_integer(m % 2u64) == 1 by { close(); }
+        have to_integer(m / 2u64) == integer::power_of_two(j) - 1 by { close(); }
+        have to_integer((x / 2u64) & (m / 2u64)) + integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j) == to_integer(x / 2u64) by { close(); }
+        have to_integer((x / 2u64) & (m / 2u64)) <= integer::power_of_two(j) - 1 by { close(); }
+        apply(integer::uint64_and_bits(x, m));
+        have to_integer(x & m) == 2 * to_integer((x / 2u64) & (m / 2u64)) + to_integer(x % 2u64) by { close(); }
+        apply(integer::uint64_divide_to_integer(x, 2u64));
+        apply(integer::uint64_remainder_to_integer(x, 2u64));
+        apply(integer::truncation_identity(to_integer(x), 2));
+        have to_integer(x) == to_integer(x / 2u64) * 2 + to_integer(x % 2u64) by { close(); }
+        apply(integer::positive_divisor_remainder_upper(to_integer(x), 2));
+        have to_integer(x % 2u64) <= 1 by { close(); }
+        have integer::power_of_two(k) * integer::uint64_shift_down(x, k) == 2 * (integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j)) by {
+            rewrite(integer::power_of_two(k), 2 * integer::power_of_two(j));
+            rewrite(integer::uint64_shift_down(x, k), integer::uint64_shift_down(x / 2u64, j));
+            apply(integer::multiply_associative(2, integer::power_of_two(j), integer::uint64_shift_down(x / 2u64, j)));
+        }
+        apply(integer::uint64_and_low_mask_reassemble(to_integer(x & m), to_integer((x / 2u64) & (m / 2u64)), to_integer(x % 2u64), integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j), to_integer(x / 2u64), to_integer(x)));
+        apply(integer::uint64_and_low_mask_bound(to_integer(x & m), to_integer((x / 2u64) & (m / 2u64)), to_integer(x % 2u64), integer::power_of_two(j)));
+        have to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) by { rewrite(integer::power_of_two(k) * integer::uint64_shift_down(x, k), 2 * (integer::power_of_two(j) * integer::uint64_shift_down(x / 2u64, j))); }
+        have to_integer(x & m) <= integer::power_of_two(k) - 1 by { rewrite(integer::power_of_two(k), 2 * integer::power_of_two(j)); }
+    }
+}
+```
+
+**Proved:** from `integer::uint64_and_bits` and the division laws; one element of the low-mask induction step.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_step`
+
+```click
+theorem uint64_and_low_mask_step(k: int32, j: int32) {
+    requires j >= 0;
+    requires j == k - 1;
+    requires k >= 1;
+    requires forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(j) - 1 implies to_integer(x & m) + integer::power_of_two(j) * integer::uint64_shift_down(x, j) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(j) - 1 } };
+    ensures forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(k) - 1 implies to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 } } by {
+        intro(x) { intro(m) { intro() {
+            instantiate(forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(j) - 1 implies to_integer(x & m) + integer::power_of_two(j) * integer::uint64_shift_down(x, j) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(j) - 1 } }, x / 2u64, m / 2u64);
+            apply(integer::uint64_and_low_mask_bit(k, j, x, m));
+        } } }
+    }
+}
+```
+
+**Proved:** by instantiating the hypothesis at the halved operands and applying `integer::uint64_and_low_mask_bit`.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_base`
+
+```click
+theorem uint64_and_low_mask_base(k: int32, x: uint64, m: uint64) {
+    requires k <= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    ensures to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 by {
+        unfold(integer::power_of_two(k));
+        unfold(integer::uint64_shift_down(x, k));
+        have m == 0u64 by { close(); }
+        apply(integer::uint64_and_zero(x));
+        close();
+    }
+}
+```
+
+**Proved:** a zero-width mask is `0`, by `integer::uint64_and_zero`.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_split`
+
+```click
+theorem uint64_and_low_mask_split(k: int32) {
+    requires k >= 0;
+    ensures forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(k) - 1 implies to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 } } by {
+        let ih = induct(k);
+        if k <= 0 {
+            intro(x) { intro(m) { intro() {
+                apply(integer::uint64_and_low_mask_base(k, x, m));
+            } } }
+        } else {
+            have 0 < k by { close(); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(k));
+            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(ih(k - 1));
+            apply(integer::uint64_and_low_mask_step(k, k - 1));
+            close();
+        }
+    }
+}
+```
+
+**Proved:** by induction on `k` from the base and step theorems. It splits `x` into its low `k` bits, `x & m`, and `uint64_shift_down(x, k)`.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask`
+
+```click
+theorem uint64_and_low_mask(x: uint64, m: uint64, k: int32) {
+    requires k >= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x & m) == truncating_remainder(to_integer(x), integer::power_of_two(k)) by {
+        apply(integer::power_of_two_positive(k));
+        apply(integer::uint64_and_low_mask_split(k));
+        instantiate(forall (x: uint64) { forall (m: uint64) { to_integer(m) == integer::power_of_two(k) - 1 implies to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 } }, x, m);
+        have to_integer(x) == integer::uint64_shift_down(x, k) * integer::power_of_two(k) + to_integer(x & m) by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x), integer::power_of_two(k), integer::uint64_shift_down(x, k), to_integer(x & m)));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint64_and_low_mask_split` and `integer::nonnegative_remainder_from_reconstruction`. `x & m` is `x` mod 2^k when `m` is 2^k - 1.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
+### `integer::uint64_and_low_mask_keep`
+
+```click
+theorem uint64_and_low_mask_keep(x: uint64, m: uint64, k: int32) {
+    requires k >= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    requires to_integer(x) < integer::power_of_two(k);
+    ensures (x & m) == x by {
+        apply(integer::uint64_and_low_mask(x, m, k));
+        have to_integer(x) == 0 * integer::power_of_two(k) + to_integer(x) by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x), integer::power_of_two(k), 0, to_integer(x)));
+        have to_integer(x & m) == to_integer(x) by { close(); }
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint64_and_low_mask`. A value below 2^k is unchanged by the mask 2^k - 1.
+
+**Verified use:** [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](https://github.com/clicklang/click/blob/master/mdtests/a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
+
 ## Floating-point order
 
 [`library/float_order.click`](https://github.com/clicklang/click/blob/master/library/float_order.click) provides
