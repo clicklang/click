@@ -3593,6 +3593,40 @@ fn a_generic_predicate_instance_raises_by_its_source_name() {
     }
 }
 
+/// A `match` after a loop issues case binders the loop body's matches never
+/// issued. The body's own `match` named the list it walked `identity` and
+/// `rest`; the loop's exit state still carries that list as `t.model`. The
+/// post-loop match used to reissue the body's binder for the pattern's
+/// `identity`, so the exit model raised as `identity` and could not lower
+/// back -- and a proof could equate the two.
+#[test]
+fn a_loop_exit_model_does_not_raise_as_a_later_case_binder() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/do_while_rejects_wrong_output_model.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        let _ = verify_c_sources(&source, &programs);
+    });
+    let empty_checks = lines
+        .iter()
+        .filter(|line| line.contains("Chain::Empty"))
+        .collect::<Vec<_>>();
+    assert!(
+        !empty_checks.is_empty(),
+        "the exit model's case facts are audited: {lines:#?}"
+    );
+    for line in &lines {
+        let raised = line.split('\t').nth(7).unwrap_or_default();
+        assert!(
+            !line.starts_with("unlowered\t") && !raised.contains("identity == Chain"),
+            "the exit model is not spelled as the pattern's `identity`: {line}"
+        );
+    }
+}
+
 /// A fact that raised keeps no reason from a raising route it did not need.
 /// The segment copy's invariant goal raises `old(*&src[..])` after the
 /// pointer route for `src + i` gave up, and its audit row used to carry that

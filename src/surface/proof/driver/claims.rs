@@ -1176,6 +1176,7 @@ fn prove_claims_by_checked_tactics(
         grouped_contract: grouped,
         invariant_body_context: None,
         nested_tactic_capture,
+        case_binders: crate::kernel::proof::CaseBinderAllocator::for_proof_session(),
     };
     let frontier = ExecutionFrontier::default();
     let mut recorded_states =

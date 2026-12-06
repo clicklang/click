@@ -34,8 +34,6 @@ use std::sync::Arc;
 #[cfg(test)]
 thread_local! {
     static CHECKED_PATH_EFFECT_ADMISSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static MATCH_SCOPE_INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static MATCH_FRESHNESS_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static CHECKED_CALL_EVENT_LOOKUP_CANDIDATES: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
@@ -3483,6 +3481,63 @@ fn matched_value_premise_instances(
     instances
 }
 
+/// One proof session's source of constructor case binders.
+///
+/// A `match` names each constructor field with an algebraic binder this
+/// allocator issues. The counter is shared by every region of the session --
+/// branches, `have` bodies, loop bodies and the code after them -- and only
+/// moves forward, so no two `match`es ever issue the same binder, whichever
+/// scope each ran in and whatever state either matched. Numbers start at
+/// [`Self::FIRST_BINDER`], above every written binder index (a position in a
+/// parameter or binding list), so an issued binder never coincides with a
+/// written one either. Issuing is one atomic increment: nothing is probed.
+#[derive(Clone, Debug)]
+pub(crate) struct CaseBinderAllocator(Arc<std::sync::atomic::AtomicU64>);
+
+impl CaseBinderAllocator {
+    /// The first binder a session issues, and the boundary between the two
+    /// ranges that share `Producer::AlgebraicBinder`. A written binder (a
+    /// quantifier, `let`, parameter or pattern field in Surface) is numbered
+    /// by its position in a parameter or binding list, so it lies below this;
+    /// an issued case binder lies at or above it. The ranges are therefore
+    /// disjoint, and an issued binder never equals a written one. Both still
+    /// round-trip through `surface::lowering::algebraic_binder_variable`.
+    pub(crate) const FIRST_BINDER: u64 = 1 << 40;
+
+    /// A fresh allocator for one proof session. Every region of the session
+    /// must share this one handle: a second allocator in the same session
+    /// re-issues the first one's binders.
+    pub(crate) fn for_proof_session() -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicU64::new(
+            Self::FIRST_BINDER,
+        )))
+    }
+
+    /// The next binder, never issued before by this session; `None` once the
+    /// number space is exhausted.
+    pub(crate) fn issue(&self) -> Option<Variable> {
+        use std::sync::atomic::Ordering;
+        self.0
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(1)
+            })
+            .ok()
+            .map(|number| Variable::produced(crate::kernel::Producer::AlgebraicBinder, number))
+    }
+
+    /// An allocator whose next binder is `next`.
+    #[cfg(test)]
+    pub(crate) fn starting_at(next: u64) -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicU64::new(next)))
+    }
+
+    /// How many binders this session has issued.
+    #[cfg(test)]
+    pub(crate) fn issued(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) - Self::FIRST_BINDER
+    }
+}
+
 /// One kernel-issued complementary logical partition over an unchanged C
 /// execution frontier.
 #[derive(Clone)]
@@ -6142,12 +6197,6 @@ pub(crate) struct ExecutionProofCore {
     publication_case_facts: ExecutionFacts,
     /// What the open trace has established, as of its last recorded context.
     path_context: Option<Arc<CheckedPathContext>>,
-    /// Every variable `initial_match_scope` mentions, built once and shared by
-    /// every branch forked from this region. A constructor witness introduced
-    /// anywhere in the region must avoid these; everything the kernel has
-    /// issued since lies in this execution's issued range, which the same
-    /// freshness probe checks without a second scan.
-    initial_match_reserved: Arc<std::sync::OnceLock<std::collections::BTreeSet<Variable>>>,
     /// The state the retained evidence has reached on the open trace: the
     /// outcome of the last recorded theorem, observation, rewrite, or
     /// join. `None` until the first is recorded, when the theorem starts
@@ -7969,7 +8018,6 @@ impl ExecutionProofCore {
             initial_match_scope: state.clone(),
             publication_case_facts: ExecutionFacts::new(),
             path_context: None,
-            initial_match_reserved: Arc::new(std::sync::OnceLock::new()),
             state,
             evidence_state: None,
             evidence_completed: false,
@@ -10008,74 +10056,33 @@ impl ExecutionProofCore {
         Ok(())
     }
 
-    /// Every variable the region this proof started in already mentions,
-    /// built once and shared by every branch forked from it. This is the
-    /// frontier-independent half of a constructor witness's freshness: the
-    /// other half is [`Self::issued_kernel_variable_bound`], which closes the
-    /// range holding everything the kernel has issued since, so no later
-    /// frontier rescans the state.
-    fn initial_match_reserved_variables(&self) -> &std::collections::BTreeSet<Variable> {
-        self.initial_match_reserved.get_or_init(|| {
-            use crate::kernel::FunctionOutcome;
-            #[cfg(test)]
-            MATCH_SCOPE_INDEX_BUILDS.with(|count| count.set(count.get() + 1));
-            let mut reserved = std::collections::BTreeSet::new();
-            crate::kernel::reasoning::collect_execution_state_bitvector_variables(
-                &self.initial_match_scope,
-                &mut reserved,
-            );
-            crate::kernel::reasoning::collect_execution_state_bound_variables(
-                &self.initial_match_scope,
-                &mut reserved,
-            );
-            if let Some(entry) = self.function_entry.as_ref() {
-                reserved.extend(crate::kernel::proposition_variables(
-                    &Proposition::ProgramFunctionVerifies {
-                        state: Box::new(entry.caller_state.clone()),
-                        function: Box::new(entry.function.as_ref().clone()),
-                        arguments: entry.arguments.clone(),
-                        outcome: FunctionOutcome::Return {
-                            value: ProgramValue::Void.into(),
-                            state: Box::new(entry.entry_state.clone()),
-                        },
-                    },
-                ));
-            }
-            reserved
-        })
-    }
-
     /// Constructor elimination at any frontier this proof has reached: a
     /// function entry, a loop body, or a point after checked C steps.
     ///
-    /// The witnesses are algebraic binders, numbered from `first_binder`,
-    /// and fresh against everything the region can name. Its entry state
-    /// (and, at a function entry, the entry theorem) is reserved once by
-    /// [`Self::initial_match_reserved_variables`]; the kernel never issues an
-    /// algebraic binder, so nothing issued since needs a probe. The
-    /// environment, the scrutinee, and the persistent fact index are queried
-    /// per candidate.
+    /// The witnesses are algebraic binders issued by `binders`, the proof
+    /// session's [`CaseBinderAllocator`]. It never issues an identity twice
+    /// and issues only above every written binder index, so a witness is
+    /// fresh against everything the proof can name by construction: nothing
+    /// is probed, and a binder an earlier match issued inside a loop body
+    /// cannot come back when the loop's exit state is matched again.
     pub(crate) fn algebraic_case_partition(
         &self,
         facts: &PureFactStore,
         value: &crate::kernel::AlgebraicTerm,
-        environment: &crate::kernel::ExecutionEnvironment,
         definitions: &[crate::kernel::CompositeResourceDefinition],
         matched_resource_field: Option<&crate::kernel::ResourceFieldProjection>,
-        first_binder: u64,
+        binders: &CaseBinderAllocator,
     ) -> Option<(
         Arc<CheckedProofCasePartition>,
         Vec<Vec<(Variable, crate::kernel::Sort)>>,
-        u64,
     )> {
         self.algebraic_case_partition_at(
             &self.state,
             facts,
             value,
-            environment,
             definitions,
             matched_resource_field,
-            first_binder,
+            binders,
         )
     }
 
@@ -10085,14 +10092,12 @@ impl ExecutionProofCore {
         state: &SharedValue<ExecutionState>,
         facts: &PureFactStore,
         value: &crate::kernel::AlgebraicTerm,
-        environment: &crate::kernel::ExecutionEnvironment,
         definitions: &[crate::kernel::CompositeResourceDefinition],
         matched_resource_field: Option<&crate::kernel::ResourceFieldProjection>,
-        first_binder: u64,
+        binders: &CaseBinderAllocator,
     ) -> Option<(
         Arc<CheckedProofCasePartition>,
         Vec<Vec<(Variable, crate::kernel::Sort)>>,
-        u64,
     )> {
         use crate::kernel::Term;
         // D7 in reverse, at the frontier the cases are taken from. A path
@@ -10109,41 +10114,15 @@ impl ExecutionProofCore {
             definitions,
             matched_resource_field,
         );
-        let reserved = self.initial_match_reserved_variables();
-        let environment_variables =
-            crate::kernel::reasoning::execution_environment_variable_index(environment);
-        let value_variables = crate::kernel::proposition_variables(&Proposition::Equal(
-            Term::Algebraic(value.clone().into()),
-            Term::Algebraic(value.clone().into()),
-        ));
-        let mut next = first_binder;
-        let mut overflow = false;
+        let mut exhausted = false;
         let equations =
             crate::kernel::api::algebraic_constructor_case_equations(value, &mut || {
-                loop {
-                    // Case binders are algebraic binders, an origin no
-                    // execution issues, so only binders the region already
-                    // names can collide.
-                    let candidate =
-                        Variable::produced(crate::kernel::Producer::AlgebraicBinder, next);
-                    #[cfg(test)]
-                    MATCH_FRESHNESS_PROBES.with(|count| count.set(count.get() + 1));
-                    if let Some(successor) = next.checked_add(1) {
-                        next = successor;
-                    } else {
-                        overflow = true;
-                        return candidate;
-                    }
-                    if !reserved.contains(&candidate)
-                        && !environment_variables.contains(&candidate)
-                        && !value_variables.contains(&candidate)
-                        && !facts.reserves_variable(candidate)
-                    {
-                        return candidate;
-                    }
-                }
+                binders.issue().unwrap_or_else(|| {
+                    exhausted = true;
+                    Variable::produced(crate::kernel::Producer::AlgebraicBinder, u64::MAX)
+                })
             })?;
-        if overflow {
+        if exhausted {
             return None;
         }
         let (case_facts, bindings): (Vec<_>, Vec<_>) = equations.into_iter().unzip();
@@ -10287,7 +10266,6 @@ impl ExecutionProofCore {
                 witness_scope: Some(state.clone()),
             }),
             bindings,
-            next,
         ))
     }
 

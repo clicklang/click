@@ -83,7 +83,6 @@ fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_fa
         crate::kernel::StoredConditionTerm::address_equal(&payload.clone(), &program.clone()),
         true,
     );
-    let env = crate::kernel::ExecutionEnvironment::new();
     let mut samples = Vec::new();
     for size in [8, 32, 128] {
         let mut facts = PureFactStore::default().with_fact(alias.clone());
@@ -93,10 +92,16 @@ fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_fa
                 arguments: vec![],
             });
         }
-        let ((partition, fields, _), work) =
+        let ((partition, fields), work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                core.algebraic_case_partition(&facts, &value, &env, &[], None, 0)
-                    .unwrap()
+                core.algebraic_case_partition(
+                    &facts,
+                    &value,
+                    &[],
+                    None,
+                    &CaseBinderAllocator::for_proof_session(),
+                )
+                .unwrap()
             });
         let witness = Address::symbolic(fields[0][0].0);
         let transported = Proposition::condition_is(
@@ -109,8 +114,14 @@ fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_fa
         let other = partition.facts_for_case(1).unwrap();
         assert!(other.assumptions().is_inconsistent());
         assert!(!facts.available(&transported));
-        let (unrelated, _, _) = core
-            .algebraic_case_partition(&PureFactStore::default(), &value, &env, &[], None, 0)
+        let (unrelated, _) = core
+            .algebraic_case_partition(
+                &PureFactStore::default(),
+                &value,
+                &[],
+                None,
+                &CaseBinderAllocator::for_proof_session(),
+            )
             .unwrap();
         assert!(!unrelated.facts_for_case(0).unwrap().available(&transported));
         samples.push(work);
@@ -182,7 +193,6 @@ fn concrete_constructor_payload_spelling_is_checked_and_indexed() {
     assert!(crate::kernel::arm_algebraic_payload_spelling(&value, "Other", 0).is_none());
     assert!(crate::kernel::arm_algebraic_payload_spelling(&value, "Pair", 2).is_none());
     assert!(crate::kernel::arm_algebraic_payload_spelling(&payload, "Pair", 0).is_none());
-    let environment = crate::kernel::ExecutionEnvironment::new();
     let mut samples = Vec::new();
     for size in [16, 64, 256] {
         let facts = PureFactStore::from_ordered(
@@ -193,10 +203,16 @@ fn concrete_constructor_payload_spelling_is_checked_and_indexed() {
                 })
                 .collect::<Vec<_>>(),
         );
-        let ((partition, witnesses, _), work) =
+        let ((partition, witnesses), work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                core.algebraic_case_partition(&facts, &value, &environment, &[], None, 0)
-                    .unwrap()
+                core.algebraic_case_partition(
+                    &facts,
+                    &value,
+                    &[],
+                    None,
+                    &CaseBinderAllocator::for_proof_session(),
+                )
+                .unwrap()
             });
         // Reusing the spelling must not reuse existential witness identities.
         assert!(
@@ -1270,14 +1286,13 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
             ))],
         };
         let root = PureFactStore::default();
-        let (partition, _, _) = core
+        let (partition, _) = core
             .algebraic_case_partition(
                 &root,
                 &value,
-                &crate::kernel::ExecutionEnvironment::new(),
                 &[],
                 None,
-                0,
+                &CaseBinderAllocator::for_proof_session(),
             )
             .unwrap();
         let (facts, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1557,6 +1572,51 @@ fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
         assert!(
             samples.iter().all(|work| *work <= samples[0] + 48),
             "{samples:?}"
+        );
+    }
+}
+
+/// A `match` after many earlier ones costs the same: its binders come from
+/// the session's allocator, so the binders the earlier matches left in the
+/// facts are not probed. Those earlier matches split other values, so only
+/// the persistent fact index the arm contexts extend may grow,
+/// logarithmically.
+#[test]
+fn a_case_partition_after_many_sequential_matches_does_not_scan_them() {
+    let mut samples = Vec::new();
+    for size in [8usize, 32, 128, 512] {
+        let (core, value) = constructor_partition_fixture(2);
+        let binders = CaseBinderAllocator::for_proof_session();
+        let mut facts = PureFactStore::default();
+        for _ in 0..size {
+            let (_, earlier) = core
+                .algebraic_case_partition(&PureFactStore::default(), &value, &[], None, &binders)
+                .unwrap();
+            for (binder, _) in earlier.iter().flatten() {
+                facts = facts.with_fact(Proposition::Equal(
+                    crate::kernel::Term::ProgramValue(
+                        ProgramValue::Int32(OldMachineTerm::var(*binder)).into(),
+                    ),
+                    crate::kernel::Term::ProgramValue(int32(0).into()),
+                ));
+            }
+        }
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            core.algebraic_case_partition(&facts, &value, &[], None, &binders)
+        });
+        let (_, fields) = result.expect("the next match issues its partition");
+        assert_eq!(fields.iter().map(Vec::len).sum::<usize>(), 2);
+        assert_eq!(binders.issued(), 2 * size as u64 + 2);
+        samples.push((size, work));
+    }
+    eprintln!("case partition after N matches (N, units): {samples:?}");
+    let (smallest, base) = samples[0];
+    for (size, work) in &samples {
+        let growth = (*size as f64).log2() - (smallest as f64).log2();
+        let allowed = base as f64 + 4.0 * growth;
+        assert!(
+            *work as f64 <= allowed,
+            "a match after {size} earlier ones charged {work} units, above {allowed:.1}: {samples:?}"
         );
     }
 }

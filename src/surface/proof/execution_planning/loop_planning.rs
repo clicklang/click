@@ -1138,6 +1138,7 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         function_source_registry: environment.function_source_registry.clone(),
         parameter_index: environment.parent_constants.parameter_index.clone(),
         parameter_naming: environment.parent_constants.parameter_naming.clone(),
+        case_binders: environment.parent_constants.case_binders.clone(),
         ..ExecutionProofConstants::default()
     };
     // The head is recorded first: a name the body entry or the loop entry
@@ -1515,6 +1516,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         function_source_registry: environment.function_source_registry.clone(),
         parameter_index: environment.parent_constants.parameter_index.clone(),
         parameter_naming: environment.parent_constants.parameter_naming.clone(),
+        case_binders: environment.parent_constants.case_binders.clone(),
         ..ExecutionProofConstants::default()
     };
     let mut surface_propositions = environment.surface_propositions.clone();

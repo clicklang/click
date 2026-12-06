@@ -505,3 +505,27 @@ pub(crate) fn opening_witness_count() -> u64 {
 pub(crate) fn reset_opening_witnesses(count: u64) {
     OPENING_WITNESSES.with(|witnesses| witnesses.set(count));
 }
+
+thread_local! {
+    /// One past the highest universal witness this verification session has
+    /// issued. A proof's facts reserve the witnesses they mention, but a
+    /// value can outlive its facts: an explicit `fold` stores a witness in a
+    /// resource model, and a do-while loop's exit state keeps the model while
+    /// the body's facts about it are gone. Issuing above this floor keeps
+    /// every witness of the session distinct by construction.
+    static WITNESS_FLOOR: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The lowest witness number this session has not issued.
+pub(crate) fn witness_floor() -> u64 {
+    WITNESS_FLOOR.with(std::cell::Cell::get)
+}
+
+/// Records that witness `number` was issued, so no later one reuses it.
+pub(crate) fn note_issued_witness(number: u64) {
+    WITNESS_FLOOR.with(|floor| floor.set(floor.get().max(number.saturating_add(1))));
+}
+
+pub(crate) fn reset_witness_floor(floor: u64) {
+    WITNESS_FLOOR.with(|witnesses| witnesses.set(floor));
+}

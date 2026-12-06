@@ -296,6 +296,19 @@ Post-return unfolds do not materialize additional cached cells: no C statement
 follows the return, and naming those loads would change the state used by
 claim completion. Unfolds during execution still name their exposed cells.
 
+A `match` names constructor fields with case binders from the proof
+session's `CaseBinderAllocator`, which the claim's root creates and every
+nested proof (loop bodies, invariant closures) shares. It never reissues a
+binder and numbers above every written binder index, so a binder is fresh by
+construction: nothing is probed against facts or states. Freshness against the
+facts in scope is not enough, because a do-while loop's exit state can keep a
+value its body bound while the body's facts about it are gone. Universal and
+existential witnesses (`intro`, `obtain`, quantifier opening) are likewise
+issued above a per-session floor, not only above the witnesses the facts in
+scope mention. `mdtests/a_case_binder_cannot_capture_a_value_a_loop_left_live.md`
+and `mdtests/an_obtained_witness_cannot_capture_a_value_a_loop_left_live.md`
+are the regressions.
+
 When a proof matches an already constructed model, an algebraic payload that
 already has a Surface variable keeps that identity under the new source name.
 The kernel still allocates fresh constructor witnesses and checks the case;
