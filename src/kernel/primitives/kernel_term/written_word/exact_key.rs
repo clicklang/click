@@ -398,7 +398,7 @@ impl<'a> ExactWrittenKey<'a> {
         }
     }
 
-    pub(super) fn from_native(word: &OldMachineTerm) -> Option<Self> {
+    pub(in crate::kernel::primitives) fn from_native(word: &OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::PureFunctionApplication { name, arguments } = word {
             return ExactCallKey::from_native(name, arguments)
                 .map(|key| Self::Call(Cow::Owned(key)));

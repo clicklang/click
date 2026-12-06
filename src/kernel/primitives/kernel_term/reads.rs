@@ -86,6 +86,17 @@ impl KernelTermImport {
         value: &OldMachineTerm,
     ) -> Option<KernelTerm> {
         match value {
+            OldMachineTerm::MemoryLoad(_, cell, kind)
+                if format.format().bits() == 128
+                    && LoadKind::of_type(format.program_type()) == Some(*kind)
+                    && cell.load().is_registered()
+                    && exact_address(cell.address()) =>
+            {
+                // A wide read can feed a retained UInt64 cast. Its incoming
+                // written producer already holds the load that cast needs.
+                let read = WrittenMachineRead::from_word(value.clone()).ok()?;
+                Some(KernelTerm::from_owned_machine_read(format, read))
+            }
             OldMachineTerm::MemoryLoad(point, address, kind) => {
                 KernelTerm::scalar_read_descriptor(format, point, address, *kind)
             }

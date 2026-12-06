@@ -538,6 +538,13 @@ impl RetainedUInt64 {
         if matches!(word, OldMachineTerm::MemoryLoad(..)) {
             return Self::from_read(WrittenMachineRead::from_word(word).ok()?).ok();
         }
+        if matches!(word, OldMachineTerm::ClickFunctionApplication { .. }) {
+            // The native boundary already has the declared argument envelopes.
+            // Read them before preparing the call's independently stored slots.
+            let key = ExactWrittenKey::from_native(&word)?;
+            let root = KernelTerm::owned_written_machine_operand(format, word);
+            return Some(Self::from_keyed_mixed_call(root, key));
+        }
         if let OldMachineTerm::Cast {
             spelling,
             from,
@@ -562,8 +569,7 @@ impl RetainedUInt64 {
                 ) => {}
             OldMachineTerm::Cast { to, .. }
                 if to.format().bits() == 64 && Self::accepts_exact_cast(&word) => {}
-            OldMachineTerm::PureFunctionApplication { .. }
-            | OldMachineTerm::ClickFunctionApplication { .. } => {}
+            OldMachineTerm::PureFunctionApplication { .. } => {}
             _ => return None,
         }
         Self::from_operator_result(KernelTerm::owned_written_machine_operand(format, word)).ok()
