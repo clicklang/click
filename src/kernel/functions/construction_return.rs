@@ -1,6 +1,31 @@
 //! Exact object binding for construction returns and ordinary constructors.
 use super::*;
 
+/// Why a function's arguments could not be bound at its entry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum EntryBindingRefusal {
+    /// The arguments do not bind; the caller's own message describes it.
+    Unbound,
+    /// A native constructor's contract does not own a field of the object
+    /// it constructs, written as the contract would name it
+    /// (`this->done`).
+    ConstructorFieldNotOwned { field: String },
+}
+
+impl EntryBindingRefusal {
+    /// The refusal for the user, for a function named `function`, when
+    /// there is one more specific than the caller's own message.
+    pub(crate) fn message(&self, function: &str) -> Option<String> {
+        match self {
+            Self::Unbound => None,
+            Self::ConstructorFieldNotOwned { field } => Some(format!(
+                "`{function}`'s contract does not own `{field}`; a constructor's contract owns \
+                 each field of the object it constructs (`owns {field};`)"
+            )),
+        }
+    }
+}
+
 fn valid_layout(layout: &AggregateLayout) -> bool {
     // A symbolic layout's offsets are terms the language places, valid by
     // construction.
@@ -127,33 +152,35 @@ pub(super) fn bind(
     interface: &FunctionContractInterface,
     callee: &mut ExecutionState,
     borrow_obligations: Option<&mut Vec<ProofObligation>>,
-) -> Option<()> {
+) -> Result<(), EntryBindingRefusal> {
+    use EntryBindingRefusal::Unbound;
     let parameter_destination;
     let selected_state = if let Some((index, layout)) = interface.construction_parameter() {
-        let parameter = interface.parameters().get(index)?;
+        let parameter = interface.parameters().get(index).ok_or(Unbound)?;
         if !parameter.program_type().is_pointer() || parameter.aggregate_layout().is_some() {
-            return None;
+            return Err(Unbound);
         }
         let value = callee
             .locals
-            .get(parameter.binding_name().clone())?
-            .pointer()?;
+            .get(parameter.binding_name().clone())
+            .and_then(|value| value.pointer())
+            .ok_or(Unbound)?;
         parameter_destination = caller
             .clone()
             .with_aggregate_return_destination(value.address().clone(), layout.clone());
         &parameter_destination
     } else if interface.aggregate_return_mode() == AggregateReturnMode::Copy {
-        return Some(());
+        return Ok(());
     } else {
         caller
     };
-    let selected = destination(selected_state, interface)?;
+    let selected = destination(selected_state, interface).ok_or(Unbound)?;
     if interface
         .parameters()
         .iter()
         .any(|parameter| parameter.binding_name() == &CONTRACT_RESULT)
     {
-        return None;
+        return Err(Unbound);
     }
     let assumptions = PureFactContext::new();
     // Rebinding a construction result at a proof frontier names the object
@@ -205,28 +232,42 @@ pub(super) fn bind(
         );
         true
     };
-    let authorized = if interface.construction_parameter().is_some() {
+    if let Some((index, _)) = interface.construction_parameter() {
         // Native constructor contracts own fields, not padding. The body and
         // its ordinary effect/resource checks still justify every actual write.
-        selected.layout.fields().iter().all(|field| {
+        // A field the contract does not own is named in the refusal, since
+        // the contract's author is the one who can add it.
+        for field in selected.layout.fields() {
             crate::instrumentation::record_deterministic_work(1);
-            writable(
-                &selected.pointer.offset_by_layout(field.offset()),
-                field.program_type().byte_width(),
-            )
-        })
-    } else {
-        writable(&selected.pointer, selected.layout.size_bytes())
-    };
-    if !authorized {
-        return None;
+            let pointer = selected.pointer.offset_by_layout(field.offset());
+            let bytes = field.program_type().byte_width();
+            if writable(&pointer, bytes) {
+                continue;
+            }
+            if caller
+                .resources()
+                .memory_write_range(&pointer, bytes, &assumptions)
+                .is_some()
+            {
+                return Err(Unbound);
+            }
+            let receiver = interface.parameters().get(index).map_or_else(
+                || "this".to_owned(),
+                |parameter| parameter.binding_name().to_string(),
+            );
+            return Err(EntryBindingRefusal::ConstructorFieldNotOwned {
+                field: format!("{receiver}->{}", field.name()),
+            });
+        }
+    } else if !writable(&selected.pointer, selected.layout.size_bytes()) {
+        return Err(Unbound);
     }
     // Native constructor entry reconstruction still validates its explicit
     // destination parameter without publishing obligations.
     if let Some(obligations) = borrow_obligations {
         obligations.extend(pending);
     } else if !pending.is_empty() {
-        return None;
+        return Err(Unbound);
     }
     callee.aggregate_destination = selected_state.aggregate_destination.clone();
     if interface.construction_parameter().is_none() {
@@ -236,7 +277,7 @@ pub(super) fn bind(
             selected.pointer.clone(),
         );
     }
-    Some(())
+    Ok(())
 }
 
 pub(super) fn complete(

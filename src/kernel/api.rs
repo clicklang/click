@@ -3972,7 +3972,20 @@ pub fn program_function_entry_state(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Option<ExecutionState> {
+    program_function_entry_state_with(caller_state, function, arguments, false).ok()
+}
+
+/// [`program_function_entry_state`], with the message to report when the
+/// entry cannot be built for a reason the function's contract can fix, such
+/// as a constructor's contract that does not own a field of its object.
+/// `None` as the message means the caller's own description applies.
+pub fn program_function_entry_state_or_refusal(
+    caller_state: &ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+) -> Result<ExecutionState, Option<String>> {
     program_function_entry_state_with(caller_state, function, arguments, false)
+        .map_err(|refusal| refusal.message(function.name()))
 }
 
 /// The state that declares a function proof's by-value aggregate inputs:
@@ -3984,7 +3997,7 @@ pub fn program_function_input_objects_state(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
 ) -> Option<ExecutionState> {
-    program_function_entry_state_with(caller_state, function, arguments, true)
+    program_function_entry_state_with(caller_state, function, arguments, true).ok()
 }
 
 /// Keeps the identity of each aggregate proof input explicitly named by a
@@ -4036,14 +4049,15 @@ fn program_function_entry_state_with(
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     input_aggregates: bool,
-) -> Option<ExecutionState> {
+) -> Result<ExecutionState, crate::kernel::functions::EntryBindingRefusal> {
     let values = arguments
         .iter()
         .map(|argument| match argument {
             ProgramExpression::Value(value) => Some(value.clone()),
             _ => None,
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Option<Vec<_>>>()
+        .ok_or(crate::kernel::functions::EntryBindingRefusal::Unbound)?;
     // Setup ends at the proof entry's binding: copying each by-value
     // argument into its parameter object is the call's first step, whose
     // stores later reads are named by. Declaring the input objects is setup.
@@ -4071,7 +4085,7 @@ fn program_function_entry_state_with(
     // This API rebinds a proof frontier, including an explicitly unfolded
     // entry representation. It is not the modular call ownership transfer.
     entry.instance_field_scope = caller_state.instance_field_scope.clone();
-    Some(entry)
+    Ok(entry)
 }
 
 /// Install the caller-supplied shared borrows assumed by one modular contract

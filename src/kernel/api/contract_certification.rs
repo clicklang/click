@@ -1570,11 +1570,18 @@ fn program_function_contract_entry_facts(
         return Err(ContractEntryRefusal::InvalidResource(message.to_owned()));
     }
     let mut budget = ExecutionBudget::beside_live_state();
-    let Some(argument_state) = program_function_entry_state(caller_state, function, arguments)
-    else {
-        return Err(ContractEntryRefusal::Internal(
-            "could not build the contract entry state from the call arguments".into(),
-        ));
+    let argument_state = match crate::kernel::program_function_entry_state_or_refusal(
+        caller_state,
+        function,
+        arguments,
+    ) {
+        Ok(state) => state,
+        Err(Some(message)) => return Err(ContractEntryRefusal::InvalidResource(message)),
+        Err(None) => {
+            return Err(ContractEntryRefusal::Internal(
+                "could not build the contract entry state from the call arguments".into(),
+            ));
+        }
     };
     let mut entry_state = argument_state.clone();
     if function

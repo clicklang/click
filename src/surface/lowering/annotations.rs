@@ -1784,16 +1784,13 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         // loop is given the ranges every other loop of `previous` holds.
         let checked_entry = match frame_entry.checked_entry_state {
             Some(state) => state.clone(),
-            None => crate::kernel::program_function_entry_state(
+            None => crate::kernel::program_function_entry_state_or_refusal(
                 entry_state,
                 &previous.function,
                 arguments,
             )
-            .ok_or_else(|| {
-                ClickError::new(format!(
-                    "could not construct the resource-derived loop entry for `{}`",
-                    parsed_function.name()
-                ))
+            .map_err(|refusal| {
+                resource_derived_loop_entry_error(refusal, parsed_function.name())
             })?,
         };
         let mut budget = crate::kernel::ExecutionBudget::for_new_execution();
@@ -2513,15 +2510,14 @@ fn annotate_function(
         {
             let checked_entry = match frame_entry.checked_entry_state {
                 Some(state) => state.clone(),
-                None => {
-                    crate::kernel::program_function_entry_state(entry_state, &function, arguments)
-                        .ok_or_else(|| {
-                        ClickError::new(format!(
-                            "could not construct the resource-derived loop entry for `{}`",
-                            parsed_function.name()
-                        ))
-                    })?
-                }
+                None => crate::kernel::program_function_entry_state_or_refusal(
+                    entry_state,
+                    &function,
+                    arguments,
+                )
+                .map_err(|refusal| {
+                    resource_derived_loop_entry_error(refusal, parsed_function.name())
+                })?,
             };
             let mut budget = crate::kernel::ExecutionBudget::for_new_execution();
             // The frames are read off the function's own entry clauses.
@@ -12318,4 +12314,19 @@ pub(super) fn resolve_region_parameter_read(
         access_class: None,
         source: Default::default(),
     })
+}
+
+/// The error for a function entry the resource-derived loop frames could not
+/// be built from: the contract's own refusal when the entry names one, such
+/// as a constructor's contract that does not own a field, and otherwise an
+/// internal failure.
+fn resource_derived_loop_entry_error(refusal: Option<String>, function: &str) -> ClickError {
+    match refusal {
+        Some(message) => {
+            ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Contract)
+        }
+        None => ClickError::new(format!(
+            "could not construct the resource-derived loop entry for `{function}`"
+        )),
+    }
 }

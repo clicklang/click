@@ -1057,7 +1057,7 @@ pub(in crate::kernel) fn bind_program_function_arguments(
     function: &ProgramFunction,
     values: &[impl ContractArgumentValue],
 ) -> Option<ExecutionState> {
-    bind_program_function_arguments_with(caller_state, function, values, false)
+    bind_program_function_arguments_with(caller_state, function, values, false).ok()
 }
 
 pub(super) fn bind_program_function_arguments_retained(
@@ -1075,6 +1075,7 @@ pub(super) fn bind_program_function_arguments_retained(
         Some(roots),
         Some(obligations),
     )
+    .ok()
 }
 
 /// [`bind_program_function_arguments`], except that with `input_aggregates` each
@@ -1086,7 +1087,7 @@ pub(in crate::kernel) fn bind_program_function_arguments_with(
     function: &ProgramFunction,
     values: &[impl ContractArgumentValue],
     input_aggregates: bool,
-) -> Option<ExecutionState> {
+) -> Result<ExecutionState, EntryBindingRefusal> {
     let binding = if input_aggregates {
         AggregateArgumentBinding::IntroduceProofInputs
     } else {
@@ -1102,7 +1103,7 @@ fn bind_program_function_arguments_impl(
     aggregate_binding: AggregateArgumentBinding,
     roots: Option<&[ExecutionValue]>,
     obligations: Option<&mut Vec<ProofObligation>>,
-) -> Option<ExecutionState> {
+) -> Result<ExecutionState, EntryBindingRefusal> {
     // Preserve the value-only representation for parameters whose addresses
     // never escape. Besides avoiding unnecessary memory cells, this
     // keeps ordinary call summaries unchanged. A frame is needed only when
@@ -1200,9 +1201,9 @@ fn bind_program_function_arguments_impl(
     }
     for (index, (parameter, value)) in function.parameters().iter().zip(values).enumerate() {
         if let Some(layout) = parameter.aggregate_layout() {
-            let pointer = value.pointer()?;
+            let pointer = value.pointer().ok_or(EntryBindingRefusal::Unbound)?;
             if pointer.is_null() {
-                return None;
+                return Err(EntryBindingRefusal::Unbound);
             }
             let source = pointer.address().clone();
             if aggregate_binding == AggregateArgumentBinding::ProofEntry
@@ -1243,7 +1244,7 @@ fn bind_program_function_arguments_impl(
             // prepared before the call, so the call is one transition. Only a
             // proof's entry builds its own input objects here.
             if aggregate_binding == AggregateArgumentBinding::Call {
-                return None;
+                return Err(EntryBindingRefusal::Unbound);
             }
             let slot = SymbolicMemory::frame_local_pointer(frame, parameter.binding_name());
             register_block_alignment(&slot.base, layout.alignment_bytes());
@@ -1293,11 +1294,14 @@ fn bind_program_function_arguments_impl(
                 let converted = coerce_program_function_argument_without_obligations(
                     value.written(),
                     parameter,
-                )?
+                )
+                .ok_or(EntryBindingRefusal::Unbound)?
                 .with_pointer_declared_object_class(parameter.pointee_class());
                 source.retain_coerced_argument(converted)
             }
-            None => value.coerced(parameter)?,
+            None => value
+                .coerced(parameter)
+                .ok_or(EntryBindingRefusal::Unbound)?,
         };
         if address_taken_parameters.contains(parameter.binding_name()) {
             let slot = SymbolicMemory::frame_local_pointer(frame, parameter.binding_name());
@@ -1354,7 +1358,7 @@ fn bind_program_function_arguments_impl(
         &mut callee_state,
         obligations,
     )?;
-    Some(callee_state)
+    Ok(callee_state)
 }
 
 /// Binds only the locals needed to instantiate a body-independent contract
@@ -1508,7 +1512,8 @@ pub(super) fn bind_contract_arguments(
         interface,
         &mut callee_state,
         Some(obligations),
-    )?;
+    )
+    .ok()?;
     Some(callee_state)
 }
 
