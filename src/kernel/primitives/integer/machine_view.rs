@@ -1230,19 +1230,26 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
-        if let Self::Shared(root) = self
-            && let Some(input) = root.written_machine_input()
-        {
-            return Self::Old(input).read_point();
+        if let Self::Shared(root) = self {
+            if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+                return Some(read.written_read_parts());
+            }
+            if let Some(input) = root.written_machine_input() {
+                return Self::Old(input).read_point();
+            }
         }
         self.read_point()
     }
 
     pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         match self {
-            Self::Shared(root) => root
-                .borrowed_read_descriptor()
-                .or_else(|| Self::Old(root.retained_non_call_input()?).read_point()),
+            Self::Shared(root) => {
+                if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+                    return Some(read.written_read_parts());
+                }
+                root.borrowed_read_descriptor()
+                    .or_else(|| Self::Old(root.retained_non_call_input()?).read_point())
+            }
             Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
                 Some((point.point(), address.address(), *kind))
             }

@@ -467,9 +467,14 @@ mod tests {
                 kind,
             );
             let term = KernelTermImport::default().machine(format, &native);
-            assert!(
-                matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k, .. } if m.seen_memory() == memory && p == address.shared() && *k == kind)
-            );
+            if format.format().bits() == 128 {
+                assert!(matches!(
+                    term.node().written_word_slot(),
+                    Some(WrittenWordSlot::Read(..))
+                ));
+            } else {
+                assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));
+            }
             assert!(term.is_shared_machine_operand());
             let view = MachineOperandView::Shared(&term);
             let (point, selected, selected_kind) = view.written_read_parts().unwrap();

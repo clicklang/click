@@ -126,6 +126,7 @@ pub(in crate::kernel) struct ShiftOperands {
     checked_count: KernelTerm,
     word_count: KernelTerm,
     exact_word_count_format: Option<MachineIntegerType>,
+    program_count_before_widening: Option<(MachineIntegerType, KernelTerm)>,
 }
 
 impl ShiftOperands {
@@ -145,6 +146,9 @@ impl ShiftOperands {
             count_format,
         )?;
         let wide = format.format().bits() == 64;
+        let program_count_before_widening = (format == MachineIntegerType::UInt64
+            && count_format.format().bits() == 32)
+            .then(|| (count_format, count.clone()));
         if wide && count_format.format().bits() == 32 {
             let target = if count_format.format().is_signed() {
                 MachineIntegerType::Int64
@@ -166,6 +170,7 @@ impl ShiftOperands {
             checked_count: count,
             word_count,
             exact_word_count_format: None,
+            program_count_before_widening,
         })
     }
 
@@ -190,6 +195,7 @@ impl ShiftOperands {
             // A symbolic low-word cast has its own written format.
             exact_word_count_format: (word_format == MachineIntegerType::UInt64)
                 .then_some(word_format),
+            program_count_before_widening: None,
         }
     }
 
@@ -280,13 +286,38 @@ impl ShiftOperands {
     pub(in crate::kernel) fn program_count_bounds(
         &self,
     ) -> (Option<StoredConditionTerm>, StoredConditionTerm) {
+        let (count_format, count) = self
+            .program_count_before_widening
+            .as_ref()
+            .map(|(format, count)| (*format, count))
+            .unwrap_or((self.count_format, &self.checked_count));
         let check = |relation, bits| {
-            self.program_compare(
-                self.count_format,
+            // Match the written upper-bound operand used by the native wide
+            // shift path. The comparison itself still reads the count as signed.
+            let bound_format = if self.format == MachineIntegerType::UInt64
+                && count_format == MachineIntegerType::Int64
+                && relation == CompareRelation::GreaterEqual
+            {
+                MachineIntegerType::UInt64
+            } else {
+                count_format
+            };
+            let condition = self.program_compare(
+                count_format,
                 relation,
-                &self.checked_count,
-                KernelTerm::machine_word(self.count_format, bits),
-            )
+                count,
+                KernelTerm::machine_word(bound_format, bits),
+            );
+            if self.format == MachineIntegerType::UInt64
+                && count_format.format().is_signed()
+                && crate::kernel::proof::arithmetic_special::promoted_right_shift_bound(
+                    &Proposition::condition_is(condition.clone(), false),
+                ) == Some(true)
+            {
+                StoredConditionTerm::constant(false)
+            } else {
+                condition
+            }
         };
         (
             self.count_format

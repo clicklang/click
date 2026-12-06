@@ -1811,85 +1811,13 @@ fn word_low_bits_clear_by_construction(word: &OldMachineTerm, mask: u64) -> bool
         == Some(true)
 }
 
-/// Whether `word & mask` is zero by construction or by a fact. Only side facts
-/// (`bounded_uint64_tag_equation`) may depend on this.
-fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactContext) -> bool {
-    if word_low_bits_clear_by_construction(word, mask) {
-        return true;
-    }
-    let clear = low_bits_clear_condition(word, mask);
-    crate::instrumentation::record_deterministic_work(1);
-    if assumptions.condition_facts.stored_value(&clear) == Some(true) {
-        return true;
-    }
-    crate::instrumentation::record_deterministic_work(1);
-    clear
-        .written_comparison_operands()
-        .is_some_and(|(format, relation, [left, right])| {
-            assumptions
-                .condition_facts
-                .written_comparison_fact(format, relation, right, left)
-                .is_some_and(|(_, truth)| truth)
-        })
-}
-
-/// Derive a tag-clearing equality for the graph; never rewrite the evaluated word.
-/// Addition also needs the original word's low-bit prefix proved clear.
+/// Derive a tag-clearing equality for the graph without rewriting the evaluated word.
 fn bounded_uint64_tag_equation<'a>(
     value: impl Into<MachineOperandView<'a>>,
     assumptions: &PureFactContext,
 ) -> Option<StoredConditionTerm> {
-    use MachineBinaryOp::{Add, BitwiseAnd, BitwiseOr};
-    use MachineIntegerType::UInt64;
-
-    let value = value.into();
-    if let MachineOperandView::Shared(root) = value {
-        return crate::kernel::spec::bitwise_tag_equation(root, assumptions);
-    }
-    let (UInt64, BitwiseAnd, [inner, mask]) = value.binary()? else {
-        return None;
-    };
-    let mask = mask.uint64_constant()?;
-    let (UInt64, op @ (BitwiseOr | Add), [a, b]) = inner.binary()? else {
-        return None;
-    };
-    for (word, tag) in [(a, b), (b, a)] {
-        let Some(bits) = super::pointer_tags::tag_bound_citing(
-            tag,
-            assumptions,
-            &mut super::pointer_tags::UsedFacts::new(),
-        ) else {
-            continue;
-        };
-        if bits & mask != 0 {
-            continue;
-        }
-        let clear_mask = if op == Add {
-            let Some(alignment) = bits.checked_add(1).and_then(u64::checked_next_power_of_two)
-            else {
-                continue;
-            };
-            Some(alignment - 1)
-        } else {
-            None
-        };
-        match (value, word) {
-            (MachineOperandView::Old(value), MachineOperandView::Old(written)) => {
-                if clear_mask.is_some_and(|mask| !word_low_bits_clear(written, mask, assumptions)) {
-                    continue;
-                }
-                return Some(StoredConditionTerm::uint64_equal(
-                    value.clone(),
-                    OldMachineTerm::uint64_bitwise_and(
-                        written.clone(),
-                        OldMachineTerm::uint64_constant(mask),
-                    ),
-                ));
-            }
-            _ => continue,
-        }
-    }
-    None
+    let value = KernelTerm::retained_machine_operand(MachineIntegerType::UInt64, value.into());
+    crate::kernel::spec::bitwise_tag_equation(&value, assumptions)
 }
 
 pub(in crate::kernel) fn apply_program_bitwise_binary(
