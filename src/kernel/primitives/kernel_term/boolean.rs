@@ -691,6 +691,14 @@ fn graph_predicate_operand(
 }
 
 fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
+    if root.ty() == &KernelType::Program(ProgramType::UInt64)
+        && matches!(
+            root.node().written_word_slot(),
+            Some(WrittenWordSlot::Read(..))
+        )
+    {
+        return MachineOperandView::Shared(root);
+    }
     match root.node() {
         KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
         _ => MachineOperandView::Shared(root),
