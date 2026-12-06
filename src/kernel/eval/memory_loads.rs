@@ -4616,13 +4616,16 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
             && &load == pointer.load()
             && read_kind == kind
     };
-    // Keep the selected UInt64 producer when its exact registered read and
-    // storage kind agree. Inspecting a cold descriptor must not intern a load.
-    if stored.program_type() == ProgramType::UInt64
-        && !stored.is_pointer_integer()
-        && LoadKind::of_type(ProgramType::UInt64) == Some(kind)
-        && let Some((MachineIntegerType::UInt64, value @ MachineOperandView::Shared(root))) =
-            stored.written_machine()
+    // Read the registered word with its stored signed or unsigned carrier.
+    // Inspecting a cold descriptor must not intern a load.
+    if !stored.is_pointer_integer()
+        && let Some((format, value @ MachineOperandView::Shared(root))) = stored.written_machine()
+        && matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
+        && stored.program_type() == format.program_type()
+        && LoadKind::of_type(format.program_type()) == Some(kind)
         && let Some(WrittenWordSlot::Read(held, _)) = root.node().written_word_slot()
         && held.is_registered()
         && held.written_read_parts().2 == kind
@@ -12942,6 +12945,50 @@ mod pointer_comparison_tests {
             Some(&narrow)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn int64_readback_borrows_the_selected_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let slot = Address::symbolic(Variable(989_564));
+        let source = Address::symbolic(Variable(989_565));
+        let empty = SymbolicMemory::new();
+        let source_point = ProgramPoint::starting_at(&empty).for_exact_read();
+        let held =
+            crate::kernel::KernelMemoryRead::at(source_point.clone(), &source).written_read(kind);
+        let selected = KernelTerm::from_owned_machine_read(format, held);
+        let memory = empty.store_retained(slot.clone(), selected.clone().into());
+        let read = |kind| {
+            OldMachineTerm::read_named(
+                ProgramPoint::starting_at(&memory).for_exact_read(),
+                slot.clone(),
+                kind,
+            )
+        };
+        let requested = read(kind);
+        let wrong_kind = read(LoadKind::UInt32);
+        let was_cached = selected.has_cached_native_argument();
+        let exports = KernelTermExport::machine_export_count();
+
+        assert_eq!(
+            with_read_over_write_operand(&requested, |operand| {
+                let MachineOperandView::Shared(root) = operand else {
+                    panic!("expected the stored signed producer");
+                };
+                assert_eq!(root, &selected);
+                let (point, address, selected_kind) = operand.written_read_point()?;
+                assert!(point.written_read_key() == source_point.written_read_key());
+                assert_eq!(address, source);
+                assert_eq!(selected_kind, kind);
+                Some(())
+            }),
+            Some(())
+        );
+        assert_eq!(selected.has_cached_native_argument(), was_cached);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(with_read_over_write_operand(&wrong_kind, |_| Some(())).is_none());
     }
 
     #[test]
