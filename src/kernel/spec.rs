@@ -4731,10 +4731,31 @@ fn guard_scalar_match_obligation(
     variables: &[Variable],
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<ProofObligation> {
+    let guarded = guard_match_arm_proposition(
+        obligation.proposition().clone(),
+        scrutinee,
+        arm,
+        bindings,
+        variables,
+        budget,
+    )?;
+    Ok(obligation.map_proposition(|_| guarded))
+}
+
+/// `forall bindings. scrutinee == Variant(bindings) implies body`, with no
+/// quantifier for an arm without bindings. A match's arm obligations and a
+/// `defined(match ..)` claim share this guard.
+fn guard_match_arm_proposition(
+    body: Proposition,
+    scrutinee: &AlgebraicResult,
+    arm: &SpecAlgebraicMatchArm,
+    bindings: &[AlgebraicValue],
+    variables: &[Variable],
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Proposition> {
     budget.consume_expression_step()?;
     let guard = algebraic_arm_equation(scrutinee, &arm.variant, bindings);
-    let mut obligation =
-        obligation.map_proposition(|body| Proposition::Implies(Box::new(guard), Box::new(body)));
+    let mut proposition = Proposition::Implies(Box::new(guard), Box::new(body));
     for (index, ((variable, name), binding)) in variables
         .iter()
         .zip(&arm.bindings)
@@ -4772,12 +4793,12 @@ fn guard_scalar_match_obligation(
             BinderName::binding(name),
             *variable,
             sort,
-            obligation.proposition(),
+            &proposition,
         )
         .ok_or(ExecutionLimit::QuantifierDoesNotClose)?;
-        obligation = obligation.map_proposition(|_| closed);
+        proposition = closed;
     }
-    Ok(obligation)
+    Ok(proposition)
 }
 
 pub(crate) fn scalar_match_has_pure_int32_arms(arms: &[SpecAlgebraicMatchArm]) -> bool {
