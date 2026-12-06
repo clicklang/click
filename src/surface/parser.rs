@@ -4563,6 +4563,14 @@ impl Parser {
                             self.error(format!("duplicate resource witness `{}`", binding.name))
                         );
                     }
+                    // A struct-pointer witness names its struct in the rest of
+                    // the body, as a struct-pointer parameter does, so its
+                    // fields resolve against that layout.
+                    if let ClickType::CObjectPointer { struct_name, .. } = click_type {
+                        self.names
+                            .struct_params
+                            .insert(binding.name.clone(), struct_name.clone());
+                    }
                     witnesses.push(ResourceWitness {
                         name: binding.name,
                         interface_type,
@@ -14108,7 +14116,18 @@ impl Parser {
                 let index = contract_expression_as_program_expression(&index).ok_or_else(|| {
                     self.error("struct array indices must be current C expressions")
                 })?;
-                let surface_base_before_index = surface_base;
+                // An indexed qualified object keeps its written spelling with
+                // the object it resolves to, as a qualified name elsewhere in a
+                // clause carries it.
+                let surface_base_before_index = match surface_base {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        crate::kernel::BindingName::Named(name),
+                    )) if self.qualified_object(&name).is_some() => SyntaxTerm::QualifiedC {
+                        name,
+                        lowered: base.clone(),
+                    },
+                    surface_base => surface_base,
+                };
                 dereferences_pointer = false;
                 if let Some(element_width) = struct_array_element_width
                     .filter(|_| struct_name.is_some())
@@ -14196,12 +14215,14 @@ impl Parser {
                         )));
                     }
                     let offset = flatten_array_indices(indexes, &shape);
+                    surface_base = shaped_index_surface(
+                        surface_base_before_index,
+                        surface_indexes,
+                        &shape,
+                        &base,
+                        &offset,
+                    );
                     base = ProgramExpression::Add(Box::new(base), Box::new(offset));
-                    surface_base = surface_indexes
-                        .into_iter()
-                        .fold(surface_base_before_index, |base, index| {
-                            SyntaxTerm::Index(Box::new(base), Box::new(index))
-                        });
                     struct_name = None;
                     union_name = None;
                     struct_array_element_width = None;
@@ -14230,17 +14251,19 @@ impl Parser {
                         )));
                     }
                     let offset = flatten_array_indices(indexes, &shape);
+                    surface_base = shaped_index_surface(
+                        surface_base_before_index,
+                        surface_indexes,
+                        &shape,
+                        &base,
+                        &offset,
+                    );
                     base = if has_following_range {
                         scalar_range_offset = Some(offset);
                         base
                     } else {
                         ProgramExpression::Index(Box::new(base), Box::new(offset))
                     };
-                    surface_base = surface_indexes
-                        .into_iter()
-                        .fold(surface_base_before_index, |base, index| {
-                            SyntaxTerm::Index(Box::new(base), Box::new(index))
-                        });
                     struct_name = None;
                     union_name = None;
                     struct_array_element_width = None;
@@ -14693,6 +14716,21 @@ impl Parser {
                 return Ok(vec![segment]);
             }
         }
+        // A range over a qualified object keeps its written spelling with
+        // the object it resolves to, as a qualified name elsewhere in a
+        // clause carries it, so the range elaborates from that object's
+        // declared type.
+        if self.peek() == Some(&Token::LBracket)
+            && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) = &surface_base
+            && self.qualified_object(name).is_some()
+        {
+            surface_base = SyntaxTerm::QualifiedC {
+                name: name.clone(),
+                lowered: base.clone(),
+            };
+        }
         // A place written alone is its own storage: one element at its
         // address.
         if self.peek() != Some(&Token::LBracket) {
@@ -14721,11 +14759,23 @@ impl Parser {
                 }
                 expression => ProgramExpression::AddressOf(Box::new(expression)),
             };
-            let surface_base =
-                SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(
-                    contract_expression_as_program_expression(&surface_base)
-                        .expect("C segment base"),
-                )));
+            let address = ProgramExpression::AddressOf(Box::new(
+                contract_expression_as_program_expression(&surface_base).expect("C segment base"),
+            ));
+            // A whole qualified object is the address of the object its
+            // written spelling resolves to.
+            let surface_base = match &surface_base {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) if let Some(object) = self.qualified_object(name) => SyntaxTerm::CUnary {
+                    operand: Box::new(SyntaxTerm::QualifiedC {
+                        name: name.clone(),
+                        lowered: object.expression.clone(),
+                    }),
+                    lowered: address,
+                },
+                _ => SyntaxTerm::ProgramExpression(address),
+            };
             return Ok(vec![ContractSegment {
                 element_type: None,
                 uninitialized: false,
@@ -20091,6 +20141,30 @@ fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
             | InterfaceType::CharArray(_, _)
             | InterfaceType::UInt8Array(_)
     )
+}
+
+/// The written subscripts of a multidimensional array place, with the
+/// array's dimensions, as a clause's `a[i][j]` keeps them: a row written
+/// before a range, `a[i][0..n]`, has fewer subscripts than dimensions. A
+/// one-dimensional subscript stays a plain index.
+fn shaped_index_surface(
+    base: SyntaxTerm,
+    indexes: Vec<SyntaxTerm>,
+    shape: &[u32],
+    lowered_base: &ProgramExpression,
+    offset: &ProgramExpression,
+) -> SyntaxTerm {
+    if shape.len() < 2 {
+        return indexes.into_iter().fold(base, |base, index| {
+            SyntaxTerm::Index(Box::new(base), Box::new(index))
+        });
+    }
+    SyntaxTerm::ArrayIndex {
+        base: Box::new(base),
+        indexes,
+        dimensions: shape.to_vec(),
+        lowered: ProgramExpression::Index(Box::new(lowered_base.clone()), Box::new(offset.clone())),
+    }
 }
 
 fn scalar_array_field_element(field: &ResolvedField) -> Option<(u32, ProgramType)> {
