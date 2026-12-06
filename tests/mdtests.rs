@@ -1858,7 +1858,8 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// field read through it. A `let` of a pure call's pointer steps by that
 /// pointer's pointee. An invalid `count` pattern and saved memory over a
 /// non-pointer base are refused. An authority's anchor is typed where it is
-/// read.
+/// read. A C string literal passed for a `uint8[]` parameter is an array of
+/// its plain `char`, viewed as the parameter's element.
 #[test]
 fn fixed_proof_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1876,6 +1877,8 @@ fn fixed_proof_clauses_elaborate_without_untyped_parts() {
         "modeled_pthread_counted_pending_wildcard.md",
         "saved_memory_nonpointer_base_is_refused.md",
         "authority_proof_subject.md",
+        "printf_states_the_characters_of_a_conversion.md",
+        "printf_writes_integer_conversions.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) =

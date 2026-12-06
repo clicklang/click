@@ -111,6 +111,14 @@ pub(super) trait TypeScope {
     ) -> Option<ProgramType> {
         None
     }
+    /// The element type of the C string literal `identity`, from the state
+    /// this scope reads, where that state holds the literal.
+    fn point_string_literal_element_type(
+        &self,
+        _identity: &crate::kernel::StringLiteralId,
+    ) -> Option<ProgramType> {
+        None
+    }
 }
 
 /// The lowering context answers from the values lowering bound each name to,
@@ -549,6 +557,15 @@ impl<'a> TypingEnvironment<'a> {
         carrier: &crate::kernel::BindingName,
     ) -> Option<ProgramType> {
         self.outer.point_reference_pointee(carrier)
+    }
+
+    /// The element type of the C string literal `identity` in the state the
+    /// scope reads.
+    pub(super) fn point_string_literal_element_type(
+        &self,
+        identity: &crate::kernel::StringLiteralId,
+    ) -> Option<ProgramType> {
+        self.outer.point_string_literal_element_type(identity)
     }
 
     pub(super) fn contract_result_in_scope(&self) -> bool {

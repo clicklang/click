@@ -3383,7 +3383,127 @@ pub(in crate::surface) fn elaborate_contract_range_types(
                     }),
             ),
         );
+        elaborate_region_range_types(block, function, definitions);
     }
+}
+
+/// Elaborate the plain ranges of each loop or proof region's resource
+/// clauses where the region is entered, with the C names in scope there, as
+/// its invariants are elaborated (`elaborate_loop_invariants`).
+fn elaborate_region_range_types(
+    block: &mut FunctionBlock,
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+) {
+    if block
+        .structural_clauses
+        .iter()
+        .all(|clause| clause.resources().is_empty())
+    {
+        return;
+    }
+    let layout = match function.prelowered_kernel_function() {
+        Some(_) => None,
+        None => SourceExecutionLayout::for_function(function).ok(),
+    };
+    let mut clauses = block.structural_clauses.to_vec();
+    for clause in &mut clauses {
+        elaborate_structural_clause_range_types(clause, layout.as_ref(), function, definitions);
+    }
+    block.structural_clauses = clauses.into();
+}
+
+/// Elaborate the plain ranges of `clause`'s declared resources in the scope
+/// of the region it is bound to, so each range carries the element type of
+/// its base. A loop clause names the locals in scope at that loop's head.
+pub(in crate::surface) fn elaborate_structural_clause_range_types(
+    clause: &mut StructuralClause,
+    layout: Option<&SourceExecutionLayout>,
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+) {
+    if clause.resources().is_empty() {
+        return;
+    }
+    let bindings = layout.and_then(|layout| {
+        let entry = layout.execution_region_entry(*clause.region()).ok()?;
+        layout.site(entry)?.source_bindings()
+    });
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = bindings.cloned();
+    declarations.statement_declarations = None;
+    let context = match clause.region() {
+        CodeRegion::Loop(loop_index) => SpecElaborationContext::for_loop_invariant(*loop_index),
+        _ => SpecElaborationContext::default(),
+    };
+    let values = PersistentBinderMap::default();
+    let scope = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &context.integer_values,
+        algebraic_values: &context.algebraic_values,
+        values: &values,
+        contract_result_in_scope: false,
+        contract_exception_type: None,
+        retained_states: None,
+        point: None,
+        current_state: None,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states: None,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&scope);
+    for resource in &mut clause.resources {
+        for_each_clause_segment(resource, &mut |segment| {
+            elaborate_range_type(&elaborator, segment, &typing)
+        });
+    }
+}
+
+/// Elaborate the plain ranges of a proof script's resource clause at its
+/// position in `function`, as `elaborate_proof_clause` elaborates a proof
+/// proposition there: the C names in scope are `scope`, and locals take
+/// their types from `current_state` where the proof has one.
+pub(in crate::surface) fn elaborate_proof_resource_range_types(
+    resource: &mut ResourceClause,
+    function: &crate::languages::interface::ImportedFunction,
+    scope: Option<&syntax::CSourceBindings>,
+    result_in_scope: bool,
+    retained_states: Option<&RecordedStates>,
+    current_state: Option<&ExecutionState>,
+    definitions: SpecDefinitions<'_>,
+) {
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = scope.cloned();
+    declarations.statement_declarations = None;
+    let integer_values = PersistentBinderMap::default();
+    let algebraic_values = PersistentBinderMap::default();
+    let values = PersistentBinderMap::default();
+    let declared = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &integer_values,
+        algebraic_values: &algebraic_values,
+        values: &values,
+        contract_result_in_scope: result_in_scope,
+        contract_exception_type: None,
+        retained_states,
+        point: None,
+        current_state,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&declared);
+    for_each_clause_segment(resource, &mut |segment| {
+        elaborate_range_type(&elaborator, segment, &typing)
+    });
 }
 
 /// Elaborate the plain ranges of each theorem's clauses and each resource
@@ -3577,7 +3697,8 @@ fn for_each_clause_segment(
         | ResourceClause::Quantified { resource, .. } => for_each_clause_segment(resource, visit),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => visit(segment),
         ResourceClause::MemoryAggregate { segments, .. } => segments.iter_mut().for_each(visit),
-        ResourceClause::Declared { .. } | ResourceClause::Iterated(_) => {}
+        ResourceClause::Iterated(clause) => visit(&mut clause.element),
+        ResourceClause::Declared { .. } => {}
     }
 }
 

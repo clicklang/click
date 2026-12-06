@@ -877,7 +877,9 @@ impl<'a> Proof<'a> {
                             context.resource_environment,
                         )
                     })
-                    .map(ProofAssertion::Resource)
+                    // Typed where the interface is written, as a `have`
+                    // goal here elaborates.
+                    .map(|resource| ProofAssertion::Resource(self.typed_proof_resource(&resource)))
                 }
             })
             .collect()

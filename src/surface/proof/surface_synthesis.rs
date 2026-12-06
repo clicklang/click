@@ -5704,11 +5704,17 @@ fn raise_kernel_term_dispatch(
                     })
                 }) {
                 Some(name) => name.reference(),
-                // A loop's pass count past the loop.
-                None => SyntaxTerm::Binding(crate::surface::loop_iterations_spelling(
-                    SYNTHESIS_RECORDED_POINTS
-                        .with(|slot| slot.borrow().as_ref()?.loop_naming_iterations(*variable))?,
-                )),
+                // An unnamed Integer variable is spelled by the record that
+                // introduced it: a model field's mint, or a loop's pass count.
+                None => match model_field_origin_on_path(*variable, state) {
+                    Some(origin) => synthesize_integer_model_field(*variable, &origin, state)?,
+                    // A loop's pass count past the loop.
+                    None => SyntaxTerm::Binding(crate::surface::loop_iterations_spelling(
+                        SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                            slot.borrow().as_ref()?.loop_naming_iterations(*variable)
+                        })?,
+                    )),
+                },
             }
         }
         Node::AlgebraicIf { arguments } => raise_algebraic_if(arguments, recurse)?,
@@ -12126,6 +12132,43 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
         return Some(field);
     }
     spell_minted_model_field(&origin, |holder, state| field_at(holder, state))
+}
+
+/// The source spelling of an Integer model-field variable, chosen by its
+/// mint record as for a scalar field: `o.total` where the record's current
+/// holder still holds it in the current state, and otherwise where its mint
+/// put it (`spell_minted_model_field`), such as `old(o.total)` once `unfold`
+/// consumed the instance that held it at the contract entry.
+fn synthesize_integer_model_field(
+    variable: Variable,
+    origin: &crate::kernel::model_fields::ModelFieldOrigin,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
+                    state: &ExecutionState| {
+        let owner = holder.owner.as_ref()?;
+        let instance = state.resource_instance_at_path(holder.identity, &[])?;
+        let crate::kernel::ResourceFieldValue::Integer(crate::kernel::IntegerTerm::Variable(held)) =
+            instance.fields().get(holder.field_index)?
+        else {
+            return None;
+        };
+        (*held == variable).then_some(())?;
+        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+            owner: owner.to_string(),
+            resource_name: instance.name().to_string(),
+            identity: holder.identity.into(),
+            children: vec![],
+            field: holder.field.to_string(),
+            field_index: holder.field_index,
+            click_type: Some(ClickType::Integer),
+            point_scope: crate::surface::PointScope::Lexical,
+        }))
+    };
+    if let Some(field) = field_at(&current_holder_in_scope(origin), state) {
+        return Some(field);
+    }
+    spell_minted_model_field(origin, |holder, state| field_at(holder, state))
 }
 
 fn scalar_model_field_variable(

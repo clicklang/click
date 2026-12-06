@@ -120,6 +120,19 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     // proof `match` arm's bindings, `let { ... } = unfold(...)` names, call-result
     // binders. The bound clause keeps its written spelling, which expansion
     // prints, and carries that scope, which every lowering of it resolves.
+    // The clause is bound to its loop only here, so its ranges are typed in
+    // that loop's scope here.
+    let typed_clause = |clause: &StructuralClause, index: usize| {
+        let mut clause = clause.bound_to_loop(index);
+        crate::surface::lowering::elaborate_structural_clause_range_types(
+            &mut clause,
+            Some(&proof_context.constants.source_layout),
+            parsed_function,
+            proof_context.spec_definitions,
+        );
+        clause
+    };
+    let loop_template = &typed_clause(loop_template, loop_index);
     let scoped_template = loop_template.with_scope(proof_locals.clone());
     let mut current_loop_clauses = vec![scoped_template.bound_to_loop(loop_index)];
     let mut nested_loop_clauses = Vec::new();
@@ -134,7 +147,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     }
     for (offset, clause) in nested_loop_clauses.into_iter().enumerate() {
         current_loop_clauses.push(
-            clause
+            typed_clause(&clause, loop_index + offset + 1)
                 .with_scope(scope_for(loop_index + offset + 1))
                 .bound_to_loop(loop_index + offset + 1),
         );
