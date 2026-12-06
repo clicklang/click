@@ -812,7 +812,16 @@ impl AnnotationLowerer<'_> {
     /// those arms applies to these operators: they are never pointer
     /// arithmetic, never refused as untyped pointer access, and never a
     /// region read. An `Untyped` term is lowered by that Syntax lowering.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_native(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_native_at_level(term, environment))
+    }
+
+    fn lower_surface_native_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -1452,7 +1461,16 @@ impl AnnotationLowerer<'_> {
     /// `lower_contract_integer_to_spec` lowers it: one unit of integer work,
     /// then the operands, combined over Integer terms when both are terms.
     /// An `Untyped` term is lowered by that Syntax lowering.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_integer(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_integer_at_level(term, environment))
+    }
+
+    fn lower_surface_integer_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -1817,7 +1835,16 @@ impl AnnotationLowerer<'_> {
     /// Lower an algebraic Surface term: a typed constructor as the Syntax
     /// lowering builds one, its fields at their kinds, and an `Untyped` term
     /// by the Syntax lowering.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_algebraic(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_algebraic_at_level(term, environment))
+    }
+
+    fn lower_surface_algebraic_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -2056,7 +2083,16 @@ impl AnnotationLowerer<'_> {
     /// or through the array reference it is bound to; `old` and `at` in
     /// that state's context; a step by whole elements; and any other pointer
     /// in the current state; each at the element type elaboration chose.
+    /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_array_ref(
+        &mut self,
+        array: &crate::surface::SurfaceArrayRef,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::surface::SpecArrayRef, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_array_ref_at_level(array, environment))
+    }
+
+    fn lower_surface_array_ref_at_level(
         &mut self,
         array: &crate::surface::SurfaceArrayRef,
         environment: &SpecElaborationContext,
@@ -2331,7 +2367,16 @@ impl AnnotationLowerer<'_> {
 
     /// Lower an elaborated sequence, as `lower_contract_sequence_to_spec`
     /// lowers the syntax it was elaborated from.
+    /// Hands back the binder level, as the Syntax lowerings do.
     fn lower_surface_sequence(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecSequenceExpression, String> {
+        self.binder_scope(|lowerer| lowerer.lower_surface_sequence_at_level(term, environment))
+    }
+
+    fn lower_surface_sequence_at_level(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,

@@ -951,6 +951,8 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             loop_index: 0,
             statement_index: 0,
             next_quantifier_variable: 0,
+            binder_scope_depth: 0,
+            quantifier_high_water: 0,
             quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
             branch_join_target: None,
             retained_states: None,
@@ -1129,6 +1131,8 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -1226,6 +1230,8 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ResourceQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -1760,6 +1766,8 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         loop_index,
         statement_index: record.statement_index,
         next_quantifier_variable: previous.quantifiers_after,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -2311,6 +2319,8 @@ fn annotate_function(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::FunctionQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -2657,6 +2667,8 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
@@ -2722,6 +2734,8 @@ fn fixed_state_elaboration<'a>(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::ProofQuantifier,
         branch_join_target: None,
         implicit_contract_mutable_segments: &[],
@@ -3269,6 +3283,8 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -3507,6 +3523,8 @@ fn function_contract_summary_with_source(
         loop_index: 0,
         statement_index: 0,
         next_quantifier_variable: 0,
+        binder_scope_depth: 0,
+        quantifier_high_water: 0,
         quantifier_producer: crate::kernel::Producer::RequirementQuantifier,
         branch_join_target: None,
         retained_states: None,
@@ -4251,6 +4269,10 @@ struct AnnotationLowerer<'a> {
     loop_index: usize,
     statement_index: usize,
     next_quantifier_variable: u64,
+    /// How many binder-numbering scopes enclose the current lowering, and
+    /// the highest level any of them reached: see `binder_scope`.
+    binder_scope_depth: u32,
+    quantifier_high_water: u64,
     /// The producer this lowering binds its variables as.
     quantifier_producer: crate::kernel::Producer,
     branch_join_target: Option<&'a ProgramPointRef>,
@@ -5415,7 +5437,39 @@ impl AnnotationLowerer<'_> {
     /// Lower a proposition written in Syntax: elaborate the whole clause,
     /// binder bodies included, then lower the Surface, so no part of the
     /// clause is elaborated inside its lowering (`design/typed-surface.md`).
+    /// Runs one lowering as a binder-numbering scope. Binder numbers are
+    /// levels: a nested scope hands its level back when it ends, so sibling
+    /// scopes reuse identities they never share and one written term lowers
+    /// to one term at the same depth. The outermost scope, a whole clause,
+    /// instead ends at the highest level it reached, so the next clause
+    /// lowered by this context binds above every identity this one used.
+    fn binder_scope<T>(&mut self, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let level = self.next_quantifier_variable;
+        self.binder_scope_depth += 1;
+        let lowered = lower(self);
+        self.binder_scope_depth -= 1;
+        self.quantifier_high_water = self
+            .quantifier_high_water
+            .max(self.next_quantifier_variable);
+        self.next_quantifier_variable = if self.binder_scope_depth == 0 {
+            self.quantifier_high_water
+        } else {
+            level
+        };
+        lowered
+    }
+
     fn click_proposition_to_spec_proposition(
+        &mut self,
+        proposition: &SyntaxProposition,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.click_proposition_to_spec_proposition_at_level(proposition, environment)
+        })
+    }
+
+    fn click_proposition_to_spec_proposition_at_level(
         &mut self,
         proposition: &SyntaxProposition,
         environment: &SpecElaborationContext,
@@ -5638,8 +5692,26 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    #[inline(never)]
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_for_all_proposition_to_spec(
+        &mut self,
+        proposition: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_for_all_proposition_to_spec_at_level(
+                proposition,
+                elaborated_body,
+                environment,
+            )
+        })
+    }
+
+    #[inline(never)]
+    fn lower_for_all_proposition_to_spec_at_level(
         &mut self,
         proposition: &SyntaxProposition,
         elaborated_body: Option<&SurfaceProposition<'_>>,
@@ -5797,8 +5869,26 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    #[inline(never)]
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_exists_proposition_to_spec(
+        &mut self,
+        proposition: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_exists_proposition_to_spec_at_level(
+                proposition,
+                elaborated_body,
+                environment,
+            )
+        })
+    }
+
+    #[inline(never)]
+    fn lower_exists_proposition_to_spec_at_level(
         &mut self,
         proposition: &SyntaxProposition,
         elaborated_body: Option<&SurfaceProposition<'_>>,
@@ -5996,7 +6086,35 @@ impl AnnotationLowerer<'_> {
     /// (`all`) or some item in the range, the body holds. A `wide` range
     /// ranges over `uint64` values, any other over `int32` ones.
     #[allow(clippy::too_many_arguments)]
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     pub(super) fn lower_range_binder(
+        &mut self,
+        all: bool,
+        item: &SurfaceBinder,
+        wide: bool,
+        start: SpecExpression,
+        end: SpecExpression,
+        body: &SyntaxProposition,
+        elaborated_body: Option<&SurfaceProposition<'_>>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecProposition, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_range_binder_at_level(
+                all,
+                item,
+                wide,
+                start,
+                end,
+                body,
+                elaborated_body,
+                environment,
+            )
+        })
+    }
+
+    fn lower_range_binder_at_level(
         &mut self,
         all: bool,
         item: &SurfaceBinder,
@@ -6928,7 +7046,20 @@ impl AnnotationLowerer<'_> {
         ))
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_contract_integer_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_integer_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_integer_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -7447,7 +7578,20 @@ impl AnnotationLowerer<'_> {
         })
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_contract_expression_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_expression_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_expression_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -8271,7 +8415,20 @@ impl AnnotationLowerer<'_> {
             .enum_program_value_type(expression, typing)
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     pub(super) fn lower_contract_algebraic_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_algebraic_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_algebraic_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
@@ -9246,7 +9403,20 @@ impl AnnotationLowerer<'_> {
         })
     }
 
+    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
+    /// it hands the level back, so one written term lowers to one term
+    /// wherever it occurs at the same depth.
     fn lower_contract_sequence_to_spec(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecSequenceExpression, String> {
+        self.binder_scope(|lowerer| {
+            lowerer.lower_contract_sequence_to_spec_at_level(expression, environment)
+        })
+    }
+
+    fn lower_contract_sequence_to_spec_at_level(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
