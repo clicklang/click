@@ -4404,6 +4404,64 @@ mod tests {
         include!("../../scaling_tests/kernel/eval/retained_expression/tests.rs");
     }
     #[test]
+    fn signed_word_step_result_keeps_the_selected_read_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_009_148));
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let point = ProgramPoint::at(&memory);
+        let word = OldMachineTerm::read_named(point, cell.clone(), LoadKind::Bits64);
+        let root = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
+        let view = MachineOperandView::Shared(&root);
+        let (selected_point, _, _) = view.written_read_parts().expect("selected read");
+        let exports = KernelTermExport::machine_export_count();
+
+        for value_type in [None, Some(ProgramType::Int64)] {
+            let statement = ProgramStatement::StepValue {
+                aggregate_layout: None,
+                steps: vec![11],
+                expression: ProgramExpression::value(ExecutionValue::Shared(root.clone())),
+                value_type,
+                pointee_constant: false,
+            };
+            let outcome = super::super::statements::execute_execution_statement(
+                &ExecutionState::new(),
+                &statement,
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            let StatementOutcome::Normal(after) = outcome else {
+                panic!("signed word step: {outcome:?}");
+            };
+            let paths = evaluate_expression_value_paths(
+                &after,
+                &ProgramExpression::StepResult {
+                    step: 11,
+                    origin: crate::kernel::StepOrigin::Operator(
+                        crate::kernel::OperatorKind::Ternary,
+                    ),
+                    ends: true,
+                },
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            let ExpressionOutcome::Value(ExecutionValue::Shared(result)) = &paths[0].outcome else {
+                panic!("expected the retained signed word");
+            };
+            assert_eq!(result, &root);
+            let (point, address, kind) = MachineOperandView::Shared(result)
+                .written_read_parts()
+                .expect("the step kept its read descriptor");
+            assert!(point.written_read_key() == selected_point.written_read_key());
+            assert_eq!(address, &cell);
+            assert_eq!(kind, LoadKind::Bits64);
+            assert!(!result.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn boolean_temporary_results_keep_the_producer_root() {
         let _session = crate::kernel::VerificationSession::enter();
         let root = KernelTermImport::default().boolean_call(&SharedPureApplication::intern(
