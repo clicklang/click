@@ -5993,7 +5993,7 @@ impl AnnotationLowerer<'_> {
             self.quantifier_producer,
         )?;
         let item_carrier = if wide {
-            ProgramValue::UInt64(OldMachineTerm::var(variable))
+            crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
         } else {
             ProgramValue::Int32(OldMachineTerm::var(variable))
         };
@@ -7078,7 +7078,7 @@ impl AnnotationLowerer<'_> {
                 body_environment.values.insert(
                     item.clone(),
                     SpecExpression::value(if unsigned64 {
-                        ProgramValue::UInt64(item_term)
+                        crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
                         ProgramValue::Int32(item_term)
                     }),
@@ -7487,7 +7487,7 @@ impl AnnotationLowerer<'_> {
                 } else if value <= i64::MAX as u64 {
                     ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
                 } else {
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
+                    return Ok(SpecExpression::uint64_literal(value));
                 };
                 Ok(SpecExpression::value(value))
             }
@@ -11479,8 +11479,9 @@ mod integer_source_quantifier_tests {
             crate::kernel::Variable::produced(crate::kernel::Producer::ProofQuantifier, 0),
             crate::kernel::Variable::produced(crate::kernel::Producer::ProofQuantifier, 17),
         ] {
-            let captured =
-                ProgramValue::UInt64(crate::kernel::OldMachineTerm::var(captured_variable));
+            let captured = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                crate::kernel::OldMachineTerm::var(captured_variable),
+            ));
             for embedded in [false, true] {
                 let mut proposition = proposition.clone();
                 if embedded {
@@ -11526,7 +11527,9 @@ mod integer_source_quantifier_tests {
                 assert_eq!(
                     right,
                     SpecExpression::value(ProgramValue::UInt64(
-                        crate::kernel::OldMachineTerm::var(variable)
+                        crate::kernel::RetainedUInt64::from_test_word(
+                            crate::kernel::OldMachineTerm::var(variable)
+                        )
                     ))
                 );
             }

@@ -191,7 +191,7 @@ impl ApplicationSlot {
     pub(in crate::kernel) fn new(argument: PureFunctionArgument) -> Self {
         match argument {
             PureFunctionArgument::Value(value) if Self::retains_scalar(&value) => Self::Scalar {
-                producer: value.into(),
+                producer: crate::kernel::RetainedProgramValue::boxed_scalar(value),
                 output: OnceLock::new(),
             },
             other => Self::Input(other),
@@ -612,6 +612,11 @@ impl SharedPureApplication {
             .values
             .entry(index)
             .or_insert_with(|| {
+                if let Some(producer) = self.written_machine_argument(index)
+                    && producer.program_type() == ProgramType::UInt64
+                {
+                    return producer.retained_uint64_operand();
+                }
                 KernelTermImport::default()
                     .structural_argument(self.argument(index))
                     .filter(|root| !root.requires_native_argument_input())
@@ -1072,19 +1077,23 @@ pub enum MachineIntegerType {
 }
 
 impl MachineIntegerType {
+    /// Make a symbolic value for a fresh declaration or proof binder.
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
-        let term = OldMachineTerm::var(variable);
+        let word = || OldMachineTerm::var(variable);
         match self {
-            Self::Int8 => ProgramValue::Int8(term),
-            Self::Int16 => ProgramValue::Int16(term),
-            Self::Int32 => ProgramValue::Int32(term),
-            Self::UInt8 => ProgramValue::UInt8(term),
-            Self::UInt16 => ProgramValue::UInt16(term),
-            Self::UInt32 => ProgramValue::UInt32(term),
-            Self::Int64 => ProgramValue::Int64(term),
-            Self::UInt64 => ProgramValue::UInt64(term),
-            Self::Int128 => ProgramValue::Int128(term),
-            Self::UInt128 => ProgramValue::UInt128(term),
+            Self::Int8 => ProgramValue::Int8(word()),
+            Self::Int16 => ProgramValue::Int16(word()),
+            Self::Int32 => ProgramValue::Int32(word()),
+            Self::UInt8 => ProgramValue::UInt8(word()),
+            Self::UInt16 => ProgramValue::UInt16(word()),
+            Self::UInt32 => ProgramValue::UInt32(word()),
+            Self::Int64 => ProgramValue::Int64(word()),
+            Self::UInt64 => ProgramValue::UInt64(
+                RetainedUInt64::from_declared_variable(variable)
+                    .expect("a symbolic declaration has no load identity"),
+            ),
+            Self::Int128 => ProgramValue::Int128(word()),
+            Self::UInt128 => ProgramValue::UInt128(word()),
         }
     }
 
@@ -1457,6 +1466,27 @@ impl SharedMachineIntegerTerm {
             identity,
             WrittenObservation::Root(root.clone()),
         ))
+    }
+
+    pub(super) fn registered_read_observation(
+        ty: MachineIntegerType,
+        read: &WrittenMachineRead,
+    ) -> Self {
+        let (load, kind) = read.identity();
+        let key = MachineIntegerKey {
+            ty,
+            source: MachineIntegerSourceKey::Scalar {
+                arena: super::memory_arena_token(),
+                value: ScalarAtom::Read(load, kind),
+            },
+        };
+        let identity = Self::intern_key(key, || MachineIntegerOperand::Selected {
+            identity: None,
+            producer: WrittenObservation::Read(read.clone()),
+            root: OnceLock::new(),
+            word: OnceLock::new(),
+        });
+        Self::with_written_observation(identity, WrittenObservation::Read(read.clone()))
     }
 
     fn address_identity(
@@ -4261,7 +4291,9 @@ mod tests {
                 )
                 .unwrap();
                 let memory = crate::kernel::StoredMemoryValue::from(ProgramValue::UInt64(
-                    OldMachineTerm::PureApplicationCount(application.clone()),
+                    crate::kernel::RetainedUInt64::from_test_word(
+                        OldMachineTerm::PureApplicationCount(application.clone()),
+                    ),
                 ));
                 let stored = SharedMachineIntegerTerm::intern(
                     ty,

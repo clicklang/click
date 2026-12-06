@@ -128,8 +128,12 @@ fn closed_comparison_conditionals_ignore_unrelated_facts() {
                 ));
             }
             let expression = closed_comparison_if(
-                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(999710)))),
-                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(3))),
+                SpecExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                        999710,
+                    ))),
+                )),
+                SpecExpression::value(ProgramValue::uint64_literal(3)),
                 operator,
                 truth,
             );
@@ -165,9 +169,9 @@ fn nested_closed_comparison_conditionals_lower_with_linear_work() {
             // Grow explicit source while keeping nesting logarithmic.
             let mut layer = (1..=size)
                 .map(|n| {
-                    SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(
-                        n as u64,
-                    )))
+                    SpecExpression::value(ProgramValue::UInt64(
+                        crate::kernel::RetainedUInt64::literal(n as u64),
+                    ))
                 })
                 .collect::<Vec<_>>();
             while layer.len() > 1 {
@@ -224,8 +228,11 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
         let mut expected = None;
         for size in [0, 16, 64, 256] {
             let _session = VerificationSession::enter();
-            let value =
-                |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
+            let value = |n| {
+                SpecExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::literal(n),
+                ))
+            };
             let guard_value = OldMachineTerm::var(Variable(999750));
             let guard = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 if relation == CompareRelation::Equal {
@@ -239,7 +246,9 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
             let proposition = SpecProposition::Comparison {
                 left: SpecExpression::If {
                     condition: Box::new(SpecProposition::Comparison {
-                        left: SpecExpression::value(ProgramValue::UInt64(guard_value)),
+                        left: SpecExpression::value(ProgramValue::UInt64(
+                            crate::kernel::RetainedUInt64::from_test_word(guard_value),
+                        )),
                         operator,
                         right: value(8),
                     }),
@@ -297,8 +306,11 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
     for size in [0, 16, 64, 256] {
         let _session = VerificationSession::enter();
         let guard = crate::kernel::StoredConditionTerm::variable(Variable(999800));
-        let value =
-            |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
+        let value = |n| {
+            SpecExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::literal(n),
+            ))
+        };
         let proposition = SpecProposition::Comparison {
             left: SpecExpression::If {
                 condition: Box::new(SpecProposition::Comparison {
@@ -361,9 +373,12 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
         for size in [0, 16, 64, 256] {
             let _session = VerificationSession::enter();
             let variable = OldMachineTerm::var(Variable(999900));
-            let value = || SpecExpression::value(ProgramValue::UInt64(variable.clone()));
-            let three =
-                || SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)));
+            let value = || {
+                SpecExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(variable.clone()),
+                ))
+            };
+            let three = || SpecExpression::value(ProgramValue::uint64_literal(3));
             let proposition = SpecProposition::Comparison {
                 left: SpecExpression::If {
                     condition: Box::new(SpecProposition::Comparison {
@@ -376,7 +391,7 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                 },
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::value(ProgramValue::UInt64(
-                    OldMachineTerm::uint64_constant(100),
+                    crate::kernel::RetainedUInt64::literal(100),
                 )),
             };
             let mut facts = PureFactContext::new();
@@ -432,10 +447,16 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
         let mut samples = Vec::new();
         for size in [8, 32, 128, 512] {
             let _session = VerificationSession::enter();
-            let value =
-                |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
-            let guard_value =
-                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(999960))));
+            let value = |n| {
+                SpecExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::literal(n),
+                ))
+            };
+            let guard_value = SpecExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                    999960,
+                ))),
+            ));
             let mut layer = (1..=size).map(|n| value(n as u64)).collect::<Vec<_>>();
             // Grow the explicit source, keeping nesting logarithmic.
             while layer.len() > 1 {
@@ -480,7 +501,8 @@ fn bitwise_arm_comparison(
     operator: MachineBinaryOp,
     index: u64,
 ) -> SpecProposition {
-    let value = |term| SpecExpression::value(format.value_from_term(term));
+    let value =
+        |term| SpecExpression::value(format.value_from_term(term).expect("written test value"));
     let word = |n: u64| {
         value(crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap())
     };
@@ -659,7 +681,9 @@ fn bitwise_guard_comparison(
     };
     let bitwise = (**then_branch).clone();
     let variable = SpecExpression::value(
-        format.value_from_term(OldMachineTerm::var(Variable(1_040_000 + index))),
+        format
+            .value_from_term(OldMachineTerm::var(Variable(1_040_000 + index)))
+            .expect("written test value"),
     );
     **condition = SpecProposition::Comparison {
         left: bitwise,

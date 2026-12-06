@@ -1124,14 +1124,13 @@ fn condition_carrier(condition: &StoredConditionTerm) -> AlgebraicValue {
     }))
 }
 
-/// A [`AlgebraicTermNode::MemoryLoad`]'s memory and address as the scalar
-/// load at them: a walker reaches them as it reaches a scalar load's.
-fn load_carrier(
+/// Pass the selected algebraic read to the existing native leaf collectors.
+fn algebraic_read_word(
     point: &crate::kernel::ProgramPoint,
     pointer: &crate::kernel::Address,
     algebraic_type: &crate::kernel::AlgebraicType,
-) -> AlgebraicValue {
-    AlgebraicTermNode::memory_load_carrier_value(point, pointer, algebraic_type)
+) -> OldMachineTerm {
+    AlgebraicTermNode::written_memory_read(point, pointer, algebraic_type).into_word()
 }
 
 fn collect_algebraic_term_bitvector_variables(
@@ -1704,10 +1703,9 @@ fn collect_algebraic_term_bound_identities(
             point: memory,
             pointer,
         } => {
-            collect_algebraic_value_bound_identities(
-                &load_carrier(memory, pointer, &term.algebraic_type),
+            collect_bitvector_integer_variables(
+                &algebraic_read_word(memory, pointer, &term.algebraic_type),
                 variables,
-                integer_seen,
             );
         }
         AlgebraicTermNode::If {
@@ -1793,6 +1791,12 @@ fn collect_program_value_bound_identities(
         ProgramValue::Int8(bits) => {
             collect_bitvector_integer_variables(bits, variables);
         }
+        ProgramValue::UInt64(bits) => {
+            collect_bitvector_integer_variables(
+                MachineOperandView::Shared(bits.operand_root()),
+                variables,
+            );
+        }
         ProgramValue::Bool(bits)
         | ProgramValue::Int16(bits)
         | ProgramValue::UInt8(bits)
@@ -1800,7 +1804,6 @@ fn collect_program_value_bound_identities(
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Int64(bits)
-        | ProgramValue::UInt64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
@@ -3314,11 +3317,10 @@ fn collect_algebraic_free_integer_variables(
             point: memory,
             pointer,
         } => {
-            collect_algebraic_value_integer_variables(
-                &load_carrier(memory, pointer, &term.algebraic_type),
-                variables,
-                seen,
-            );
+            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
+                collect_bitvector_integer_variables_seen(&word, variables, seen);
+            }
         }
         AlgebraicTermNode::If {
             condition,
@@ -3464,6 +3466,16 @@ fn collect_program_value_integer_variables(
         ProgramValue::Int8(value) => {
             collect_bitvector_integer_variables_seen(value, variables, seen)
         }
+        ProgramValue::UInt64(word) => {
+            let operand = MachineOperandView::Shared(word.operand_root());
+            if let Some(call) = operand.counted_application() {
+                collect_application_integer_variables(call.arguments(), variables, seen);
+            } else {
+                visit_machine_operand_carrier_leaves(operand, |leaf| {
+                    collect_operand_integer_variables_seen(leaf, variables, seen);
+                });
+            }
+        }
         ProgramValue::Bool(value)
         | ProgramValue::Int16(value)
         | ProgramValue::UInt8(value)
@@ -3471,7 +3483,6 @@ fn collect_program_value_integer_variables(
         | ProgramValue::Int32(value)
         | ProgramValue::UInt32(value)
         | ProgramValue::Int64(value)
-        | ProgramValue::UInt64(value)
         | ProgramValue::Int128(value)
         | ProgramValue::UInt128(value)
         | ProgramValue::Float32(value)
@@ -3504,11 +3515,10 @@ fn collect_algebraic_integer_variables(
             point: memory,
             pointer,
         } => {
-            collect_algebraic_value_integer_variables(
-                &load_carrier(memory, pointer, &term.algebraic_type),
-                variables,
-                seen,
-            );
+            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
+                collect_bitvector_integer_variables_seen(&word, variables, seen);
+            }
         }
         AlgebraicTermNode::If {
             condition,
@@ -4463,6 +4473,11 @@ fn collect_capture_variables_in_program_value(
         ProgramValue::Int8(bits) => {
             collect_bitvector_capture_variables_seen(bits, variables, integer_seen)
         }
+        ProgramValue::UInt64(bits) => collect_machine_capture_variables_seen(
+            MachineOperandView::Shared(bits.operand_root()),
+            variables,
+            integer_seen,
+        ),
         ProgramValue::Bool(bits)
         | ProgramValue::Int16(bits)
         | ProgramValue::UInt8(bits)
@@ -4470,7 +4485,6 @@ fn collect_capture_variables_in_program_value(
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Int64(bits)
-        | ProgramValue::UInt64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
@@ -4556,11 +4570,10 @@ fn collect_capture_variables_in_algebraic_term(
             point: memory,
             pointer,
         } => {
-            collect_capture_variables_in_algebraic_value(
-                &load_carrier(memory, pointer, &term.algebraic_type),
-                variables,
-                integer_seen,
-            );
+            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
+                collect_bitvector_capture_variables_seen(&word, variables, integer_seen);
+            }
         }
         AlgebraicTermNode::If {
             condition,
@@ -5527,6 +5540,10 @@ fn collect_program_value_scope_summary(
         ProgramValue::Parameter(term) => collect_algebraic_scope_summary(term, summaries),
         ProgramValue::Void => IntegerScopeSummary::default(),
         ProgramValue::Int8(term) => collect_bitvector_scope_summary(term, summaries),
+        ProgramValue::UInt64(term) => collect_machine_operand_scope_summary(
+            MachineOperandView::Shared(term.operand_root()),
+            summaries,
+        ),
         ProgramValue::Bool(term)
         | ProgramValue::Int16(term)
         | ProgramValue::UInt8(term)
@@ -5534,7 +5551,6 @@ fn collect_program_value_scope_summary(
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
@@ -5574,10 +5590,14 @@ fn collect_algebraic_scope_summary(
         AlgebraicTermNode::MemoryLoad {
             point: memory,
             pointer,
-        } => collect_algebraic_value_scope_summary(
-            &load_carrier(memory, pointer, &term.algebraic_type),
-            summaries,
-        ),
+        } => {
+            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            if checked_collection_checkpoint() || checked_collection_checkpoint() {
+                IntegerScopeSummary::default()
+            } else {
+                collect_bitvector_scope_summary(&word, summaries)
+            }
+        }
         AlgebraicTermNode::If {
             condition,
             then_term,
@@ -6298,6 +6318,12 @@ fn collect_binder_variables_in_program_value(
             bitvector_variables,
             integer_seen,
         ),
+        ProgramValue::UInt64(bits) => collect_machine_binder_variables_seen(
+            MachineOperandView::Shared(bits.operand_root()),
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
         ProgramValue::Bool(bits)
         | ProgramValue::Int16(bits)
         | ProgramValue::UInt8(bits)
@@ -6305,7 +6331,6 @@ fn collect_binder_variables_in_program_value(
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Int64(bits)
-        | ProgramValue::UInt64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
@@ -6409,12 +6434,15 @@ fn collect_binder_variables_in_algebraic_term(
             point: memory,
             pointer,
         } => {
-            collect_binder_variables_in_algebraic_value(
-                &load_carrier(memory, pointer, &term.algebraic_type),
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            );
+            let word = algebraic_read_word(memory, pointer, &term.algebraic_type);
+            if !checked_collection_checkpoint() && !checked_collection_checkpoint() {
+                collect_bitvector_binder_variables_seen(
+                    &word,
+                    integer_variables,
+                    bitvector_variables,
+                    integer_seen,
+                );
+            }
         }
         AlgebraicTermNode::If {
             condition,
@@ -7784,6 +7812,11 @@ pub(crate) fn collect_program_value_bitvector_variables(
         }
         ProgramValue::Void => {}
         ProgramValue::Int8(bits) => collect_bitvector_variables(bits, variables),
+        ProgramValue::UInt64(bits) => collect_machine_term_variables(
+            MachineOperandView::Shared(bits.operand_root()),
+            false,
+            variables,
+        ),
         ProgramValue::Bool(bits)
         | ProgramValue::Int16(bits)
         | ProgramValue::Int32(bits)
@@ -7791,7 +7824,6 @@ pub(crate) fn collect_program_value_bitvector_variables(
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Int64(bits)
-        | ProgramValue::UInt64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
@@ -7823,8 +7855,8 @@ mod integer_expression_tests {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 execution_variable_ceiling(None, |variables| {
                     if via_carrier {
-                        collect_algebraic_value_bitvector_variables(
-                            &load_carrier(&point, &pointer, &algebraic_type),
+                        collect_bitvector_variables(
+                            &algebraic_read_word(&point, &pointer, &algebraic_type),
                             variables,
                         );
                     } else {

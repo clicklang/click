@@ -1742,6 +1742,29 @@ pub(in crate::surface) fn synthesize_surface_value(
             value.clone(),
         )));
     }
+    let operand = match value {
+        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
+            Some(MachineOperandView::Old(word))
+        }
+        _ => value.written_integer_operand().map(|(_, word)| word),
+    };
+    if let Some(MachineOperandView::Shared(root)) = operand
+        && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
+    {
+        return raise_kernel_term(root, parameter_binding, state, &BTreeMap::new());
+    }
+    if let Some(MachineOperandView::Old(word @ OldMachineTerm::AlgebraicMatch { .. })) = operand {
+        let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
+        let ty = value.program_type();
+        let root = if let Some(format) = MachineIntegerType::from_program_type(ty) {
+            import.machine(format, word)
+        } else if let Some(format) = crate::kernel::KernelFloatType::from_program_type(ty) {
+            import.float(format, word)
+        } else {
+            import.boolean_word_match(word)
+        };
+        return raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new());
+    }
     match value {
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
@@ -1749,20 +1772,7 @@ pub(in crate::surface) fn synthesize_surface_value(
         ProgramValue::Pointer(pointer) => {
             raise_whole_pointer(pointer, parameter_binding, state, &BTreeMap::new())
         }
-        crate::kernel::arithmetic_c_value!(word)
-            if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
-        {
-            let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
-            let ty = value.program_type();
-            let root = if let Some(format) = MachineIntegerType::from_program_type(ty) {
-                import.machine(format, word)
-            } else if let Some(format) = crate::kernel::KernelFloatType::from_program_type(ty) {
-                import.float(format, word)
-            } else {
-                import.boolean_word_match(word)
-            };
-            raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
-        }
+
         ProgramValue::Int32(term) | ProgramValue::UInt32(term) => {
             synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
         }
@@ -2215,7 +2225,7 @@ fn raise_written_word(
                 && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
             {
                 return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    literal.value_at(format),
+                    literal.value_at(format)?,
                 )));
             }
             raise_kernel_term(root, parameter_binding, state, bound_variables)
@@ -2484,9 +2494,7 @@ fn synthesize_wide_zero_based_loadable_segment(
         state,
         bound_variables,
     )?)?;
-    let start = ProgramExpression::value(crate::kernel::uint64(
-        crate::kernel::OldMachineTerm::uint64_constant(0),
-    ));
+    let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
             element_type: None,
@@ -5770,7 +5778,7 @@ fn raise_kernel_term_dispatch(
                     && term.ty() != &KernelType::Program(format.program_type())
                 {
                     return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        literal.value_at(format),
+                        literal.value_at(format)?,
                     )));
                 }
                 let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
@@ -6591,7 +6599,7 @@ fn synthesize_unsigned_wide_operand(
             bound_variables,
         ),
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
-            ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
+            ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())?),
         )),
         // A call's `uint64` result is spelled as the call result it is,
         // already at the equality's unsigned format.
@@ -6808,9 +6816,12 @@ fn synthesize_surface_resource_argument(
             | ProgramValue::UInt16(value)
             | ProgramValue::Int32(value)
             | ProgramValue::UInt32(value)
-            | ProgramValue::Int64(value)
-            | ProgramValue::UInt64(value),
+            | ProgramValue::Int64(value),
         ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables),
+        A::Program(value @ ProgramValue::UInt64(_)) => {
+            let (_, word) = value.written_integer_operand()?;
+            raise_written_word(word, parameter_binding, state, bound_variables)
+        }
         _ => {
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 format!(
@@ -8722,8 +8733,9 @@ fn synthesize_surface_sequence_element(
     bound: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     match value {
-        ProgramValue::Int32(word) | ProgramValue::UInt64(word) => {
-            synthesize_surface_bitvector(word, parameter_binding, state, bound)
+        ProgramValue::Int32(_) | ProgramValue::UInt64(_) => {
+            let (_, word) = value.written_integer_operand()?;
+            raise_written_word(word, parameter_binding, state, bound)
         }
         _ => None,
     }
@@ -8971,7 +8983,7 @@ fn synthesize_surface_bitvector_unaudited(
             let (format, _) = term.written_literal_bits()?;
             let value = match format {
                 M::Int64 => ProgramValue::Int64(term.clone()),
-                M::UInt64 => ProgramValue::UInt64(term.clone()),
+                M::UInt64 => format.value_from_term(term.clone())?,
                 M::Int128 => ProgramValue::Int128(term.clone()),
                 M::UInt128 => ProgramValue::UInt128(term.clone()),
                 M::Int32 | M::UInt32 => unreachable!("constants returned above"),
@@ -9461,7 +9473,7 @@ fn synthesize_surface_bitvector_unaudited(
         )) = word.written_literal_bits() =>
         {
             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                format.value_from_term(word.clone()),
+                format.value_from_term(word.clone())?,
             )))
         }
         cast_term!(Int64From32, value)
@@ -9742,10 +9754,13 @@ fn synthesize_legacy_call_argument(
             ProgramValue::Int32(value)
             | ProgramValue::UInt32(value)
             | ProgramValue::Int64(value)
-            | ProgramValue::UInt64(value)
             | ProgramValue::Int128(value)
             | ProgramValue::UInt128(value),
         ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
+        crate::kernel::PureFunctionArgument::Value(value @ ProgramValue::UInt64(_)) => {
+            let (_, word) = value.written_integer_operand()?;
+            raise_written_word(word, parameter_binding, state, bound_variables)?
+        }
         crate::kernel::PureFunctionArgument::SharedMachine(value)
             if value.ty().format().bits() >= 32 =>
         {
@@ -9946,26 +9961,7 @@ fn synthesize_local_aggregate_field(
                     let ExpressionOutcome::Value(value) = state.memory().load(&pointer) else {
                         return None;
                     };
-                    let value_term = match value.numeric_value().clone() {
-                        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-                        ProgramValue::Int8(value) => value,
-                        ProgramValue::Bool(value)
-                        | ProgramValue::Int16(value)
-                        | ProgramValue::Int32(value)
-                        | ProgramValue::UInt8(value)
-                        | ProgramValue::UInt16(value)
-                        | ProgramValue::UInt32(value)
-                        | ProgramValue::Int64(value)
-                        | ProgramValue::UInt64(value)
-                        | ProgramValue::Int128(value)
-                        | ProgramValue::UInt128(value) => value,
-                        ProgramValue::Pointer(_)
-                        | ProgramValue::Parameter(_)
-                        | ProgramValue::Void
-                        | ProgramValue::Float32(_)
-                        | ProgramValue::Float64(_) => return None,
-                    };
-                    if value_term != *term {
+                    if !crate::kernel::ExecutionValue::Native(value).matches_written_integer(term) {
                         return None;
                     }
                     let base = ProgramExpression::Variable(surface_local_name(name));
@@ -11274,13 +11270,14 @@ fn synthesize_pointer_equality_operand(
         // would default to `int64` and lower with a conversion.
         let root = match operand.producer_root() {
             Some(root) => root,
-            None => {
-                let ProgramValue::UInt64(bits) = operand.old_form() else {
-                    unreachable!("uint64 integer address");
-                };
-                crate::kernel::KernelTermImport::for_exact_field_inputs()
-                    .machine(MachineIntegerType::UInt64, bits)
-            }
+            None => match operand.old_form().written_integer_operand()? {
+                (MachineIntegerType::UInt64, MachineOperandView::Shared(root)) => root.clone(),
+                (MachineIntegerType::UInt64, MachineOperandView::Old(word)) => {
+                    crate::kernel::KernelTermImport::for_exact_field_inputs()
+                        .machine(MachineIntegerType::UInt64, word)
+                }
+                _ => unreachable!("uint64 integer address"),
+            },
         };
         let bits = MachineOperandView::Shared(&root);
         let (read, format, mask_on_left) = match bits.binary() {

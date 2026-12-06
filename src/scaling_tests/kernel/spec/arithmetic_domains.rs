@@ -219,7 +219,7 @@ fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::ShiftRight,
             ProgramValue::UInt32(OldMachineTerm::var(Variable(696_001))),
-            ProgramValue::UInt64(count.clone()),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count.clone())),
             ExecutionFacts::default(),
             Vec::new(),
             context,

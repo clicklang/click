@@ -202,8 +202,12 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
                         .unwrap(),
                 ));
             }
-            let value = ProgramValue::UInt64(variable(size - 1));
-            let missing = ProgramValue::UInt64(variable(4 * size));
+            let value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                variable(size - 1),
+            ));
+            let missing = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                variable(4 * size),
+            ));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
                     ThreadHandleId::resolve_program_value(&value, &facts),

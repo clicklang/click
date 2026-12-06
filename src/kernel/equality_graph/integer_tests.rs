@@ -569,7 +569,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
                 OldMachineTerm::uint64_constant(7),
             ))
         } else {
-            PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)))
+            PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
         }],
     };
     let difference = |shared| {
@@ -622,7 +622,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let length = |name: &str| OldMachineTerm::ClickFunctionApplication {
         name: name.into(),
         arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-            OldMachineTerm::var(Variable(982811)),
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(982811))),
         ))],
     };
     let subtract = |left, right| {

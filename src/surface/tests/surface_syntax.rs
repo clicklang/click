@@ -5528,7 +5528,7 @@ fn printed_machine_arithmetic_keeps_exact_transport_premises() {
         ),
         (
             "uint64",
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
+            ProgramValue::uint64_literal(1),
             "+",
             "to_integer(hi) < to_integer(hi + 1u64)",
         ),

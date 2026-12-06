@@ -216,7 +216,7 @@ fn byte_loads_read_each_little_endian_byte_of_a_constant_uint32_cell() {
 fn byte_loads_read_each_little_endian_byte_of_constant_64_bit_cells() {
     let bits = 0x8877_6655_4433_2211_u64;
     for cell in [
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(bits)),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(bits)),
         ProgramValue::Int64(OldMachineTerm::int64_constant(bits as i64)),
     ] {
         let memory = SymbolicMemory::new().store(word(0), cell.clone());
@@ -250,7 +250,10 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     );
 
     let wide = OldMachineTerm::var(Variable(7302));
-    let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt64(wide.clone()));
+    let memory = SymbolicMemory::new().store(
+        word(0),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(wide.clone())),
+    );
     assert_eq!(
         load_byte(&memory, 5, ProgramType::UInt8, Some(ByteOrder::Little)),
         ExpressionOutcome::Value(ProgramValue::UInt8(OldMachineTerm::machine_integer_cast(
@@ -340,14 +343,14 @@ fn byte_stores_update_the_containing_uint64_cell_in_place() {
     for offset in 0..8 {
         let memory = SymbolicMemory::new().store(
             word(0),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(bits)),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(bits)),
         );
         let after = store_byte(memory, offset, crate::kernel::uint8(0), ByteOrder::Little);
         assert_eq!(
             after.known_value(&word(0)),
-            Some(ProgramValue::UInt64(OldMachineTerm::uint64_constant(
-                bits & !(0xFF << (8 * offset))
-            ))),
+            Some(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::literal(bits & !(0xFF << (8 * offset)))
+            )),
             "byte {offset}"
         );
     }
@@ -455,7 +458,7 @@ fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
             (Int32, UInt32, Some((Int32, UInt32))),
             (UInt32, Int32, Some((UInt32, Int32))),
         ] {
-            let cell = stored.value_from_term(term.clone());
+            let cell = stored.value_from_term(term.clone()).expect("written cell");
             let expected = match cast {
                 None => term.clone(),
                 Some((source, destination)) => {
@@ -464,7 +467,7 @@ fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
             };
             assert_eq!(
                 read.program_type().read_cell(&cell),
-                Some(read.value_from_term(expected.clone())),
+                read.value_from_term(expected.clone()),
                 "{stored:?} cell read at {read:?}"
             );
             // A load term answered from the cell is the same value: σ of
@@ -478,7 +481,7 @@ fn a_32_bit_read_of_the_other_signedness_is_the_sign_cast_of_the_word() {
             );
             assert_eq!(
                 kind.read_cell(&cell),
-                Some(read.value_from_term(expected.clone()))
+                read.value_from_term(expected.clone())
             );
             if matches!(
                 term.written_literal_bits(),
@@ -618,11 +621,14 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
             ProgramType::UInt64.read_cell(&ProgramValue::Int64(OldMachineTerm::int64_constant(
                 word as i64
             ))),
-            Some(ProgramValue::UInt64(OldMachineTerm::uint64_constant(word)))
+            Some(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::literal(word)
+            ))
         );
         assert_eq!(
-            ProgramType::Int64
-                .read_cell(&ProgramValue::UInt64(OldMachineTerm::uint64_constant(word))),
+            ProgramType::Int64.read_cell(&ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::literal(word)
+            )),
             Some(ProgramValue::Int64(OldMachineTerm::int64_constant(
                 word as i64
             )))

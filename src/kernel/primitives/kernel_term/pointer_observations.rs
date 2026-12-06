@@ -69,6 +69,13 @@ impl KernelTerm {
     /// The numeric word of a pointer, including a pointer made from an integer.
     pub(in crate::kernel) fn integer_pointer_word(address: &Address) -> Self {
         let format = MachineIntegerType::UInt64;
+        if let Some(root) = address
+            .shared()
+            .integer_address_operand()
+            .and_then(|slot| slot.retained_uint64_operand())
+        {
+            return root;
+        }
         if let Some(bits) = address.integer_address_bits() {
             Self::retained_machine_operand(format, MachineOperandView::Old(bits))
         } else {
@@ -209,7 +216,8 @@ mod tests {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let _session = crate::kernel::VerificationSession::enter();
         let value = Variable(1024003);
-        let pointer = Address::from_integer_address(OldMachineTerm::var(value));
+        let pointer = Address::from_integer_address(OldMachineTerm::var(value))
+            .expect("numeric test address");
         let word = KernelTerm::integer_pointer_word(&pointer);
         assert_eq!(MachineOperandView::Shared(&word).variable(), Some(&value));
 

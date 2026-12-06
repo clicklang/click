@@ -16,6 +16,12 @@ pub(super) fn clear() {
 // are numeric observation leaves here, without changing the producer's node
 // or admitting arbitrary legacy payloads into the machine operand API.
 fn machine_payload(term: &KernelTerm) -> Option<&OldMachineTerm> {
+    if term
+        .written_machine_slot()
+        .is_some_and(|producer| producer.program_type() == ProgramType::UInt64)
+    {
+        return None;
+    }
     if matches!(term.node(), KernelTermNode::ImportedScalar(_)) || term.written_argument().is_some()
     {
         return term.written_machine_input();
@@ -55,6 +61,48 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 let normalized = SharedMachineIntegerTerm::application_observation(format, application);
                 roots.borrow_mut().insert(term.id(), normalized);
                 continue;
+            }
+            if format == MachineIntegerType::UInt64
+                && let Some(crate::kernel::WrittenWordSlot::Leaf(leaf, _)) =
+                    term.node().written_word_slot()
+            {
+                // The observation reads bits or a variable at this carrier. The
+                // original slot still owns its written constructor and producer.
+                use crate::kernel::execution_value::WrittenOperandLeaf;
+                let observed = match leaf {
+                    WrittenOperandLeaf::Variable(variable) => {
+                        KernelTerm::variable(term.ty().clone(), *variable.variable())
+                    }
+                    WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf) => {
+                        leaf.root().with_machine_observation_type(format)
+                    }
+                };
+                roots.borrow_mut().insert(term.id(), observed);
+                continue;
+            }
+            if !finish {
+                let retained = term
+                    .written_machine_slot()
+                    .and_then(|slot| slot.retained_uint64_operand());
+                let read = || {
+                    let crate::kernel::WrittenWordSlot::Read(read, _) =
+                        term.node().written_word_slot()?
+                    else {
+                        return None;
+                    };
+                    let (point, address, kind) = read.written_read_parts();
+                    KernelTerm::scalar_read_descriptor(format, point, address, kind)
+                };
+                if let Some(replacement) = retained.or_else(read)
+                    && replacement != term
+                {
+                    // Normalize the numeric observation while leaving the written
+                    // slot and its selected point on the original producer.
+                    expanded.insert(term.id(), replacement.clone());
+                    pending.push((term, true));
+                    pending.push((replacement, false));
+                    continue;
+                }
             }
             if !finish
                 && matches!(term.node(), KernelTermNode::CallArgument(_) | KernelTermNode::ImportedScalar(_) | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_))
@@ -436,7 +484,9 @@ mod recursive_call_tests {
             name: "math_guard_length".into(),
             arguments: vec![argument],
         };
-        let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(argument)));
+        let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(argument),
+        )));
         let retained = call(PureFunctionArgument::SharedMachine(shared));
         let guard = |call: &OldMachineTerm| {
             let observation = KernelTerm::intern(
@@ -504,7 +554,7 @@ mod recursive_call_tests {
         assert_eq!(written_call(&native_guard), native_written);
         assert_eq!(written_call(&shared_guard), shared_written);
         let different = guard(&call(PureFunctionArgument::Value(ProgramValue::UInt64(
-            OldMachineTerm::constant(8),
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::constant(8)),
         ))));
         assert_ne!(normalize(&native_guard), normalize(&different));
     }

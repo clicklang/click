@@ -74,17 +74,16 @@ fn an_operand_of_the_wrong_width_is_reported_where_it_meets_its_operator() {
 #[test]
 fn a_value_tag_and_its_term_agree_on_the_carrier() {
     assert_eq!(
-        value_width_mismatch(&ProgramValue::UInt64(OldMachineTerm::constant(0))),
+        value_width_mismatch(&ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::constant(0))
+        )),
         Some(WidthMismatch {
             site: "ProgramValue::UInt64",
             expected: CarrierWidth::Bits64,
             found: CarrierWidth::Bits32,
         })
     );
-    assert_eq!(
-        value_width_mismatch(&ProgramValue::UInt64(OldMachineTerm::uint64_constant(0))),
-        None
-    );
+    assert_eq!(value_width_mismatch(&ProgramValue::uint64_literal(0)), None);
     // Narrow values ride in the 32-bit carrier.
     assert_eq!(value_width_mismatch(&crate::kernel::int8(5)), None);
     assert_eq!(

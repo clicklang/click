@@ -9,17 +9,17 @@ use crate::kernel::primitives::float_conversion::{
 };
 
 fn integer_to_float_value(value: ProgramValue, target_type: ProgramType) -> Option<ProgramValue> {
-    let (source_name, term) = match value.numeric_value() {
+    let source_name = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(term) => ("bool", term),
-        ProgramValue::Int8(term) => ("int8", term),
-        ProgramValue::Int16(term) => ("int16", term),
-        ProgramValue::Int32(term) => ("int32", term),
-        ProgramValue::UInt8(term) => ("uint8", term),
-        ProgramValue::UInt16(term) => ("uint16", term),
-        ProgramValue::UInt32(term) => ("uint32", term),
-        ProgramValue::Int64(term) => ("int64", term),
-        ProgramValue::UInt64(term) => ("uint64", term),
+        ProgramValue::Bool(_) => "bool",
+        ProgramValue::Int8(_) => "int8",
+        ProgramValue::Int16(_) => "int16",
+        ProgramValue::Int32(_) => "int32",
+        ProgramValue::UInt8(_) => "uint8",
+        ProgramValue::UInt16(_) => "uint16",
+        ProgramValue::UInt32(_) => "uint32",
+        ProgramValue::Int64(_) => "int64",
+        ProgramValue::UInt64(_) => "uint64",
         ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)
         | ProgramValue::Void
@@ -28,15 +28,14 @@ fn integer_to_float_value(value: ProgramValue, target_type: ProgramType) -> Opti
         | ProgramValue::Pointer(_)
         | ProgramValue::Parameter(_) => return None,
     };
+    // The opaque float application still consumes a compatibility word.
+    let term = crate::kernel::spec::program_value_bitvector_term(&value)?;
     let target_name = match target_type {
         ProgramType::Float32 => "float32",
         ProgramType::Float64 => "float64",
         _ => return None,
     };
-    let term = OldMachineTerm::opaque_conversion(
-        format!("c_{source_name}_to_{target_name}"),
-        term.clone(),
-    );
+    let term = OldMachineTerm::opaque_conversion(format!("c_{source_name}_to_{target_name}"), term);
     Some(match target_type {
         ProgramType::Float32 => ProgramValue::Float32(term),
         ProgramType::Float64 => ProgramValue::Float64(term),
@@ -134,7 +133,6 @@ fn float_to_integer_conversion_value(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Option<ProgramValue> {
-    add_float_to_integer_obligations(&value, source_type, target_type, obligations, assumptions)?;
     let source_name = match source_type {
         ProgramType::Float32 => "float32",
         ProgramType::Float64 => "float64",
@@ -151,9 +149,11 @@ fn float_to_integer_conversion_value(
         ProgramType::UInt64 => "uint64",
         _ => return None,
     };
-    let term =
-        OldMachineTerm::opaque_conversion(format!("c_{source_name}_to_{target_name}"), value);
-    Some(match target_type {
+    let term = OldMachineTerm::opaque_conversion(
+        format!("c_{source_name}_to_{target_name}"),
+        value.clone(),
+    );
+    let converted = match target_type {
         ProgramType::Int8 => ProgramValue::Int8(term),
         ProgramType::Int16 => ProgramValue::Int16(term),
         ProgramType::Int32 => ProgramValue::Int32(term),
@@ -161,9 +161,13 @@ fn float_to_integer_conversion_value(
         ProgramType::UInt16 => ProgramValue::UInt16(term),
         ProgramType::UInt32 => ProgramValue::UInt32(term),
         ProgramType::Int64 => ProgramValue::Int64(term),
-        ProgramType::UInt64 => ProgramValue::UInt64(term),
+        ProgramType::UInt64 => {
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_exact_word(term)?)
+        }
         _ => unreachable!(),
-    })
+    };
+    add_float_to_integer_obligations(&value, source_type, target_type, obligations, assumptions)?;
+    Some(converted)
 }
 
 thread_local! {
@@ -333,22 +337,19 @@ pub(in crate::kernel) fn promote_program_path_value(
     value: ProgramValue,
     destination: MachineIntegerType,
 ) -> Option<OldMachineTerm> {
-    let value = value.numeric_value().clone();
+    let value = value.numeric_value();
     let to = destination.format();
-    // Rule C1: a promoted `Bool` is its cast at the operation's format.
     if let ProgramValue::Bool(word) = value {
         return matches!(to.bits(), 32 | 64)
-            .then(|| OldMachineTerm::bool_word_as(destination, &word));
+            .then(|| OldMachineTerm::bool_word_as(destination, word));
     }
-    let source = MachineIntegerType::from_program_type(value.program_type())?;
+    let (source, _) = value.written_integer_operand()?;
     let from = source.format();
     if from.bits() > 64 || !(to.contains(from) || (!to.is_signed() && from.bits() <= to.bits())) {
         return None;
     }
-    let term = match value {
-        crate::kernel::integer_c_value!(term) => term,
-        _ => return None,
-    };
+    // This caller returns a word to the legacy conversion API.
+    let term = crate::kernel::spec::program_value_bitvector_term(value)?;
     Some(crate::kernel::machine_integer::conversion::convert_term(
         source,
         destination,
@@ -376,17 +377,47 @@ fn convert_program_integer(
     if !to.contains(from) && (to.bits() < 32 || (to.is_signed() && !sign_cast)) {
         return narrow_integer(value, target, conversion, obligations, assumptions);
     }
-    let term = match value {
-        crate::kernel::integer_c_value!(term) => term,
-        _ => return None,
-    };
-    Some(
-        destination.value_from_term(crate::kernel::machine_integer::conversion::convert_term(
-            source,
-            destination,
-            term,
-        )),
-    )
+    checked_c_integer_value(&value, source, destination)
+}
+
+fn checked_c_integer_value(
+    value: &ProgramValue,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+) -> Option<ProgramValue> {
+    use crate::kernel::machine_integer::conversion;
+    let (_, operand) = value.written_integer_operand()?;
+    match operand {
+        MachineOperandView::Old(word) => {
+            if destination == MachineIntegerType::UInt64
+                && let Some(root) = crate::kernel::spec::execution_machine_cast(
+                    &ExecutionValue::Native(value.clone()),
+                    destination,
+                    IntegerCastMode::CConversion,
+                )
+            {
+                return RetainedUInt64::from_operator_result(root)
+                    .ok()
+                    .map(ProgramValue::UInt64);
+            }
+            destination.value_from_term(conversion::convert_term(source, destination, word.clone()))
+        }
+        MachineOperandView::Shared(_) if source == destination => Some(value.clone()),
+        MachineOperandView::Shared(_) => {
+            let converted = crate::kernel::spec::execution_machine_cast(
+                &ExecutionValue::Native(value.clone()),
+                destination,
+                IntegerCastMode::CConversion,
+            )?;
+            if destination == MachineIntegerType::UInt64 {
+                return RetainedUInt64::from_operator_result(converted)
+                    .ok()
+                    .map(ProgramValue::UInt64);
+            }
+            // Other result carriers still store a written word.
+            destination.value_from_term(KernelTermExport::machine(&converted).ok()?)
+        }
+    }
 }
 
 /// The rule an integer conversion to a narrower type, or to the other
@@ -545,10 +576,15 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             | ProgramType::Int64
             | ProgramType::UInt64),
             ProgramValue::Bool(word),
-        ) => ProgramValue::from_bitvector_term(
-            target,
-            OldMachineTerm::bool_word_as(MachineIntegerType::from_program_type(target)?, &word),
-        ),
+        ) => {
+            if target == ProgramType::UInt64 {
+                return RetainedUInt64::from_boolean_word(&word).map(ProgramValue::UInt64);
+            }
+            ProgramValue::from_bitvector_term(
+                target,
+                OldMachineTerm::bool_word_as(MachineIntegerType::from_program_type(target)?, &word),
+            )
+        }
         // C's widening between narrow formats is a conversion node of the
         // destination's width, as the source writes it.
         (ProgramType::Int16, ProgramValue::Int8(value)) => {
@@ -685,10 +721,7 @@ fn narrow_integer(
 ) -> Option<ProgramValue> {
     let source = MachineIntegerType::from_program_type(value.program_type())?;
     let destination = MachineIntegerType::from_program_type(target)?;
-    let term = match value {
-        crate::kernel::integer_c_value!(term) => term,
-        _ => return None,
-    };
+    let (_, operand) = value.written_integer_operand()?;
     use crate::kernel::machine_integer::conversion;
     // The conversion table says what this conversion owes; its term is the
     // table's whatever the policy.
@@ -697,9 +730,10 @@ fn narrow_integer(
         StoredConditionTerm::written_machine_comparison(
             format,
             relation,
-            [&term, &right].map(MachineOperandView::Old),
+            [operand, MachineOperandView::Old(&right)],
         )
     };
+    let finish = || checked_c_integer_value(&value, source, destination);
     match destination {
         MachineIntegerType::Int32 => {
             if checked {
@@ -736,11 +770,7 @@ fn narrow_integer(
                     add_narrowing_bound_obligation(obligations, assumptions, condition, context)?;
                 }
             }
-            Some(ProgramValue::Int32(conversion::convert_term(
-                source,
-                destination,
-                term,
-            )))
+            finish()
         }
         MachineIntegerType::Int64 => {
             if checked {
@@ -755,23 +785,22 @@ fn narrow_integer(
                     "int64 narrowing upper bound",
                 )?;
             }
-            Some(ProgramValue::Int64(conversion::convert_term(
-                source,
-                destination,
-                term,
-            )))
+            finish()
         }
-        _ if source == destination => Some(destination.value_from_term(term)),
+        _ if source == destination => finish(),
         // The node is the same whatever the context knows, so a smart search
         // and the checked trace of its steps produce one term; the identity
         // inside the range is reasoning (`narrowed_cast_identity`), never a
         // context-dependent choice of representation here.
-        _ if !checked => {
-            Some(destination.value_from_term(conversion::convert_term(source, destination, term)))
-        }
+        _ if !checked => finish(),
         _ => {
+            // The narrow range identity still takes its written operand.
+            let term = match operand {
+                MachineOperandView::Old(term) => term,
+                MachineOperandView::Shared(_) => return None,
+            };
             let (bounds, _) =
-                crate::kernel::assumptions::narrowed_cast_identity(&term, source, destination)?;
+                crate::kernel::assumptions::narrowed_cast_identity(term, source, destination)?;
             for bound in bounds {
                 let condition = bound.conditions.into_iter().next()?;
                 add_narrowing_bound_obligation(
@@ -785,7 +814,7 @@ fn narrow_integer(
             // destination. Inside the range the obligations above require,
             // it denotes its operand; the caller files that identity
             // (`checked_narrowing_identity`).
-            Some(destination.value_from_term(conversion::convert_term(source, destination, term)))
+            finish()
         }
     }
 }
@@ -816,11 +845,8 @@ fn checked_narrowing_identity_readings(
     source: &ProgramValue,
     converted: &ProgramValue,
 ) -> Option<Vec<Proposition>> {
-    let source_type = MachineIntegerType::from_program_type(source.program_type())?;
-    let operand = match source.numeric_value() {
-        crate::kernel::integer_c_value!(term) => term,
-        _ => return None,
-    };
+    let (source_type, _) = source.numeric_value().written_integer_operand()?;
+    let operand = crate::kernel::spec::program_value_bitvector_term(source)?;
     let converted = converted_term(converted)?;
     let OldMachineTerm::Cast {
         spelling: MachineCastSpelling::Generic,
@@ -832,7 +858,7 @@ fn checked_narrowing_identity_readings(
         return None;
     };
     // The conversion names the operand as written, σ included.
-    if *cast_source != source_type || value.as_ref() != operand {
+    if *cast_source != source_type || value.as_ref() != &operand {
         return None;
     }
 
@@ -855,7 +881,7 @@ fn checked_narrowing_identity_readings(
         identities.push(Proposition::condition_is(
             StoredConditionTerm::int32_equal(
                 word(*destination, converted),
-                word(source_type, operand),
+                word(source_type, &operand),
             ),
             true,
         ));
@@ -989,6 +1015,23 @@ fn is_character_pointer(program_type: ProgramType) -> bool {
     )
 }
 
+fn lp64_cast_is_null(
+    word: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+    fact_choice: &'static str,
+) -> bool {
+    if word.written_unsigned64_constant() == Some(0) {
+        return true;
+    }
+    let zero = StoredConditionTerm::pointer_word_is_zero(word);
+    if assumptions.decide_boolean_operand(zero.producer_view()) == Some(true) {
+        crate::kernel::fact_stability::chosen_by_facts(fact_choice);
+        true
+    } else {
+        false
+    }
+}
+
 fn cast_program_value_to_type_with_integer_origin(
     value: ProgramValue,
     target_type: ProgramType,
@@ -1051,16 +1094,18 @@ fn cast_program_value_to_type_with_integer_origin(
                         // A logical cast must name the same value before its
                         // own relationship is assumed. Numeric address choices
                         // belong to execution, never to this carrier's name.
-                        record
-                            .pointer
-                            .with_address(Address::from_integer_address(bits))
+                        record.pointer.with_address(
+                            Address::from_integer_address(bits)
+                                .ok_or(RuntimeError::TypeMismatch)?,
+                        )
                     }
                     PointerIntegerKind::Tagged => {
-                        let bits =
-                            crate::kernel::spec::program_value_bitvector_term(&record.numeric)
-                                .ok_or(RuntimeError::TypeMismatch)?;
-                        let recovered = super::pointer_tags::cast_tagged_address_to_pointer(
-                            &bits,
+                        let (_, bits) = record
+                            .numeric
+                            .written_integer_operand()
+                            .ok_or(RuntimeError::TypeMismatch)?;
+                        let recovered = super::pointer_tags::cast_tagged_address_to_pointer_view(
+                            bits,
                             assumptions,
                             obligations,
                             target_type,
@@ -1086,30 +1131,21 @@ fn cast_program_value_to_type_with_integer_origin(
             }
             // An address without a complete representation record reconstructs
             // an opaque provenance. Numeric facts cannot supply pointer bounds.
-            ProgramValue::UInt64(term) | ProgramValue::Int64(term)
+            value @ (ProgramValue::UInt64(_) | ProgramValue::Int64(_))
                 if !matches!(target_type, ProgramType::FunctionPointer(_)) =>
             {
-                if term.uint64_as_const() == Some(0)
-                    || (assumptions.decide_boolean_operand(
-                        StoredConditionTerm::uint64_equal(
-                            term.clone(),
-                            OldMachineTerm::uint64_constant(0),
-                        )
-                        .producer_view(),
-                    ) == Some(true)
-                        && {
-                            crate::kernel::fact_stability::chosen_by_facts(
-                                "null pointer from a fact that the word is zero",
-                            );
-                            true
-                        })
-                {
+                let (_, term) = value.written_integer_operand().expect("plain LP64 operand");
+                if lp64_cast_is_null(
+                    term,
+                    assumptions,
+                    "null pointer from a fact that the word is zero",
+                ) {
                     return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
                 }
                 // Numeric tag equations recover coordinates and source object class,
                 // never the original provenance or bounds.
-                return match super::pointer_tags::cast_tagged_address_to_pointer(
-                    &term, assumptions, obligations, target_type,
+                return match super::pointer_tags::cast_tagged_address_to_pointer_view(
+                    term, assumptions, obligations, target_type,
                 ) {
                     Ok(Some(pointer)) if pointer.address() == &Address::null() => Ok(ProgramValue::Pointer(pointer)),
                     Ok(Some(pointer)) => {
@@ -1156,13 +1192,15 @@ fn cast_program_value_to_type_with_integer_origin(
                 "function addresses do not convert to integers".to_string(),
             ));
         }
-        let format = MachineIntegerType::from_program_type(target_type).expect("LP64 pointer cast");
-        let numeric =
-            format.value_from_term(crate::kernel::KernelTerm::written_object_pointer_word(
-                format,
+        let numeric = if target_type == ProgramType::UInt64 {
+            ProgramValue::UInt64(RetainedUInt64::from_pointer_address(pointer))
+        } else {
+            ProgramValue::Int64(KernelTerm::written_object_pointer_word(
+                MachineIntegerType::Int64,
                 pointer.address(),
                 pointer.object_class(),
-            ));
+            ))
+        };
         return Ok(ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(numeric),
             pointer: Box::new(pointer.clone()),
@@ -1518,14 +1556,7 @@ pub(super) fn evaluate_native_expression_paths(
             state,
             slice,
             "`.len()`",
-            |slice| {
-                ProgramValue::UInt64(
-                    slice
-                        .written_element_count()
-                        .expect("a wide pointer")
-                        .clone(),
-                )
-            },
+            |slice| slice.retained_element_count().map(ProgramValue::UInt64),
             assumptions,
             budget,
         )?,
@@ -1533,7 +1564,7 @@ pub(super) fn evaluate_native_expression_paths(
             state,
             slice,
             "`.as_ptr()`",
-            |slice| ProgramValue::Pointer(slice.as_ptr()),
+            |slice| Some(ProgramValue::Pointer(slice.as_ptr())),
             assumptions,
             budget,
         )?,
@@ -2180,27 +2211,17 @@ pub(super) fn evaluate_cast_value_paths(
                             | ProgramType::UInt16
                     ))
                 .then(|| value.clone());
-                let needs_integer_origin = match &value {
-                    ProgramValue::Int64(bits) | ProgramValue::UInt64(bits)
-                        if target_type.is_pointer() =>
-                    {
-                        bits.uint64_as_const() != Some(0)
-                            && (effective_assumptions.decide_boolean_operand(
-                                StoredConditionTerm::uint64_equal(
-                                    bits.clone(),
-                                    OldMachineTerm::uint64_constant(0),
+                let needs_integer_origin = target_type.is_pointer()
+                    && value
+                        .written_integer_operand()
+                        .is_some_and(|(format, bits)| {
+                            format.format().bits() == 64
+                                && !lp64_cast_is_null(
+                                    bits,
+                                    &effective_assumptions,
+                                    "no integer origin, by a fact that the word is zero",
                                 )
-                                .producer_view(),
-                            ) != Some(true)
-                                || {
-                                    crate::kernel::fact_stability::chosen_by_facts(
-                                        "no integer origin, by a fact that the word is zero",
-                                    );
-                                    false
-                                })
-                    }
-                    _ => false,
-                };
+                        });
                 let integer_pointer_origin = if needs_integer_origin {
                     Some(Address::symbolic(budget.allocate_kernel_variable()?))
                 } else {
@@ -2291,12 +2312,14 @@ pub(super) fn evaluate_cast_value_paths(
                         })
                         .ok_or(RuntimeError::TypeMismatch)
                 } else if integer_mode == IntegerCastMode::UInt64BitsToInt64 {
-                    match (target_type, value.numeric_value().clone()) {
-                        (ProgramType::Int64, ProgramValue::UInt64(bits)) => Ok(
-                            ProgramValue::Int64(
-                                crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(bits),
-                            ),
-                        ),
+                    let numeric = value.numeric_value();
+                    match (target_type, numeric) {
+                        (ProgramType::Int64, ProgramValue::UInt64(_)) => {
+                            crate::kernel::spec::program_value_bitvector_term(numeric)
+                                .map(crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed)
+                                .map(ProgramValue::Int64)
+                                .ok_or(RuntimeError::TypeMismatch)
+                        }
                         _ => Err(RuntimeError::TypeMismatch),
                     }
                 } else if target_type == ProgramType::Int32 {
@@ -2954,7 +2977,7 @@ fn evaluate_program_slice_component_paths(
     state: &ExecutionState,
     slice: &ProgramExpression,
     operation: &'static str,
-    component: impl Fn(&Pointer) -> ProgramValue,
+    component: impl Fn(&Pointer) -> Option<ProgramValue>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
@@ -2964,9 +2987,10 @@ fn evaluate_program_slice_component_paths(
             .map(|path| ExpressionPath {
                 outcome: match path.outcome {
                     ExpressionOutcome::Value(value) => match value.pointer() {
-                        Some(slice) if slice.is_wide() => {
-                            ExpressionOutcome::Value(component(slice))
-                        }
+                        Some(slice) if slice.is_wide() => match component(slice) {
+                            Some(value) => ExpressionOutcome::Value(value),
+                            None => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                        },
                         _ => ExpressionOutcome::RuntimeError(RuntimeError::SliceTypeMismatch {
                             operation,
                         }),
@@ -3575,20 +3599,24 @@ fn record_call_output_read(
             return;
         };
         let read = exact_read();
-        if *bits == read {
+        if bits.same_predicate_operand(MachineOperandView::Old(&read)) {
             return;
         }
         if format.format().bits() == 128 {
             let Some(comparison) = wide_integer_comparison_condition(
                 ComparisonOperator::Equal,
-                &format.value_from_term(read),
+                &format.value_from_term(read).unwrap(),
                 value,
             ) else {
                 return;
             };
             comparison
         } else {
-            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits.clone())
+            StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [MachineOperandView::Old(&read), bits],
+            )
         }
     };
     facts.push(ExecutionPureFact {
@@ -4829,8 +4857,9 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::UInt64(bits) => {
-            let is_zero =
-                StoredConditionTerm::uint64_equal(bits, OldMachineTerm::uint64_constant(0));
+            let is_zero = StoredConditionTerm::pointer_word_is_zero(MachineOperandView::Shared(
+                bits.operand_root(),
+            ));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
@@ -5141,7 +5170,7 @@ mod pointer_integer_tests {
             true,
         );
         let ProgramValue::Pointer(opaque) = cast(
-            ProgramValue::UInt64(variable),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(variable)),
             ProgramType::Int32Pointer,
             &context,
         )
@@ -5200,7 +5229,7 @@ mod pointer_integer_cast_identity_tests {
         let context = PureFactContext::new();
         let cast = |origin| {
             cast_program_value_to_type_with_integer_origin(
-                ProgramValue::UInt64(bits.clone()),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
                 ProgramType::Int32Pointer,
                 IntegerConversion::Modular,
                 &mut Vec::new(),
@@ -5253,7 +5282,7 @@ mod packed_word_contract_tests {
 
     #[test]
     fn modulo_conversion_observes_bits_and_discards_the_word_carrier() {
-        let word = ProgramValue::UInt64(OldMachineTerm::uint64_constant(4_294_967_297))
+        let word = ProgramValue::uint64_literal(4_294_967_297)
             .complete_word(Address::symbolic(Variable(997_030)));
         assert_eq!(
             crate::kernel::machine_integer::conversion::convert_value(
@@ -5267,9 +5296,7 @@ mod packed_word_contract_tests {
                 word,
                 MachineIntegerType::UInt64
             ),
-            Some(ProgramValue::UInt64(OldMachineTerm::uint64_constant(
-                4_294_967_297
-            )))
+            Some(ProgramValue::uint64_literal(4_294_967_297))
         );
     }
 
@@ -5280,7 +5307,8 @@ mod packed_word_contract_tests {
             StoredConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
             true,
         );
-        let word = ProgramValue::UInt64(bits).complete_word(Address::symbolic(Variable(997_021)));
+        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
+            .complete_word(Address::symbolic(Variable(997_021)));
         let narrowed =
             coerce_program_value_to_type(word, ProgramType::Int32, &mut Vec::new(), &context)
                 .unwrap();
@@ -5299,8 +5327,10 @@ mod packed_word_contract_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let bits = OldMachineTerm::var(Variable(997_001));
         let word =
-            ProgramValue::UInt64(bits.clone()).complete_word(Address::symbolic(Variable(997_002)));
-        let other = ProgramValue::UInt64(bits).complete_word(Address::symbolic(Variable(997_003)));
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()))
+                .complete_word(Address::symbolic(Variable(997_002)));
+        let other = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
+            .complete_word(Address::symbolic(Variable(997_003)));
         let empty = PureFactContext::new();
         let reconstructed = cast(word, &empty);
         let unrelated = cast(other, &empty);
@@ -5335,8 +5365,10 @@ mod packed_word_contract_tests {
     fn modified_incoming_word_tag_bits_must_be_cleared_before_casting() {
         let _session = crate::kernel::VerificationSession::enter();
         let context = PureFactContext::new();
-        let word = ProgramValue::UInt64(OldMachineTerm::var(Variable(997_010)))
-            .complete_word(Address::symbolic(Variable(997_011)));
+        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(997_010)),
+        ))
+        .complete_word(Address::symbolic(Variable(997_011)));
         let original = cast(word.clone(), &context);
         let value_of = |paths: Vec<ExpressionPath>| {
             let [path] = paths.as_slice() else {
@@ -5402,5 +5434,116 @@ fn local_read_permitted(
             value_type.byte_width(),
             assumptions,
         ),
+    }
+}
+
+#[cfg(test)]
+mod checked_uint64_owning_tests {
+    use super::*;
+
+    #[test]
+    fn symbolic_float_to_uint64_keeps_the_written_operation_and_bounds() {
+        use crate::kernel::FloatBinaryOperator;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = OldMachineTerm::var(Variable(994_601));
+        let one = OldMachineTerm::uint64_constant(1f64.to_bits());
+        let operand =
+            KernelFloatType::Float64.written_binary(FloatBinaryOperator::Add, [&variable, &one]);
+        let expected = OldMachineTerm::opaque_conversion("c_float64_to_uint64", operand.clone());
+        let mut obligations = Vec::new();
+        let value = float_to_integer_conversion_value(
+            operand,
+            ProgramType::Float64,
+            ProgramType::UInt64,
+            &mut obligations,
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        let ProgramValue::UInt64(value) = value else {
+            panic!("symbolic UInt64 conversion");
+        };
+        assert_eq!(obligations.len(), 2);
+        let mut native_hash = DefaultHasher::new();
+        let mut retained_hash = DefaultHasher::new();
+        expected.hash(&mut native_hash);
+        value.hash(&mut retained_hash);
+        assert_eq!(retained_hash.finish(), native_hash.finish());
+        assert_eq!(value.export_written_word(), Some(expected));
+    }
+
+    #[test]
+    fn checked_uint64_owning_pointer_cast_keeps_exact_provenance() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let addr = Address::symbolic(Variable(1_033_964));
+        let pointer = Pointer::new(addr.clone(), ProgramType::Int32Pointer);
+        let exports = KernelTermExport::machine_export_count();
+        let mut obligations = Vec::new();
+        let integer = cast_program_value_to_type(
+            ProgramValue::Pointer(pointer.clone()),
+            ProgramType::UInt64,
+            IntegerConversion::Modular,
+            &mut obligations,
+            &assumptions,
+        )
+        .unwrap();
+        let ProgramValue::PointerInteger(record) = &integer else {
+            panic!("complete pointer representation");
+        };
+        assert!(matches!(record.kind, PointerIntegerKind::Exact));
+        assert_eq!(record.pointer.as_ref(), &pointer);
+        assert!(integer.written_integer_operand().is_none());
+        let (carrier, view) = integer.numeric_value().written_integer_operand().unwrap();
+        assert_eq!(carrier, MachineIntegerType::UInt64);
+        assert!(
+            view.integer_address()
+                .unwrap()
+                .same_written_producer(addr.shared())
+        );
+        let back = cast_program_value_to_type(
+            integer,
+            ProgramType::Int32Pointer,
+            IntegerConversion::Modular,
+            &mut obligations,
+            &assumptions,
+        )
+        .unwrap();
+        assert_eq!(back, ProgramValue::Pointer(pointer));
+        assert!(obligations.is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn checked_uint64_owning_symbolic_boolean_cast_keeps_truth() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let guard = StoredConditionTerm::variable(Variable(1_033_965));
+        let boolean = ProgramValue::of_stored_bool(guard.clone());
+        let exports = KernelTermExport::machine_export_count();
+        let mut obligations = Vec::new();
+        let cast = coerce_program_value_to_type(
+            boolean,
+            ProgramType::UInt64,
+            &mut obligations,
+            &PureFactContext::new(),
+        )
+        .unwrap();
+        let Some((MachineIntegerType::UInt64, MachineOperandView::Shared(root))) =
+            cast.written_integer_operand()
+        else {
+            panic!("retained UInt64 result");
+        };
+        let KernelTermNode::BoolCast {
+            destination,
+            operand,
+        } = root.node()
+        else {
+            panic!("selected Boolean cast");
+        };
+        assert_eq!(*destination, MachineIntegerType::UInt64);
+        assert_eq!(operand, &guard.kernel_operand());
+        assert!(obligations.is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

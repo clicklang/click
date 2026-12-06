@@ -599,7 +599,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
                     ProgramType::UInt32Pointer,
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt64(
-                    index.clone(),
+                    crate::kernel::RetainedUInt64::from_test_word(index.clone()),
                 ))),
             ),
             value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
@@ -2131,10 +2131,8 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
         for size in [0, 64, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = scaling_cell("global:wide-observer", 0);
-            let memory = SymbolicMemory::new().store(
-                pointer.clone(),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)),
-            );
+            let memory =
+                SymbolicMemory::new().store(pointer.clone(), ProgramValue::uint64_literal(3));
             let load = |memory| {
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -2145,7 +2143,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             let before = load(memory.clone());
             let after = load(memory.store(
                 scaling_cell("global:beside-wide-observer", 0),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
+                ProgramValue::uint64_literal(9),
             ));
             let observer = OldMachineTerm::var(Variable(985_002));
             let mut facts = PureFactContext::new().assume_condition_field(

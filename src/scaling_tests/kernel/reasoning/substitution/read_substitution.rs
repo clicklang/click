@@ -34,12 +34,12 @@ fn algebraic_read_substitution_matches_legacy_selection_and_work() {
             BitvectorSubstitution::from_operand(from, MachineOperandView::Shared(&replacement));
         let (node, work) = measure_deterministic_work(|| {
             if legacy {
-                let carrier = AlgebraicTermNode::memory_load_carrier_value(&point, &source, &ty);
-                let AlgebraicValue::Program(value) = walk_algebraic_value(&carrier, &substitution)
-                else {
-                    panic!("legacy read carrier");
-                };
-                AlgebraicTermNode::memory_load_from_carrier(&value).expect("legacy read result")
+                let carrier = AlgebraicTermNode::memory_load_carrier(&point, &source, &ty);
+                let value = substitution.bitvector(&carrier);
+                let read = crate::kernel::WrittenMachineRead::from_word(value)
+                    .expect("legacy written read");
+                AlgebraicTermNode::from_written_memory_read(&read, &ty)
+                    .expect("legacy algebraic read result")
             } else {
                 substitution.algebraic_read(&point, &source, &ty)
             }

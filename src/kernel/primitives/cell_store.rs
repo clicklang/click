@@ -664,6 +664,18 @@ impl CellRun {
             }
             RunValueMode::Constant(value) => return value.clone(),
         };
+        if self.element_type == ProgramType::UInt64 {
+            // This producer names the slot now and carries that registration
+            // in a structural read. A generic word or read-naming variable
+            // cannot stand in for that producer.
+            let load = crate::kernel::eval::canonical_cell_load(
+                self.reading_source(),
+                &pointer,
+                self.element_type,
+            );
+            let read = super::WrittenMachineRead::from_word(load).ok();
+            return require_cell_run_value(read.and_then(admit_uint64_cell_read));
+        }
         crate::kernel::eval::canonical_cell_value(
             self.reading_source(),
             &pointer,
@@ -905,7 +917,20 @@ impl BlockKeyed for RunKey {
 /// load is `load`: the load itself for a scalar, the load's truth for a
 /// `bool`, and a complete typed read for object and function pointers.
 pub(crate) fn cell_run_value(element_type: ProgramType, load: OldMachineTerm) -> ProgramValue {
-    match element_type {
+    require_cell_run_value(checked_cell_run_value(element_type, load))
+}
+
+fn require_cell_run_value(value: Option<ProgramValue>) -> ProgramValue {
+    value.expect("a UInt64 run needs an admitted cell producer")
+}
+
+/// Admit a scalar cell word without treating a refused UInt64 producer as
+/// a missing cell. A name for a read is not a held registration.
+pub(crate) fn checked_cell_run_value(
+    element_type: ProgramType,
+    load: OldMachineTerm,
+) -> Option<ProgramValue> {
+    let value = match element_type {
         // The byte rule (Stage 5): the `Bool` `load != 0`.
         ProgramType::Bool => crate::kernel::bool_value(load),
         ProgramType::Int8 => ProgramValue::Int8(load),
@@ -916,7 +941,7 @@ pub(crate) fn cell_run_value(element_type: ProgramType, load: OldMachineTerm) ->
         ProgramType::UInt32 => ProgramValue::UInt32(load),
         ProgramType::Int64 => ProgramValue::Int64(load),
         ProgramType::Int128 => ProgramValue::Int128(load),
-        ProgramType::UInt64 => ProgramValue::UInt64(load),
+        ProgramType::UInt64 => return checked_uint64_cell_run_value(load),
         ProgramType::UInt128 => ProgramValue::UInt128(load),
         ProgramType::Float32 => ProgramValue::Float32(load),
         ProgramType::Float64 => ProgramValue::Float64(load),
@@ -938,17 +963,32 @@ pub(crate) fn cell_run_value(element_type: ProgramType, load: OldMachineTerm) ->
             {
                 crate::kernel::equality_graph::EqualityGraph::default()
                     .register_pointer_read_definition_at(&value, &retained_state, &address);
-                return ProgramValue::Pointer(crate::kernel::Pointer::from_read_at(
+                return Some(ProgramValue::Pointer(crate::kernel::Pointer::from_read_at(
                     value,
                     program_type,
                     &retained_state,
                     &address,
-                ));
+                )));
             }
             ProgramValue::typed_pointer(value, program_type)
         }
         _ => unreachable!("memory ranges cannot contain aggregate elements"),
+    };
+    Some(value)
+}
+
+fn checked_uint64_cell_run_value(load: OldMachineTerm) -> Option<ProgramValue> {
+    let carrier = super::MachineIntegerType::UInt64;
+    match super::WrittenMachineRead::from_word(load) {
+        Ok(read) => admit_uint64_cell_read(read),
+        Err(word) => super::wrap_exact_machine_value(carrier, word),
     }
+}
+
+fn admit_uint64_cell_read(read: super::WrittenMachineRead) -> Option<ProgramValue> {
+    super::RetainedUInt64::from_read(read)
+        .ok()
+        .map(ProgramValue::UInt64)
 }
 
 /// Where two cell stores differ: concrete pointers, and slot intervals of
@@ -2491,13 +2531,7 @@ impl CellStore {
     /// Inspect a scalar atom without copying an unrelated symbolic expression.
     pub(crate) fn bitvector_variable_at(&self, pointer: &Address) -> Option<Variable> {
         fn variable(value: &ProgramValue) -> Option<Variable> {
-            match value {
-                crate::kernel::integer_c_value!(term) => match term {
-                    OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-                    _ => None,
-                },
-                _ => None,
-            }
+            value.written_integer_operand()?.1.variable().copied()
         }
         if let Some(value) = self.concrete.get(pointer) {
             return value.value().machine()?.1.variable().copied();
@@ -3798,6 +3832,125 @@ impl<'a> IntoIterator for &'a CellStore {
 mod tests {
     //! The run index against a per-cell model, and its cost against the
     //! number of runs.
+
+    #[test]
+    fn uint64_run_admission_keeps_a_registered_read_and_refuses_other_kinds() {
+        use super::*;
+        use crate::kernel::{
+            ExecutionState, KernelMemoryRead, KernelTermExport, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let address = Address::symbolic(Variable(1_047_045));
+        let cell = KernelMemoryRead::at(point.clone(), &address);
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let selected = cell.written_read(kind);
+        let count = cell.written_read(LoadKind::SliceCount);
+        let loads = crate::kernel::interned_load_contents();
+        let exports = KernelTermExport::machine_export_count();
+
+        let Some(ProgramValue::UInt64(word)) =
+            checked_cell_run_value(ProgramType::UInt64, selected.clone().into_word())
+        else {
+            panic!("registered run word");
+        };
+        let read = word.written_read().expect("held selected producer");
+        let (written_point, written_address, written_kind) = read.written_read_parts();
+        assert!(written_point.written_read_key() == point.written_read_key());
+        assert_eq!((written_address, written_kind), (&address, kind));
+        assert_eq!(read.identity(), selected.identity());
+        assert!(admit_uint64_cell_read(count.clone()).is_none());
+        assert!(checked_cell_run_value(ProgramType::UInt64, count.into_word()).is_none());
+        assert_eq!(crate::kernel::interned_load_contents(), loads);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let name = crate::kernel::eval::mint_load_variable_at(&point, &address, kind, &point, 8);
+        assert!(crate::kernel::is_load_variable(&name));
+        assert!(checked_cell_run_value(ProgramType::UInt64, OldMachineTerm::var(name)).is_none());
+        assert_eq!(crate::kernel::interned_load_contents(), loads);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let saved = super::super::load::capture_load_interner();
+        super::super::load::clear_load_interner();
+        assert!(admit_uint64_cell_read(selected.clone()).is_none());
+        assert!(
+            checked_cell_run_value(ProgramType::UInt64, selected.clone().into_word()).is_none()
+        );
+        assert_eq!(crate::kernel::interned_load_count(), 0);
+        super::super::load::restore_load_interner(&saved);
+        let Some(ProgramValue::UInt64(restored)) = admit_uint64_cell_read(selected.clone()) else {
+            panic!("restored registration");
+        };
+        assert_eq!(
+            restored.written_read().unwrap().identity(),
+            selected.identity()
+        );
+        assert_eq!(crate::kernel::interned_load_contents(), loads);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn compact_uint64_runs_name_the_selected_source_slot() {
+        use crate::kernel::{ExecutionState, KernelTermExport, VerificationSession};
+
+        let _session = VerificationSession::enter();
+        let source = SymbolicMemory::local_pointer("run_source");
+        let destination = SymbolicMemory::local_pointer("run_destination");
+        let source_slot = source.offset_by_bytes(8);
+        let initial = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_block(source.base.clone(), 16)
+                    .with_block(destination.base.clone(), 16),
+            )
+            .begin_function_entry_memory();
+        let memory = initial
+            .memory()
+            .clone()
+            .store(source_slot.clone(), ProgramValue::uint64_literal(7));
+        let point = initial.with_memory(memory).program_point();
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let selected = point.indexed_integer_version(&source_slot, kind).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let load_count = crate::kernel::interned_load_count();
+        for (base, mode) in [
+            (source.clone(), RunValueMode::Load),
+            (
+                destination,
+                RunValueMode::Copy {
+                    source_base: source,
+                },
+            ),
+        ] {
+            let run = CellRun::new_at(
+                base,
+                8,
+                ProgramType::UInt64,
+                2,
+                point.clone(),
+                mode,
+                IndexIntervals::default(),
+            );
+            let ProgramValue::UInt64(word) = run.value(1) else {
+                panic!("retained UInt64 run slot");
+            };
+            let loads = crate::kernel::interned_load_contents();
+            let read = word.written_read().unwrap();
+            let (read_point, address, read_kind) = read.written_read_parts();
+            assert!(read.is_registered());
+            assert!(read_point.written_read_key() == selected.written_read_key());
+            assert_eq!((address, read_kind), (&source_slot, kind));
+            assert_eq!(
+                crate::kernel::eval::load_term_access_width_at(read_point, address, kind),
+                8
+            );
+            assert_eq!(crate::kernel::interned_load_contents(), loads);
+        }
+        assert_eq!(crate::kernel::interned_load_count(), load_count + 1);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     use super::*;
     use crate::kernel::primitives::{SymbolicMemory, Variable};

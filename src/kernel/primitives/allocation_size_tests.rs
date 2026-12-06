@@ -44,11 +44,11 @@ fn allocation_tokens_and_ranges_carry_the_allocation_size_kind() {
         assert_eq!(read_base.address(), &base);
         assert_eq!(read_size, size);
         assert_eq!(
-            token.allocation().map(|(_, bytes)| bytes),
-            Some(size.bytes())
+            token.allocation().map(|(_, bytes)| bytes.into_owned()),
+            Some(size.bytes().clone())
         );
         assert_eq!(
-            matches!(size.token_value(), ProgramValue::UInt64(_)),
+            matches!(size.token_value(), Some(ProgramValue::UInt64(_))),
             value_is_wide
         );
         assert_eq!(size.byte_range(base.clone()).kind(), range_kind);

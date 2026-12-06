@@ -6574,10 +6574,7 @@ fn wide_shifted_suffix_coverage_checks_span_and_identity() {
 fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(983_200));
-    let before = SymbolicMemory::new().store(
-        pointer.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)),
-    );
+    let before = SymbolicMemory::new().store(pointer.clone(), ProgramValue::uint64_literal(3));
     let old = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
         Box::new(pointer.clone()),
@@ -6591,7 +6588,7 @@ fn wide_range_observer_transport_rejects_changed_cells_and_low_word_equalities()
     assert!(facts.uint64_values_equal_for_range_resolution(&observer, &old));
     let after = before.store(
         pointer.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant((1u64 << 32) + 3)),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal((1u64 << 32) + 3)),
     );
     let changed = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(after))),

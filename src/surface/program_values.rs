@@ -154,7 +154,11 @@ mod tests {
         let copy = values.clone();
         assert_eq!(
             copy.get("chosen"),
-            Some(&ProgramValue::UInt64(OldMachineTerm::var(Variable(996931))))
+            Some(&ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                    996931
+                )))
+            ))
         );
         assert!(!other.has_cached_native_argument());
         assert_eq!(
@@ -179,9 +183,7 @@ mod tests {
             ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
             ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication {
                 name: "retained_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    OldMachineTerm::uint64_constant(9),
-                ))],
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
             }),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(996937)),
@@ -230,7 +232,9 @@ mod tests {
     fn recorded_values_keep_native_naming_and_replace_loop_count_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut states = RecordedStates::new();
-        let native = ProgramValue::UInt64(OldMachineTerm::var(Variable(996933)));
+        let native = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(996933)),
+        ));
         states.record_call_result(7, Some(native.clone()));
         assert_eq!(states.call_results.get(&7), Some(&native.into()));
         let old = crate::kernel::Variable(996934);

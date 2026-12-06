@@ -2046,8 +2046,8 @@ mod tests {
             proposition.clone()
         }
         let word = |value: u64| {
-            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-                crate::kernel::OldMachineTerm::uint64_constant(value),
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::uint64_literal(
+                value,
             )))
         };
         let n = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into()));

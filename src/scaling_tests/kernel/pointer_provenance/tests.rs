@@ -144,8 +144,10 @@ fn packed_word_contract_lookup_and_scope_ignore_unrelated_words() {
         )
     };
     let reconstructed = |id| {
-        let word = ProgramValue::UInt64(OldMachineTerm::var(Variable(id)))
-            .complete_word(Address::symbolic(Variable(id + 1)));
+        let word = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(id)),
+        ))
+        .complete_word(Address::symbolic(Variable(id + 1)));
         let value = crate::kernel::eval::cast_program_value_to_type(
             word,
             ProgramType::Int32Pointer,

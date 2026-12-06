@@ -51,7 +51,7 @@ fn wide_resource_body_loadability_preserves_native_span() {
         vec![].into(),
         schema,
         vec![AlgebraicValue::Program(ProgramValue::UInt64(
-            OldMachineTerm::uint64_constant(1 << 33),
+            crate::kernel::RetainedUInt64::literal(1 << 33),
         ))]
         .into(),
     )

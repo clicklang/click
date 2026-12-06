@@ -14349,40 +14349,69 @@ impl ResourceFact {
         if !self.has_proven_positive_quantity(assumptions) {
             return None;
         }
-        // The coverage range has the token's size kind.
-        let (base, bytes) = self.allocation_arguments()?;
-        let range = match bytes {
-            ProgramValue::Int32(bytes) => {
-                MemoryRange::from_pointer_value(base, 0u32.into(), bytes.clone(), 1)
-            }
-            ProgramValue::UInt64(bytes) => MemoryRange::from_pointer_value_wide(
-                base,
-                OldMachineTerm::uint64_constant(0),
-                bytes.clone(),
-                1,
+        // The coverage range has the token's size kind and selected bound.
+        let (base, size) = self.allocation_size()?;
+        let (format, zero, kind) = match size.kind() {
+            AllocationSizeKind::Int32 => (
+                MachineIntegerType::Int32,
+                OldMachineTerm::constant(0),
+                RangeIndexKind::Int32,
             ),
-            _ => return None,
+            AllocationSizeKind::UInt64 => (
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(0),
+                RangeIndexKind::UInt64,
+            ),
         };
+        let range = MemoryRange::from_bound_operands(
+            base.address().clone(),
+            StoredMachineTerm::new(format, zero),
+            size.bytes,
+            1,
+            kind,
+        )
+        .with_pointer_carrier(base);
         base.opaque_coverage_fact(&range)
     }
 
     /// The base and byte term of an owned `allocation` token of either
     /// size kind; [`Self::allocation_size`] also gives the kind.
-    pub fn allocation(&self) -> Option<(&Address, &OldMachineTerm)> {
+    pub fn allocation(&self) -> Option<(&Address, std::borrow::Cow<'_, OldMachineTerm>)> {
         self.allocation_value()
             .map(|(base, bytes)| (base.address(), bytes))
     }
 
-    pub(in crate::kernel) fn allocation_value(&self) -> Option<(&Pointer, &OldMachineTerm)> {
-        let (base, bytes) = self.allocation_arguments()?;
-        let (ProgramValue::Int32(bytes) | ProgramValue::UInt64(bytes)) = bytes else {
+    pub(in crate::kernel) fn allocation_value(
+        &self,
+    ) -> Option<(&Pointer, std::borrow::Cow<'_, OldMachineTerm>)> {
+        use std::borrow::Cow;
+        let (base, arguments) = self.allocation_fields()?;
+        if let Some(slot) = arguments.retained_program_slot(1)
+            && slot.program_type() == ProgramType::UInt64
+        {
+            return Some((base, Cow::Borrowed(slot.legacy_uint64_word()?)));
+        }
+        let ResourceFieldValue::Program(bytes) = arguments.get(1)? else {
             return None;
         };
-        Some((base, bytes))
+        let word = match bytes {
+            ProgramValue::Int32(word) => Cow::Borrowed(word),
+            ProgramValue::UInt64(word) => Cow::Owned(word.export_written_word()?),
+            _ => return None,
+        };
+        Some((base, word))
     }
 
     /// The base and tagged size of an owned `allocation` token.
-    pub(in crate::kernel) fn allocation_size(&self) -> Option<(&Pointer, AllocationSize)> {
+    pub fn allocation_size(&self) -> Option<(&Pointer, AllocationSize)> {
+        let (base, arguments) = self.allocation_fields()?;
+        Some((
+            base,
+            AllocationSize::from_value(arguments.program_value(1)?)?,
+        ))
+    }
+
+    fn allocation_fields(&self) -> Option<(&Pointer, &ResourceArguments)> {
         let Self::Own(Resource::Token { name, arguments }, _) = self else {
             return None;
         };
@@ -14392,29 +14421,7 @@ impl ResourceFact {
         let ResourceFieldValue::Program(ProgramValue::Pointer(base)) = arguments.get(0)? else {
             return None;
         };
-        Some((
-            base,
-            AllocationSize::from_value(arguments.program_value(1)?)?,
-        ))
-    }
-
-    fn allocation_arguments(&self) -> Option<(&Pointer, &ProgramValue)> {
-        let Self::Own(Resource::Token { name, arguments }, _) = self else {
-            return None;
-        };
-        if name != Self::ALLOCATION_RESOURCE_NAME {
-            return None;
-        }
-        let Some(
-            [
-                ResourceFieldValue::Program(ProgramValue::Pointer(base)),
-                ResourceFieldValue::Program(bytes),
-            ],
-        ) = arguments.fixed_values::<2>()
-        else {
-            return None;
-        };
-        Some((base, bytes))
+        Some((base, arguments))
     }
 
     pub(in crate::kernel) fn may_refer_to_memory_block(&self, block: &AddressBase) -> bool {

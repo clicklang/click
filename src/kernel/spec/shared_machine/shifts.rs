@@ -26,6 +26,49 @@ pub(super) fn rust(
     left: &SpecValue,
     right: &SpecValue,
 ) -> Option<PreparedExpression> {
+    rust_with_count(op, left, |format, operand_format, operand, bits| {
+        let mut result = with_count_width(
+            op,
+            (operand_format, MachineOperandView::Shared(&operand)),
+            right.machine()?,
+            Some(bits),
+        )?;
+        // A narrow left shift by a 32-bit count uses the native frontend
+        // constructor. Its count-range obligation is retained above.
+        if op == MachineBinaryOp::ShiftLeft
+            && let Some(native) = super::narrow::execution_shift_left(format, left, right)
+        {
+            result.value = native;
+        }
+        Some(result)
+    })
+}
+
+pub(super) fn rust_with_retained_uint64_count(
+    op: MachineBinaryOp,
+    left: &SpecValue,
+    count: KernelTerm,
+) -> Option<PreparedExpression> {
+    rust_with_count(op, left, |_, format, operand, bits| {
+        let operands = ShiftOperands::with_retained_uint64_count(
+            format,
+            MachineOperandView::Shared(&operand),
+            count,
+        );
+        Some(logical_shift(op, operands, Some(bits)))
+    })
+}
+
+fn rust_with_count(
+    op: MachineBinaryOp,
+    left: &SpecValue,
+    shift: impl FnOnce(
+        MachineIntegerType,
+        MachineIntegerType,
+        KernelTerm,
+        u32,
+    ) -> Option<PreparedExpression>,
+) -> Option<PreparedExpression> {
     let (format, view) = left.machine()?;
     let bits = format.format().bits();
     if bits > 64 {
@@ -41,22 +84,7 @@ pub(super) fn rust(
         format
     };
     let operand = convert(format, retained_operand(format, view), operand_format)?;
-    let mut result = with_count_width(
-        op,
-        (operand_format, MachineOperandView::Shared(&operand)),
-        right.machine()?,
-        Some(bits),
-    )?;
-    // A narrow left shift by a 32-bit count is the narrow type's native
-    // shift (decision G4), built by the constructor the Rust frontend's
-    // program shift uses, so one operation has one term on both sides. The
-    // count's range obligation above is kept.
-    if op == MachineBinaryOp::ShiftLeft
-        && let Some(native) = super::narrow::execution_shift_left(format, left, right)
-    {
-        result.value = native;
-        return Some(result);
-    }
+    let mut result = shift(format, operand_format, operand, bits)?;
     let KernelType::Program(result_type) = result.value.ty() else {
         unreachable!()
     };
@@ -72,33 +100,22 @@ fn with_count_width(
     count_width: Option<u32>,
 ) -> Option<PreparedExpression> {
     let operands = ShiftOperands::new(left_format, left, right_format, right)?;
-    let mut domain = Vec::new();
-    let mut require_false = |condition: StoredConditionTerm| {
-        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
-            domain.push(Proposition::condition_is(condition, false));
-        }
-    };
-    if let Some(negative) = operands.negative_count() {
-        require_false(negative);
-    }
-    require_false(operands.count_too_large(count_width.unwrap_or(operands.format.format().bits())));
-    if op == MachineBinaryOp::ShiftLeft && operands.format.format().is_signed() {
-        require_false(operands.negative_left());
-        domain.push(Proposition::condition_is(
-            operands.signed_result_fits(),
-            true,
-        ));
-    }
-    let obligations = Proposition::arithmetic_domain(domain)
-        .map(|domain| {
-            ProofObligation::evaluation_domain(domain).with_context("shift expression is defined")
-        })
+    Some(logical_shift(op, operands, count_width))
+}
+
+fn logical_shift(
+    op: MachineBinaryOp,
+    operands: ShiftOperands,
+    count_width: Option<u32>,
+) -> PreparedExpression {
+    let obligations = operands
+        .logical_domain(op, count_width)
         .into_iter()
         .collect();
-    Some(PreparedExpression {
+    PreparedExpression {
         value: operands.logical_result(op),
         obligations,
-    })
+    }
 }
 
 /// The count is checked before narrowing to the shifted word's width.
@@ -108,6 +125,7 @@ pub(in crate::kernel) struct ShiftOperands {
     left: KernelTerm,
     checked_count: KernelTerm,
     word_count: KernelTerm,
+    exact_word_count_format: Option<MachineIntegerType>,
 }
 
 impl ShiftOperands {
@@ -147,6 +165,55 @@ impl ShiftOperands {
             left,
             checked_count: count,
             word_count,
+            exact_word_count_format: None,
+        })
+    }
+
+    pub(in crate::kernel) fn with_retained_uint64_count(
+        format: MachineIntegerType,
+        left: MachineOperandView<'_>,
+        count: KernelTerm,
+    ) -> Self {
+        let left = retained_operand(format, left);
+        let (word_count, word_format) = if format.format().bits() == 32 {
+            (count.checking_low_word(), MachineIntegerType::UInt32)
+        } else {
+            (count.clone(), MachineIntegerType::UInt64)
+        };
+        Self {
+            format,
+            count_format: MachineIntegerType::UInt64,
+            left,
+            checked_count: count,
+            word_count: word_count.with_machine_observation_type(word_format),
+            // A 32-bit literal still uses the result operator's spelling.
+            // A symbolic low-word cast has its own written format.
+            exact_word_count_format: (word_format == MachineIntegerType::UInt64)
+                .then_some(word_format),
+        }
+    }
+
+    pub(in crate::kernel) fn logical_domain(
+        &self,
+        op: MachineBinaryOp,
+        count_width: Option<u32>,
+    ) -> Option<ProofObligation> {
+        let mut domain = Vec::new();
+        let mut require_false = |condition: StoredConditionTerm| {
+            if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
+                domain.push(Proposition::condition_is(condition, false));
+            }
+        };
+        if let Some(negative) = self.negative_count() {
+            require_false(negative);
+        }
+        require_false(self.count_too_large(count_width.unwrap_or(self.format.format().bits())));
+        if op == MachineBinaryOp::ShiftLeft && self.format.format().is_signed() {
+            require_false(self.negative_left());
+            domain.push(Proposition::condition_is(self.signed_result_fits(), true));
+        }
+        Proposition::arithmetic_domain(domain).map(|domain| {
+            ProofObligation::evaluation_domain(domain).with_context("shift expression is defined")
         })
     }
 
@@ -280,8 +347,18 @@ impl ShiftOperands {
         )
     }
 
-    fn logical_result(self, op: MachineBinaryOp) -> KernelTerm {
-        logical_binary(self.format, op, self.left, self.word_count)
+    pub(in crate::kernel) fn logical_result(self, op: MachineBinaryOp) -> KernelTerm {
+        if let Some(count_format) = self.exact_word_count_format {
+            logical_binary_with_right_format(
+                self.format,
+                op,
+                self.left,
+                self.word_count,
+                count_format,
+            )
+        } else {
+            logical_binary(self.format, op, self.left, self.word_count)
+        }
     }
 
     pub(in crate::kernel) fn execution_result(self, op: MachineBinaryOp) -> KernelTerm {

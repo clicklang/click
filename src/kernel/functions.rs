@@ -3354,7 +3354,10 @@ fn representation_copy_arguments(
 
 fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
     match bytes {
-        ProgramValue::UInt64(bytes) => i64::try_from(bytes.uint64_as_const()?).ok(),
+        ProgramValue::UInt64(_) => {
+            let (_, word) = bytes.written_integer_operand()?;
+            i64::try_from(word.uint64_constant()?).ok()
+        }
         ProgramValue::Int32(bytes) => Some(i64::from(bytes.as_const()? as i32)),
         _ => None,
     }
@@ -10717,11 +10720,9 @@ fn allocation_continuity(
             AllocationSizeKind::Int32 => MachineIntegerType::Int32,
             AllocationSizeKind::UInt64 => MachineIntegerType::UInt64,
         };
-        if program_values_proven_equal_for_memory_resolution(
-            &input_size.token_value(),
-            &output_size.token_value(),
-            assumptions,
-        ) {
+        if let (Some(input), Some(output)) = (input_size.token_value(), output_size.token_value())
+            && program_values_proven_equal_for_memory_resolution(&input, &output, assumptions)
+        {
             return AllocationContinuity::Same;
         }
         let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
@@ -12072,9 +12073,7 @@ fn string_literal_instance_constant(
 ) -> Option<ProgramValue> {
     let value = u32::try_from(value).ok()?;
     Some(match program_type {
-        ProgramType::UInt64 => {
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::from(value)))
-        }
+        ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
         ProgramType::Int64 => {
             ProgramValue::Int64(OldMachineTerm::uint64_constant(u64::from(value)))
         }
@@ -15192,10 +15191,17 @@ fn bind_composite_witness_values(
             let [path] = paths.as_slice() else {
                 return None;
             };
-            match path.value.native().as_ref() {
-                ProgramValue::UInt64(term) | ProgramValue::Int64(term) => Some(term.clone()),
-                _ => None,
+            // A complete pointer-sized record is not a scalar witness.
+            // The tag recognizer and canonical witness name consume written words.
+            let value = path.value.native();
+            let (format, _) = value.written_integer_operand()?;
+            if !matches!(
+                format,
+                MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            ) {
+                return None;
             }
+            super::spec::program_value_bitvector_term(&value)
         });
         let origin = word
             .as_ref()
@@ -21706,9 +21712,9 @@ fn evaluate_function_declared_resource_spec(
             && matches!(&value, ProgramValue::Pointer(pointer) if pointer.program_type().pointee_type().is_some());
         let value = if name == ResourceFact::ALLOCATION_RESOURCE_NAME
             && index == 1
-            && let ProgramValue::UInt64(bytes) = value.numeric_value()
+            && matches!(value.numeric_value(), ProgramValue::UInt64(_))
         {
-            match uint64_allocation_size_argument(bytes, assumptions) {
+            match uint64_allocation_size_argument(value.numeric_value(), assumptions) {
                 Ok(value) => value,
                 Err(error) => return Ok(Err(error)),
             }
@@ -21786,10 +21792,16 @@ fn evaluate_function_declared_resource_spec(
 /// evaluation decides: a requirement at a call, a clause a function produces
 /// at its exit, and one an opaque or extern call returns to its caller.
 fn uint64_allocation_size_argument(
-    bytes: &OldMachineTerm,
+    value: &ProgramValue,
     assumptions: &PureFactContext,
 ) -> Result<ProgramValue, RuntimeError> {
-    if let Some(constant) = bytes.uint64_as_const()
+    let (MachineIntegerType::UInt64, bytes) = value
+        .written_integer_operand()
+        .expect("UInt64 allocation size")
+    else {
+        unreachable!("UInt64 allocation size");
+    };
+    if let Some(constant) = bytes.uint64_constant()
         && (1..=i32::MAX as u64).contains(&constant)
     {
         return Ok(int32(OldMachineTerm::constant(constant as u32)));
@@ -21798,18 +21810,15 @@ fn uint64_allocation_size_argument(
     // `isize::MAX`, `PTRDIFF_MAX`, and possibly 0. A zero-sized type's
     // allocation is zero bytes, as Rust's `Box` of one allocates none
     // (`design/abstract-types.md`, section 2).
-    if crate::kernel::TypeParameterName::of_size_term(bytes).is_some()
+    if crate::kernel::TypeParameterName::of_size_operand(bytes).is_some()
         || matches!(
-            crate::kernel::SymbolicLayoutName::of_term(bytes),
+            crate::kernel::SymbolicLayoutName::of_operand(bytes),
             Some((_, None))
         )
-    {
-        return Ok(ProgramValue::UInt64(bytes.clone()));
-    }
-    if assumptions.should_assume_entry_clause_spans()
+        || assumptions.should_assume_entry_clause_spans()
         || crate::kernel::eval::uint64_allocation_size_bytes_are_exact(bytes, assumptions)
     {
-        Ok(ProgramValue::UInt64(bytes.clone()))
+        Ok(value.clone())
     } else {
         Err(RuntimeError::FunctionContract(
             "resource `allocation` has a 64-bit byte count not proved to fit a heap block: \

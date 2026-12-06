@@ -227,10 +227,12 @@ fn checked_wide_sequence_equality_keeps_the_selected_read_without_native_output(
     );
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(address.base.clone(), 8));
-    let state = state.clone().with_memory(state.memory().clone().store(
-        address.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-    ));
+    let state = state.clone().with_memory(
+        state
+            .memory()
+            .clone()
+            .store(address.clone(), ProgramValue::uint64_literal(7)),
+    );
     let point = state.program_point();
     let exact = point.clone().for_exact_read();
     let indexed = point
@@ -382,11 +384,13 @@ fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
         let native_read = crate::kernel::wrap_exact_machine_value(
             format,
             OldMachineTerm::read_named(point.clone(), base.clone(), kind),
-        );
+        )
+        .expect("written test value");
         let zero = crate::kernel::wrap_exact_machine_value(
             format,
             OldMachineTerm::narrow_constant(format, 0),
-        );
+        )
+        .expect("written test value");
         let sequence = |values| SequenceTerm {
             element_type: Some(ty),
             node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
@@ -432,7 +436,8 @@ fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls()
         let literal = crate::kernel::wrap_exact_machine_value(
             format,
             OldMachineTerm::narrow_constant(format, 27),
-        );
+        )
+        .expect("written test value");
         let sequence = |values| SequenceTerm {
             element_type: Some(ty),
             node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
@@ -444,7 +449,8 @@ fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls()
                 address.clone(),
                 LoadKind::of_type(ty).unwrap(),
             ),
-        );
+        )
+        .expect("written test value");
         let expected =
             program_value_comparison_proposition(&native_read, ComparisonOperator::Equal, &literal)
                 .unwrap();
@@ -477,7 +483,7 @@ fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusa
     use crate::kernel::{Pointer, PointerIntegerKind, PointerIntegerValue};
     let _session = VerificationSession::enter();
     let ty = ProgramType::UInt64;
-    let numeric = ProgramValue::UInt64(OldMachineTerm::uint64_constant(9));
+    let numeric = ProgramValue::uint64_literal(9);
     let tagged = ProgramValue::PointerInteger(PointerIntegerValue {
         numeric: Box::new(numeric.clone()),
         pointer: Box::new(Pointer::new(

@@ -483,6 +483,27 @@ pub(crate) fn canonical_memory_deep(memory: &SymbolicMemory) -> SymbolicMemory {
     result
 }
 
+/// The compatibility word for the native canonical walker. A read already
+/// supplies its own written point and address without opening its output.
+fn uint64_word_for_canonicalization(word: &RetainedUInt64) -> Option<OldMachineTerm> {
+    if let Some(read) = word.written_read() {
+        return Some(read.clone().into_word());
+    }
+    KernelTermExport::machine(word.operand_root()).ok()
+}
+
+fn canonicalize_retained_uint64(word: &RetainedUInt64, preserve_root_read: bool) -> ProgramValue {
+    let original = || ProgramValue::UInt64(word.clone());
+    if (preserve_root_read && word.written_read().is_some()) || word.written_leaf().is_some() {
+        return original();
+    }
+    let Some(written) = uint64_word_for_canonicalization(word) else {
+        return original();
+    };
+    let canonical = canonicalize_atomic_loads(&written);
+    wrap_exact_machine_value(MachineIntegerType::UInt64, canonical).unwrap_or_else(original)
+}
+
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
@@ -499,7 +520,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             kind: record.kind.clone(),
             numeric: Box::new(match record.numeric.as_ref() {
                 ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
-                ProgramValue::UInt64(t) => ProgramValue::UInt64(canonicalize_atomic_loads(t)),
+                ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
                 _ => unreachable!("LP64 representation"),
             }),
             pointer: Box::new(
@@ -518,7 +539,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
         ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
         ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
-        ProgramValue::UInt64(term) => ProgramValue::UInt64(scalar(term)),
+        ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, true),
         ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
         ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
         ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
@@ -587,9 +608,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                     kind: record.kind.clone(),
                     numeric: Box::new(match record.numeric.as_ref() {
                         ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
-                        ProgramValue::UInt64(t) => {
-                            ProgramValue::UInt64(canonicalize_atomic_loads(t))
-                        }
+                        ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
                         _ => unreachable!("LP64 representation"),
                     }),
                     pointer: Box::new(
@@ -609,7 +628,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt16(term) => ProgramValue::UInt16(canonicalize_atomic_loads(term)),
             ProgramValue::UInt32(term) => ProgramValue::UInt32(canonicalize_atomic_loads(term)),
             ProgramValue::Int64(term) => ProgramValue::Int64(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt64(term) => ProgramValue::UInt64(canonicalize_atomic_loads(term)),
+            ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
             ProgramValue::Int128(term) => ProgramValue::Int128(canonicalize_atomic_loads(term)),
             ProgramValue::UInt128(term) => ProgramValue::UInt128(canonicalize_atomic_loads(term)),
             ProgramValue::Float32(term) => ProgramValue::Float32(canonicalize_atomic_loads(term)),
@@ -4194,7 +4213,12 @@ fn canonical_read_cell_value(
     // the same bits (`LoadKind::read_cell`).
     let cell = kind.read_cell(&cell)?;
     match cell {
-        crate::kernel::integer64_c_value!(value) => Some(CanonicalReadValue::Written(value)),
+        ProgramValue::UInt64(word) => {
+            uint64_word_for_canonicalization(&word).map(CanonicalReadValue::Written)
+        }
+        crate::kernel::integer32_c_value!(value) | ProgramValue::Int64(value) => {
+            Some(CanonicalReadValue::Written(value))
+        }
         _ => None,
     }
 }
@@ -4384,12 +4408,16 @@ fn wide_read_observations_have_value(
         let version = point.unchanged_since(pointer, 8);
         let value = version_read_value(point, pointer, LoadKind::Bits64, 8, assumptions);
         // Compare only a complete typed word in the current native-width graph.
-        let equal = match value.as_ref().map(ProgramValue::numeric_value) {
-            Some(ProgramValue::Int64(word) | ProgramValue::UInt64(word)) => {
-                assumptions.uint64_values_known_equal(word, other)
-            }
-            _ => false,
-        };
+        let equal = value
+            .as_ref()
+            .map(ProgramValue::numeric_value)
+            .and_then(ProgramValue::written_integer_operand)
+            .is_some_and(|(carrier, operand)| {
+                matches!(
+                    carrier,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64
+                ) && assumptions.equality_graph.are_uint64_equal(operand, other)
+            });
         READ_RESOLUTION_DIAGNOSTICS.with(|slot| {
             if let Some(diagnostics) = slot.borrow_mut().as_mut() {
                 if diagnostics.len() >= 16 {
@@ -5142,26 +5170,9 @@ pub(super) fn store_value_equation_at(
             true,
         ));
     }
-    let stored_bits = match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Int8(term) => term.clone(),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term) => term.clone(),
-        ProgramValue::Void
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_)
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_) => {
-            return None;
-        }
+    let (format, stored_bits) = match value.numeric_value() {
+        ProgramValue::Bool(term) => (MachineIntegerType::UInt8, MachineOperandView::Old(term)),
+        value => value.written_integer_operand()?,
     };
     // What the store wrote is the read of its own kind there,
     // equated at the stored value's format. Bool uses its byte carrier.
@@ -5182,14 +5193,13 @@ pub(super) fn store_value_equation_at(
     } else {
         crate::kernel::eval::canonical_form_of_load_at(after, pointer.clone(), kind)
     };
-    let format = match value.numeric_value() {
-        ProgramValue::Bool(_) => MachineIntegerType::UInt8,
-        value => MachineIntegerType::from_program_type(value.program_type())?,
-    };
     // Use the language comparison constructor as well as its width:
     // 64/128-bit equality has one sign-free, signed-format spelling.
-    let condition =
-        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, stored_bits);
+    let condition = StoredConditionTerm::machine_compare_views(
+        format,
+        CompareRelation::Equal,
+        [MachineOperandView::Old(&read), stored_bits],
+    );
     Some(Proposition::condition_is(condition, true))
 }
 
@@ -5864,9 +5874,8 @@ fn transport_framed_atomic_pointer(
         // Numeric pointer reconstruction is a pure function of its complete
         // word. Carry loads inside that word across the same checked frame
         // as offset loads; cloning the block would retain the old state.
-        Address::from_integer_address(transport_framed_atomic_bitvector(bits, after, assumptions)?)
-            .base
-            .clone()
+        let word = transport_framed_atomic_bitvector(bits, after, assumptions)?;
+        Address::from_integer_address(word)?.base.clone()
     } else {
         pointer.base.clone()
     };
@@ -6652,6 +6661,49 @@ pub(super) fn condition_with_canonicalized_loads(
 mod opaque_pointer_frame_tests {
     use super::*;
 
+    #[test]
+    fn framed_integer_address_keeps_a_registered_read_and_refuses_a_stale_one() {
+        use crate::kernel::eval::{capture_load_variable_registry, restore_load_variable_registry};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = SymbolicMemory::local_pointer("framed_integer_address_word");
+        let initial = SymbolicMemory::new()
+            .with_block(cell.base.clone(), 8)
+            .store(cell.clone(), ProgramValue::uint64_literal(1));
+        let state = crate::kernel::ExecutionState::new()
+            .with_memory(initial)
+            .begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let unregistered = capture_load_variable_registry();
+        let kind = LoadKind::Bits64;
+        let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell).written_read(kind);
+        let address = Address::from_integer_address(read.clone().into_word())
+            .expect("a registered load is an address word");
+        let transported = transport_framed_atomic_pointer(&address, &point, None)
+            .expect("the observed cell is unchanged");
+        let bits = transported
+            .integer_address_bits()
+            .expect("reconstructed word");
+        let (_, selected_cell, selected_kind) = MachineOperandView::Old(bits)
+            .written_read_parts()
+            .expect("transport preserves the read");
+        assert_eq!((selected_cell, selected_kind), (&cell, kind));
+
+        let changed = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(cell, ProgramValue::uint64_literal(2)),
+        );
+        restore_load_variable_registry(&unregistered);
+        assert!(!read.is_registered());
+        let loads = crate::kernel::interned_load_contents();
+        assert!(
+            transport_framed_atomic_pointer(&address, &changed.program_point(), None).is_none()
+        );
+        assert_eq!(crate::kernel::interned_load_contents(), loads);
+    }
+
     /// `state` after storing `value` at `address`: one recorded step on its
     /// path, where the touch index names that store as the cell's version.
     fn after_store(
@@ -6771,10 +6823,11 @@ mod opaque_pointer_frame_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::symbolic(Variable(9_880_490));
         let base = intern_memory(SymbolicMemory::new());
-        let left = intern_memory(base.memory().clone().store(
-            field.offset_by_bytes(8),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
-        ));
+        let left = intern_memory(
+            base.memory()
+                .clone()
+                .store(field.offset_by_bytes(8), ProgramValue::uint64_literal(1)),
+        );
         let a = Address::loaded_value(&left, &field);
         let context = PureFactContext::new();
         let changed = intern_memory(
@@ -6794,14 +6847,12 @@ mod opaque_pointer_frame_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::symbolic(Variable(9_880_491));
         let base = SymbolicMemory::new();
-        let left = intern_memory(base.clone().store(
-            field.offset_by_bytes(8),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
-        ));
-        let right = intern_memory(base.store(
-            field.offset_by_bytes(16),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(2)),
-        ));
+        let left = intern_memory(
+            base.clone()
+                .store(field.offset_by_bytes(8), ProgramValue::uint64_literal(1)),
+        );
+        let right =
+            intern_memory(base.store(field.offset_by_bytes(16), ProgramValue::uint64_literal(2)));
         let cell_bits = |memory: &SharedMemory| {
             crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(memory),
@@ -7119,7 +7170,7 @@ mod opaque_pointer_frame_tests {
         let written = after_store(
             &crate::kernel::ExecutionState::new(),
             left_pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(5)),
+            ProgramValue::uint64_literal(5),
         );
         let left = crate::kernel::OldMachineTerm::read_named(
             written.program_point(),
@@ -7147,7 +7198,7 @@ mod opaque_pointer_frame_tests {
         let overwritten = after_store(
             &written,
             right_pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
+            ProgramValue::uint64_literal(7),
         );
         let overwritten = crate::kernel::OldMachineTerm::read_named(
             overwritten.program_point(),
@@ -7184,11 +7235,7 @@ mod opaque_pointer_frame_tests {
             ),
             ProgramValue::Int32(OldMachineTerm::constant(1)),
         );
-        let source = after_store(
-            &unrelated,
-            write.clone(),
-            ProgramValue::UInt64(value.clone()),
-        );
+        let source = after_store(&unrelated, write.clone(), ProgramValue::uint64_literal(42));
         let read_at = |state: &crate::kernel::ExecutionState| {
             crate::kernel::OldMachineTerm::read_named(
                 state.program_point(),
@@ -7207,7 +7254,7 @@ mod opaque_pointer_frame_tests {
         let changed = read_at(&after_store(
             &source,
             write.clone(),
-            ProgramValue::UInt64(replacement.clone()),
+            ProgramValue::uint64_literal(7),
         ));
         assert!(!wide_read_has_recorded_value(&changed, &value, &context));
         assert!(wide_read_has_recorded_value(
@@ -7267,7 +7314,7 @@ mod opaque_pointer_frame_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::symbolic(Variable(9_880_490));
         let bits = OldMachineTerm::uint64_constant(17);
-        let number = ProgramValue::UInt64(bits.clone());
+        let number = ProgramValue::uint64_literal(17);
         let word = number
             .clone()
             .complete_word(Address::symbolic(Variable(9_880_491)));
@@ -7335,7 +7382,7 @@ mod opaque_pointer_frame_tests {
         );
         let context = PureFactContext::new().assume_proposition(equality);
         let stored = OldMachineTerm::IntegerAddress(
-            Box::new(parent),
+            Box::new(parent.clone()),
             crate::kernel::AddressObjectClass::NONE,
         );
         let wanted = OldMachineTerm::IntegerAddress(
@@ -7347,7 +7394,14 @@ mod opaque_pointer_frame_tests {
         let state = after_store(
             &crate::kernel::ExecutionState::new(),
             field.clone(),
-            ProgramValue::UInt64(stored),
+            ProgramValue::UInt64(
+                RetainedUInt64::from_operator_result(KernelTerm::numeric_address_term(
+                    MachineIntegerType::UInt64,
+                    &parent,
+                    crate::kernel::AddressObjectClass::NONE,
+                ))
+                .expect("explicit UInt64 address projection"),
+            ),
         );
         let read = crate::kernel::OldMachineTerm::read_named(
             state.program_point(),
@@ -7806,7 +7860,7 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
             MachineIntegerType::Int32 => ProgramValue::Int32(term.clone()),
             MachineIntegerType::UInt32 => ProgramValue::UInt32(term.clone()),
             MachineIntegerType::Int64 => ProgramValue::Int64(term.clone()),
-            MachineIntegerType::UInt64 => ProgramValue::UInt64(term.clone()),
+            MachineIntegerType::UInt64 => wrap_exact_machine_value(format, term.clone()).unwrap(),
             _ => unreachable!(),
         };
         let after = before.clone().store(address.clone(), value.clone());
@@ -8611,7 +8665,11 @@ fn the_equation_for_an_indexed_store_names_its_written_point() {
     let before = ExecutionState::new().with_memory(
         SymbolicMemory::new().with_declared_scalar_block(slot.base.clone(), 8, ProgramType::UInt64),
     );
-    let value = ProgramValue::UInt64(OldMachineTerm::var(Variable(989_793)));
+    let value = wrap_exact_machine_value(
+        MachineIntegerType::UInt64,
+        OldMachineTerm::var(Variable(989_793)),
+    )
+    .unwrap();
     let after = before
         .clone()
         .with_memory(before.memory().clone().store(slot.clone(), value.clone()));

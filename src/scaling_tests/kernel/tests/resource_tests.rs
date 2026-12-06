@@ -4033,7 +4033,9 @@ fn native_fold_rejection_ignores_fragments_beyond_a_gap() {
             let _session = crate::kernel::VerificationSession::enter();
             let (instance, mut definition, _) = instance_memory_fixture();
             let bound = |n| {
-                ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
+                ProgramExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::literal(n),
+                ))
             };
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
@@ -4364,12 +4366,16 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
             let (instance, mut definition, _) = instance_memory_fixture();
             let endpoint = OldMachineTerm::var(Variable(989_980));
             let bound = |n| {
-                ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)))
+                ProgramExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::literal(n),
+                ))
             };
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
                 start: bound(0),
-                end: ProgramExpression::value(ProgramValue::UInt64(endpoint.clone())),
+                end: ProgramExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(endpoint.clone()),
+                )),
                 element_width: 4,
                 guard: None,
                 uninitialized: false,
@@ -4473,7 +4479,11 @@ fn symbolic_offset_fold_stops_at_first_gap() {
             let shifted = |n| {
                 OldMachineTerm::uint64_add(endpoint.clone(), OldMachineTerm::uint64_constant(n))
             };
-            let bound = |n| ProgramExpression::value(ProgramValue::UInt64(shifted(n)));
+            let bound = |n| {
+                ProgramExpression::value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(shifted(n)),
+                ))
+            };
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
                 start: bound(0),

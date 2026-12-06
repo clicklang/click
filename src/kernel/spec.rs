@@ -14,7 +14,8 @@ pub(in crate::kernel) mod required_constructions;
 mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
     ShiftOperands, bitwise_not, bitwise_tag_equation, execution_machine_cast,
-    execution_narrow_binary, execution_narrow_not, execution_rust_shift, promoted_machine_operands,
+    execution_narrow_binary, execution_narrow_not, execution_rust_shift,
+    execution_rust_shift_with_uint64_count, promoted_machine_operands,
 };
 mod operation_defined;
 mod pointer_index;
@@ -2981,6 +2982,10 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
         ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
+        value @ ProgramValue::UInt64(_) => {
+            let (_, word) = value.written_integer_operand().expect("UInt64 word");
+            integer_carrier_in_machine_operand(word, variable)
+        }
         ProgramValue::Bool(term)
         | ProgramValue::Int16(term)
         | ProgramValue::Int32(term)
@@ -2988,7 +2993,6 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
@@ -3648,11 +3652,13 @@ fn rewrite_integer_match_typed_fields(
             }
             (AlgebraicValue::Program(from), AlgebraicValue::Program(to)) => match (from, to) {
                 (ProgramValue::Void, ProgramValue::Void) => {}
-                (from, to) if let Some(word) = program_value_bitvector_input(from) => {
+                (from, to)
+                    if let Some(word) = program_value_bitvector_input(from.numeric_value()) =>
+                {
                     if from.program_type() != to.program_type() {
                         return None;
                     }
-                    let from = *word.written_variable()?;
+                    let from = *word.variable()?;
                     if !ExecutionBudget::is_match_binder_variable(from) {
                         return None;
                     }
@@ -5973,7 +5979,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 if matches!(word.written_input_view().written_leaf(),
                     Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0))))
         {
-            ExecutionValue::Native(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)))
+            ExecutionValue::Native(ProgramValue::uint64_literal(0))
         } else {
             start
         };
@@ -9423,16 +9429,22 @@ fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<P
 pub(in crate::kernel) fn program_value_bitvector_term(
     value: &ProgramValue,
 ) -> Option<OldMachineTerm> {
-    program_value_bitvector_input(value).cloned()
+    match program_value_bitvector_input(value.numeric_value())? {
+        MachineOperandView::Old(word) => Some(word.clone()),
+        MachineOperandView::Shared(root) => KernelTermExport::condition_machine_operand(root).ok(),
+    }
 }
 
+/// Borrow the scalar's written bitvector, including the legacy Bool and float
+/// bit patterns. A caller must explicitly project a complete pointer word.
 pub(in crate::kernel) fn program_value_bitvector_input(
     value: &ProgramValue,
-) -> Option<&OldMachineTerm> {
-    match value.numeric_value() {
-        crate::kernel::arithmetic_c_value!(term) => Some(term),
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
+) -> Option<MachineOperandView<'_>> {
+    match value {
+        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
+            Some(MachineOperandView::Old(word))
+        }
+        _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
 
@@ -10045,7 +10057,9 @@ pub(in crate::kernel) fn slice_from_raw_parts_outcome(
         (ProgramValue::Pointer(data), ProgramValue::UInt64(count))
             if SliceElement::of_thin_pointer_type(data.program_type()).is_some() =>
         {
-            ExpressionOutcome::Value(ProgramValue::Pointer(data.with_element_count(count)))
+            ExpressionOutcome::Value(ProgramValue::Pointer(
+                data.with_retained_element_count(count),
+            ))
         }
         _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
     }
@@ -11305,10 +11319,7 @@ pub(super) fn conditional_spec_value(
     };
     let integer_arm = |value: ProgramValue| {
         let format = MachineIntegerType::from_program_type(value.program_type())?;
-        let crate::kernel::integer_c_value!(term) = value else {
-            return None;
-        };
-        Some((format, term))
+        Some((format, program_value_bitvector_term(&value)?))
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
@@ -11320,10 +11331,10 @@ pub(super) fn conditional_spec_value(
             let format = conditional_machine_format(left_format, right_format)?;
             let (condition, expected) = guard()?;
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            Some(crate::kernel::wrap_exact_machine_value(
+            crate::kernel::wrap_exact_machine_value(
                 format,
                 OldMachineTerm::if_then_else_stored(condition, yes, no),
-            ))
+            )
         }
     }
 }
@@ -11998,7 +12009,7 @@ fn program_value_int64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
 fn program_value_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::UInt64(value) => Some(value.clone()),
+        ProgramValue::UInt64(_) => program_value_bitvector_term(value),
         ProgramValue::Int64(value) => Some(OldMachineTerm::uint64_from_int64(value.clone())),
         ProgramValue::Int32(value) => Some(OldMachineTerm::uint64_from_int32(value.clone())),
         ProgramValue::UInt32(value) => Some(OldMachineTerm::uint64_from_32(value.clone())),
@@ -12291,7 +12302,10 @@ mod shared_fold_operand_tests {
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let tagged = ProgramValue::UInt64(OldMachineTerm::var(dependent_name)).complete_word(plain);
+        let tagged = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(dependent_name),
+        ))
+        .complete_word(plain);
         assert!(proposition_mentions_integer_variable(
             &goal(tagged.into()),
             accumulator

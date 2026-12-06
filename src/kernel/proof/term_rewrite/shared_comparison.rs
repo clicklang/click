@@ -141,6 +141,18 @@ impl TermRewrite<'_> {
                 });
                 let mut matches = source.as_ref() == Some(&term);
                 if !matches
+                    && format == MachineIntegerType::UInt64
+                    && term.has_opaque_observation_boundary()
+                    && !term.has_machine_reads()
+                    && let Some(source) =
+                        source.as_ref().filter(|source| !source.has_machine_reads())
+                {
+                    // A projected equality names the same written UInt64
+                    // expression even when its observations use unboxed leaves.
+                    // The read-aware matcher below still governs selected reads.
+                    matches = crate::kernel::shared_machine_syntax_equal(source, &term);
+                }
+                if !matches
                     && root.has_machine_conversions()
                     && (source.is_none()
                         || source.as_ref().is_some_and(KernelTerm::has_machine_matches)
@@ -1638,6 +1650,47 @@ mod tests {
     }
 
     #[test]
+    fn projected_uint64_equality_matches_retained_slice_count_leaves() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let count = Variable(1_006_643).element_count();
+        let other_count = Variable(1_006_644).element_count();
+        let written = |variable| {
+            RetainedUInt64::from_declared_variable(variable)
+                .unwrap()
+                .operand_root()
+                .clone()
+        };
+        let subtract = |left, right| {
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, [left, right])
+        };
+        let declared = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), count);
+        let source = subtract(declared.clone(), declared);
+        let target = KernelTerm::machine_word(format, 0);
+        let selected = subtract(written(count), written(count));
+        let other = subtract(written(count), written(other_count));
+        assert_ne!(selected, source);
+
+        let exports = KernelTermExport::machine_export_count();
+        let rewrite = || {
+            TermRewrite::for_bits_checked(
+                MachineOperandView::Shared(&source),
+                MachineOperandView::Shared(&target),
+            )
+        };
+        let mut selected_rewrite = rewrite();
+        assert_eq!(
+            selected_rewrite.shared_machine_operand(&selected),
+            Some(target.clone())
+        );
+        assert!(selected_rewrite.changed);
+        let mut other_rewrite = rewrite();
+        assert_eq!(other_rewrite.shared_machine_operand(&other), Some(other));
+        assert!(!other_rewrite.changed);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn unguarded_machine_observation_copy_keeps_shared_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -2280,11 +2333,11 @@ mod tests {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "opaque_argument".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    OldMachineTerm::read_named(
+                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::read_named(
                         ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                         Box::new(Address::symbolic(Variable(87654402))),
                         LoadKind::Bits64,
-                    ),
+                    )),
                 ))],
             ))
             .into();

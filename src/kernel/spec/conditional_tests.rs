@@ -446,11 +446,11 @@ fn closed_comparison_if(
     };
     SpecExpression::If {
         condition: Box::new(SpecProposition::Comparison {
-            left: SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(9))),
+            left: SpecExpression::value(ProgramValue::uint64_literal(9)),
             operator,
-            right: SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(
-                bound,
-            ))),
+            right: SpecExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::literal(bound),
+            )),
         }),
         then_branch: Box::new(then_branch),
         else_branch: Box::new(else_branch),
@@ -489,7 +489,11 @@ fn lower_closed_order_if(
 #[test]
 fn closed_order_guard_stays_in_the_lowered_machine_value() {
     let _session = VerificationSession::enter();
-    let value = |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
+    let value = |n| {
+        SpecExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::literal(n),
+        ))
+    };
     for truth in [true, false] {
         let path = lower_closed_order_if(
             &closed_order_if(value(9), value(3), truth),

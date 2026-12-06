@@ -1393,13 +1393,16 @@ mod tests {
                 MachineIntegerType::UInt64,
                 MachineIntegerType::UInt128,
             ] {
-                let source = PureFunctionArgument::Value(super::super::machine::wrap_exact(
-                    destination,
-                    OldMachineTerm::BoolCast {
-                        to: destination,
-                        value: condition.clone(),
-                    },
-                ));
+                let source = PureFunctionArgument::Value(
+                    super::super::machine::wrap_exact(
+                        destination,
+                        OldMachineTerm::BoolCast {
+                            to: destination,
+                            value: condition.clone(),
+                        },
+                    )
+                    .expect("written test value"),
+                );
                 let term = KernelTermImport::default().argument(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));
                 assert_eq!(term.children()[0].ty(), &KernelType::Bool);

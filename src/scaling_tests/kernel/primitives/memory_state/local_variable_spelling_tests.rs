@@ -41,8 +41,12 @@ fn names_holding_a_count_visit_only_its_written_application() {
     };
     let wanted = OldMachineTerm::PureApplicationCount(call(0));
     for size in [4, 16, 64, 256] {
-        let mut state =
-            ExecutionState::new().with_local("wanted", ProgramValue::UInt64(wanted.clone()));
+        let mut state = ExecutionState::new().with_local(
+            "wanted",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                wanted.clone(),
+            )),
+        );
         for index in 1..=size {
             state = state.with_retained_local(
                 format!("other_{index}"),

@@ -178,7 +178,9 @@ fn casts_keep_a_count_or_refuse() {
             "a cast to a slice pointer type",
         ),
         (
-            ProgramValue::UInt64(count(960_022)),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                960_022,
+            ))),
             bytes(),
             "a cast to a slice pointer type",
         ),

@@ -7,7 +7,7 @@ fn let_binding_chains_retain_shared_prefixes_beside_unrelated_locals() {
             if signed {
                 ProgramValue::Int64(value)
             } else {
-                ProgramValue::UInt64(value)
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
             }
         };
         for nested_values in [false, true] {

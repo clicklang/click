@@ -1473,7 +1473,7 @@ fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
         );
         assert_eq!(
             state.memory().known_value(&result.offset_by_bytes(8)),
-            Some(ProgramValue::UInt64(OldMachineTerm::uint64_constant(37)))
+            Some(ProgramValue::uint64_literal(37))
         );
         assert_eq!(state.memory().known_value(backing), Some(int32(24)));
         assert!(

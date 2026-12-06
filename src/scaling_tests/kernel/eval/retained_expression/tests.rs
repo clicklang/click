@@ -39,10 +39,12 @@ fn c_conditional_handoffs_keep_machine_results_without_exporting_prefixes() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut expression = ProgramExpression::Multiply(
             Box::new(ProgramExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::var(Variable(998271)),
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                    998271,
+                ))),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::uint64_constant(3),
+                crate::kernel::RetainedUInt64::literal(3),
             ))),
         );
         for _ in 0..size {

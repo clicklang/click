@@ -556,7 +556,7 @@ fn wide_cast_function_argument_widens_and_return_narrows_without_truncating_earl
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::UInt64(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::UInt64, u128::from(u64::MAX))))
+        } if matches!(value.native().as_ref(), ProgramValue::UInt64(word) if crate::kernel::MachineOperandView::Shared(word.operand_root()).uint64_constant() == Some(u64::MAX))
     ));
 }
 
@@ -650,7 +650,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     let mut none = Vec::new();
     assert_eq!(
         crate::kernel::eval::coerce_program_value_to_type(
-            ProgramValue::UInt64(bits.clone()),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
             ProgramType::Int64,
             &mut none,
             &PureFactContext::new(),
@@ -678,7 +678,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     );
     let mut obligations = Vec::new();
     let result = coerce_program_value_to_type(
-        ProgramValue::UInt64(bits.clone()),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
         ProgramType::Int64,
         &mut obligations,
         &PureFactContext::new(),
@@ -695,7 +695,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     let mut remaining = Vec::new();
     assert_eq!(
         coerce_program_value_to_type(
-            ProgramValue::UInt64(bits.clone()),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
             ProgramType::Int64,
             &mut remaining,
             &assumptions
@@ -712,7 +712,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     );
     let mut remaining = Vec::new();
     coerce_program_value_to_type(
-        ProgramValue::UInt64(bits),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits)),
         ProgramType::Int64,
         &mut remaining,
         &PureFactContext::new().assume_proposition(weaker),
@@ -766,7 +766,7 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
         let value = if signed {
             ProgramValue::Int64(bits.clone())
         } else {
-            ProgramValue::UInt64(bits.clone())
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()))
         };
         let memory = intern_memory(
             SymbolicMemory::new()

@@ -524,8 +524,12 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
     let prefix = |remaining: OldMachineTerm| OldMachineTerm::ClickFunctionApplication {
         name: "prefix".into(),
         arguments: vec![
-            PureFunctionArgument::Value(ProgramValue::UInt64(total.clone())),
-            PureFunctionArgument::Value(ProgramValue::UInt64(remaining)),
+            PureFunctionArgument::Value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(total.clone()),
+            )),
+            PureFunctionArgument::Value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(remaining),
+            )),
         ],
     };
     let first = prefix(remaining);

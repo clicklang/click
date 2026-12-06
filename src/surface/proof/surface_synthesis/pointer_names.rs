@@ -255,10 +255,12 @@ mod tests {
         let bindings =
             ProgramValueBindings::from([("p".to_string(), ProgramValue::Pointer(pointer.clone()))]);
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
-            let value = format.value_from_term(OldMachineTerm::object_pointer_address(
-                pointer.address().clone(),
-                pointer.object_class(),
-            ));
+            let value = format
+                .value_from_term(OldMachineTerm::object_pointer_address(
+                    pointer.address().clone(),
+                    pointer.object_class(),
+                ))
+                .expect("written test value");
             let root =
                 KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
             let expression =

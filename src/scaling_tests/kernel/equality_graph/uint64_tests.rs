@@ -17,7 +17,7 @@ fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
             );
         }
         let bits = OldMachineTerm::var(Variable(960_004));
-        let decoded = Address::from_integer_address(bits.clone());
+        let decoded = Address::from_integer_address(bits.clone()).expect("numeric test address");
         assert!(graph.are_uint64_equal(&raw_address(&decoded), &bits));
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -110,7 +110,7 @@ fn an_aliased_read_uses_its_store_equation_without_scanning_unrelated_cells_or_a
         for i in 0..=size {
             memory = memory.store(
                 cell(i),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(i)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(i)),
             );
         }
         let memory = intern_memory(memory);
@@ -127,7 +127,9 @@ fn an_aliased_read_uses_its_store_equation_without_scanning_unrelated_cells_or_a
             crate::kernel::memory_history::store_value_equation(
                 memory.memory(),
                 &cell(size),
-                &ProgramValue::UInt64(stored.clone()),
+                &ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                    stored.clone(),
+                )),
             )
             .unwrap(),
         );
@@ -158,15 +160,17 @@ fn an_aliased_read_of_a_stored_word_carrier_uses_its_store_equation() {
         for i in 0..size {
             memory = memory.store(
                 cell(i),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(i)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(i)),
             );
         }
         let stored = OldMachineTerm::uint64_add(
             OldMachineTerm::var(Variable(978_000)),
             OldMachineTerm::uint64_constant(1),
         );
-        let carrier = ProgramValue::UInt64(stored.clone())
-            .complete_word(Address::symbolic(Variable(978_001)));
+        let carrier = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            stored.clone(),
+        ))
+        .complete_word(Address::symbolic(Variable(978_001)));
         assert!(matches!(carrier, ProgramValue::PointerInteger(_)));
         memory = memory.store(cell(size), carrier.clone());
         let memory = intern_memory(memory);
@@ -213,7 +217,7 @@ fn a_late_alias_rechecks_only_the_reads_of_its_own_address_class() {
         for i in 0..size {
             memory = memory.store(
                 Address::new("other".into(), AddressOffset::constant(8 * i as i64)),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(i)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(i)),
             );
             let read = word(&intern_memory(memory.clone()), &read_at, 8);
             assert!(!graph.are_uint64_equal(&read, &OldMachineTerm::uint64_constant(99)));

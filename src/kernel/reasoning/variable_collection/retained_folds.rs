@@ -1213,7 +1213,9 @@ mod tests {
                         .with_block("algebraic-reader", 8)
                         .store(
                             SymbolicMemory::global_pointer("algebraic-reader"),
-                            ProgramValue::UInt64(OldMachineTerm::var(Variable(999741))),
+                            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                                OldMachineTerm::var(Variable(999741)),
+                            )),
                         ),
                 )),
                 pointer: Box::new(Address::new(

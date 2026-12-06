@@ -63,6 +63,10 @@ impl WrittenMachineRead {
         (self.point.point(), self.cell.address(), self.kind)
     }
 
+    pub(in crate::kernel) fn is_registered(&self) -> bool {
+        self.cell.load().is_registered()
+    }
+
     pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
         (self.cell.load().clone(), self.kind)
     }
@@ -523,23 +527,18 @@ impl MachineIntegerType {
     }
 
     pub(crate) fn constant_value(self, value: MachineIntegerConstant) -> Option<ProgramValue> {
-        Some(self.value_from_term(self.constant_term(value)?))
+        if self == Self::UInt64 && self.format() == value.format() {
+            return Some(ProgramValue::uint64_literal(value.bits() as u64));
+        }
+        self.value_from_term(self.constant_term(value)?)
     }
 
-    pub(crate) fn value_from_term(self, term: OldMachineTerm) -> ProgramValue {
-        let term = term.in_format32(self).in_narrow_format(self);
-        match self {
-            Self::Int8 => ProgramValue::Int8(term),
-            Self::UInt8 => ProgramValue::UInt8(term),
-            Self::Int16 => ProgramValue::Int16(term),
-            Self::UInt16 => ProgramValue::UInt16(term),
-            Self::Int32 => ProgramValue::Int32(term),
-            Self::UInt32 => ProgramValue::UInt32(term),
-            Self::Int64 => ProgramValue::Int64(term),
-            Self::UInt64 => ProgramValue::UInt64(term),
-            Self::Int128 => ProgramValue::Int128(term),
-            Self::UInt128 => ProgramValue::UInt128(term),
-        }
+    /// Apply the scalar root-format conventions before admitting the word.
+    pub(crate) fn value_from_term(self, term: OldMachineTerm) -> Option<ProgramValue> {
+        super::kernel_term::wrap_exact_machine_value(
+            self,
+            term.in_format32(self).in_narrow_format(self),
+        )
     }
 
     pub(crate) fn constant_from_term(
@@ -1039,17 +1038,22 @@ mod tests {
             assert_ne!(read, word, "no integer read of the cell");
             assert_eq!(load, parts(&word).0, "one cell's bytes, one load");
             assert_eq!(read.cmp(&word), kind.cmp(&LoadKind::Bits64));
-            // The stand-in a walker left converts back to the algebraic
-            // read; an integer read of the cell does not.
+            // The selected descriptor decodes only at its algebraic type.
             assert_eq!(
-                AlgebraicTermNode::memory_load_from_carrier(&ProgramValue::UInt64(read.clone())),
+                AlgebraicTermNode::from_written_memory_read(
+                    &WrittenMachineRead::from_word(read.clone()).unwrap(),
+                    algebraic_type,
+                ),
                 Some(AlgebraicTermNode::MemoryLoad {
                     point: point.clone(),
                     pointer: Box::new(slot.clone()),
                 })
             );
             assert_eq!(
-                AlgebraicTermNode::memory_load_from_carrier(&ProgramValue::UInt64(word.clone())),
+                AlgebraicTermNode::from_written_memory_read(
+                    &WrittenMachineRead::from_word(word.clone()).unwrap(),
+                    algebraic_type,
+                ),
                 None
             );
             stand_ins.push(read);
@@ -1228,11 +1232,11 @@ mod tests {
             );
             assert_eq!(
                 M::UInt32.value_from_term(word.clone()),
-                ProgramValue::UInt32(formatted.clone())
+                Some(ProgramValue::UInt32(formatted.clone()))
             );
             assert_eq!(
                 M::Int32.value_from_term(formatted.clone()),
-                ProgramValue::Int32(word.clone())
+                Some(ProgramValue::Int32(word.clone()))
             );
         }
         // A narrow constant is a native constant of its own width, and a
@@ -1283,7 +1287,9 @@ mod tests {
                     continue;
                 }
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
-                    source.value_from_term(OldMachineTerm::var(variable)),
+                    source
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .expect("test value admits its written operand"),
                     destination,
                 )
                 .unwrap();
@@ -1368,7 +1374,9 @@ mod tests {
                     for input in [min.clone(), max.clone(), 0.into(), 1.into()] {
                         let constant =
                             MachineIntegerConstant::from_integer(source.format(), &input).unwrap();
-                        let value = destination.value_from_term(term.clone());
+                        let value = destination
+                            .value_from_term(term.clone())
+                            .expect("written test cast");
                         let result = substitute_bitvector_variable_in_program_value(
                             &value,
                             variable,
@@ -1443,7 +1451,9 @@ mod tests {
             }
             for destination in types {
                 let symbolic = crate::kernel::machine_integer::conversion::convert_value(
-                    source.value_from_term(OldMachineTerm::var(variable)),
+                    source
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .expect("test value admits its written operand"),
                     destination,
                 )
                 .unwrap();
@@ -1463,10 +1473,8 @@ mod tests {
                     if destination.format().is_signed() && expected >= (&modulus >> 1) {
                         expected -= &modulus;
                     }
-                    let term = match actual.old_form() {
-                        crate::kernel::integer64_c_value!(t) => t,
-                        _ => unreachable!(),
-                    };
+                    let term = crate::kernel::spec::program_value_bitvector_term(actual.old_form())
+                        .expect("written machine value");
                     let observed = match (
                         destination.format().bits(),
                         destination.format().is_signed(),

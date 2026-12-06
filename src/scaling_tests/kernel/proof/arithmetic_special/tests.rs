@@ -89,10 +89,12 @@ fn arithmetic_read_atoms_keep_state_identity_without_scanning_storage() {
             assert_eq!(bounded_term_hash(&read), bounded_term_hash(&duplicate));
             assert!(bounded_term_hash(&read).is_some());
         });
-        let changed = intern_memory(memory.memory().clone().store(
-            address.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
-        ));
+        let changed = intern_memory(
+            memory
+                .memory()
+                .clone()
+                .store(address.clone(), ProgramValue::uint64_literal(9)),
+        );
         let different = OldMachineTerm::read_named(
             crate::kernel::ProgramPoint::at(&changed),
             Box::new(address.clone()),

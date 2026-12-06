@@ -445,7 +445,8 @@ fn input_arguments(
             }
             InterfaceType::UInt64(_) => {
                 arguments.push(ProgramExpression::value(
-                    ProgramValue::UInt64(OldMachineTerm::var(Variable(arguments.len() as u64)))
+                    crate::kernel::MachineIntegerType::UInt64
+                        .symbolic_value(Variable(arguments.len() as u64))
                         .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
@@ -2998,7 +2999,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
             } else if value <= i64::MAX as u64 {
                 ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
             } else {
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
+                return Ok(crate::kernel::program_expression::uint64_literal(value));
             };
             Ok(ProgramExpression::value(value))
         }

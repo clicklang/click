@@ -33,7 +33,10 @@ use super::representation;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
-use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue};
+use crate::kernel::{
+    ExecutionValue, IntegerCastMode, IntegerTerm, KernelTerm, KernelTermExport, MachineIntegerType,
+    MachineOperandView, OldMachineTerm, ProgramValue, RetainedUInt64,
+};
 
 /// What a language conversion asks of its operand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -282,6 +285,9 @@ pub(crate) fn convert_value(
     // destination's format, 1 when it holds and 0 otherwise. It owes
     // nothing under either policy.
     if let ProgramValue::Bool(word) = &value {
+        if destination == MachineIntegerType::UInt64 {
+            return RetainedUInt64::from_boolean_word(word).map(ProgramValue::UInt64);
+        }
         return ProgramValue::from_bitvector_term(
             destination.program_type(),
             crate::kernel::OldMachineTerm::bool_word_as(destination, word),
@@ -297,16 +303,57 @@ pub(crate) fn convert_value(
             return Some(value);
         }
     }
-    let term = match value {
-        crate::kernel::integer_c_value!(term) => term,
-        _ => return None,
+    // Keep the typed conversion available to execution. Only this legacy
+    // ProgramValue result boundary may explicitly write the other carriers.
+    if !wide && (source == MachineIntegerType::UInt64 || destination == MachineIntegerType::UInt64)
+    {
+        let value = ExecutionValue::Native(value);
+        if let Some(result) = crate::kernel::spec::execution_machine_cast(
+            &value,
+            destination,
+            IntegerCastMode::Modulo,
+        ) {
+            return if destination == MachineIntegerType::UInt64 {
+                RetainedUInt64::from_operator_result(result)
+                    .ok()
+                    .map(ProgramValue::UInt64)
+            } else {
+                let word = result
+                    .written_machine_atom()
+                    .or_else(|| result.written_operator())
+                    .or_else(|| KernelTermExport::machine(&result).ok())?;
+                destination.value_from_term(word)
+            };
+        }
+        let ExecutionValue::Native(value) = value else {
+            unreachable!("native conversion input");
+        };
+        return convert_written_value(&value, source, destination, wide);
+    }
+    convert_written_value(&value, source, destination, wide)
+}
+
+fn convert_written_value(
+    value: &ProgramValue,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    wide: bool,
+) -> Option<ProgramValue> {
+    let (_, operand) = value.written_integer_operand()?;
+    let word = match operand {
+        MachineOperandView::Old(term) => term.clone(),
+        // Compatibility callers still returning a legacy carrier can
+        // request its written term. The retained execution cast never
+        // reaches this branch.
+        MachineOperandView::Shared(root) => KernelTermExport::machine(root).ok()?,
     };
     // Root validation stays local even when an operand contains a large
     // legacy expression. Wide operands cannot reinterpret word nodes.
-    if wide && !source.accepts_cast_operand(&term) {
+    if wide && !source.accepts_cast_operand(&word) {
         return None;
     }
-    Some(destination.value_from_term(convert_term(source, destination, term)))
+    let result = convert_term(source, destination, word);
+    destination.value_from_term(result)
 }
 
 /// The candidate operands a cast identity for `observed` may name: each
@@ -477,14 +524,11 @@ fn cast_of_written_sign_cast(
         return (exact || numeric).then(|| machine.ty().format());
     }
     let converted = convert_value(
-        written.ty().value_from_term(written.value().clone()),
+        written.ty().value_from_term(written.value().clone())?,
         machine.ty(),
     )?;
     (matches_converted_value(machine, &converted)
-        || matches!(
-            converted.numeric_value(),
-            crate::kernel::integer_c_value!(term) if matches_word(machine, term)
-        ))
+        || matches_numeric_converted_value(machine, &converted, false))
     .then(|| machine.ty().format())
 }
 
@@ -587,18 +631,16 @@ fn cast_through_readings(
     };
     let promoted_unsigned_source = masked_unsigned_source && machine.ty().format().bits() == 32;
     if (legacy_type(operand.ty()) && legacy_type(machine.ty())) || promoted_unsigned_source {
-        let legacy = convert_value(
-            operand.ty().value_from_term(operand.value().clone()),
-            machine.ty(),
-        );
-        if legacy.as_ref().is_some_and(|value| matches_converted_value(machine, value))
-            || legacy.as_ref().is_some_and(|value| {
-                matches!(
-                    value.numeric_value(),
-                    crate::kernel::integer_c_value!(term) if matches_word(machine, term)
-                        || machine.operand_view_preserving_casts().written_word32().is_some_and(|bits| term.constant32() == Some(bits))
-                )
-            })
+        let legacy = operand
+            .ty()
+            .value_from_term(operand.value().clone())
+            .and_then(|value| convert_value(value, machine.ty()));
+        if legacy
+            .as_ref()
+            .is_some_and(|value| matches_converted_value(machine, value))
+            || legacy
+                .as_ref()
+                .is_some_and(|value| matches_numeric_converted_value(machine, value, true))
         {
             return Some(machine.ty().format());
         }
@@ -661,9 +703,58 @@ fn matches_converted_value(
     value: &ProgramValue,
 ) -> bool {
     if let Some(literal) = machine.operand_view_preserving_casts().literal() {
-        return *value == machine.ty().value_from_term(literal);
+        return machine.ty().value_from_term(literal).as_ref() == Some(value);
     }
-    matches!(value, crate::kernel::integer_c_value!(word) if value.program_type() == machine.ty().program_type() && matches_word(machine, word))
+    value
+        .written_integer_operand()
+        .is_some_and(|(format, operand)| {
+            format == machine.ty() && matches_boxed_word(machine, value, operand)
+        })
+}
+
+fn matches_numeric_converted_value(
+    machine: &crate::kernel::SharedMachineIntegerTerm,
+    value: &ProgramValue,
+    allow_word32_literal: bool,
+) -> bool {
+    let value = value.numeric_value();
+    value.written_integer_operand().is_some_and(|(_, operand)| {
+        (allow_word32_literal
+            && machine
+                .operand_view_preserving_casts()
+                .written_word32()
+                .is_some_and(|bits| operand.written_word32() == Some(bits)))
+            || matches_boxed_word(machine, value, operand)
+    })
+}
+
+fn matches_boxed_word(
+    machine: &crate::kernel::SharedMachineIntegerTerm,
+    value: &ProgramValue,
+    operand: MachineOperandView<'_>,
+) -> bool {
+    use crate::kernel::{KernelTermNode, RetainedUInt64};
+    match (machine.operand_view_preserving_casts(), operand) {
+        (_, MachineOperandView::Old(word)) => matches_word(machine, word),
+        (MachineOperandView::Old(actual), MachineOperandView::Shared(_)) => {
+            let ProgramValue::UInt64(expected) = value else {
+                return false;
+            };
+            RetainedUInt64::from_exact_word(actual.clone())
+                .is_some_and(|actual| &actual == expected)
+        }
+        (actual @ MachineOperandView::Shared(root), MachineOperandView::Shared(expected))
+            if matches!(root.node(), KernelTermNode::MachineObservationInput { observation, .. }
+                if observation.written_call_parts().is_some()) =>
+        {
+            // An observed call retains its written ordered slots, including
+            // when its numeric reading uses the opposite signedness.
+            expected.node().written_word_slots().is_some() && actual.same_predicate_operand(operand)
+        }
+        (MachineOperandView::Shared(_), MachineOperandView::Shared(expected)) => {
+            matches_kernel(machine, expected)
+        }
+    }
 }
 
 fn masked_narrowing(
@@ -904,20 +995,31 @@ mod shared_operand_tests {
         let promoted_unsigned_source = masked_unsigned_source && machine.ty().format().bits() == 32;
         if (legacy_type(operand.ty()) && legacy_type(machine.ty())) || promoted_unsigned_source {
             let legacy = convert_value(
-                operand.ty().value_from_term(operand.value().clone()),
+                operand
+                    .ty()
+                    .value_from_term(operand.value().clone())
+                    .expect("test value admits its written operand"),
                 machine.ty(),
             );
-            if legacy == Some(machine.ty().value_from_term(machine.value().clone()))
-            || legacy.as_ref().is_some_and(|value| {
-                matches!(
-                    value.numeric_value(),
-                    crate::kernel::integer_c_value!(term) if term == machine.value()
-                        || machine.value().constant32().is_some_and(|bits| term.constant32() == Some(bits))
+            if legacy
+                == Some(
+                    machine
+                        .ty()
+                        .value_from_term(machine.value().clone())
+                        .expect("test value admits its written operand"),
                 )
-            })
-        {
-            return Some(machine.ty().format());
-        }
+                || legacy.as_ref().is_some_and(|value| {
+                    crate::kernel::spec::program_value_bitvector_term(value).is_some_and(|term| {
+                        term == *machine.value()
+                            || machine
+                                .value()
+                                .constant32()
+                                .is_some_and(|bits| term.constant32() == Some(bits))
+                    })
+                })
+            {
+                return Some(machine.ty().format());
+            }
         }
         // Typed byte stores/readback represent unsigned sub-word values by
         // retaining their low bits. This is the same modulo conversion from a
@@ -1116,14 +1218,18 @@ mod shared_operand_tests {
                         "generic {source:?} -> {destination:?}"
                     );
                     let cast = shared.checking_legacy_machine_conversion(source, destination);
-                    let expected =
-                        convert_value(source.value_from_term(word.clone()), destination).unwrap();
-                    let crate::kernel::integer_c_value!(expected) = expected.numeric_value() else {
-                        unreachable!()
-                    };
+                    let expected = convert_value(
+                        source
+                            .value_from_term(word.clone())
+                            .expect("test value admits its written operand"),
+                        destination,
+                    )
+                    .unwrap();
+                    let expected = crate::kernel::spec::program_value_bitvector_term(&expected)
+                        .expect("integer result");
                     assert_eq!(
                         &KernelTermExport::machine(&cast).unwrap(),
-                        expected,
+                        &expected,
                         "legacy {source:?} -> {destination:?}: {word:?}"
                     );
                 }

@@ -2744,7 +2744,10 @@ fn size_t_heap_allocation_with_zeroed(
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_local("p", ProgramValue::pointer(Address::null()))
-        .with_local("n", ProgramValue::UInt64(n));
+        .with_local(
+            "n",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(n)),
+        );
     let assumptions = facts
         .iter()
         .fold(PureFactContext::new(), |assumptions, fact| {
@@ -2958,7 +2961,10 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     let allocated = allocated
         .expect("a bounded count allocates")
         .with_local("q", ProgramValue::pointer(Address::null()))
-        .with_local("m", ProgramValue::UInt64(m.clone()));
+        .with_local(
+            "m",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(m.clone())),
+        );
     let local_native_output_2693 = allocated.locals().get_native("p");
     let Some(ProgramValue::Pointer(old_pointer)) = local_native_output_2693.as_deref() else {
         panic!("malloc should assign a pointer");

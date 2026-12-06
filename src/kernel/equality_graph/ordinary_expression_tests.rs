@@ -249,6 +249,7 @@ fn all_integer_argument_types_follow_model_aliases_without_losing_tags() {
             name: "inner".into(),
             arguments: vec![PureFunctionArgument::algebraic(model.clone())],
         })
+        .expect("written test value")
     };
     let call = |arg| OldMachineTerm::ClickFunctionApplication {
         name: "outer".into(),

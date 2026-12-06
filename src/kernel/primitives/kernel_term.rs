@@ -4,7 +4,7 @@
 use super::integer::{IntegerIdentity, IntegerRangeIdentity, IntegerShallowKey};
 use super::*;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+use crate::kernel::execution_value::{WrittenOperandLeaf, storage_keys::ScalarStorageKey};
 mod boolean;
 pub(crate) use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
@@ -390,11 +390,8 @@ impl KernelImportedScalar {
             return None;
         };
         let word = match value {
-            integer_c_value!(word)
-            | ProgramValue::Bool(word)
-            | ProgramValue::Float32(word)
-            | ProgramValue::Float64(word) => word,
-            _ => return None,
+            ProgramValue::Bool(word) => word,
+            _ => value.legacy_numeric_scalar_word()?,
         };
         Some((value.program_type(), word))
     }
@@ -1041,6 +1038,10 @@ impl NodeKey {
             KernelTermNode::MachineWordCall { .. } => true,
             KernelTermNode::MachineIf { .. } => true,
             KernelTermNode::MemoryLoad { .. } => true,
+            node @ KernelTermNode::WrittenMachine(_) => {
+                matches!(node.written_word_slot(), Some(WrittenWordSlot::Read(..)))
+            }
+            KernelTermNode::ImportedScalar(input) => input.exact_machine_read().is_some(),
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_reads)
             }
@@ -1172,6 +1173,14 @@ impl NodeKey {
         // Generic arguments can own a native tree. Read it only when this
         // descriptor is actually used as a machine operand.
         let machine_constant = match &node {
+            // An exact read is never a constant. A cast can query this
+            // metadata without opening the selected word's native cache.
+            _ if matches!(node.written_word_slot(), Some(WrittenWordSlot::Read(..))) => {
+                OnceLock::from(None)
+            }
+            _ if let Some(WrittenWordSlot::Leaf(leaf, _)) = node.written_word_slot() => {
+                OnceLock::from(leaf.argument().1.written_literal())
+            }
             _ if node.written_word_slots().is_some() => OnceLock::from(None),
             _ if node.written_word_slot().is_some() => OnceLock::new(),
             KernelTermNode::ImportedScalar(_)
@@ -1377,48 +1386,43 @@ impl KernelTerm {
         {
             return Some(value);
         }
-        if !matches!(self.ty(), KernelType::Program(_)) {
+        // A retained UInt64 result can own this very root. Its enclosing
+        // descriptor may cache the value, but a root cannot own that cache.
+        if !matches!(self.ty(), KernelType::Program(ty) if *ty != ProgramType::UInt64) {
             return None;
         }
-        let PureFunctionArgument::Value(value) = self
-            .0
-            .argument_leaf
-            .get_or_init(|| {
-                let value = match self.node() {
-                    KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
-                        if let KernelType::Program(ty) = self.ty()
-                            && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
-                    {
-                        machine::wrap_exact(
-                            carrier,
-                            self.written_machine_atom().expect("scalar leaf"),
-                        )
-                    }
-                    KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-                        if self.0.key.0.known_machine_output
-                            && let KernelType::Program(ty) = self.ty()
-                            && let Some(format) = MachineIntegerType::from_program_type(*ty) =>
-                    {
-                        machine::wrap_exact(
-                            format,
-                            self.written_operator().expect("written operator"),
-                        )
-                    }
-                    KernelTermNode::MachineObservationInput {
-                        format,
-                        observation,
-                        ..
-                    } => machine::wrap_exact(*format, observation.value().clone()),
-                    KernelTermNode::ImportedScalar(input) => Self::imported_scalar_as_native(input),
-                    KernelTermNode::WrittenMachine(input) => {
-                        machine::wrap_exact(input.format(), input.value().clone())
-                    }
-                    _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
-                };
-                Box::new(PureFunctionArgument::Value(value))
-            })
-            .as_ref()
-        else {
+        let cached = &self.0.argument_leaf;
+        let argument = if let Some(argument) = cached.get() {
+            argument
+        } else {
+            let value = match self.node() {
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+                    if let KernelType::Program(ty) = self.ty()
+                        && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
+                {
+                    machine::wrap_exact(carrier, self.written_machine_atom().expect("scalar leaf"))?
+                }
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                    if self.0.key.0.known_machine_output
+                        && let KernelType::Program(ty) = self.ty()
+                        && let Some(format) = MachineIntegerType::from_program_type(*ty) =>
+                {
+                    machine::wrap_exact(format, self.written_operator().expect("written operator"))?
+                }
+                KernelTermNode::MachineObservationInput {
+                    format,
+                    observation,
+                    ..
+                } => machine::wrap_exact(*format, observation.value().clone())?,
+                KernelTermNode::ImportedScalar(input) => Self::imported_scalar_as_native(input)?,
+                KernelTermNode::WrittenMachine(input) => {
+                    machine::wrap_exact(input.format(), input.value().clone())?
+                }
+                _ => crate::kernel::ExecutionValue::Shared(self.clone()).into_native(),
+            };
+            cached.get_or_init(|| Box::new(PureFunctionArgument::Value(value)))
+        };
+        let PureFunctionArgument::Value(value) = argument.as_ref() else {
             unreachable!("program value output cache")
         };
         Some(value)
@@ -2085,6 +2089,32 @@ impl KernelTerm {
         Self::from_written_word_input(format, WrittenWordInput::from_call(name, slots))
     }
 
+    pub(in crate::kernel::primitives) fn from_owned_machine_leaf(
+        format: MachineIntegerType,
+        leaf: WrittenOperandLeaf,
+    ) -> Self {
+        Self::from_written_word_input(
+            format,
+            WrittenWordInput::Word(WrittenWordSlot::Leaf(leaf, OnceLock::new())),
+        )
+    }
+
+    pub(in crate::kernel) fn from_owned_machine_read(
+        format: MachineIntegerType,
+        read: WrittenMachineRead,
+    ) -> Self {
+        Self::from_written_word_input(
+            format,
+            WrittenWordInput::Word(WrittenWordSlot::Read(read, OnceLock::new())),
+        )
+    }
+
+    pub(in crate::kernel::primitives) fn exact_written_scalar_atom(
+        &self,
+    ) -> Option<ExactWrittenKey<'static>> {
+        written_word::exact_atom_from_root(self)
+    }
+
     fn from_written_word_input(format: MachineIntegerType, value: WrittenWordInput) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),
@@ -2190,7 +2220,10 @@ impl KernelTerm {
             index,
         };
         let carrier = match application.argument_slot(index).expect("written call slot") {
-            ApplicationArgumentView::Scalar(producer) if producer.is_pointer_integer() => {
+            ApplicationArgumentView::Scalar(producer)
+                if producer.is_pointer_integer()
+                    || producer.program_type() == ProgramType::UInt64 =>
+            {
                 let ty = KernelType::Program(producer.program_type());
                 return Self::intern(ty, KernelTermNode::CallArgument(slot));
             }
@@ -2254,15 +2287,15 @@ impl KernelTerm {
         )
     }
 
-    fn imported_scalar_as_native(input: &KernelImportedScalar) -> ProgramValue {
+    fn imported_scalar_as_native(input: &KernelImportedScalar) -> Option<ProgramValue> {
         let term = input.value().clone();
         if let Some(format) = MachineIntegerType::from_program_type(input.carrier) {
             machine::wrap_exact(format, term)
         } else if let Some(format) = KernelFloatType::from_program_type(input.carrier) {
-            format.value(term)
+            Some(format.value(term))
         } else {
             debug_assert_eq!(input.carrier, ProgramType::Bool);
-            ProgramValue::Bool(term)
+            Some(ProgramValue::Bool(term))
         }
     }
 
@@ -2388,10 +2421,11 @@ impl KernelTermImport {
                 .shared_operand()
                 .cloned()
                 .unwrap_or_else(|| self.machine(value.ty(), value.value())),
+            PureFunctionArgument::Value(ProgramValue::UInt64(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(value) => match value {
-                integer_c_value!(bits) => self.machine(
-                    MachineIntegerType::from_program_type(value.program_type()).unwrap(),
-                    bits,
+                integer_c_value!(_) => self.machine(
+                    MachineIntegerType::from_program_type(value.program_type())?,
+                    value.legacy_numeric_scalar_word()?,
                 ),
                 ProgramValue::Float32(bits) => self.float(KernelFloatType::Float32, bits),
                 ProgramValue::Float64(bits) => self.float(KernelFloatType::Float64, bits),
@@ -2836,6 +2870,104 @@ mod tests {
     }
 
     #[test]
+    fn boxed_uint64_import_keeps_selected_reads_and_refuses_pointer_projection() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let cell = Address::symbolic(Variable(1_047_043));
+        let format = MachineIntegerType::UInt64;
+        let exports = KernelTermExport::machine_export_count();
+        let mut keys = Vec::new();
+
+        for selected in [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ] {
+            let read = WrittenMachineRead::named(
+                selected.clone(),
+                Box::new(cell.clone()),
+                LoadKind::Bits64,
+            );
+            let payload = RetainedUInt64::from_read(read.clone()).expect("registered UInt64");
+            let direct = PureFunctionArgument::Value(ProgramValue::UInt64(payload.clone()));
+            let application =
+                SharedPureApplication::intern("read_argument".into(), vec![direct.clone()]);
+            let input = KernelTermImport::default()
+                .structural_argument(&direct)
+                .unwrap();
+            let prepared = application.common_argument(0).unwrap();
+            let slot = KernelTerm::written_call_argument(&application, 0);
+            assert_eq!(input, *payload.operand_root());
+            assert_eq!(prepared, input);
+            assert!(slot.written_machine_input().is_none());
+            let (_, held) = slot
+                .written_machine_slot()
+                .unwrap()
+                .written_machine_read()
+                .unwrap();
+            assert_eq!(held.identity(), read.identity());
+            assert!(held.written_read_parts().0.written_read_key() == selected.written_read_key());
+            let legacy = read.clone().into_word();
+            assert!(prepared.scalar_storage_key().matches_native(&legacy));
+            let old_call = OldMachineTerm::ClickFunctionApplication {
+                name: "read_argument".into(),
+                arguments: vec![direct],
+            };
+            let key = ScalarStorageKey::mixed_call(&application);
+            assert_eq!(key, ScalarStorageKey::native(&old_call));
+            assert!(key.matches_native(&old_call));
+            let wrong_carrier = OldMachineTerm::ClickFunctionApplication {
+                name: "read_argument".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(legacy))],
+            };
+            assert!(!key.matches_native(&wrong_carrier));
+            keys.push(key);
+            assert!(!application.has_written_scalar_argument_output(0));
+            assert!(matches!(
+                prepared.node().written_word_slot(),
+                Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+            ));
+            assert_eq!(prepared.ty(), &KernelType::Program(format.program_type()));
+        }
+        assert_eq!(keys[0], keys[1]);
+        let complete = ProgramValue::uint64_literal(7).complete_word(cell);
+        let complete = PureFunctionArgument::Value(complete);
+        assert!(
+            KernelTermImport::default()
+                .structural_argument(&complete)
+                .is_none()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn boxed_uint64_literal_keeps_its_slot_and_does_not_open_written_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let payload = RetainedUInt64::literal(u64::MAX);
+        let argument = PureFunctionArgument::Value(ProgramValue::UInt64(payload.clone()));
+        let numeric = SharedMachineIntegerTerm::intern(
+            MachineIntegerType::UInt64,
+            OldMachineTerm::uint64_constant(u64::MAX),
+        );
+        assert_eq!(argument.machine_identity(), Some(numeric));
+        let app = SharedPureApplication::intern("literal_argument".into(), vec![argument]);
+        let root = KernelTerm::written_call_argument(&app, 0);
+        let exports = KernelTermExport::machine_export_count();
+        for _ in 0..64 {
+            let literal = root.machine_literal().expect("UInt64 literal slot");
+            assert_eq!(literal.unsigned64(), Some(u64::MAX));
+            assert!(root.written_machine_input().is_none());
+            assert!(!app.has_written_scalar_argument_output(0));
+        }
+        assert!(matches!(
+            payload.operand_root().node().written_word_slot(),
+            Some(WrittenWordSlot::Leaf(_, output)) if output.get().is_none()
+        ));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn closed_comparisons_read_literals_inside_producer_arguments() {
         let word = OldMachineTerm::constant(u32::MAX);
         let application = SharedPureApplication::intern(
@@ -3170,11 +3302,43 @@ impl KernelTermExport {
         &mut self,
         term: &KernelTerm,
     ) -> Result<PureFunctionArgument, &'static str> {
+        if term.ty() == &KernelType::Program(ProgramType::UInt64) {
+            // An already boxed complete pointer word keeps its pointer record
+            // at this return boundary. Plain UInt64 admission still refuses it.
+            if let KernelTermNode::NativeDescriptor(descriptor) = term.node()
+                && matches!(
+                    descriptor.0.as_ref(),
+                    PureFunctionArgument::Value(ProgramValue::PointerInteger(_))
+                )
+            {
+                return Ok(descriptor.0.as_ref().clone());
+            }
+            let value = if let KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind,
+                ..
+            } = term.node()
+                && Some(*kind) == LoadKind::of_type(ProgramType::UInt64)
+                && point.is_entry_read()
+                && point.read_version_id().is_some()
+            {
+                // Exposing an entry value has always named this read.
+                // Indexed reads receive their Load from checked execution.
+                let pointer = address.export()?;
+                let read = KernelMemoryRead::at(point.clone(), &pointer).written_read(*kind);
+                RetainedUInt64::from_read(read).ok()
+            } else {
+                RetainedUInt64::from_exact_root(term)
+            };
+            return value
+                .map(|value| PureFunctionArgument::Value(ProgramValue::UInt64(value)))
+                .ok_or("unsupported written UInt64 argument");
+        }
         if let KernelTermNode::WrittenMachine(input) = term.node() {
-            return Ok(PureFunctionArgument::Value(machine::wrap_exact(
-                input.format(),
-                input.value().clone(),
-            )));
+            return machine::wrap_exact(input.format(), input.value().clone())
+                .map(PureFunctionArgument::Value)
+                .ok_or("unsupported written machine argument");
         }
         if let KernelTermNode::ObservedPointer(value) = term.node() {
             return self.argument(value.source());
@@ -3183,18 +3347,20 @@ impl KernelTermExport {
             let KernelType::Program(ty) = term.ty() else {
                 unreachable!("machine leaf type")
             };
-            return Ok(PureFunctionArgument::Value(machine::wrap_exact(
+            return machine::wrap_exact(
                 MachineIntegerType::from_program_type(*ty).ok_or("machine leaf format")?,
                 word,
-            )));
+            )
+            .map(PureFunctionArgument::Value)
+            .ok_or("unsupported written machine leaf");
         }
         if let Some(argument) = term.written_argument() {
             return Ok(argument.clone());
         }
         if let KernelTermNode::ImportedScalar(input) = term.node() {
-            return Ok(PureFunctionArgument::Value(
-                KernelTerm::imported_scalar_as_native(input),
-            ));
+            return KernelTerm::imported_scalar_as_native(input)
+                .map(PureFunctionArgument::Value)
+                .ok_or("unsupported imported scalar argument");
         }
         if term.ty() == &KernelType::Program(ProgramType::Bool)
             && let KernelTermNode::Match(matched) = term.node()
@@ -3231,20 +3397,18 @@ impl KernelTermExport {
             ..
         } = term.node()
         {
-            return Ok(PureFunctionArgument::Value(machine::wrap_exact(
-                *format,
-                observation.value().clone(),
-            )));
+            return machine::wrap_exact(*format, observation.value().clone())
+                .map(PureFunctionArgument::Value)
+                .ok_or("unsupported written machine observation");
         }
         if let KernelType::Program(program_type) = term.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*program_type)
         {
             // Export the explicit boxed output once. Caching and then cloning
             // every intermediate boxed subtree would make a chain quadratic.
-            return Ok(PureFunctionArgument::Value(machine::wrap_exact(
-                format,
-                Self::machine(term)?,
-            )));
+            return machine::wrap_exact(format, Self::machine(term)?)
+                .map(PureFunctionArgument::Value)
+                .ok_or("unsupported written machine output");
         }
         if matches!(term.ty(), KernelType::Algebraic(_))
             && matches!(

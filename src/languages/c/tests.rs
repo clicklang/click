@@ -8812,7 +8812,7 @@ fn c_wide_scalar_struct_fields_execute_at_declared_widths() {
                         "packet".into(),
                         crate::kernel::AddressOffset::constant(16),
                     ),
-                    crate::kernel::uint64(crate::kernel::OldMachineTerm::uint64_constant(11)),
+                    crate::kernel::ProgramValue::uint64_literal(11),
                 ),
         )
         .with_resource_context(resources);
@@ -8843,8 +8843,7 @@ fn c_wide_scalar_struct_fields_execute_at_declared_widths() {
             function: Box::new(function),
             arguments,
             outcome: crate::kernel::FunctionOutcome::Return {
-                value: crate::kernel::uint64(crate::kernel::OldMachineTerm::uint64_constant(11))
-                    .into(),
+                value: crate::kernel::ProgramValue::uint64_literal(11).into(),
                 state: Box::new(final_state),
             },
         }
@@ -14612,11 +14611,11 @@ fn c_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
         ),
         (
             "uint64 run() { uint64 n = 0; uint64 before = n--; return n; }",
-            crate::kernel::uint64(OldMachineTerm::uint64_constant(u64::MAX)),
+            crate::kernel::ProgramValue::uint64_literal(u64::MAX),
         ),
         (
             "uint64 run() { uint64 n = 0; while (n--) { } return n; }",
-            crate::kernel::uint64(OldMachineTerm::uint64_constant(u64::MAX)),
+            crate::kernel::ProgramValue::uint64_literal(u64::MAX),
         ),
         (
             "int32 run() { uint64 n = 2; int32 count = 0; while (n--) { count++; } return count; }",

@@ -63,7 +63,7 @@ fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
             }
             let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::machine_integer::conversion::convert_value(
-                    ProgramValue::UInt64(term),
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term)),
                     MachineIntegerType::Int16,
                 )
             });

@@ -144,7 +144,10 @@ fn integer_constant_as_sign_magnitude(value: &ProgramValue) -> Option<(bool, u12
             let value = bits.int64_as_const()?;
             Some((value < 0, u128::from(value.unsigned_abs())))
         }
-        ProgramValue::UInt64(bits) => Some((false, u128::from(bits.uint64_as_const()?))),
+        value @ ProgramValue::UInt64(_) => {
+            let (_, operand) = value.written_integer_operand()?;
+            Some((false, u128::from(operand.written_unsigned64_constant()?)))
+        }
         ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)
         | ProgramValue::Void
@@ -244,7 +247,7 @@ fn float_to_integer_value(
         ProgramType::UInt8 => crate::kernel::uint8(value as u32),
         ProgramType::UInt16 => crate::kernel::uint16(value as u32),
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(value as u32)),
-        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::uint64_constant(value)),
+        ProgramType::UInt64 => ProgramValue::uint64_literal(value),
         _ => unreachable!(),
     })
 }
@@ -336,7 +339,7 @@ pub(in crate::kernel) fn fold_numeric_conversion(
         )),
         (source, ProgramType::Float32 | ProgramType::Float64) => {
             let format = MachineIntegerType::from_program_type(source)?;
-            let value = format.value_from_term(operand.clone());
+            let value = format.value_from_term(operand.clone())?;
             let (negative, magnitude) = integer_constant_as_sign_magnitude(&value)?;
             Some(if target == ProgramType::Float32 {
                 OldMachineTerm::constant(integer_to_float32_bits(negative, magnitude))
@@ -350,10 +353,11 @@ pub(in crate::kernel) fn fold_numeric_conversion(
             } else {
                 float64_to_integer_value(operand.float64_as_const()?, target)?
             };
-            match value {
-                crate::kernel::integer64_c_value!(term) => Some(term),
-                _ => None,
+            let (format, _) = value.written_integer_operand()?;
+            if format.format().bits() > 64 {
+                return None;
             }
+            crate::kernel::spec::program_value_bitvector_term(&value)
         }
         _ => None,
     }

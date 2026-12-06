@@ -61,10 +61,8 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
 fn containing_cell_lookup_work_is_independent_of_unrelated_cells() {
     let mut works = Vec::new();
     for unrelated in [8_u32, 32, 128, 512] {
-        let mut memory = SymbolicMemory::new().store(
-            word(0),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0x0102_0304_0506_0708)),
-        );
+        let mut memory = SymbolicMemory::new()
+            .store(word(0), ProgramValue::uint64_literal(0x0102_0304_0506_0708));
         for index in 0..unrelated {
             memory = memory.store(
                 Address::new(
@@ -120,7 +118,7 @@ fn declared_word_read_representation_ignores_unrelated_memory() {
 
 #[test]
 fn containing_cell_lookup_keeps_compact_runs_compact() {
-    let value = ProgramValue::UInt64(OldMachineTerm::uint64_constant(0x0102_0304_0506_0708));
+    let value = ProgramValue::uint64_literal(0x0102_0304_0506_0708);
     let absent = Address::new(
         AddressBase::from("global:other"),
         AddressOffset::constant(0),

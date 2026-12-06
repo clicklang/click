@@ -40,6 +40,15 @@ pub(in crate::kernel) fn execution_rust_shift(
     shifts::rust(op, left, right).map(|result| (result.value, result.obligations))
 }
 
+pub(in crate::kernel) fn execution_rust_shift_with_uint64_count(
+    op: MachineBinaryOp,
+    left: &SpecValue,
+    count: KernelTerm,
+) -> Option<(KernelTerm, Vec<ProofObligation>)> {
+    shifts::rust_with_retained_uint64_count(op, left, count)
+        .map(|result| (result.value, result.obligations))
+}
+
 pub(in crate::kernel) fn execution_narrow_binary(
     format: MachineIntegerType,
     op: MachineBinaryOp,
@@ -411,6 +420,16 @@ fn logical_binary(
     } else {
         count_format
     };
+    logical_binary_with_right_format(format, op, left, right, right_format)
+}
+
+fn logical_binary_with_right_format(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: KernelTerm,
+    right: KernelTerm,
+    right_format: MachineIntegerType,
+) -> KernelTerm {
     if let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
         (left.node(), right.node())
     {
@@ -463,7 +482,9 @@ fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
         MachineIntegerType::Int32 => ProgramValue::Int32(value),
         MachineIntegerType::Int64 => ProgramValue::Int64(value),
         MachineIntegerType::UInt32 => ProgramValue::UInt32(value),
-        MachineIntegerType::UInt64 => ProgramValue::UInt64(value),
+        MachineIntegerType::UInt64 => {
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
+        }
         _ => unreachable!("prepared arithmetic format"),
     }
 }
@@ -887,7 +908,7 @@ mod tests {
                 if format == MachineIntegerType::UInt32 {
                     ProgramValue::UInt32(bits)
                 } else {
-                    ProgramValue::UInt64(bits)
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
                 }
             };
             let one = if format == MachineIntegerType::UInt32 {
@@ -1069,7 +1090,9 @@ mod tests {
         };
         let unsigned = || {
             Box::new(SpecExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::var(Variable(990003)),
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                    990003,
+                ))),
             )))
         };
         for expression in [
@@ -1085,7 +1108,7 @@ mod tests {
         assert!(!evaluate(&signed_sum, false)[0].obligations.is_empty());
         let zero = || {
             Box::new(SpecExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::uint64_constant(0),
+                crate::kernel::RetainedUInt64::literal(0),
             )))
         };
         // A zero factor does not erase an inner shift's count domain. (A
