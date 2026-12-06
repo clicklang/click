@@ -2339,6 +2339,17 @@ fn try_advance_refuted_case_split<'a>(
             continue;
         }
         let closed = close_refuted_arm(&refuted, last.source_index)?;
+        if last.source_index != owning_source_index
+            && let Some(site) = proof_site
+            && capture_selects_source(staged.as_ref(), site, last.source_index)
+        {
+            record_proof_site_tactic_expansion(
+                staged.as_mut(),
+                site,
+                last.source_index,
+                &[ProofTactic::CloseUnreachable],
+            );
+        }
         let live = closed
             .focus_execution_if_arm(record, index != 0)?
             .retain_case_after_sibling_refutation(record, &refuted)?;
@@ -4357,6 +4368,23 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                         _ => None,
                     };
                     if let Some(step) = refutation {
+                        // A selected closer here expands as the refutation
+                        // it checked, as `close_refuted_execution_path`'s does.
+                        if indexed.source_index != owning_source_index
+                            && let Some(site) = proof_site
+                            && capture_selects_source(
+                                expansion_capture.as_deref(),
+                                site,
+                                indexed.source_index,
+                            )
+                        {
+                            record_proof_site_tactic_expansion(
+                                expansion_capture.as_deref_mut(),
+                                site,
+                                indexed.source_index,
+                                &[ProofTactic::CloseUnreachable],
+                            );
+                        }
                         let execution = proof.execution_view()?.execution.clone();
                         // A surviving sibling can depend on its case assumption.
                         // Keep the refuted arm's proof so expansion can replay the split.

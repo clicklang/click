@@ -4481,8 +4481,9 @@ fn claim_source_regions(
                 role: ClaimRole::Contract,
             });
         }
-        // A contract that states no claim owes body safety, named at the
-        // function's name and covering the whole declaration.
+        // A contract that states no claim owes body safety, selected at the
+        // function's name and covering the whole declaration. A grouped
+        // proof proves it, so checking names it by that proof's label.
         if has_body_safety_proof(function_block)
             && let Some(name) = function_block.parsed_body().name.as_ref()
             && let Ok(start) = offset_at_position(click_source, name.line, name.column)
@@ -4490,7 +4491,11 @@ fn claim_source_regions(
             regions.push(ClaimRegion {
                 anchor: start,
                 span: start..declaration_end.max(start),
-                label: function_block.body_safety_claim_label(),
+                label: if function_block.covering_proof().is_some() {
+                    function_block.contract_claim_label()
+                } else {
+                    function_block.body_safety_claim_label()
+                },
                 owner: owner.clone(),
                 role: ClaimRole::BodySafety,
             });
