@@ -546,6 +546,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         // parameters bound for it point to, and a theorem's native
         // parameters' types.
         crate::surface::lowering::FixedStateDeclarations {
+            at_exceptional_exit: fixed_state.at_exceptional_exit,
             parameter_pointer_structs: crate::surface::lowering::parameter_pointer_structs(
                 contract_environment.parameters.parameters,
             ),

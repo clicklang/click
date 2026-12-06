@@ -3318,6 +3318,16 @@ impl<'a> Proof<'a> {
         };
         let data = self.focused_outcome_data()?;
         let execution = self.focused_branch()?.state.execution.as_deref()?;
+        let fixed_state = FixedStateFrame {
+            at_exceptional_exit: data.core.is_exceptional,
+            ..FixedStateFrame::from_result(
+                context.old_reference_state(&execution.core.frontier, &execution.core.state),
+                &data.core.state,
+                (!data.core.is_exceptional)
+                    .then_some(FixedStateResult::Retained(&data.core.result)),
+                &data.recorded_states,
+            )
+        };
         Some(FixedStateOperationView {
             claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
@@ -3326,13 +3336,7 @@ impl<'a> Proof<'a> {
                 OutcomeEffectContext::Frontier => &execution.core.effect_facts,
             },
             parameter_binding: context.parameter_binding(),
-            fixed_state: FixedStateFrame::from_result(
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &data.core.state,
-                (!data.core.is_exceptional)
-                    .then_some(FixedStateResult::Retained(&data.core.result)),
-                &data.recorded_states,
-            ),
+            fixed_state,
             surface_propositions: &data.surface_propositions,
             spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
