@@ -4005,6 +4005,13 @@ struct EntrySeparationSources {
     ranges: BTreeMap<MemoryRange, ContractSegment>,
 }
 
+/// Why a branch join dropped a point its arms recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JoinDroppedPoint {
+    OneArm,
+    ArmsDiffer,
+}
+
 #[derive(Clone)]
 struct RecordedStates {
     /// Source ranges from the contract's checked incoming resource section.
@@ -4098,6 +4105,10 @@ struct RecordedStates {
     /// and its number of leaving paths: each path recorded the point at its
     /// own state, so after the loop the name has no one state.
     ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
+    /// The points a branch join dropped, by why: recorded on one arm only,
+    /// or by both arms each at its own state. A read of one after the join
+    /// is refused naming the join, not as a point never reached.
+    join_dropped_points: crate::persistent::PersistentMap<ProgramPointSelector, JoinDroppedPoint>,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
     /// A typed program expression must lower to the recorded carrier as well as the word.
     machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
@@ -4266,6 +4277,7 @@ impl Default for RecordedStates {
             call_results: RecordedCallResults::default(),
             call_result_snapshots: imbl::OrdMap::new(),
             ambiguous_exit_points: crate::persistent::PersistentMap::default(),
+            join_dropped_points: crate::persistent::PersistentMap::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
             machine_call_results: Default::default(),
             read_event_results: Default::default(),
@@ -5050,8 +5062,26 @@ impl RecordedStates {
     }
 
     /// Why `selector` has no recorded state after a loop that left on
-    /// several paths, when that is the reason.
-    fn ambiguous_exit_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+    /// several paths, or after a branch join that dropped it, when that is
+    /// the reason.
+    fn unavailable_point_refusal(&self, selector: &ProgramPointSelector) -> Option<String> {
+        if let Some(dropped) = self.join_dropped_points.get(selector) {
+            let named = match selector {
+                ProgramPointSelector::Mark(name) => format!("proof mark `{name}`"),
+                ProgramPointSelector::ProgramPoint(point) => format!(
+                    "`{}`",
+                    crate::surface::diagnostics::describe_program_point_ref(point)
+                ),
+            };
+            return Some(match dropped {
+                JoinDroppedPoint::OneArm => format!(
+                    "{named} was recorded inside one arm of a branch, so it is not available after the arms join; read it inside that arm, or state what you need there as a fact both arms prove"
+                ),
+                JoinDroppedPoint::ArmsDiffer => format!(
+                    "both arms of a branch recorded {named}, each on its own path, so after the arms join it is not one point; read it inside each arm, or state what you need there as a fact both arms prove"
+                ),
+            });
+        }
         let (loop_index, paths) = self.ambiguous_exit_points.get(selector)?;
         let ProgramPointSelector::ProgramPoint(point) = selector else {
             return None;
@@ -6103,6 +6133,7 @@ impl RecordedStates {
     ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
         self.ambiguous_exit_points.remove(&selector);
+        self.join_dropped_points.remove(&selector);
         self.scope_at
             .insert(selector.clone(), self.scope_names.clone());
         self.effect_offsets
@@ -6296,6 +6327,20 @@ impl RecordedStates {
         if self.loop_labels == other.loop_labels {
             common.loop_labels = self.loop_labels.clone();
         }
+        // A point a join inside an arm dropped stays dropped after this
+        // join. The loop below re-records or drops again any selector an
+        // arm changed. The diff skips shared subtrees.
+        for arm in [self, other] {
+            for (selector, dropped, _) in
+                arm.join_dropped_points.diff(&ancestor.join_dropped_points)
+            {
+                if let Some(dropped) = dropped {
+                    common
+                        .join_dropped_points
+                        .insert(selector.clone(), *dropped);
+                }
+            }
+        }
         // Overlay agreed counts on the ancestor. A key with the ancestor's
         // value in this arm cannot change the result, regardless of the
         // other arm's value. The diff skips shared subtrees.
@@ -6360,8 +6405,16 @@ impl RecordedStates {
                         }
                     }
                 }
-                _ => {
+                (left, right) => {
                     common.remove(&selector);
+                    let dropped = match (left, right) {
+                        (Some(_), Some(_)) => Some(JoinDroppedPoint::ArmsDiffer),
+                        (Some(_), None) | (None, Some(_)) => Some(JoinDroppedPoint::OneArm),
+                        (None, None) => None,
+                    };
+                    if let Some(dropped) = dropped {
+                        common.join_dropped_points.insert(selector.clone(), dropped);
+                    }
                 }
             }
         }

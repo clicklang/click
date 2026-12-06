@@ -373,7 +373,15 @@ outside the block, is refused with
 `mdtests/at_a_point_before_an_instance_name_s_block_is_refused.md`). A name
 rebound since `point` reads the instance it named at `point`. A point inside
 one arm of a two-arm join is not kept past the join unless both arms recorded
-it alike, so such a point is read inside the arm.
+it alike, so such a point is read inside the arm. A read after the join is
+refused naming the join: "… was recorded inside one arm of a branch, so it is
+not available after the arms join", or, where both arms recorded it at
+different states, "both arms of a branch recorded …, each on its own path"
+(`mdtests/a_point_inside_one_arm_is_refused_after_the_join.md`,
+`mdtests/a_mark_in_one_arm_is_refused_after_the_join.md`,
+`mdtests/a_mark_both_arms_record_differently_is_refused_after_the_join.md`).
+A point a nested branch dropped stays dropped through every enclosing join
+(`mdtests/a_mark_in_a_nested_arm_is_refused_after_the_outer_join.md`).
 
 A field read such as `at(saved, c.model)` keeps the model held at the
 selected point, including any constructor and its payloads. The proof can

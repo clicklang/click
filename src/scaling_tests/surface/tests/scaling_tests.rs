@@ -2874,6 +2874,11 @@ fn recorded_state_branch_merge_visits_only_fork_local_changes() {
         assert_eq!(merged.get(&common_selector), Some(&common_state));
         assert!(merged.get(&left_only).is_none());
         assert!(merged.get(&right_only).is_none());
+        assert!(
+            merged
+                .unavailable_point_refusal(&left_only)
+                .is_some_and(|refusal| refusal.contains("inside one arm"))
+        );
         assert_eq!(
             merged.get(&mark_selector(format!("ambient-{:05}", size / 2))),
             Some(&ExecutionState::new())
@@ -2890,6 +2895,66 @@ fn recorded_state_branch_merge_visits_only_fork_local_changes() {
         assert!(
             allocations <= bound,
             "size {size} recorded-state merge allocated {allocations} nodes (logarithmic bound {bound})"
+        );
+    }
+}
+
+/// A point a join inside one arm dropped stays dropped after the outer join,
+/// and carrying it walks only the arm's own changes: the work does not grow
+/// with the points recorded or dropped before the fork.
+#[test]
+fn a_nested_join_dropped_point_carries_through_the_outer_join_logarithmically() {
+    let mark = |name: String| ProgramPointSelector::Mark(name);
+    let inner = mark("inner".to_string());
+    let mut samples = Vec::new();
+    for size in [16_usize, 64, 256, 1024, 4096] {
+        let mut base = RecordedStates::new();
+        for index in 0..size {
+            base.insert(mark(format!("kept-{index:05}")), ExecutionState::new());
+        }
+        // An earlier join drops `size` unrelated points recorded on one arm.
+        let mut one_arm = base.clone();
+        for index in 0..size {
+            one_arm.insert(mark(format!("dropped-{index:05}")), ExecutionState::new());
+        }
+        let ancestor = one_arm
+            .common_descendant(&base, &base)
+            .expect("fork siblings should have an exact persistent ancestor");
+        assert!(
+            ancestor
+                .unavailable_point_refusal(&mark(format!("dropped-{:05}", size / 2)))
+                .is_some()
+        );
+
+        // The left arm holds a branch of its own that records `inner` on one side.
+        let left = ancestor.clone();
+        let mut inner_arm = left.clone();
+        inner_arm.insert(inner.clone(), ExecutionState::new());
+        let left = inner_arm
+            .common_descendant(&left, &left)
+            .expect("fork siblings should have an exact persistent ancestor");
+        let right = ancestor.clone();
+
+        let (merged, work) = crate::persistent::measure_persistent_work(|| {
+            left.common_descendant(&right, &ancestor)
+                .expect("fork siblings should have an exact persistent ancestor")
+        });
+        samples.push((size, (usize::BITS - size.leading_zeros()) as usize, work));
+
+        assert!(merged.get(&inner).is_none());
+        assert!(
+            merged
+                .unavailable_point_refusal(&inner)
+                .is_some_and(|refusal| refusal.contains("inside one arm"))
+        );
+    }
+
+    let (_, base_height, base_work) = samples[0];
+    for (size, height, work) in samples {
+        let bound = base_work + 16 * (height - base_height);
+        assert!(
+            work <= bound,
+            "size {size} outer join carrying one dropped point did {work} persistent work (logarithmic bound {bound})"
         );
     }
 }
