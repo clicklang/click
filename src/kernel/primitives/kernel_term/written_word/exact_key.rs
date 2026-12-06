@@ -58,11 +58,20 @@ impl ExactMixedCallKey {
 
     fn for_slots(call: &WrittenMixedCall) -> Option<Self> {
         let (name, slots) = call.parts();
+        let mut export = KernelTermExport::default();
         let arguments = slots
             .iter()
             .map(|slot| match slot {
                 ApplicationSlot::Input(argument) if Self::accepts_argument(argument) => {
                     Some(argument.clone())
+                }
+                ApplicationSlot::Scalar { producer, .. } if !producer.is_pointer_integer() => {
+                    if let Some(word) = producer.retained_uint64_payload() {
+                        return Some(PureFunctionArgument::Value(ProgramValue::UInt64(word)));
+                    }
+                    // The boxed machine producer retains its written root,
+                    // so reading an admitted leaf need not open slot output.
+                    Self::for_root(producer.root()?, &mut export)
                 }
                 _ => None,
             })
