@@ -86,6 +86,16 @@ impl KernelTermImport {
         value: &OldMachineTerm,
     ) -> Option<KernelTerm> {
         match value {
+            OldMachineTerm::MemoryLoad(_, cell, kind)
+                if format.format().bits() == 128
+                    && LoadKind::of_type(format.program_type()) == Some(*kind)
+                    && exact_address(cell.address()) =>
+            {
+                // Import preserves the selected descriptor across registry
+                // reset. UInt64 cast admission checks registration separately.
+                let read = WrittenMachineRead::from_word(value.clone()).ok()?;
+                Some(KernelTerm::from_owned_machine_read(format, read))
+            }
             OldMachineTerm::MemoryLoad(point, address, kind) => {
                 KernelTerm::scalar_read_descriptor(format, point, address, *kind)
             }
@@ -456,9 +466,14 @@ mod tests {
                 kind,
             );
             let term = KernelTermImport::default().machine(format, &native);
-            assert!(
-                matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k, .. } if m.seen_memory() == memory && p == address.shared() && *k == kind)
-            );
+            if format.format().bits() == 128 {
+                assert!(matches!(
+                    term.node().written_word_slot(),
+                    Some(WrittenWordSlot::Read(..))
+                ));
+            } else {
+                assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));
+            }
             assert!(term.is_shared_machine_operand());
             let view = MachineOperandView::Shared(&term);
             let (point, selected, selected_kind) = view.written_read_parts().unwrap();
@@ -466,6 +481,17 @@ mod tests {
             assert_eq!(selected, &address);
             assert_eq!(selected_kind, kind);
             assert!(!term.has_cached_machine_leaf());
+            let cast = (format.format().bits() == 128).then(|| {
+                KernelTerm::machine_cast_shared(
+                    MachineCastSpelling::Generic,
+                    format,
+                    MachineIntegerType::UInt64,
+                    term.clone(),
+                )
+            });
+            if let Some(cast) = &cast {
+                assert!(crate::kernel::RetainedUInt64::from_operator_result(cast.clone()).is_ok());
+            }
             crate::kernel::eval::clear_load_variable_registry();
             assert_eq!(
                 crate::kernel::MachineOperandView::Shared(&term)
@@ -475,6 +501,9 @@ mod tests {
             );
             assert_eq!(KernelTermExport::machine(&term).unwrap(), native);
             assert_eq!(KernelTermImport::default().machine(format, &native), term);
+            if let Some(cast) = cast {
+                assert!(crate::kernel::RetainedUInt64::from_operator_result(cast).is_err());
+            }
         }
     }
 

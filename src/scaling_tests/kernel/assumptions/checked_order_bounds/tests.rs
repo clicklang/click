@@ -109,7 +109,7 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
             let call = OldMachineTerm::ClickFunctionApplication {
                 name: "indexed_digit".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                    OldMachineTerm::uint64_constant(7),
+                    crate::kernel::RetainedUInt64::literal(7),
                 ))],
             };
             let endpoint =

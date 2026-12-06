@@ -61,10 +61,13 @@ fn wide_cached_load_canonicalization_ignores_unrelated_cells() {
         for index in 1..=count {
             memory = memory.store(
                 pointer.offset_by_bytes(index * 8),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(index as u64)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(index as u64)),
             );
         }
-        memory = memory.store(pointer.clone(), ProgramValue::UInt64(bits.clone()));
+        memory = memory.store(
+            pointer.clone(),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+        );
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(&(intern_memory(memory))),
             Box::new(pointer),
@@ -114,8 +117,10 @@ fn selected_wide_read_value_bounds_unselected_call_history() {
     let bits = OldMachineTerm::uint64_constant(7);
     let mut previous = None;
     for count in [128, 256, 512] {
-        let mut memory =
-            SymbolicMemory::new().store(pointer.clone(), ProgramValue::UInt64(bits.clone()));
+        let mut memory = SymbolicMemory::new().store(
+            pointer.clone(),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone())),
+        );
         for index in 0..count {
             memory = memory.with_call_memory_havoc(
                 Variable(82_000 + index),

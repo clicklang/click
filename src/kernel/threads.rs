@@ -735,17 +735,22 @@ impl ThreadHandle {
         value: &ProgramValue,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
-        Self::from_program_value(value).or_else(|| match value.numeric_value() {
-            ProgramValue::UInt64(term) => assumptions.equality_graph.thread_handle_for_word(term),
-            _ => None,
-        })
+        let (crate::kernel::MachineIntegerType::UInt64, word) =
+            value.numeric_value().written_integer_operand()?
+        else {
+            return None;
+        };
+        word.thread_handle()
+            .or_else(|| assumptions.equality_graph.thread_handle_for_word(word))
     }
 
     pub(super) fn from_program_value(value: &ProgramValue) -> Option<Self> {
-        match value.numeric_value() {
-            ProgramValue::UInt64(term) => super::MachineOperandView::Old(term).thread_handle(),
-            _ => None,
-        }
+        let (crate::kernel::MachineIntegerType::UInt64, word) =
+            value.numeric_value().written_integer_operand()?
+        else {
+            return None;
+        };
+        word.thread_handle()
     }
 }
 
@@ -787,7 +792,8 @@ mod handle_tests {
             panic!("uint64 handle")
         };
         assert!(
-            matches!(super::super::MachineOperandView::from(word), super::super::MachineOperandView::Shared(root) if root == &shared)
+            super::super::MachineOperandView::Shared(word.operand_root()).thread_handle()
+                == Some(id)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!shared.has_cached_native_argument());
@@ -816,15 +822,17 @@ mod handle_tests {
             );
             assert_eq!(
                 ThreadHandle::from_program_value(&ProgramValue::UInt64(
-                    OldMachineTerm::uint64_constant(number)
+                    crate::kernel::RetainedUInt64::literal(number)
                 )),
                 None
             );
         }
-        let old_encoding = ProgramValue::UInt64(OldMachineTerm::PureFunctionApplication {
-            name: format!("\0click.pthread.handle:{}", id.0),
-            arguments: vec![],
-        });
+        let old_encoding = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::PureFunctionApplication {
+                name: format!("\0click.pthread.handle:{}", id.0),
+                arguments: vec![],
+            },
+        ));
         assert_eq!(ThreadHandle::from_program_value(&old_encoding), None);
     }
 
@@ -833,7 +841,8 @@ mod handle_tests {
         use super::super::Variable;
         let _session = super::super::VerificationSession::enter();
         let alias = OldMachineTerm::var(Variable(1008891));
-        let value = ProgramValue::UInt64(alias.clone());
+        let value =
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(alias.clone()));
         let equality = |handle| {
             Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::uint64_equal(

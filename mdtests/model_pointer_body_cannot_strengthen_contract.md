@@ -22,5 +22,5 @@ void hidden_requirement(struct model_node* p) {
 ```
 
 ```expect
-fail: algebraic initializer must denote one symbolic value
+fail: algebraic initializer passes a pointer argument not shown to satisfy `is_a<struct model_node>`
 ```

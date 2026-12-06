@@ -663,7 +663,9 @@ mod tests {
             known.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(
-                    format.value_from_term(OldMachineTerm::var(payload_id)),
+                    format
+                        .value_from_term(OldMachineTerm::var(payload_id))
+                        .expect("test value admits its written operand"),
                 )],
             };
             for (scrutinee, expected) in [(&known, &payload), (&symbolic, &binding)] {
@@ -735,7 +737,11 @@ mod tests {
                 .into_iter()
                 .zip(values)
                 .map(|(format, variable)| {
-                    AlgebraicValue::Program(format.value_from_term(OldMachineTerm::var(variable)))
+                    AlgebraicValue::Program(
+                        format
+                            .value_from_term(OldMachineTerm::var(variable))
+                            .expect("test value admits its written operand"),
+                    )
                 })
                 .collect()
         };
@@ -1135,13 +1141,18 @@ mod tests {
             MachineIntegerType::UInt128,
         ] {
             let ty = format.program_type();
-            let binding =
-                AlgebraicValue::Program(format.value_from_term(OldMachineTerm::var(Variable(7))));
+            let binding = AlgebraicValue::Program(
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(7)))
+                    .expect("test value admits its written operand"),
+            );
             let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(
-                    format.value_from_term(OldMachineTerm::var(Variable(8))),
+                    format
+                        .value_from_term(OldMachineTerm::var(Variable(8)))
+                        .expect("test value admits its written operand"),
                 )],
             };
             let native = OldMachineTerm::AlgebraicMatch {
@@ -1305,7 +1316,9 @@ mod tests {
                     variant: "Arm".into(),
                     binding_names: Default::default(),
                     bindings: vec![AlgebraicValue::Program(
-                        format.value_from_term(OldMachineTerm::var(Variable(2))),
+                        format
+                            .value_from_term(OldMachineTerm::var(Variable(2)))
+                            .expect("test value admits its written operand"),
                     )],
                     body: OldMachineTerm::written_binary(
                         format,
@@ -1507,8 +1520,13 @@ mod tests {
         let binder = Variable(996_026);
         let payload = Variable(996_027);
         for carrier in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
-            let field =
-                |id| AlgebraicValue::Program(carrier.value_from_term(OldMachineTerm::var(id)));
+            let field = |id| {
+                AlgebraicValue::Program(
+                    carrier
+                        .value_from_term(OldMachineTerm::var(id))
+                        .expect("test value admits its written operand"),
+                )
+            };
             let build = |binder, payload| {
                 let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
                     carrier.program_type(),

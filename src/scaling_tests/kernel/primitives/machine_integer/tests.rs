@@ -61,9 +61,10 @@ fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
                     )
                 };
             }
+            let value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term));
             let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::machine_integer::conversion::convert_value(
-                    ProgramValue::UInt64(term),
+                    value,
                     MachineIntegerType::Int16,
                 )
             });
@@ -71,9 +72,10 @@ fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
                 converted.unwrap().program_type(),
                 super::super::super::ProgramType::Int16
             );
-            // One unit for the conversion and one for the cast node it
-            // builds (the conversion table's `Cast`), whatever the depth.
-            assert_eq!(work, 2, "size {size}, right nested {right_nested}");
+            // Conversion observes the held word, builds the cast, and
+            // emits its legacy destination. None of these steps walks the
+            // input expression.
+            assert_eq!(work, 5, "size {size}, right nested {right_nested}");
         }
     }
 }

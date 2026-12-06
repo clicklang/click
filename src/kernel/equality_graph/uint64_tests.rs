@@ -45,7 +45,7 @@ fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() 
     let _session = VerificationSession::enter();
     let bits = OldMachineTerm::var(Variable(960_001));
     let pointer = Address::symbolic(Variable(960_002));
-    let decoded = Address::from_integer_address(bits.clone());
+    let decoded = Address::from_integer_address(bits.clone()).expect("numeric test address");
     let equation = fact(bits.clone(), raw_address(&pointer));
     let goal = Proposition::condition_is(
         StoredConditionTerm::uint64_equal(raw_address(&decoded), raw_address(&pointer)),
@@ -96,8 +96,8 @@ fn equal_integer_address_words_do_not_merge_pointer_names_or_domains() {
     let _session = VerificationSession::enter();
     let a = OldMachineTerm::var(Variable(960_005));
     let b = OldMachineTerm::var(Variable(960_006));
-    let p = Address::from_integer_address(a.clone());
-    let q = Address::from_integer_address(b.clone());
+    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
+    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
     let mut context = PureFactContext::new();
     assert!(
         !context
@@ -146,7 +146,7 @@ fn a_wide_read_requires_an_explicit_store_equation_even_through_aliases() {
     let _session = VerificationSession::enter();
     let memory = intern_memory(SymbolicMemory::new().with_block("cells", 32));
     let stored_at = Address::new("cells".into(), AddressOffset::constant(8));
-    let value = ProgramValue::UInt64(OldMachineTerm::uint64_constant(5));
+    let value = ProgramValue::uint64_literal(5);
     let after = intern_memory(
         memory
             .memory()
@@ -189,7 +189,7 @@ fn raw_wide_read_requires_its_explicit_store_equation() {
     let _session = VerificationSession::enter();
     let pointer = Address::new("wide".into(), AddressOffset::constant(0));
     let value = OldMachineTerm::uint64_constant(0xfedc_ba98_7654_3210);
-    let stored = ProgramValue::UInt64(value.clone());
+    let stored = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone()));
     let after = intern_memory(
         SymbolicMemory::new()
             .with_block("wide", 8)

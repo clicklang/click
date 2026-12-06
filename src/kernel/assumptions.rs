@@ -3859,7 +3859,14 @@ fn collect_cvalue_memory_loads(
                 seen_integers,
             )
         }
-        ProgramValue::Int64(term) | ProgramValue::UInt64(term) | ProgramValue::Float64(term) => {
+        ProgramValue::UInt64(word) => collect_shared_machine_root_memory_loads(
+            word.operand_root(),
+            current_memory,
+            loads,
+            Some(8),
+            seen_integers,
+        ),
+        ProgramValue::Int64(term) | ProgramValue::Float64(term) => {
             collect_bitvector_memory_loads_with_width(
                 term,
                 current_memory,
@@ -13148,13 +13155,18 @@ fn aliased_overflow_operands(
     // when one materialized the other's read there (`this->size` read
     // first, then `other.size` from a state that records it): an exact
     // cell lookup each way.
-    let holds = |memory: &SharedMemory, pointer: &Address, variable: &Variable| {
-        matches!(
-            memory.known_value(pointer),
-            Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(held))
-                | ProgramValue::Int64(OldMachineTerm::RetainedVariable(held))
-                | ProgramValue::UInt64(OldMachineTerm::RetainedVariable(held))) if *held.variable() == *variable
-        )
+    let holds = |memory: &SharedMemory, pointer: &Address, variable: &Variable| match memory
+        .known_value(pointer)
+    {
+        Some(
+            ProgramValue::Int32(OldMachineTerm::RetainedVariable(held))
+            | ProgramValue::Int64(OldMachineTerm::RetainedVariable(held)),
+        ) => held.variable() == variable,
+        Some(ProgramValue::UInt64(held)) => matches!(
+            held.written_leaf(),
+            Some(crate::kernel::WrittenMachineLeaf::Variable(held)) if held == *variable
+        ),
+        _ => false,
     };
     if !same_cell
         || !(left_memory == right_memory

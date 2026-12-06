@@ -138,9 +138,11 @@ pub(in crate::surface) fn selected_program_state<'a>(
             kind: ProgramPointKind::Entry,
         }) => Ok(function_entry_state),
         ProgramPointSelector::Mark(name) => recorded_states.get(selector).ok_or_else(|| {
-            format!(
-                "unknown proof mark `{name}`; add `mark {name};` after the proof reaches that frontier"
-            )
+            recorded_states
+                .unavailable_point_refusal(selector)
+                .unwrap_or_else(|| format!(
+                    "unknown proof mark `{name}`; add `mark {name};` after the proof reaches that frontier"
+                ))
         }),
         ProgramPointSelector::ProgramPoint(point @ ProgramPointRef {
             region:
@@ -150,7 +152,7 @@ pub(in crate::surface) fn selected_program_state<'a>(
             ..
         }) => recorded_states.get(selector).ok_or_else(|| {
             recorded_states
-                .ambiguous_exit_refusal(selector)
+                .unavailable_point_refusal(selector)
                 .unwrap_or_else(|| format!(
                     "no symbolic state was recorded for `{}`; run `step()` across that statement before using it in `at(...)`",
                     describe_program_point_ref(point)
@@ -165,7 +167,7 @@ pub(in crate::surface) fn selected_program_state<'a>(
             let region = recorded_states.source_point(point)?;
             recorded_states.get(selector).ok_or_else(|| {
                 if let Some(refusal) = recorded_states
-                    .ambiguous_exit_refusal(&ProgramPointSelector::ProgramPoint(region.clone()))
+                    .unavailable_point_refusal(&ProgramPointSelector::ProgramPoint(region.clone()))
                 {
                     return refusal;
                 }

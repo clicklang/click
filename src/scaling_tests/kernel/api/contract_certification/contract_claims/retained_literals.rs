@@ -92,7 +92,7 @@ fn completion_literal_keys_keep_the_carrier_bits_and_complete_pointer_tag() {
     let key = |kind| {
         literal_completion_key(&returned(ProgramValue::PointerInteger(
             PointerIntegerValue {
-                numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::uint64_constant(7))),
+                numeric: Box::new(ProgramValue::uint64_literal(7)),
                 pointer: pointer.clone(),
                 kind,
             },

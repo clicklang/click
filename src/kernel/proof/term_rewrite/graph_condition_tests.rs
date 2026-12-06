@@ -128,7 +128,10 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     let source = KernelTerm::pointer_equal_raw([&a, &b].map(|word| {
         pointer
             .clone()
-            .with_address(Address::from_integer_address(word.clone()))
+            .with_address(
+                Address::from_integer_address(word.clone())
+                    .expect("test value reconstructs a numeric address"),
+            )
             .into_shared()
     }));
     let goal = Proposition::condition_is(

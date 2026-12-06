@@ -286,6 +286,12 @@ impl KernelTerm {
 
     /// Read only literal roots, including a selected native compatibility input.
     pub(in crate::kernel) fn machine_literal(&self) -> Option<KernelMachineLiteral> {
+        if let Some(producer) = self.written_machine_slot()
+            && producer.program_type() == ProgramType::UInt64
+        {
+            let operand = producer.retained_uint64_operand()?;
+            return MachineOperandView::Shared(&operand).written_literal();
+        }
         match self.node() {
             KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
             node if node.written_word_slot().is_some() => {
@@ -332,10 +338,19 @@ impl KernelTerm {
             MachineIntegerType::from_program_type(input.carrier())?;
             return Some(input.value());
         }
-        let PureFunctionArgument::Value(integer_c_value!(value)) = self.written_argument()? else {
+        if self
+            .written_machine_slot()
+            .is_some_and(|value| value.program_type() == ProgramType::UInt64)
+        {
+            return None;
+        }
+        let PureFunctionArgument::Value(value) = self.written_argument()? else {
             return None;
         };
-        Some(value)
+        match value.written_integer_operand()?.1 {
+            MachineOperandView::Old(word) => Some(word),
+            MachineOperandView::Shared(_) => None,
+        }
     }
 
     pub(crate) fn machine_if_shared(format: MachineIntegerType, arguments: [Self; 3]) -> Self {
@@ -902,7 +917,7 @@ impl KernelMachineLiteral {
     }
 
     /// An atomic literal output, preserving its written carrier exactly.
-    pub(crate) fn value_at(&self, format: MachineIntegerType) -> ProgramValue {
+    pub(crate) fn value_at(&self, format: MachineIntegerType) -> Option<ProgramValue> {
         wrap_exact(format, self.old_term())
     }
 
@@ -1123,10 +1138,10 @@ impl MachineCastSpelling {
 pub(in crate::kernel) fn wrap_exact(
     format: MachineIntegerType,
     term: OldMachineTerm,
-) -> ProgramValue {
+) -> Option<ProgramValue> {
     // value_from_term applies the word-format convention. This adapter must
     // preserve the payload exactly, including constants inside operations.
-    match format {
+    Some(match format {
         MachineIntegerType::Int8 => ProgramValue::Int8(term),
         MachineIntegerType::UInt8 => ProgramValue::UInt8(term),
         MachineIntegerType::Int16 => ProgramValue::Int16(term),
@@ -1134,10 +1149,12 @@ pub(in crate::kernel) fn wrap_exact(
         MachineIntegerType::Int32 => ProgramValue::Int32(term),
         MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
         MachineIntegerType::Int64 => ProgramValue::Int64(term),
-        MachineIntegerType::UInt64 => ProgramValue::UInt64(term),
+        MachineIntegerType::UInt64 => {
+            ProgramValue::UInt64(super::super::RetainedUInt64::from_exact_word(term)?)
+        }
         MachineIntegerType::Int128 => ProgramValue::Int128(term),
         MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-    }
+    })
 }
 
 impl KernelTermImport {
@@ -1680,13 +1697,16 @@ mod tests {
                 IntegerTerm::constant_i64(2).into(),
             )
             .into();
-            let source = PureFunctionArgument::Value(wrap_exact(
-                destination,
-                OldMachineTerm::IntegerToMachine {
-                    value: operand,
+            let source = PureFunctionArgument::Value(
+                wrap_exact(
                     destination,
-                },
-            ));
+                    OldMachineTerm::IntegerToMachine {
+                        value: operand,
+                        destination,
+                    },
+                )
+                .expect("written test value"),
+            );
             let common = KernelTermImport::default().argument(&source);
             assert!(
                 matches!(common.node(), KernelTermNode::IntegerToMachine { destination: actual, .. } if *actual == destination)
@@ -1765,7 +1785,9 @@ mod tests {
                     OldMachineTerm::var(Variable(991100)),
                     constant.clone(),
                 );
-                let source = PureFunctionArgument::Value(wrap_exact(format, bits));
+                let source = PureFunctionArgument::Value(
+                    wrap_exact(format, bits).expect("written test value"),
+                );
                 let common = KernelTermImport::default().argument(&source);
                 assert_eq!(common.ty(), &KernelType::Program(format.program_type()));
                 assert_eq!(common.children().len(), 2);
@@ -1806,10 +1828,10 @@ mod tests {
         for (spelling, source, destination) in casts {
             let constructor = |value| Old::legacy_cast(spelling, value);
             let operand = Old::var(Variable(991103));
-            let value = PureFunctionArgument::Value(wrap_exact(
-                destination,
-                constructor(Box::new(operand.clone())),
-            ));
+            let value = PureFunctionArgument::Value(
+                wrap_exact(destination, constructor(Box::new(operand.clone())))
+                    .expect("written test value"),
+            );
             let common = KernelTermImport::default().argument(&value);
             assert!(matches!(common.node(), KernelTermNode::MachineCast { .. }));
             assert_eq!(
@@ -1829,23 +1851,28 @@ mod tests {
                 value
             );
             assert_eq!(KernelTermImport::default().argument(&value), common);
-            let generic = PureFunctionArgument::Value(wrap_exact(
-                destination,
-                Old::Cast {
-                    spelling: MachineCastSpelling::Generic,
-                    from: source,
-                    to: destination,
-                    value: Box::new(operand),
-                },
-            ));
+            let generic = PureFunctionArgument::Value(
+                wrap_exact(
+                    destination,
+                    Old::Cast {
+                        spelling: MachineCastSpelling::Generic,
+                        from: source,
+                        to: destination,
+                        value: Box::new(operand),
+                    },
+                )
+                .expect("written test value"),
+            );
             assert_ne!(KernelTermImport::default().argument(&generic), common);
         }
     }
 
     #[test]
     fn machine_import_keeps_complete_pointer_integer_metadata() {
-        let value = ProgramValue::UInt64(OldMachineTerm::var(Variable(991101)))
-            .complete_word(Address::symbolic(Variable(991102)));
+        let value = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(991101)),
+        ))
+        .complete_word(Address::symbolic(Variable(991102)));
         let source = PureFunctionArgument::Value(value);
         let term = KernelTermImport::default().argument(&source);
         assert!(matches!(term.node(), KernelTermNode::NativeDescriptor(_)));
@@ -1854,12 +1881,14 @@ mod tests {
 
     #[test]
     fn machine_cast_bridge_keeps_source_and_destination_without_evaluation() {
-        let source = PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::Cast {
-            spelling: MachineCastSpelling::Generic,
-            from: MachineIntegerType::Int32,
-            to: MachineIntegerType::UInt64,
-            value: Box::new(OldMachineTerm::constant(u32::MAX)),
-        }));
+        let source = PureFunctionArgument::Value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::Cast {
+                spelling: MachineCastSpelling::Generic,
+                from: MachineIntegerType::Int32,
+                to: MachineIntegerType::UInt64,
+                value: Box::new(OldMachineTerm::constant(u32::MAX)),
+            }),
+        ));
         let term = KernelTermImport::default().argument(&source);
         assert_eq!(
             term.children()[0].ty(),
@@ -2105,7 +2134,9 @@ impl KernelTerm {
             // A literal can be observed through a different carrier. Lower
             // those conversions with the existing wrapper normalization.
             let value = convert_value(
-                source.value_from_term(self.retained_machine_leaf().expect("literal")),
+                source
+                    .value_from_term(self.retained_machine_leaf().expect("literal"))
+                    .expect("supported legacy literal carrier"),
                 destination,
             )
             .expect("integer conversion");

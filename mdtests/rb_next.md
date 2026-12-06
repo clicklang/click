@@ -98,12 +98,13 @@ frames down from a `Right` frame whose node is the entry node. `plug_successor`
 turns that, together with the result being the head of its own in-order list
 (`rb_inorder_first_at_leftmost`), into the adjacency claim.
 
-The proof names the entry context by matching the frame it has just folded;
-the arm's last binding, `above`, is the entry context, and the invariant is
-stated against `plug(above, RbTree::Node(entry_identity, ..))`. `c` is by then
-a child of the first frame, but a binder keeps naming the value it was bound
-to, so `old(c.model)` would name the same context
+The entry context has no spelling inside this loop. `old(c.model)` in a loop
+clause is read through the instance of that name the loop holds, and `c` is by
+then a child of the first frame
 ([`loop_invariant_old_model_of_an_instance_folded_into_a_parent.md`](loop_invariant_old_model_of_an_instance_folded_into_a_parent.md)).
+The proof therefore matches the frame it has just folded; the arm's last
+binding, `above`, is the entry context, and the invariant is stated against
+`plug(above, RbTree::Node(entry_identity, ..))`.
 
 Both walks assign the parameter `node` and then pass it to theorems, and the
 entry node is `old(node)` throughout. A theorem argument naming a pointer

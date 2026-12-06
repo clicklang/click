@@ -56,28 +56,10 @@ impl ResourceKey {
             .map(|argument| {
                 crate::instrumentation::record_deterministic_work(1);
                 if let crate::kernel::ResourceFieldValue::Program(value) = argument {
-                    let term = match value {
-                        ProgramValue::Int8(t)
-                        | ProgramValue::UInt8(t)
-                        | ProgramValue::Int16(t)
-                        | ProgramValue::UInt16(t)
-                        | ProgramValue::Int32(t)
-                        | ProgramValue::UInt32(t)
-                        | ProgramValue::Int64(t)
-                        | ProgramValue::UInt64(t)
-                        | ProgramValue::Int128(t)
-                        | ProgramValue::UInt128(t) => Some(t),
-                        _ => None,
-                    };
-                    if let Some(term) = term {
-                        let format = MachineIntegerType::from_program_type(value.program_type())
-                            .expect("integer argument");
+                    if let Some((format, operand)) = value.written_integer_operand() {
                         return ResourceArgumentKey::Machine(
                             format,
-                            ScalarOperandKey::for_format(
-                                format,
-                                crate::kernel::MachineOperandView::Old(term),
-                            ),
+                            ScalarOperandKey::for_format(format, operand),
                         );
                     }
                 }

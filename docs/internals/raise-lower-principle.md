@@ -67,7 +67,7 @@ For example, a C bit-field update such as `p->delta++` is one source statement.
 Its execution saves a value and may perform several byte stores. A proof can
 distinguish those operations through the statement's existing atomic region
 selectors. A diagnostic points to the written update and identifies the
-operation that failed. [Program regions and points](../reference/language/index.md#at)
+operation that failed. [Program regions and points](../reference/program-points.md#regions-and-selectors)
 
 Each atomic region is one transition: it reaches at most one new program
 point, its exit, from its entry. A region that changes memory in several steps
@@ -229,8 +229,9 @@ Review frontend and lowering changes against these checks.
   state names. A model-field value whose instance the state being read no
   longer holds is first read through the binder that names that instance:
   a binder keeps naming its value after an unfold, a consuming call or a
-  fold that takes it as a child, and the field read lowers through the
-  retired instance by identity (`ResourceContext::retired_instance`). A
+  fold that takes it as a child, and a bare field read in a proof clause
+  reads the retired instance by identity
+  (`ExecutionState::retired_resource_instance`). A
   value no binder names any more, and a resource instance, is named by the
   mint that introduced it, never by the first recorded state that held it:
   `old(...)` for a contract-entry mint, and otherwise `at(P, ...)` at the

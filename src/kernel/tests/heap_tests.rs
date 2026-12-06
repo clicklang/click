@@ -2725,6 +2725,10 @@ fn an_allocation_that_ends_the_program_on_failure_continues_only_on_success() {
 
 mod free_base_alias_tests;
 
+// Declared fixture values must stay outside the synthetic load-name range.
+const SIZE_T_TEST_COUNT: Variable = Variable(1 << 39);
+const SIZE_T_TEST_SECOND_COUNT: Variable = Variable((1 << 39) + 1);
+
 /// `p = malloc(n * 4)` with a `size_t` count `n`, under `facts`: its paths
 /// and, for its one pending outcome, the success state.
 fn size_t_heap_allocation(
@@ -2740,11 +2744,14 @@ fn size_t_heap_allocation_with_zeroed(
     facts: &[StoredConditionTerm],
     zeroed: bool,
 ) -> (Vec<StatementExecutionPath>, Option<ExecutionState>) {
-    let n = OldMachineTerm::var(Variable(1 << 40));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_local("p", ProgramValue::pointer(Address::null()))
-        .with_local("n", ProgramValue::UInt64(n));
+        .with_local(
+            "n",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(n)),
+        );
     let assumptions = facts
         .iter()
         .fold(PureFactContext::new(), |assumptions, fact| {
@@ -2792,7 +2799,7 @@ fn size_t_heap_allocation_with_zeroed(
 /// wide, counted in elements (`design/heap-allocation-sizes.md`, stage 2).
 #[test]
 fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
-    let n = OldMachineTerm::var(Variable(1 << 40));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation(&[
         StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
         StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
@@ -2824,7 +2831,7 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
 /// product the facts do not prove exact; neither is narrowed or wrapped.
 #[test]
 fn an_unbounded_size_t_element_count_is_refused() {
-    let n = OldMachineTerm::var(Variable(1 << 40));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     for facts in [
         vec![StoredConditionTerm::uint64_greater_than(
             n.clone(),
@@ -2853,7 +2860,7 @@ fn an_unbounded_size_t_element_count_is_refused() {
 /// 4-byte block, not `n` elements.
 #[test]
 fn a_wrapping_size_t_product_is_the_wrapped_block() {
-    let n = OldMachineTerm::var(Variable(1 << 40));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation(&[StoredConditionTerm::uint64_equal(
         n,
         OldMachineTerm::uint64_constant((1 << 62) + 1),
@@ -2874,7 +2881,7 @@ fn a_wrapping_size_t_product_is_the_wrapped_block() {
 /// (`design/heap-allocation-sizes.md`, stage 4).
 #[test]
 fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
-    let n = OldMachineTerm::var(Variable(1 << 40));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     let (_, success) = size_t_heap_allocation_with_zeroed(
         &[
             StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
@@ -2916,7 +2923,7 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
 /// a count with no upper bound.
 #[test]
 fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
-    let n = OldMachineTerm::var(Variable(1 << 40));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
     for facts in [
         vec![StoredConditionTerm::uint64_equal(
             n.clone(),
@@ -2946,8 +2953,8 @@ fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
 /// exact 64-bit size `m * 4u64` and a wide range.
 #[test]
 fn a_64_bit_block_reallocates_to_a_64_bit_size() {
-    let n = OldMachineTerm::var(Variable(1 << 40));
-    let m = OldMachineTerm::var(Variable((1 << 40) + 1));
+    let n = OldMachineTerm::var(SIZE_T_TEST_COUNT);
+    let m = OldMachineTerm::var(SIZE_T_TEST_SECOND_COUNT);
     let facts = [
         StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
         StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
@@ -2958,7 +2965,10 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     let allocated = allocated
         .expect("a bounded count allocates")
         .with_local("q", ProgramValue::pointer(Address::null()))
-        .with_local("m", ProgramValue::UInt64(m.clone()));
+        .with_local(
+            "m",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(m.clone())),
+        );
     let local_native_output_2693 = allocated.locals().get_native("p");
     let Some(ProgramValue::Pointer(old_pointer)) = local_native_output_2693.as_deref() else {
         panic!("malloc should assign a pointer");

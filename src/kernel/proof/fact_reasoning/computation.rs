@@ -2111,7 +2111,8 @@ mod tests {
 
         let wide = OldMachineTerm::literal_word(MachineIntegerType::UInt64, 1u128 << 63);
         assert!(is_constructor_payload_literal(
-            &ProgramValue::UInt64(wide.clone()).into()
+            &ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(wide.clone()))
+                .into()
         ));
         assert!(!is_constructor_payload_literal(
             &ProgramValue::Int64(wide).into()
@@ -2120,9 +2121,7 @@ mod tests {
         assert!(is_constructor_payload_literal(
             &ProgramValue::UInt128(full.clone()).into()
         ));
-        assert!(!is_constructor_payload_literal(
-            &ProgramValue::UInt64(full).into()
-        ));
+        assert!(crate::kernel::RetainedUInt64::from_exact_word(full).is_none());
     }
 
     #[test]

@@ -9815,6 +9815,12 @@ impl Parser {
             &self.global_arrays,
             &static_locals,
             &static_arrays,
+            crate::languages::interface::StorageAggregates {
+                globals: &self.global_aggregates,
+                global_arrays: &self.global_aggregate_arrays,
+                statics: &self.static_aggregates,
+                static_arrays: &self.static_aggregate_arrays,
+            },
         ));
         let local_struct_pointers = std::mem::take(&mut self.local_struct_pointers)
             .into_iter()

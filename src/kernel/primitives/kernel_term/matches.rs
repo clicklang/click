@@ -752,7 +752,9 @@ mod tests {
                     arms: vec![AlgebraicBitvectorMatchArm {
                         variant: "Arm".into(),
                         bindings: vec![AlgebraicValue::Program(
-                            format.value_from_term(OldMachineTerm::var(variable)),
+                            format
+                                .value_from_term(OldMachineTerm::var(variable))
+                                .expect("test value admits its written operand"),
                         )],
                         binding_names: names(),
                         body: written,
@@ -761,8 +763,11 @@ mod tests {
             }
             let machine_outputs = KernelTermExport::machine_export_count();
             let arm_outputs = KernelMatch::scalar_output_count();
-            let stored =
-                crate::kernel::RetainedProgramValue::from(format.value_from_term(written.clone()));
+            let stored = crate::kernel::RetainedProgramValue::from(
+                format
+                    .value_from_term(written.clone())
+                    .expect("written test value"),
+            );
             let imported = KernelTermImport::for_exact_field_inputs().machine(format, &written);
             let roots = [&imported, stored.root().expect("retained program value")];
             for root in roots {

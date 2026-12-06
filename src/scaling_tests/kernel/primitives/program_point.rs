@@ -114,8 +114,11 @@ fn sealed_batch_read_lookup_ignores_the_number_of_effects() {
         assert_eq!(older.read_version_id(), written.program_point_id());
         assert_eq!(newer.read_version_id(), sealed.program_point_id());
         assert_eq!(
-            newer.indexed_integer_store_bits(),
-            Some(OldMachineTerm::constant(1))
+            newer
+                .indexed_integer_store_value()
+                .and_then(|value| value.written_integer_constant(MachineIntegerType::Int32))
+                .map(|constant| constant.bits()),
+            Some(1)
         );
         samples.push((count, seal_work, read_work));
     }
@@ -499,7 +502,7 @@ fn assert_opaque_integer_call_output(ty: ProgramType) {
         entry.program_point_id(),
         "an initialized local call output preserves the caller array version"
     );
-    assert!(version.indexed_integer_store_bits().is_none());
+    assert!(version.indexed_integer_store_value().is_none());
     assert!(returned.memory().known_value(&output).is_none());
     // The output identifies one integer cell, even when another type uses
     // the same load-kind carrier.

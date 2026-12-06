@@ -45,8 +45,19 @@ impl<'a> PredicateWord<'a> {
                     if node.exact_written_call_key().is_some() {
                         return Some(Self::Root(root));
                     }
-                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
-                        return Some(Self::Count(application));
+                    match node.written_word_slot() {
+                        Some(WrittenWordSlot::Count(application, _)) => {
+                            return Some(Self::Count(application));
+                        }
+                        Some(WrittenWordSlot::Compound(compound))
+                            if matches!(
+                                compound.parts().first(),
+                                Some(WrittenCompoundPart::Match(..))
+                            ) =>
+                        {
+                            return Some(Self::Match(root));
+                        }
+                        _ => {}
                     }
                 }
             }

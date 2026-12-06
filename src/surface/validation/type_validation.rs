@@ -4091,6 +4091,24 @@ pub(super) fn infer_contract_expression_type(
         )),
         SyntaxTerm::MemoryLoad { value_type, .. } => Ok((*value_type != ProgramType::Void)
             .then(|| generics::interface_type_from_program_type(*value_type))),
+        // A cast of an operand with no C form, such as a recorded call
+        // result, has no C operand to check here. A scalar cast has its
+        // target's type; a pointer cast's operand checks need a C operand.
+        SyntaxTerm::CUnary {
+            operand,
+            lowered: ProgramExpression::Cast { target_type, .. },
+        } if crate::surface::lowering::contract_expression_as_program_expression(operand)
+            .is_none() =>
+        {
+            if target_type.is_pointer() {
+                return Err(ClickError::new(format!(
+                    "a pointer cast in {context} checks its operand as a C expression, and `{}` has none",
+                    crate::surface::diagnostics::describe_contract_expression(operand)
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+            Ok(interface_type_from_program_type(target_type))
+        }
         SyntaxTerm::QualifiedC {
             lowered: expression,
             ..

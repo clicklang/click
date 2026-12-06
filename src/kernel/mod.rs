@@ -369,6 +369,7 @@ pub struct VerificationSessionState {
     conjunctions: resource_conjunction::Registry,
     required_constructions: spec::required_constructions::RequiredConstructionsState,
     opening_witnesses: u64,
+    witness_floor: u64,
     mints: u64,
 }
 
@@ -436,6 +437,7 @@ impl VerificationSession {
             primitives::clear_shared_machine_variable_cache();
             reasoning::order_reasoning::clear_fold_affine_bases();
             quantifiers::reset_opening_witnesses(0);
+            quantifiers::reset_witness_floor(0);
             model_fields::reset_mints(0);
             reasoning::clear_memory_lacks_variable();
             VERIFICATION_SESSION_GENERATION
@@ -490,6 +492,7 @@ impl VerificationSession {
             conjunctions: resource_conjunction::capture(),
             required_constructions: spec::required_constructions::capture_required_constructions(),
             opening_witnesses: quantifiers::opening_witness_count(),
+            witness_floor: quantifiers::witness_floor(),
             mints: model_fields::mint_count(),
         }
     }
@@ -545,6 +548,7 @@ fn install_session_tables(state: &VerificationSessionState) {
     eval::restore_load_variable_registry(&state.loads);
     primitives::restore_block_registries(&state.blocks);
     quantifiers::reset_opening_witnesses(state.opening_witnesses);
+    quantifiers::reset_witness_floor(state.witness_floor);
     model_fields::reset_mints(state.mints);
     reasoning::clear_memory_lacks_variable();
     eval::clear_load_canonicalization_caches();

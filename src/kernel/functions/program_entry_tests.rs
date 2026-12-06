@@ -329,7 +329,7 @@ fn zero_element(element_type: ProgramType) -> ProgramValue {
         ProgramType::UInt16 => uint16(0),
         ProgramType::UInt32 => uint32(0),
         ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::int64_constant(0)),
-        ProgramType::UInt64 => ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+        ProgramType::UInt64 => ProgramValue::uint64_literal(0),
         pointer => ProgramValue::typed_pointer(Address::null(), pointer),
     }
 }

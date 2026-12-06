@@ -469,42 +469,27 @@ pub(in crate::kernel) fn program_values_definitely_distinct(
     left: &ProgramValue,
     right: &ProgramValue,
 ) -> bool {
-    fn constant(bits: &OldMachineTerm) -> Option<u64> {
-        match bits {
-            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                Some(u64::from(constant_u32(*value)))
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                Some(constant_i64(*value) as u64)
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                Some(constant_u64(*value))
-            }
-            _ => None,
-        }
+    let (Some((format, left)), Some((other_format, right))) = (
+        left.written_integer_operand(),
+        right.written_integer_operand(),
+    ) else {
+        return false;
+    };
+    if format != other_format || format.format().bits() > 64 {
+        return false;
     }
-
-    match (left, right) {
-        (ProgramValue::Int8(left), ProgramValue::Int8(right)) => {
-            matches!((constant(left), constant(right)), (Some(left), Some(right)) if left != right)
-        }
-        (ProgramValue::Int16(left), ProgramValue::Int16(right))
-        | (ProgramValue::Int32(left), ProgramValue::Int32(right))
-        | (ProgramValue::UInt8(left), ProgramValue::UInt8(right))
-        | (ProgramValue::UInt16(left), ProgramValue::UInt16(right))
-        | (ProgramValue::UInt32(left), ProgramValue::UInt32(right))
-        | (ProgramValue::Int64(left), ProgramValue::Int64(right))
-        | (ProgramValue::UInt64(left), ProgramValue::UInt64(right)) => {
-            matches!((constant(left), constant(right)), (Some(left), Some(right)) if left != right)
-        }
-        _ => false,
-    }
+    let constant = |word: crate::kernel::MachineOperandView<'_>| match word
+        .written_literal_bits()?
+    {
+        (
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            bits,
+        ) => Some(u64::from(constant_u32(bits))),
+        (crate::kernel::MachineIntegerType::Int64, bits) => Some(constant_i64(bits) as u64),
+        (crate::kernel::MachineIntegerType::UInt64, bits) => Some(constant_u64(bits)),
+        _ => None,
+    };
+    matches!((constant(left), constant(right)), (Some(left), Some(right)) if left != right)
 }
 
 /// The element index a byte offset names, *modulo `2^32`*.

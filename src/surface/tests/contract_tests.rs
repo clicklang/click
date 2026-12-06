@@ -3527,6 +3527,40 @@ fn an_existential_range_guard_is_owed_once_when_lowered_again() {
     }
 }
 
+/// A field of a call's prepared parameter object, a constant number of bytes
+/// in, raises from the object's introduction: after `first(q)` the fact about
+/// `p.b` is `load<uint32>(byte_offset(region(5).parameter(p), 4)) == 2`, which
+/// reads no state and lowers back to itself. The raiser used to spell only the
+/// object's first byte this way and wrapped any other field in `old(...)`,
+/// which reads the parameter object at function entry, before it exists.
+#[test]
+fn a_prepared_parameter_field_raises_without_old() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_by_value_struct_argument_is_spelled_by_its_call_parameter.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let fields = lines
+        .iter()
+        .filter(|line| line.contains("byte_offset(region(5).parameter(p), 4)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !fields.is_empty(),
+        "the parameter field fact is audited: {lines:#?}"
+    );
+    for line in &fields {
+        assert!(
+            line.starts_with("same\t") && !line.contains("old("),
+            "the parameter field round-trips without old(): {line}"
+        );
+    }
+}
+
 /// One exact member's function-entry count raises with every argument of the
 /// member: after `population_member_count_zero`, the fact
 /// `old(count(item(pool, object))) == 0` round-trips. The raiser used to
@@ -3554,6 +3588,75 @@ fn a_member_entry_count_raises_with_its_arguments() {
         assert!(
             line.starts_with("same\t"),
             "the member count round-trips: {line}"
+        );
+    }
+}
+
+/// A generic predicate's instance raises by its source name, as a generic
+/// function call does: unfolding `same(value, value)` holds
+/// `same::<int32>(value, value)`, which raises as `same(value, value)` and
+/// lowers back. The raiser used to spell the instance name, which Surface
+/// cannot parse ("unknown predicate `same::<int32>`").
+#[test]
+fn a_generic_predicate_instance_raises_by_its_source_name() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/algebraic_generic_functions.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let instances = lines
+        .iter()
+        .filter(|line| line.contains("same::<int32>(value, value)"))
+        .collect::<Vec<_>>();
+    assert!(
+        !instances.is_empty(),
+        "the predicate instance is audited: {lines:#?}"
+    );
+    for line in &instances {
+        let raised = line.split('\t').nth(7).unwrap_or_default();
+        assert!(
+            line.starts_with("same\t")
+                && raised.contains("same(value, value)")
+                && !raised.contains("::<"),
+            "the predicate instance round-trips by its source name: {line}"
+        );
+    }
+}
+
+/// A `match` after a loop issues case binders the loop body's matches never
+/// issued. The body's own `match` named the list it walked `identity` and
+/// `rest`; the loop's exit state still carries that list as `t.model`. The
+/// post-loop match used to reissue the body's binder for the pattern's
+/// `identity`, so the exit model raised as `identity` and could not lower
+/// back -- and a proof could equate the two.
+#[test]
+fn a_loop_exit_model_does_not_raise_as_a_later_case_binder() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/do_while_rejects_wrong_output_model.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        let _ = verify_c_sources(&source, &programs);
+    });
+    let empty_checks = lines
+        .iter()
+        .filter(|line| line.contains("Chain::Empty"))
+        .collect::<Vec<_>>();
+    assert!(
+        !empty_checks.is_empty(),
+        "the exit model's case facts are audited: {lines:#?}"
+    );
+    for line in &lines {
+        let raised = line.split('\t').nth(7).unwrap_or_default();
+        assert!(
+            !line.starts_with("unlowered\t") && !raised.contains("identity == Chain"),
+            "the exit model is not spelled as the pattern's `identity`: {line}"
         );
     }
 }

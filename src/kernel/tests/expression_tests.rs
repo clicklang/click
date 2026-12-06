@@ -207,7 +207,10 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
             ProgramValue::Int64(value.clone()),
             vec![lower, signed_upper],
         ),
-        (ProgramValue::UInt64(value.clone()), vec![unsigned_upper]),
+        (
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value.clone())),
+            vec![unsigned_upper],
+        ),
     ] {
         for provided in 0..=bounds.len() {
             let mut assumptions = PureFactContext::new();
@@ -299,7 +302,7 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
         u64::MAX,
     ] {
         let mut obligations = Vec::new();
-        let input = ProgramValue::UInt64(OldMachineTerm::uint64_constant(value));
+        let input = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(value));
         assert_eq!(
             convert(input.clone(), IntegerConversion::Modular, &mut obligations),
             Some(int32(value as u32))
@@ -1446,7 +1449,9 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                     let count_term = OldMachineTerm::var(count_variable);
                     let (count_value, count_type, count_fact) = if unsigned_count {
                         (
-                            ProgramValue::UInt64(count_term.clone()),
+                            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                                count_term.clone(),
+                            )),
                             ProgramType::UInt64,
                             StoredConditionTerm::uint64_equal(
                                 count_term.clone(),
@@ -1934,7 +1939,7 @@ fn pointer_values_preserve_their_exact_c_types_without_changing_address_identity
 fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() {
     let word = OldMachineTerm::var(Variable(4242));
     for value in [
-        ProgramValue::UInt64(word.clone()),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
         ProgramValue::Int64(word.clone()),
     ] {
         for known_value in [None, Some(0), Some(4)] {
@@ -2877,7 +2882,10 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
     let base = Address::new("bytes".into(), AddressOffset::constant(0));
     let mut state = ExecutionState::new()
         .with_local("array", ProgramValue::pointer(base.clone()))
-        .with_local("index", ProgramValue::UInt64(index.clone()))
+        .with_local(
+            "index",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(index.clone())),
+        )
         .with_memory(SymbolicMemory::new().with_block("bytes", 8));
     state.locals.set_typed(
         "array",
@@ -2886,7 +2894,7 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
     );
     state.locals.set_typed(
         "index",
-        ProgramValue::UInt64(index.clone()),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(index.clone())),
         ProgramType::UInt64,
     );
     let expression = crate::kernel::program_expression::add(
@@ -4748,7 +4756,9 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
         ProgramValue::Int32(OldMachineTerm::var(Variable(983_101))),
         crate::kernel::uint32(OldMachineTerm::var(Variable(983_102))),
         ProgramValue::Int64(OldMachineTerm::var(Variable(983_103))),
-        ProgramValue::UInt64(OldMachineTerm::var(Variable(983_104))),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(983_104)),
+        )),
         ProgramValue::Int128(OldMachineTerm::var(Variable(983_105))),
         ProgramValue::UInt128(OldMachineTerm::var(Variable(983_106))),
     ]
@@ -4779,8 +4789,8 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
             };
             assert!(
                 matches!(
-                    value,
-                    crate::kernel::integer_c_value!(OldMachineTerm::Cast {
+                    crate::kernel::spec::program_value_bitvector_term(value),
+                    Some(OldMachineTerm::Cast {
                         spelling: MachineCastSpelling::Generic,
                         ..
                     })
@@ -5098,7 +5108,7 @@ fn array_index_conversion_is_independent_of_bounds() {
     for index in [
         ProgramValue::Int32(i.clone()),
         ProgramValue::UInt32(i.clone()),
-        ProgramValue::UInt64(i.clone()),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(i.clone())),
     ] {
         let expression = SpecExpression::PointerOffset {
             pointer: Box::new(SpecExpression::ProgramExpression(ProgramExpression::value(
@@ -5239,12 +5249,15 @@ fn tag_clearing_lowering_keeps_the_written_word_under_bounds() {
         OldMachineTerm::uint64_add(word, OldMachineTerm::uint64_constant(1)),
     ] {
         let leaf = |term| {
-            SpecExpression::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(term)))
+            SpecExpression::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(term),
+            )))
         };
         let expression =
             SpecExpression::BitwiseAnd(Box::new(leaf(inner.clone())), Box::new(leaf(mask.clone())));
-        let expected =
-            ProgramValue::UInt64(OldMachineTerm::uint64_bitwise_and(inner, mask.clone()));
+        let expected = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::uint64_bitwise_and(inner, mask.clone()),
+        ));
         for facts in [&PureFactContext::new(), &bounded] {
             let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
                 &ExecutionState::new(),

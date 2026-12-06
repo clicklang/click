@@ -1714,15 +1714,20 @@ fn function_claim_holds_on_prepared_path(
             let (Some(post_state), Some(post_resources)) = (post_state, post_resources) else {
                 return true;
             };
-            let ensure = match (claim.target(), outcome) {
+            // The registered predicate identity is the unfolding lowered
+            // from this clause; exceptional postconditions register none.
+            let (ensure, registered_identity) = match (claim.target(), outcome) {
                 (
                     FunctionContractClaimTarget::EnsureProposition(index),
                     FunctionOutcome::Return { .. },
-                ) => function.contract_ensures().get(*index),
+                ) => (
+                    function.contract_ensures().get(*index),
+                    function.ensure_unfolding(*index),
+                ),
                 (
                     FunctionContractClaimTarget::ExceptionalEnsureProposition(index),
                     FunctionOutcome::Throw { .. },
-                ) => function.exceptional_ensures().get(*index),
+                ) => (function.exceptional_ensures().get(*index), None),
                 (FunctionContractClaimTarget::EnsureProposition(_), _)
                 | (FunctionContractClaimTarget::ExceptionalEnsureProposition(_), _) => {
                     return true;
@@ -1867,34 +1872,30 @@ fn function_claim_holds_on_prepared_path(
             if claim_completion_certifies() {
                 return true;
             }
-            let registered_predicate_ensure_holds = function
-                .predicate_unfoldings()
-                .iter()
-                .filter(|unfolding| unfolding.body() == ensure)
-                .any(|unfolding| {
-                    let Some((predicate, predicate_obligations, _, _)) =
-                        instantiate_contract_predicate_unfolding_with_obligations(
+            let registered_predicate_ensure_holds = registered_identity.is_some_and(|unfolding| {
+                let Some((predicate, predicate_obligations, _, _)) =
+                    instantiate_contract_predicate_unfolding_with_obligations(
+                        post_state,
+                        Some(entry_state),
+                        unfolding,
+                        assumptions,
+                        &mut budget,
+                    )
+                else {
+                    return false;
+                };
+                predicate_obligations.iter().all(|obligation| {
+                    assumptions.proves_exact(obligation)
+                        || contract_endpoints_certify_loadability(
+                            entry_state,
+                            entry_resources,
                             post_state,
-                            Some(entry_state),
-                            unfolding,
+                            post_resources,
+                            obligation,
                             assumptions,
-                            &mut budget,
                         )
-                    else {
-                        return false;
-                    };
-                    predicate_obligations.iter().all(|obligation| {
-                        assumptions.proves_exact(obligation)
-                            || contract_endpoints_certify_loadability(
-                                entry_state,
-                                entry_resources,
-                                post_state,
-                                post_resources,
-                                obligation,
-                                assumptions,
-                            )
-                    }) && assumptions.proves_exact(&predicate)
-                });
+                }) && assumptions.proves_exact(&predicate)
+            });
             if registered_predicate_ensure_holds {
                 return true;
             }
@@ -2351,9 +2352,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
             .get(contract_index)
             .ok_or(EnsureGoalRefusal::MissingClause(contract_index))?;
         let ensure = function
-            .predicate_unfoldings()
-            .iter()
-            .find(|unfolding| unfolding.body() == ensure)
+            .ensure_unfolding(contract_index)
             .map_or(ensure, PredicateUnfolding::predicate);
         let lowering_assumptions = assumptions
             .clone()
@@ -2727,7 +2726,12 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
                 {
                     // Retagged words follow the execution carrier's existing
                     // 32-bit and narrow constant conventions.
-                    native_literal_completion_key(&carrier.value_from_term(literal.old_term()))?
+                    let written = literal
+                        .old_term()
+                        .in_format32(carrier)
+                        .in_narrow_format(carrier);
+                    let (format, bits) = written.written_literal_bits()?;
+                    CompletionLiteral::Word(carrier.program_type(), format, bits)
                 } else {
                     CompletionLiteral::Word(carrier.program_type(), format, bits)
                 }
@@ -2755,7 +2759,17 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
 }
 
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
-    let term = match value.numeric_value() {
+    let numeric = value.numeric_value();
+    let (format, bits) = match numeric {
+        ProgramValue::UInt64(_) => {
+            let (_, word) = numeric.written_integer_operand()?;
+            if matches!(word, crate::kernel::MachineOperandView::Old(term)
+                if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
+            {
+                return None;
+            }
+            word.written_literal_bits()?
+        }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
         ProgramValue::Bool(term)
@@ -2766,17 +2780,17 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => term,
+        | ProgramValue::Float64(term) => {
+            let OldMachineTerm::RetainedLiteral(_) = term else {
+                return None;
+            };
+            term.written_literal_bits()?
+        }
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
     };
-    let OldMachineTerm::RetainedLiteral(_) = term else {
-        return None;
-    };
-    let (format, bits) = term.written_literal_bits()?;
     if matches!(value, ProgramValue::PointerInteger(_)) {
         Some(CompletionLiteral::PointerInteger(
             ProgramStorageKey::native(value),
@@ -3258,6 +3272,7 @@ mod materialized_function_load_tests {
                 &value,
                 &format
                     .value_from_term(OldMachineTerm::literal_word(format, 3))
+                    .expect("written test value")
                     .into(),
                 &facts
             ));

@@ -614,7 +614,11 @@ fn evaluate_binary_paths(
                     },
                 );
                 if let Some(operands) = operands {
-                    paths.extend(c_shift_paths(op, operands, facts, obligations, assumptions));
+                    paths.extend(
+                        c_shift_paths(op, operands, facts, obligations, assumptions)
+                            .into_iter()
+                            .map(|path| path.map_value(ExecutionValue::from)),
+                    );
                 } else {
                     let apply = if op == Op::ShiftLeft {
                         apply_program_shift_left
@@ -901,6 +905,45 @@ fn evaluate_binary_paths(
             } else {
                 None
             };
+            if op == Op::Add
+                && let Some((width, operands)) = &pointer_arithmetic
+                && let Some((pointer, offset)) =
+                    [(&left_value, &right_value), (&right_value, &left_value)]
+                        .into_iter()
+                        .find_map(|(pointer, index)| {
+                            let (MachineIntegerType::UInt64, MachineOperandView::Shared(root)) =
+                                index.machine()?
+                            else {
+                                return None;
+                            };
+                            // A complete pointer word must use its provenance-aware path.
+                            if index.is_pointer_integer() || !root.has_machine_reads() {
+                                return None;
+                            }
+                            Some((
+                                pointer.pointer()?.clone(),
+                                MachineOperandView::Shared(root)
+                                    .try_written_predicate_operand()
+                                    .ok()?
+                                    .into_owned(),
+                            ))
+                        })
+            {
+                paths.extend(
+                    super::operators::pointer_add_unsigned_word_paths(
+                        state,
+                        pointer,
+                        offset,
+                        *width,
+                        facts,
+                        obligations,
+                        assumptions,
+                    )
+                    .into_iter()
+                    .map(|path| retain_pointer_arithmetic_path(path, op, *width, operands)),
+                );
+                continue;
+            }
             // Full ProgramValue payloads cross this boundary, including pointer
             // provenance and qualifications. No numeric projection is used.
             let left_value = left_value.clone().into_native();
@@ -1167,13 +1210,13 @@ pub(super) fn float_negate_paths(
     Ok(paths)
 }
 
-fn c_shift_paths(
+pub(super) fn c_shift_paths(
     op: Op,
     operands: crate::kernel::spec::ShiftOperands,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-) -> Vec<ExecutionValuePath> {
+) -> Vec<ExpressionPath<KernelTerm>> {
     use super::operators::{
         signed_shift_fits_from_bounds, signed_shift_result_path, split_on_undefined_behavior,
     };
@@ -1187,8 +1230,8 @@ fn c_shift_paths(
             assumptions,
             |facts, obligations| {
                 if op != Op::ShiftLeft || !operands.format.format().is_signed() {
-                    return vec![ExecutionValuePath {
-                        outcome: ExpressionOutcome::Value(operands.execution_result(op).into()),
+                    return vec![ExpressionPath {
+                        outcome: ExpressionOutcome::Value(operands.execution_result(op)),
                         facts,
                         obligations,
                     }];
@@ -1214,7 +1257,7 @@ fn c_shift_paths(
                             operands.program_signed_result_fits()
                         };
                         signed_shift_result_path(fits, facts, obligations, assumptions, || {
-                            operands.execution_result(op).into()
+                            operands.execution_result(op)
                         })
                     },
                 )
@@ -1564,7 +1607,8 @@ mod tests {
                             ProgramValue::PointerInteger(record)
                         )), ..
                     }] if record.kind.is_unchanged_word()
-                        && matches!(record.numeric.as_ref(), ProgramValue::UInt64(OldMachineTerm::AlgebraicMatch { .. }))
+                        && matches!(record.numeric.as_ref(), ProgramValue::UInt64(word)
+                            if matches!(word.operand_root().node(), KernelTermNode::Match(_)))
                 ));
             }
         }
@@ -2074,8 +2118,9 @@ mod tests {
             panic!("index value");
         };
         let index_root = index_value.shared().unwrap();
-        let wide =
-            ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(1023002))));
+        let wide = ProgramExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(1023002))),
+        ));
         let expressions = vec![
             ProgramExpression::Add(Box::new(pointer.clone()), Box::new(index.clone())),
             ProgramExpression::Add(Box::new(index), Box::new(pointer.clone())),
@@ -2528,11 +2573,15 @@ mod tests {
             let bits = format.format().mask();
             for (value, expected) in [
                 (
-                    format.value_from_term(OldMachineTerm::literal_word(format, bits)),
+                    format
+                        .value_from_term(OldMachineTerm::literal_word(format, bits))
+                        .expect("written test value"),
                     WrittenMachineLeaf::Literal(format, bits),
                 ),
                 (
-                    format.value_from_term(OldMachineTerm::var(variable)),
+                    format
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .expect("written test value"),
                     WrittenMachineLeaf::Variable(variable),
                 ),
             ] {
@@ -2566,7 +2615,9 @@ mod tests {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let wrap = |term| match format {
                 MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
-                MachineIntegerType::UInt64 => ProgramValue::UInt64(term),
+                MachineIntegerType::UInt64 => {
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
+                }
                 _ => unreachable!(),
             };
             let constant = |n| {
@@ -2678,7 +2729,9 @@ mod tests {
         use MachineIntegerType::*;
         let _session = crate::kernel::VerificationSession::enter();
         for format in [Int8, UInt16, Int32, UInt32, Int64, UInt64] {
-            let value = format.value_from_term(OldMachineTerm::var(Variable(991109)));
+            let value = format
+                .value_from_term(OldMachineTerm::var(Variable(991109)))
+                .expect("written test value");
             let expression =
                 ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(value.clone())));
             let expected = apply_program_bitwise_not(value, ExecutionFacts::new(), vec![]);
@@ -3053,14 +3106,12 @@ mod tests {
             .clone()
             .assume_condition_field(upper.clone(), true);
         let upper_only = empty.clone().assume_condition_field(upper, true);
-        let left = ProgramValue::UInt64(OldMachineTerm::uint64_bitwise_or(
-            word.clone(),
-            OldMachineTerm::uint64_from_int32(tag),
+        let left = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::uint64_bitwise_or(word.clone(), OldMachineTerm::uint64_from_int32(tag)),
         ));
-        let right = ProgramValue::UInt64(OldMachineTerm::uint64_constant(!3));
-        let added = ProgramValue::UInt64(OldMachineTerm::uint64_add(
-            word.clone(),
-            OldMachineTerm::uint64_constant(1),
+        let right = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(!3));
+        let added = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::uint64_add(word.clone(), OldMachineTerm::uint64_constant(1)),
         ));
         let clear = empty.clone().assume_condition_field(
             StoredConditionTerm::uint64_equal(
@@ -3151,7 +3202,7 @@ mod tests {
                 )),
                 ProgramValue::Int32(OldMachineTerm::constant(3)).into(),
                 ProgramValue::Int32(OldMachineTerm::uint32_constant(3)).into(),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)).into(),
+                ProgramValue::uint64_literal(3).into(),
             ] {
                 let expression = narrow_expression(
                     ProgramExpression::BitwiseNot(Box::new(ProgramExpression::Value(value.into()))),
@@ -3196,10 +3247,13 @@ mod tests {
             (T::Int32, T::UInt32, T::UInt32),
         ] {
             let a = ProgramExpression::value(
-                left.value_from_term(OldMachineTerm::var(Variable(998380))),
+                left.value_from_term(OldMachineTerm::var(Variable(998380)))
+                    .expect("written test value"),
             );
             let b = ProgramExpression::value(
-                right.value_from_term(OldMachineTerm::var(Variable(998381))),
+                right
+                    .value_from_term(OldMachineTerm::var(Variable(998381)))
+                    .expect("written test value"),
             );
             for build in [
                 ProgramExpression::Add,
@@ -3304,7 +3358,11 @@ mod tests {
                 )
             };
             let variable = |id| {
-                ProgramExpression::value(format.value_from_term(OldMachineTerm::var(Variable(id))))
+                ProgramExpression::value(
+                    format
+                        .value_from_term(OldMachineTerm::var(Variable(id)))
+                        .expect("written test value"),
+                )
             };
             let bits = format.format().bits();
             for (left, right) in [
@@ -3345,7 +3403,9 @@ mod tests {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
         let variable = |format: MachineIntegerType, id| {
-            format.value_from_term(OldMachineTerm::var(Variable(id)))
+            format
+                .value_from_term(OldMachineTerm::var(Variable(id)))
+                .expect("written test value")
         };
         for left in [
             variable(T::Int32, 998350),
@@ -3357,7 +3417,7 @@ mod tests {
             for right in [
                 variable(T::Int64, 998352),
                 variable(T::UInt32, 998353),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1 << 32)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(1 << 32)),
                 ProgramValue::Int32(OldMachineTerm::constant(u32::MAX)),
                 ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
             ] {
@@ -3401,13 +3461,15 @@ mod tests {
             Variable(998326),
         );
         for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
-            let narrow = format.value_from_term(OldMachineTerm::narrow_constant(format, 0x81));
+            let narrow = format
+                .value_from_term(OldMachineTerm::narrow_constant(format, 0x81))
+                .expect("written test value");
             for right in [
                 ExecutionValue::Shared(count.clone()),
                 ProgramValue::Int32(OldMachineTerm::constant(1)).into(),
                 ProgramValue::UInt32(OldMachineTerm::uint32_constant(format.format().bits()))
                     .into(),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)).into(),
+                ProgramValue::uint64_literal(1).into(),
                 narrow.clone().into(),
             ] {
                 let variable_count = right.shared() == Some(&count);
@@ -3463,7 +3525,9 @@ mod tests {
             MachineIntegerType::UInt64,
         ] {
             let left = ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::var(Variable(998300))),
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(998300)))
+                    .expect("written test value"),
             );
             for count in [-1i32, 0, 1, 7, 8, 16, 32, 64] {
                 let right = ProgramExpression::value(ProgramValue::Int32(
@@ -3507,15 +3571,19 @@ mod tests {
             MachineIntegerType::UInt16,
         ] {
             for right in [
-                format.value_from_term(OldMachineTerm::var(Variable(998301))),
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(998301)))
+                    .expect("written test value"),
                 ProgramValue::Int32(OldMachineTerm::constant(3)),
                 ProgramValue::Int32(OldMachineTerm::constant(70000)),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)),
+                ProgramValue::uint64_literal(3),
             ] {
                 let expression = narrow_expression(
                     ProgramExpression::Add(
                         Box::new(ProgramExpression::value(
-                            format.value_from_term(OldMachineTerm::var(Variable(998300))),
+                            format
+                                .value_from_term(OldMachineTerm::var(Variable(998300)))
+                                .expect("written test value"),
                         )),
                         Box::new(ProgramExpression::value(right)),
                     ),
@@ -3584,7 +3652,12 @@ mod tests {
         } else {
             OldMachineTerm::uint32_constant(0)
         };
-        ExecutionState::new().with_local("received", format.value_from_term(zero))
+        ExecutionState::new().with_local(
+            "received",
+            format
+                .value_from_term(zero)
+                .expect("test value admits its written operand"),
+        )
     }
 
     fn complete_machine_handoff_program(
@@ -3605,7 +3678,9 @@ mod tests {
         };
         let multiply = ProgramExpression::Multiply(
             Box::new(crate::kernel::program_expression::variable("held")),
-            Box::new(ProgramExpression::value(format.value_from_term(three))),
+            Box::new(ProgramExpression::value(
+                format.value_from_term(three).expect("written test value"),
+            )),
         );
         let expression = if rust {
             narrow_expression(multiply, program_type)
@@ -3639,7 +3714,9 @@ mod tests {
             0,
             "machine_handoff",
             vec![ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::var(Variable(998341))),
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(998341)))
+                    .expect("written test value"),
             )],
         );
         if !rust && let ProgramStatement::CallResult { result_type, .. } = &mut call {
@@ -4056,7 +4133,7 @@ mod tests {
                     ))
                     .unwrap(),
             ] {
-                let input = source.value_from_term(word);
+                let input = source.value_from_term(word).expect("written test value");
                 for destination in formats {
                     for mode in [
                         IntegerCastMode::Modulo,

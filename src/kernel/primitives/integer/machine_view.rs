@@ -1009,8 +1009,10 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 node => {
-                    if let Some(WrittenWordSlot::Count(application, _)) = node.written_word_slot() {
-                        return Some(application);
+                    match node.written_word_slot() {
+                        Some(WrittenWordSlot::Count(application, _)) => return Some(application),
+                        Some(WrittenWordSlot::Read(..)) => return None,
+                        _ => {}
                     }
                     root.written_machine_input()
                         .or_else(|| root.retained_non_call_input())?
@@ -1228,19 +1230,26 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
-        if let Self::Shared(root) = self
-            && let Some(input) = root.written_machine_input()
-        {
-            return Self::Old(input).read_point();
+        if let Self::Shared(root) = self {
+            if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+                return Some(read.written_read_parts());
+            }
+            if let Some(input) = root.written_machine_input() {
+                return Self::Old(input).read_point();
+            }
         }
         self.read_point()
     }
 
     pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         match self {
-            Self::Shared(root) => root
-                .borrowed_read_descriptor()
-                .or_else(|| Self::Old(root.retained_non_call_input()?).read_point()),
+            Self::Shared(root) => {
+                if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+                    return Some(read.written_read_parts());
+                }
+                root.borrowed_read_descriptor()
+                    .or_else(|| Self::Old(root.retained_non_call_input()?).read_point())
+            }
             Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
                 Some((point.point(), address.address(), *kind))
             }
@@ -1350,6 +1359,16 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn variable(self) -> Option<&'a Variable> {
+        if let Self::Shared(root) = self
+            && let Some(WrittenWordSlot::Leaf(leaf, _)) = root.node().written_word_slot()
+        {
+            return match leaf {
+                crate::kernel::execution_value::WrittenOperandLeaf::Variable(variable) => {
+                    Some(variable.variable())
+                }
+                _ => None,
+            };
+        }
         if let Some(value) = self.retained_native_input() {
             return Self::Old(value).variable();
         }

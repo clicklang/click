@@ -1,8 +1,8 @@
 # A caller cannot reuse a named member consumed by a checked helper
 
-`preserve` consumes `first`. The binder still names the value it was bound
-to, so `first.serial` reads `1` after the call, but the caller no longer holds
-the member: unfolding it again is refused.
+After `preserve` consumes `first`, the caller can still read the value it last
+held, `first.serial`, and sees the population count drop to zero, but
+`unfold(first)` is refused: the caller no longer owns the instance.
 
 ```c filename=helper.c
 void preserve(int32* pool) {}

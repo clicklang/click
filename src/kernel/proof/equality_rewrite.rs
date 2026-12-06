@@ -16,6 +16,26 @@ fn written_leaf_rewrite<'a>(
     move |leaf| rewrite_term(leaf, &written[0], &written[1])
 }
 
+fn rewrite_retained_uint64(
+    word: &RetainedUInt64,
+    rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
+) -> RetainedUInt64 {
+    let root = word.operand_root();
+    let Some(operand) =
+        SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
+    else {
+        return word.clone();
+    };
+    let rewritten = rewrite(&operand);
+    let Some(rewritten) = rewritten
+        .shared_operand()
+        .filter(|rewritten| *rewritten != root)
+    else {
+        return word.clone();
+    };
+    RetainedUInt64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
+}
+
 fn rewrite_pointer_index<'a>(
     value: &SharedMachineIntegerTerm,
     from: impl Into<MachineOperandView<'a>>,
@@ -288,6 +308,41 @@ impl PureFactStore {
     }
 }
 
+/// Whether `rewrite` by `equality` would replace the null pointer: its source
+/// side, the left, is null. A search does not emit that step. This is not a
+/// rule about literals but a guard for a round-trip gap on the pointer list:
+/// the written `0` of the step's spelling does not lower to the null pointer
+/// the goal holds, so the emitted `rewrite` would not replay. Machine and
+/// Integer literal sources replay and stay allowed.
+pub(crate) fn rewrite_source_is_null_pointer(equality: &Proposition) -> bool {
+    let Proposition::ConditionIs(condition, true) = equality else {
+        return false;
+    };
+    condition.pointer_equality().is_some_and(|pair| {
+        pair.with_written(|pair| match pair {
+            WrittenPointerEquality::Address([source, _]) => source.shared().is_null(),
+            WrittenPointerEquality::Pointer([source, _]) => source.is_null(),
+            WrittenPointerEquality::Offset(_) => false,
+        })
+    })
+}
+
+/// Whether a 64-bit equality is the canonical pointer alignment atom: one
+/// operand masks a pointer's address word, the other is zero.
+fn is_word64_pointer_alignment([left, right]: [MachineOperandView<'_>; 2]) -> bool {
+    let zero = |word: MachineOperandView<'_>| {
+        word.uint64_constant() == Some(0) || word.int64_constant() == Some(0)
+    };
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(masked, other)| {
+            zero(other)
+                && masked
+                    .pointer_alignment(MachineOperandView::integer_address)
+                    .is_some()
+        })
+}
+
 pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(condition, truth) = equality {
         if !truth {
@@ -299,6 +354,13 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
         let view = condition.producer_view();
         if let Some((format, CompareRelation::Equal, [a, b])) = view.comparison() {
             if format.format().bits() > 32 && format != MachineIntegerType::Int64 {
+                return None;
+            }
+            // A pointer alignment `(p as uint64 & m) == 0` is one atom with
+            // no written orientation: either spelling lowers to the masked
+            // word first. Its reverse is a term no spelling lowers to, so a
+            // `rewrite` written for it would not replay.
+            if is_word64_pointer_alignment([a, b]) {
                 return None;
             }
             return Some(Proposition::condition_is(
@@ -1666,7 +1728,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::UInt16(term) => ProgramValue::UInt16(rewrite_term(term)),
             ProgramValue::UInt32(term) => ProgramValue::UInt32(rewrite_term(term)),
             ProgramValue::Int64(term) => ProgramValue::Int64(rewrite_term(term)),
-            ProgramValue::UInt64(term) => ProgramValue::UInt64(rewrite_term(term)),
+            ProgramValue::UInt64(term) => {
+                ProgramValue::UInt64(rewrite_retained_uint64(term, rewrite_shared))
+            }
             ProgramValue::Int128(term) => ProgramValue::Int128(rewrite_term(term)),
             ProgramValue::UInt128(term) => ProgramValue::UInt128(rewrite_term(term)),
             ProgramValue::Float32(term) => ProgramValue::Float32(rewrite_term(term)),
@@ -2636,7 +2700,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ProgramValue::Int64(rewrite_leaf(value))
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt64(value)) => {
-                                ProgramValue::UInt64(rewrite_leaf(value))
+                                ProgramValue::UInt64(rewrite_retained_uint64(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             _ => return argument.clone(),
                         };
@@ -2939,6 +3005,67 @@ fn rewrite_atomic_proposition_by_exact_equality(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewrite_source_is_null_only_for_a_null_pointer_source() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::new("p".into(), AddressOffset::constant(0));
+        let pointers = |left: &Address, right: &Address| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_address_equal(left, right),
+                true,
+            )
+        };
+        assert!(rewrite_source_is_null_pointer(&pointers(
+            &Address::null(),
+            &address
+        )));
+        assert!(!rewrite_source_is_null_pointer(&pointers(
+            &address,
+            &Address::null()
+        )));
+
+        // A word literal source replays, so it is not refused.
+        let zero = crate::kernel::machine_integer::range::constant_word(
+            MachineIntegerType::UInt64,
+            &0.into(),
+        )
+        .unwrap();
+        let word = OldMachineTerm::var(Variable(991_951));
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [(&zero).into(), (&word).into()],
+            ),
+            true,
+        );
+        assert!(!rewrite_source_is_null_pointer(&equality));
+    }
+
+    #[test]
+    fn a_pointer_alignment_atom_has_no_reverse() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(991_961));
+        let aligned =
+            Proposition::condition_is(StoredConditionTerm::pointer_aligned(pointer, 8), true);
+        assert!(reverse_equality(&aligned).is_none());
+
+        // A plain 64-bit word equality with zero keeps its reverse.
+        let format = MachineIntegerType::Int64;
+        let word = KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(991_962));
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [word, zero],
+            ))
+            .unwrap(),
+            true,
+        );
+        assert!(reverse_equality(&equality).is_some());
+    }
 
     #[test]
     fn exact_loadable_rewrite_uses_the_selected_machine_roots() {
@@ -4739,7 +4866,7 @@ mod tests {
             let changed = after.clone().store(
                 pointer.clone(),
                 if wide {
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(7))
+                    ProgramValue::uint64_literal(7)
                 } else {
                     ProgramValue::Int32(OldMachineTerm::constant(7))
                 },
@@ -4866,7 +4993,11 @@ mod tests {
         let before = SymbolicMemory::new().with_block("canonical-scope", 8);
         let after = before.clone().store(
             pointer,
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(935_000))),
+            crate::kernel::wrap_exact_machine_value(
+                MachineIntegerType::UInt64,
+                OldMachineTerm::var(Variable(935_000)),
+            )
+            .expect("written UInt64 variable"),
         );
         for memory in [&before, &after] {
             let chain = xor_chain_over_a_read(memory, 6);
@@ -4921,7 +5052,11 @@ mod tests {
         let before = SymbolicMemory::new().with_block("compound-rewrite-work", 8);
         let after = before.clone().store(
             pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(933_000))),
+            crate::kernel::wrap_exact_machine_value(
+                MachineIntegerType::UInt64,
+                OldMachineTerm::var(Variable(933_000)),
+            )
+            .expect("written UInt64 variable"),
         );
         let expression = |memory: &SymbolicMemory, size| {
             let mut term = OldMachineTerm::read_named(
@@ -5339,8 +5474,10 @@ mod numeric_address_annotation_tests {
             Address::symbolic(Variable(998_822)),
         );
         check(
-            Address::from_integer_address(OldMachineTerm::var(Variable(998_823))),
-            Address::from_integer_address(OldMachineTerm::var(Variable(998_824))),
+            Address::from_integer_address(OldMachineTerm::var(Variable(998_823)))
+                .expect("numeric test address"),
+            Address::from_integer_address(OldMachineTerm::var(Variable(998_824)))
+                .expect("numeric test address"),
         );
     }
 }
@@ -5359,6 +5496,7 @@ mod numeric_pointer_rewrite_tests {
                 word,
                 OldMachineTerm::uint64_constant(!3),
             ))
+            .expect("numeric test address")
         };
         let left = Pointer::new(masked(source.clone()), ProgramType::Int32Pointer)
             .with_provenance(Address::symbolic(Variable(998_833)));

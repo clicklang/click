@@ -2573,8 +2573,19 @@ impl Printer<'_> {
         let tables = self.labels.naming.clone();
         let cell = tables.as_deref().and_then(|(parameters, arguments)| {
             let binding = ParameterBinding::new(parameters, arguments);
-            crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
-                .or_else(|| crate::surface::diagnostics::diagnostic_source_cell(address, binding))
+            if let Some(cell) =
+                crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
+            {
+                return Some(cell);
+            }
+            // A pointer read of a field declared with another type is a typed
+            // load, `load<Pointer>(p)`, as the raiser spells it: the field's
+            // own name, `p->word`, reads the field's type.
+            if crate::surface::diagnostics::diagnostic_source_field_is_not_pointer(address, binding)
+            {
+                return None;
+            }
+            crate::surface::diagnostics::diagnostic_source_cell(address, binding)
                 .or_else(|| {
                     crate::surface::diagnostics::diagnostic_loaded_pointer_field_cell(
                         address, binding,
@@ -2588,6 +2599,24 @@ impl Printer<'_> {
         match cell {
             Some(cell) => atom(cell),
             None => match self.pointer(address, depth) {
+                Some(pointer)
+                    if tables.as_deref().is_some_and(|(parameters, arguments)| {
+                        crate::surface::diagnostics::diagnostic_source_field_is_not_pointer(
+                            address,
+                            ParameterBinding::new(parameters, arguments),
+                        )
+                    }) =>
+                {
+                    atom(format!(
+                        "load<{}>({})",
+                        crate::surface::diagnostics::typed_load_type_argument(
+                            crate::kernel::ProgramType::Pointer,
+                            false,
+                            false,
+                        ),
+                        pointer.text
+                    ))
+                }
                 Some(address) => atom(dereference(address)),
                 None => atom("…"),
             },
@@ -3136,12 +3165,10 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         use crate::kernel::ProgramValue;
-        if let crate::kernel::integer_c_value!(word) = value.numeric_value() {
-            let format =
-                MachineIntegerType::from_program_type(value.numeric_value().program_type())?;
-            if self.source_mode() || !matches!(value, ProgramValue::PointerInteger(_)) {
-                return self.machine_cvalue(format, MachineOperandView::Old(word), depth);
-            }
+        if (self.source_mode() || !matches!(value, ProgramValue::PointerInteger(_)))
+            && let Some((format, word)) = value.numeric_value().written_integer_operand()
+        {
+            return self.machine_cvalue(format, word, depth);
         }
         if !self.source_mode() {
             return match value {
@@ -3172,6 +3199,13 @@ impl Printer<'_> {
                 self.bitvector(value, None, depth)
             }
             ProgramValue::Pointer(pointer) if pointer.is_wide() => self.slice(pointer, depth),
+            // A pointer converted from an integer word is the written
+            // conversion, `(word as (struct node *))`, as the raiser spells it.
+            ProgramValue::Pointer(pointer)
+                if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() =>
+            {
+                self.integer_pointer_cast(pointer, depth)
+            }
             ProgramValue::Pointer(pointer) => self.pointer(pointer.address(), depth),
         }
     }
@@ -3376,6 +3410,29 @@ impl Printer<'_> {
         })
     }
 
+    /// A pointer converted from an integer word is the written conversion,
+    /// `(word as (struct node *))`, spelled from what the raiser spells it
+    /// from ([`integer_pointer_cast`](crate::surface::diagnostics::integer_pointer_cast)).
+    fn integer_pointer_cast(
+        &mut self,
+        pointer: &crate::kernel::Pointer,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let (word, target_type, pointee_struct) =
+            crate::surface::diagnostics::integer_pointer_cast(pointer)?;
+        let word = self.stored_cvalue(word, depth + 1)?;
+        let target = crate::surface::diagnostics::cast_target_spelling(
+            target_type,
+            pointee_struct.as_deref(),
+            false,
+            false,
+        );
+        Some(atom(format!(
+            "({})",
+            crate::surface::diagnostics::click_cast(&word.text, &target)
+        )))
+    }
+
     fn pure_argument(&mut self, argument: &PureFunctionArgument, depth: usize) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
@@ -3422,6 +3479,9 @@ impl Printer<'_> {
                         format!("at({point}, {name})")
                     }));
                 }
+                if crate::surface::diagnostics::integer_pointer_cast(pointer).is_some() {
+                    return self.integer_pointer_cast(pointer, depth + 1);
+                }
                 match memory {
                     Some(memory) => self.place_read_in(memory.seen_memory().memory(), |printer| {
                         printer.pointer(pointer.address(), depth + 1)
@@ -3444,6 +3504,12 @@ impl Printer<'_> {
         }
         if name.len() > 256 {
             return None;
+        }
+        // A verifier-internal function, such as the integer-to-pointer
+        // conversion `$integer-address`, has no Click spelling: a report
+        // shows the fact's round-tripping Surface form instead.
+        if name.starts_with('$') && self.source_mode() {
+            self.labels.count_placeholder();
         }
         let mut spelled_arguments = Vec::new();
         for argument in arguments {
@@ -3904,7 +3970,11 @@ mod tests {
             let root = KernelTermImport::default().machine(carrier, &literal);
             let word = SharedMachineIntegerTerm::from_shared(carrier, root).unwrap();
             let shared = PureFunctionArgument::SharedMachine(word.clone());
-            let native = PureFunctionArgument::Value(carrier.value_from_term(literal));
+            let native = PureFunctionArgument::Value(
+                carrier
+                    .value_from_term(literal)
+                    .expect("test value admits its written operand"),
+            );
             for mode in [Mode::Source, Mode::Exact, Mode::ExactIdentity] {
                 let mut labels = MemoryStateLabels::default();
                 let mut printer = printer(&mut labels, mode);
@@ -4245,7 +4315,9 @@ mod tests {
     fn narrowed_wide_values_keep_the_signed_comparison_view() {
         let state = ExecutionState::new().with_local(
             "size",
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(94))),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::var(Variable(94)),
+            )),
         );
         let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);
         let value = OldMachineTerm::legacy_cast(
@@ -4834,10 +4906,8 @@ mod resource_tests {
         assert_ne!(points[0].read_version_id(), points[1].read_version_id());
         assert_eq!(points[0].seen_memory(), points[1].seen_memory());
         let reads = points.each_ref().map(|point| {
-            ProgramValue::UInt64(OldMachineTerm::read_named(
-                point.clone(),
-                cell.clone(),
-                kind,
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::read_named(point.clone(), cell.clone(), kind),
             ))
         });
         let slots = reads.clone().map(RetainedProgramValue::from);
@@ -4933,10 +5003,8 @@ fn binding_variable(binding: &crate::kernel::AlgebraicValue) -> Option<Variable>
                 AlgebraicTermNode::Variable(variable) => Some(variable),
                 _ => None,
             },
-            crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
-                Some(*variable.variable())
-            }
-            _ => None,
+            value => super::diagnostic_arithmetic_word(value)
+                .and_then(super::diagnostic_written_variable),
         },
         V::Integer(IntegerTerm::Variable(variable)) => Some(*variable),
         V::Algebraic(term) => match term.node {

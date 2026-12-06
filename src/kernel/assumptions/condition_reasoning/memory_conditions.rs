@@ -291,9 +291,13 @@ impl PureFactContext {
             | ProgramValue::UInt16(value)
             | ProgramValue::UInt32(value)
             | ProgramValue::Int64(value)
-            | ProgramValue::UInt64(value)
             | ProgramValue::Int128(value)
             | ProgramValue::UInt128(value) => value,
+            ProgramValue::UInt64(value) => {
+                crate::kernel::MachineOperandView::Shared(value.operand_root())
+                    .written_predicate_operand()
+                    .into_owned()
+            }
             ProgramValue::Void
             | ProgramValue::Pointer(_)
             | ProgramValue::Float32(_)

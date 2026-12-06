@@ -2,11 +2,21 @@
 //! This key never decides which read or operand producer an operation uses.
 use super::exact_call::ExactCallKey;
 use super::*;
+use crate::kernel::primitives::descriptor_values::{
+    RetainedArithmeticWord, RetainedConditionalWord, RetainedMatchWord,
+};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::sync::Arc;
 
+const MIXED_CALL_RANK: isize = 7;
 const READ_RANK: isize = 9;
+const ADDRESS_RANK: isize = 10;
+const INTEGER_CONVERSION_RANK: isize = 11;
+const BOOL_CAST_RANK: isize = 17;
 const CAST_RANK: isize = 12;
+const APPLICATION_COUNT_RANK: isize = 19;
+const FLOAT_ARITHMETIC_RANK: isize = 13;
 
 #[derive(Clone, Debug)]
 pub(in crate::kernel::primitives) enum ExactWrittenKey<'a> {
@@ -14,6 +24,187 @@ pub(in crate::kernel::primitives) enum ExactWrittenKey<'a> {
     Read(Load, LoadKind),
     Cast(Cow<'a, ExactCastKey>),
     Call(Cow<'a, ExactCallKey>),
+    ProjectedAddress(Address),
+    BooleanCast(MachineIntegerType, StoredConditionTerm),
+    ApplicationCount(SharedPureApplication),
+    FloatArithmetic(StoredFloatArithmetic),
+    IntegerConversion(SharedIntegerTerm, MachineIntegerType),
+    MixedCall(ExactMixedCallKey),
+    Conditional(Arc<RetainedConditionalWord>),
+    Match(Arc<RetainedMatchWord>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(in crate::kernel::primitives) struct ExactMixedCallKey {
+    name: String,
+    arguments: Arc<[PureFunctionArgument]>,
+}
+
+impl ExactMixedCallKey {
+    fn accepts_argument(argument: &PureFunctionArgument) -> bool {
+        // The captured argument keeps its own declared sort and envelope.
+        // A complete pointer word still needs its separate checked carrier.
+        !matches!(
+            argument,
+            PureFunctionArgument::Value(ProgramValue::PointerInteger(_))
+        )
+    }
+
+    fn for_written_arguments(name: &str, arguments: &[PureFunctionArgument]) -> Option<Self> {
+        arguments.iter().all(Self::accepts_argument).then(|| Self {
+            name: name.into(),
+            arguments: arguments.into(),
+        })
+    }
+
+    fn for_slots(call: &WrittenMixedCall) -> Option<Self> {
+        let (name, slots) = call.parts();
+        let mut export = KernelTermExport::default();
+        let arguments = slots
+            .iter()
+            .map(|slot| match slot {
+                ApplicationSlot::Input(argument) if Self::accepts_argument(argument) => {
+                    Some(argument.clone())
+                }
+                ApplicationSlot::Scalar { producer, .. } if !producer.is_pointer_integer() => {
+                    if let Some(word) = producer.retained_uint64_payload() {
+                        return Some(PureFunctionArgument::Value(ProgramValue::UInt64(word)));
+                    }
+                    // The boxed machine producer retains its written root,
+                    // so reading an admitted leaf need not open slot output.
+                    Self::for_root(producer.root()?, &mut export)
+                }
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        Some(Self {
+            name: name.into(),
+            arguments,
+        })
+    }
+
+    fn for_roots(name: &str, arguments: &[KernelTerm]) -> Option<Self> {
+        // Assemble boxed call arguments from their selected producers in
+        // postorder. Nested calls can share argument roots across the DAG.
+        let mut written = std::collections::HashMap::new();
+        let mut pending = arguments
+            .iter()
+            .rev()
+            .map(|root| (root, false))
+            .collect::<Vec<_>>();
+        let mut export = KernelTermExport::default();
+        while let Some((root, children_ready)) = pending.pop() {
+            if written.contains_key(root) {
+                continue;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            let argument = if let KernelTermNode::Call { name, arguments } = root.node()
+                && root.ty() == &KernelType::Program(ProgramType::UInt64)
+            {
+                if !children_ready && !arguments.is_empty() {
+                    pending.push((root, true));
+                    pending.extend(arguments.iter().rev().map(|child| (child, false)));
+                    continue;
+                }
+                let arguments = arguments
+                    .iter()
+                    .map(|child| written.get(child).cloned())
+                    .collect::<Option<Arc<[_]>>>()?;
+                let key = Self {
+                    name: name.clone(),
+                    arguments,
+                };
+                PureFunctionArgument::Value(ProgramValue::UInt64(
+                    RetainedUInt64::from_keyed_mixed_call(
+                        root.clone(),
+                        ExactWrittenKey::MixedCall(key),
+                    ),
+                ))
+            } else {
+                Self::for_root(root, &mut export)?
+            };
+            written.insert(root, argument);
+        }
+        Some(Self {
+            name: name.into(),
+            arguments: arguments
+                .iter()
+                .map(|root| written.get(root).cloned())
+                .collect::<Option<_>>()?,
+        })
+    }
+
+    fn for_root(root: &KernelTerm, export: &mut KernelTermExport) -> Option<PureFunctionArgument> {
+        if let Some(argument) = root
+            .written_argument()
+            .filter(|arg| Self::accepts_argument(arg))
+        {
+            return Some(argument.clone());
+        }
+        if root.ty() == &KernelType::Program(ProgramType::UInt64) {
+            return Some(PureFunctionArgument::Value(ProgramValue::UInt64(
+                RetainedUInt64::from_exact_root(root)?,
+            )));
+        }
+        if let Some(value) = root.boolean_value() {
+            return Some(PureFunctionArgument::Value(value));
+        }
+        if root.pointer_payload().is_some() {
+            return root.old_pointer_argument().cloned();
+        }
+        if let KernelTermNode::ProgramParameter { operand } = root.node()
+            && matches!(operand.node(), KernelTermNode::Variable(_))
+        {
+            return Some(PureFunctionArgument::Value(
+                operand.algebraic_native_value()?.clone(),
+            ));
+        }
+        if let Some(view) = FloatOperandView::from_shared(root) {
+            let value = match root.node() {
+                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
+                    view.format().value(OldMachineTerm::FloatArithmetic(
+                        StoredFloatArithmetic::from_root(root),
+                    ))
+                }
+                KernelTermNode::FloatLiteral { .. }
+                | KernelTermNode::Variable(_)
+                | KernelTermNode::ImportedScalar(_) => root.float_native_value()?.clone(),
+                _ => return None,
+            };
+            return Some(PureFunctionArgument::Value(value));
+        }
+        if let KernelType::Program(ty) = root.ty()
+            && let Some(format) = MachineIntegerType::from_program_type(*ty)
+        {
+            let word = root.retained_machine_leaf().or_else(|| {
+                RetainedArithmeticWord::from_cast_source(root.clone())
+                    .ok()
+                    .and_then(|_| root.written_operator())
+            })?;
+            return Some(PureFunctionArgument::Value(
+                crate::kernel::wrap_exact_machine_value(format, word)?,
+            ));
+        }
+        if root.ty() == &KernelType::Integer
+            || matches!(root.ty(), KernelType::Algebraic(_))
+                && matches!(
+                    root.node(),
+                    KernelTermNode::Variable(_) | KernelTermNode::AlgebraicRead(_)
+                )
+            || matches!(root.node(), KernelTermNode::Constructor(constructor) if constructor.fields.is_empty())
+        {
+            return export.argument(root).ok();
+        }
+        None
+    }
+}
+
+impl Hash for ExactMixedCallKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        MIXED_CALL_RANK.hash(state);
+        self.name.hash(state);
+        self.arguments.hash(state);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +217,10 @@ pub(in crate::kernel::primitives) struct ExactCastKey {
 enum ExactLeaf {
     Word(WrittenOperandLeaf),
     Read(Load, LoadKind),
+    Call(ExactCallKey),
+    MixedCall(ExactMixedCallKey),
+    Arithmetic(RetainedArithmeticWord),
+    Scalar(Box<ExactWrittenKey<'static>>),
 }
 
 impl ExactLeaf {
@@ -33,6 +228,10 @@ impl ExactLeaf {
         match self {
             Self::Word(leaf) => written_leaf_rank(leaf),
             Self::Read(..) => READ_RANK,
+            Self::Call(key) => key.rank(),
+            Self::MixedCall(_) => MIXED_CALL_RANK,
+            Self::Arithmetic(word) => word.rank(),
+            Self::Scalar(atom) => atom.rank(),
         }
     }
 
@@ -40,6 +239,10 @@ impl ExactLeaf {
         match (self, other) {
             (Self::Word(left), Self::Word(right)) => left.cmp(right),
             (Self::Read(left, a), Self::Read(right, b)) => (left, a).cmp(&(right, b)),
+            (Self::Call(left), Self::Call(right)) => left.compare(right),
+            (Self::MixedCall(left), Self::MixedCall(right)) => left.cmp(right),
+            (Self::Arithmetic(left), Self::Arithmetic(right)) => left.cmp(right),
+            (Self::Scalar(left), Self::Scalar(right)) => left.cmp(right),
             _ => self.rank().cmp(&other.rank()),
         }
     }
@@ -48,6 +251,10 @@ impl ExactLeaf {
         match self {
             Self::Word(leaf) => leaf.hash(state),
             Self::Read(load, kind) => hash_read(load, kind, state),
+            Self::Call(call) => call.hash(state),
+            Self::MixedCall(call) => call.hash(state),
+            Self::Arithmetic(word) => word.hash(state),
+            Self::Scalar(atom) => atom.hash(state),
         }
     }
 
@@ -55,6 +262,32 @@ impl ExactLeaf {
         match word {
             OldMachineTerm::MemoryLoad(_, cell, kind) => {
                 Some(Self::Read(cell.load().clone(), *kind))
+            }
+            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+                ExactCallKey::from_native(name, arguments).map(Self::Call)
+            }
+            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+                ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall)
+            }
+            OldMachineTerm::RetainedBinary { format, .. } => {
+                let root = KernelTerm::owned_written_machine_operand(*format, word.clone());
+                RetainedArithmeticWord::from_cast_source(root)
+                    .ok()
+                    .map(Self::Arithmetic)
+            }
+            OldMachineTerm::RetainedUnary(unary) => {
+                RetainedArithmeticWord::from_cast_source(unary.root().clone())
+                    .ok()
+                    .map(Self::Arithmetic)
+            }
+            OldMachineTerm::IntegerAddress(address, _) => Some(Self::Scalar(Box::new(
+                ExactWrittenKey::ProjectedAddress(address.as_ref().clone()),
+            ))),
+            OldMachineTerm::IntegerToMachine { value, destination } => {
+                Some(Self::Scalar(Box::new(ExactWrittenKey::IntegerConversion(
+                    value.clone(),
+                    *destination,
+                ))))
             }
             word => WrittenOperandLeaf::from_word(word).map(Self::Word),
         }
@@ -84,6 +317,25 @@ impl ExactCastKey {
             WrittenCompoundPart::Leaf(WrittenWordSlot::Read(read, _)) => {
                 let (load, kind) = read.identity();
                 ExactLeaf::Read(load, kind)
+            }
+            WrittenCompoundPart::Leaf(WrittenWordSlot::Call(call)) => {
+                ExactLeaf::Call(call.exact_key()?.clone())
+            }
+            WrittenCompoundPart::Leaf(WrittenWordSlot::MixedCall(call)) => {
+                ExactLeaf::MixedCall(ExactMixedCallKey::for_slots(call)?)
+            }
+            WrittenCompoundPart::Leaf(WrittenWordSlot::Binary(operation, _)) => {
+                ExactLeaf::Arithmetic(
+                    RetainedArithmeticWord::from_cast_source(operation.operator_root()).ok()?,
+                )
+            }
+            WrittenCompoundPart::Leaf(
+                slot @ (WrittenWordSlot::Address(..) | WrittenWordSlot::IntegerConversion(..)),
+            ) => ExactLeaf::Scalar(Box::new(owned_atom_from_slot(slot)?)),
+            WrittenCompoundPart::Leaf(WrittenWordSlot::Produced(producer)) => {
+                ExactLeaf::Arithmetic(
+                    RetainedArithmeticWord::from_cast_source(producer.root()?.clone()).ok()?,
+                )
             }
             _ => return None,
         };
@@ -133,7 +385,7 @@ impl ExactCastKey {
 }
 
 impl<'a> ExactWrittenKey<'a> {
-    pub(super) fn from_slot(slot: &'a WrittenWordSlot) -> Option<Self> {
+    pub(in crate::kernel::primitives) fn from_slot(slot: &'a WrittenWordSlot) -> Option<Self> {
         match slot {
             WrittenWordSlot::Read(read, _) => {
                 let (load, kind) = read.identity();
@@ -146,7 +398,7 @@ impl<'a> ExactWrittenKey<'a> {
         }
     }
 
-    pub(super) fn from_native(word: &OldMachineTerm) -> Option<Self> {
+    pub(in crate::kernel::primitives) fn from_native(word: &OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::PureFunctionApplication { name, arguments } = word {
             return ExactCallKey::from_native(name, arguments)
                 .map(|key| Self::Call(Cow::Owned(key)));
@@ -161,6 +413,12 @@ pub(super) fn owned_atom_from_native(
     use ExactWrittenKey as Key;
     if let OldMachineTerm::MemoryLoad(_, cell, kind) = word {
         return Some(Key::Read(cell.load().clone(), *kind));
+    }
+    if let OldMachineTerm::ClickFunctionApplication { name, arguments } = word {
+        return ExactMixedCallKey::for_written_arguments(name, arguments).map(Key::MixedCall);
+    }
+    if let OldMachineTerm::FloatArithmetic(operation) = word {
+        return Some(Key::FloatArithmetic(operation.clone()));
     }
     if !matches!(word, OldMachineTerm::Cast { .. }) {
         return WrittenOperandLeaf::from_word(word).map(Key::Word);
@@ -184,6 +442,18 @@ pub(super) fn owned_atom_from_native(
 pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWrittenKey<'static>> {
     match slot {
         WrittenWordSlot::Leaf(leaf, _) => Some(ExactWrittenKey::Word(leaf.clone())),
+        WrittenWordSlot::MixedCall(call) => {
+            ExactMixedCallKey::for_slots(call).map(ExactWrittenKey::MixedCall)
+        }
+        WrittenWordSlot::Address(address, ..) => {
+            Some(ExactWrittenKey::ProjectedAddress(address.as_ref().clone()))
+        }
+        WrittenWordSlot::IntegerConversion(value, destination, _) => Some(
+            ExactWrittenKey::IntegerConversion(value.clone(), *destination),
+        ),
+        WrittenWordSlot::FloatArithmetic(operation, _) => {
+            Some(ExactWrittenKey::FloatArithmetic(operation.clone()))
+        }
         _ => match ExactWrittenKey::from_slot(slot)? {
             ExactWrittenKey::Read(load, kind) => Some(ExactWrittenKey::Read(load, kind)),
             ExactWrittenKey::Cast(key) => Some(ExactWrittenKey::Cast(Cow::Owned(key.into_owned()))),
@@ -192,7 +462,9 @@ pub(super) fn owned_atom_from_slot(slot: &WrittenWordSlot) -> Option<ExactWritte
     }
 }
 
-pub(super) fn owned_atom_from_root(mut root: &KernelTerm) -> Option<ExactWrittenKey<'static>> {
+pub(in crate::kernel::primitives) fn owned_atom_from_root(
+    mut root: &KernelTerm,
+) -> Option<ExactWrittenKey<'static>> {
     let mut casts = Vec::new();
     while let KernelTermNode::MachineCast {
         encoding,
@@ -204,6 +476,19 @@ pub(super) fn owned_atom_from_root(mut root: &KernelTerm) -> Option<ExactWritten
         casts.push((*encoding, *source, *destination));
         root = operand;
     }
+    if !casts.is_empty()
+        && matches!(
+            root.node(),
+            KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+        )
+    {
+        let leaf =
+            ExactLeaf::Arithmetic(RetainedArithmeticWord::from_cast_source(root.clone()).ok()?);
+        return Some(ExactWrittenKey::Cast(Cow::Owned(ExactCastKey {
+            casts: casts.into_boxed_slice(),
+            leaf,
+        })));
+    }
     let atom = match root.node() {
         KernelTermNode::MachineLiteral(_) => {
             ExactWrittenKey::Word(WrittenOperandLeaf::Literal(SharedMachineLeaf(root.clone())))
@@ -214,8 +499,25 @@ pub(super) fn owned_atom_from_root(mut root: &KernelTerm) -> Option<ExactWritten
         KernelTermNode::ThreadHandle(_) => {
             ExactWrittenKey::Word(WrittenOperandLeaf::Shared(SharedMachineLeaf(root.clone())))
         }
-        KernelTermNode::WrittenMachine(_) => {
-            owned_atom_from_slot(root.node().written_word_slot()?)?
+        KernelTermNode::IntegerAddress { address, .. } => {
+            ExactWrittenKey::ProjectedAddress(address.written().ok()?.clone())
+        }
+        KernelTermNode::IntegerToMachine {
+            destination,
+            operand,
+        } => ExactWrittenKey::IntegerConversion(
+            SharedIntegerTerm::from_root(operand.clone()),
+            *destination,
+        ),
+        KernelTermNode::Call { name, arguments } => {
+            ExactWrittenKey::MixedCall(ExactMixedCallKey::for_roots(name, arguments)?)
+        }
+        node @ KernelTermNode::WrittenMachine(_) => {
+            if let Some(ExactWrittenKey::Call(key)) = node.exact_written_call_key() {
+                ExactWrittenKey::Call(Cow::Owned(key.into_owned()))
+            } else {
+                owned_atom_from_slot(node.written_word_slot()?)?
+            }
         }
         _ => return None,
     };
@@ -225,11 +527,16 @@ pub(super) fn owned_atom_from_root(mut root: &KernelTerm) -> Option<ExactWritten
     let leaf = match atom {
         ExactWrittenKey::Word(leaf) => ExactLeaf::Word(leaf),
         ExactWrittenKey::Read(load, kind) => ExactLeaf::Read(load, kind),
+        ExactWrittenKey::Call(key) => ExactLeaf::Call(key.into_owned()),
+        ExactWrittenKey::MixedCall(call) => ExactLeaf::MixedCall(call),
+        atom @ (ExactWrittenKey::ProjectedAddress(_) | ExactWrittenKey::IntegerConversion(..)) => {
+            ExactLeaf::Scalar(Box::new(atom))
+        }
         ExactWrittenKey::Cast(key) => {
             casts.extend_from_slice(&key.casts);
             key.into_owned().leaf
         }
-        ExactWrittenKey::Call(_) => return None,
+        _ => return None,
     };
     Some(ExactWrittenKey::Cast(Cow::Owned(ExactCastKey {
         casts: casts.into_boxed_slice(),
@@ -238,12 +545,20 @@ pub(super) fn owned_atom_from_root(mut root: &KernelTerm) -> Option<ExactWritten
 }
 
 impl ExactWrittenKey<'_> {
-    pub(super) fn rank(&self) -> isize {
+    pub(in crate::kernel::primitives) fn rank(&self) -> isize {
         match self {
             Self::Word(leaf) => written_leaf_rank(leaf),
             Self::Read(..) => READ_RANK,
+            Self::MixedCall(_) => MIXED_CALL_RANK,
             Self::Cast(_) => CAST_RANK,
             Self::Call(key) => key.rank(),
+            Self::Conditional(_) => RetainedConditionalWord::RANK,
+            Self::Match(_) => RetainedMatchWord::RANK,
+            Self::ProjectedAddress(_) => ADDRESS_RANK,
+            Self::BooleanCast(..) => BOOL_CAST_RANK,
+            Self::ApplicationCount(_) => APPLICATION_COUNT_RANK,
+            Self::FloatArithmetic(_) => FLOAT_ARITHMETIC_RANK,
+            Self::IntegerConversion(..) => INTEGER_CONVERSION_RANK,
         }
     }
 }
@@ -252,9 +567,19 @@ impl Ord for ExactWrittenKey<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Read(left, a), Self::Read(right, b)) => (left, a).cmp(&(right, b)),
+            (Self::MixedCall(left), Self::MixedCall(right)) => left.cmp(right),
             (Self::Cast(left), Self::Cast(right)) => left.compare(right),
             (Self::Call(left), Self::Call(right)) => left.compare(right),
+            (Self::Conditional(left), Self::Conditional(right)) => left.cmp(right),
+            (Self::Match(left), Self::Match(right)) => left.cmp(right),
             (Self::Word(left), Self::Word(right)) => left.cmp(right),
+            (Self::ProjectedAddress(left), Self::ProjectedAddress(right)) => left.cmp(right),
+            (Self::BooleanCast(a, left), Self::BooleanCast(b, right)) => (a, left).cmp(&(b, right)),
+            (Self::ApplicationCount(left), Self::ApplicationCount(right)) => left.cmp(right),
+            (Self::FloatArithmetic(left), Self::FloatArithmetic(right)) => left.cmp(right),
+            (Self::IntegerConversion(left, a), Self::IntegerConversion(right, b)) => {
+                (left, a).cmp(&(right, b))
+            }
             _ => self.rank().cmp(&other.rank()),
         }
     }
@@ -278,8 +603,33 @@ impl Hash for ExactWrittenKey<'_> {
         match self {
             Self::Word(leaf) => leaf.hash(state),
             Self::Read(load, kind) => hash_read(load, kind, state),
+            Self::MixedCall(call) => call.hash(state),
             Self::Cast(key) => key.hash(state),
             Self::Call(key) => key.hash(state),
+            Self::Conditional(key) => key.hash(state),
+            Self::Match(key) => key.hash(state),
+            Self::ProjectedAddress(address) => {
+                ADDRESS_RANK.hash(state);
+                address.hash(state);
+            }
+            Self::BooleanCast(format, guard) => {
+                BOOL_CAST_RANK.hash(state);
+                format.hash(state);
+                guard.hash(state);
+            }
+            Self::ApplicationCount(application) => {
+                APPLICATION_COUNT_RANK.hash(state);
+                application.hash(state);
+            }
+            Self::FloatArithmetic(operation) => {
+                FLOAT_ARITHMETIC_RANK.hash(state);
+                operation.hash(state);
+            }
+            Self::IntegerConversion(value, destination) => {
+                INTEGER_CONVERSION_RANK.hash(state);
+                value.hash(state);
+                destination.hash(state);
+            }
         }
     }
 }
@@ -306,6 +656,73 @@ mod tests {
         let mut writes = HashWrites::default();
         value.hash(&mut writes);
         writes.0
+    }
+
+    #[test]
+    fn retained_uint64_conditional_matches_written_order_and_hash() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let guard = StoredConditionTerm::variable(Variable(719_015));
+        let then_term = OldMachineTerm::uint64_constant(7);
+        let else_term = OldMachineTerm::uint64_constant(13);
+        let words = [
+            OldMachineTerm::If {
+                condition: guard.clone(),
+                then_term: Box::new(then_term.clone()),
+                else_term: Box::new(else_term.clone()),
+            },
+            OldMachineTerm::If {
+                condition: guard,
+                then_term: Box::new(else_term),
+                else_term: Box::new(then_term),
+            },
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let values = words.each_ref().map(|word| {
+            RetainedUInt64::from_exact_word(word.clone()).expect("admitted written conditional")
+        });
+        assert_ne!(values[0], values[1]);
+        assert_eq!(values[0].cmp(&values[1]), words[0].cmp(&words[1]));
+        for (word, value) in words.iter().zip(&values) {
+            assert_eq!(hash_writes(word), hash_writes(value));
+            let root = value.operand_root();
+            assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
+            assert_eq!(RetainedUInt64::from_exact_root(root).as_ref(), Some(value));
+            assert!(!root.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_uint64_match_matches_binding_order_and_hash_writes() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let scrutinee =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::UInt64)]);
+        let make_word = |variable| OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee.clone()),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![AlgebraicValue::Program(format.symbolic_value(variable))],
+                body: OldMachineTerm::var(variable),
+                binding_names: Default::default(),
+            }],
+        };
+        let words = [make_word(Variable(719_016)), make_word(Variable(719_017))];
+        let exports = KernelTermExport::machine_export_count();
+        let values = words.each_ref().map(|word| {
+            RetainedUInt64::from_exact_word(word.clone()).expect("admitted written match")
+        });
+        assert_ne!(values[0], values[1]);
+        assert_eq!(values[0].cmp(&values[1]), words[0].cmp(&words[1]));
+        for (word, value) in words.iter().zip(&values) {
+            assert_eq!(hash_writes(word), hash_writes(value));
+            let root = value.operand_root();
+            assert_eq!(root.ty(), &KernelType::Program(format.program_type()));
+            assert_eq!(RetainedUInt64::from_exact_root(root).as_ref(), Some(value));
+            assert!(!root.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -500,9 +917,9 @@ mod tests {
             "h".into(),
             [StoredMachineTerm::from_root(cast).unwrap().into()],
         );
-        let keys = roots
+        let admitted = roots
             .each_ref()
-            .map(|root| root.node().exact_written_call_key().unwrap());
+            .map(|root| RetainedUInt64::from_written_call(root.clone()).unwrap());
         let same_predicate = |root: &KernelTerm| {
             StoredConditionTerm::written_machine_comparison(
                 format,
@@ -515,17 +932,19 @@ mod tests {
         };
         let exports = KernelTermExport::machine_export_count();
         for (i, (root, word)) in roots.iter().zip(&words).enumerate() {
-            assert_eq!(hash_writes(word), hash_writes(&keys[i]));
+            let key = root.node().exact_written_call_key().unwrap();
+            assert_eq!(hash_writes(word), hash_writes(&key));
+            assert_eq!(hash_writes(word), hash_writes(&admitted[i]));
             for (j, other) in words.iter().enumerate() {
                 let expected = word.cmp(other);
-                assert_eq!(keys[i].cmp(&keys[j]), expected);
+                assert_eq!(admitted[i].cmp(&admitted[j]), expected);
                 assert_eq!(
                     PredicateWord::Root(root).cmp(&PredicateWord::Native(other)),
                     expected
                 );
             }
         }
-        assert_eq!(keys[1], keys[2]);
+        assert_eq!(admitted[1], admitted[2]);
         for (root, exact_read) in [(&roots[1], true), (&roots[2], false)] {
             let (_, slots) = MachineOperandView::Shared(root).word_call().unwrap();
             assert!(matches!(slots.nested_call(0), Some((None, "g", _))));
@@ -572,9 +991,10 @@ mod tests {
         // native output must not replace the selected key or affect the hash.
         assert_eq!(
             ExecutionValue::Shared(roots[1].clone()).into_native(),
-            ProgramValue::UInt64(words[1].clone())
+            ProgramValue::UInt64(admitted[1].clone())
         );
-        assert_eq!(hash_writes(&words[1]), hash_writes(&keys[1]));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(hash_writes(&words[1]), hash_writes(&admitted[1]));
         assert_eq!(stored, same_predicate(&roots[2]));
     }
 
@@ -593,7 +1013,7 @@ mod tests {
             [StoredMachineTerm::from_root(read.clone()).unwrap().into()],
         );
         let exports = KernelTermExport::machine_export_count();
-        assert!(root.node().exact_written_call_key().is_none());
+        assert!(RetainedUInt64::from_written_call(root.clone()).is_err());
         assert!(!read.has_cached_machine_leaf());
         assert!(!root.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -603,7 +1023,7 @@ mod tests {
             "g".into(),
             [StoredMachineTerm::from_root(read).unwrap().into()],
         );
-        assert!(warm.node().exact_written_call_key().is_none());
+        assert!(RetainedUInt64::from_written_call(warm.clone()).is_err());
         assert!(!warm.node().written_call_has_native_output());
     }
 

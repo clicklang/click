@@ -457,8 +457,10 @@ repeated loop iterations reuse the same static occurrence. The selector does
 not execute an unreachable arm or move backward. A frontend may evaluate a
 right-hand side in earlier helper statements: selecting the final local store
 does not move the frontier before those helpers. Use `loop(N)` to stop before
-a loop's header/body work and `mark` to name a reached state. Assignment
-selectors currently serve `step_until`, not `at(...)` expressions.
+a loop's header/body work and `mark` to name a reached point. This unchained
+selector serves `step_until`, not `at(...)`; the chained
+`statement(i).assignment(x, j)` names a point
+([regions and selectors](../reference/program-points.md#regions-and-selectors)).
 
 `step_until(read(N).entry)` stops before the zero-based Nth statement containing
 an explicit scalar memory load, in executable preorder. A statement counts
@@ -468,11 +470,13 @@ conditional expression need not read on every path. Taking an address such as
 `&*p` does not count as reading the pointed-to cell; a nested pointer load in
 `&**pp` does count. Implicit aggregate copies and reads inside callees do not
 count. The selector grants no access permission: `step()` checks the actual
-operation using the current resources. Like assignment selectors, read
-selectors serve execution targets rather than `at(...)` expressions.
+operation using the current resources. Like unchained assignment selectors,
+it serves execution targets rather than `at(...)` expressions; the chained
+`statement(i).read(j)` names a point.
 
-`region(N)` selects the Nth source statement code region in structural
-order for execution targets and `at(...)` points:
+`region(N)` selects the `N`th atomic region, zero-based, in executable
+preorder ([regions and selectors](../reference/program-points.md#regions-and-selectors)),
+for execution targets and `at(...)` points:
 
 <!-- verified-example: mdtests/frontier_have_execute_until_and_mark.md -->
 ```click

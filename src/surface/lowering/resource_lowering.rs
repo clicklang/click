@@ -445,7 +445,8 @@ fn input_arguments(
             }
             InterfaceType::UInt64(_) => {
                 arguments.push(ProgramExpression::value(
-                    ProgramValue::UInt64(OldMachineTerm::var(Variable(arguments.len() as u64)))
+                    crate::kernel::MachineIntegerType::UInt64
+                        .symbolic_value(Variable(arguments.len() as u64))
                         .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
@@ -2999,7 +3000,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
             } else if value <= i64::MAX as u64 {
                 ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
             } else {
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
+                return Ok(crate::kernel::program_expression::uint64_literal(value));
             };
             Ok(ProgramExpression::value(value))
         }
@@ -3027,11 +3028,17 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => Err(ClickError::new(
             "declared resource arguments do not yet accept sequence values",
         )),
-        SyntaxTerm::QualifiedC {
-            lowered: expression,
-            ..
+        // A cast, load or offset of an operand with no C form, such as a
+        // pure function's value, has no C value to pass.
+        SyntaxTerm::CUnary { .. } => {
+            super::contract_substitution::contract_expression_as_program_expression(argument)
+                .ok_or_else(|| {
+                    ClickError::new(
+                        "a C operation on a value with no C form is not a C resource argument",
+                    )
+                })
         }
-        | SyntaxTerm::CUnary {
+        SyntaxTerm::QualifiedC {
             lowered: expression,
             ..
         }

@@ -901,6 +901,7 @@ impl FunctionContractInterface {
             composite_definitions_need_entry_cases: false,
             ordinary_abstract_families: Vec::new(),
             predicate_unfoldings: Vec::new(),
+            predicate_unfolding_clauses: PredicateUnfoldingClauses::default(),
             recursion_measure: Vec::new(),
             recursion_peers: Vec::new(),
             recursion_binder: None,
@@ -1156,12 +1157,13 @@ impl FunctionContractInterface {
     /// beside it that does. Called whenever the postconditions or the
     /// predicate unfoldings are set, so a call only reads the marks.
     fn refresh_population_ensure_marks(&mut self) {
+        // Exceptional postconditions register no unfoldings, so none has a
+        // predicate identity.
         self.population_ensures = PopulationEnsureMarks {
-            normal: PopulationEnsureMarks::mark(&self.contract_ensures, &self.predicate_unfoldings),
-            exceptional: PopulationEnsureMarks::mark(
-                &self.exceptional_ensures,
-                &self.predicate_unfoldings,
-            ),
+            normal: PopulationEnsureMarks::mark(&self.contract_ensures, |index| {
+                self.ensure_unfolding(index)
+            }),
+            exceptional: PopulationEnsureMarks::mark(&self.exceptional_ensures, |_| None),
         };
     }
 
@@ -1172,12 +1174,27 @@ impl FunctionContractInterface {
     pub(crate) fn contract_ensures_quoting_population(
         &self,
         quotes: bool,
-    ) -> impl Iterator<Item = &SpecProposition> {
+    ) -> impl Iterator<Item = MarkedEnsure<'_>> {
         PopulationEnsureMarks::select(
             &self.contract_ensures,
             &self.population_ensures.normal,
+            |index| self.ensure_unfolding(index),
             quotes,
         )
+    }
+
+    /// Every normal postcondition, with the registered predicate identity
+    /// lowered from the same clause.
+    pub(crate) fn contract_ensures_with_identities(
+        &self,
+    ) -> impl Iterator<Item = MarkedEnsure<'_>> {
+        self.contract_ensures
+            .iter()
+            .enumerate()
+            .map(|(index, ensure)| MarkedEnsure {
+                ensure,
+                identity: self.ensure_unfolding(index),
+            })
     }
 
     /// The normal postconditions that do not quote the population state but
@@ -1185,10 +1202,11 @@ impl FunctionContractInterface {
     /// identity at the population state the caller continues from.
     pub(crate) fn contract_ensures_with_population_identity(
         &self,
-    ) -> impl Iterator<Item = &SpecProposition> {
+    ) -> impl Iterator<Item = MarkedEnsure<'_>> {
         PopulationEnsureMarks::with_identity(
             &self.contract_ensures,
             &self.population_ensures.normal,
+            |index| self.ensure_unfolding(index),
         )
     }
 
@@ -1197,10 +1215,11 @@ impl FunctionContractInterface {
     pub(crate) fn exceptional_ensures_quoting_population(
         &self,
         quotes: bool,
-    ) -> impl Iterator<Item = &SpecProposition> {
+    ) -> impl Iterator<Item = MarkedEnsure<'_>> {
         PopulationEnsureMarks::select(
             &self.exceptional_ensures,
             &self.population_ensures.exceptional,
+            |_| None,
             quotes,
         )
     }
@@ -1209,10 +1228,11 @@ impl FunctionContractInterface {
     /// exceptional postconditions.
     pub(crate) fn exceptional_ensures_with_population_identity(
         &self,
-    ) -> impl Iterator<Item = &SpecProposition> {
+    ) -> impl Iterator<Item = MarkedEnsure<'_>> {
         PopulationEnsureMarks::with_identity(
             &self.exceptional_ensures,
             &self.population_ensures.exceptional,
+            |_| None,
         )
     }
 
@@ -1289,6 +1309,22 @@ impl FunctionContractInterface {
 
     pub fn predicate_unfoldings(&self) -> &[PredicateUnfolding] {
         &self.predicate_unfoldings
+    }
+
+    /// The unfolding lowered from requirement `index`, if that clause named a
+    /// registered predicate.
+    pub fn requirement_unfolding(&self, index: usize) -> Option<&PredicateUnfolding> {
+        self.predicate_unfolding_clauses
+            .requirement(index)
+            .map(|unfolding| &self.predicate_unfoldings[unfolding])
+    }
+
+    /// The unfolding lowered from normal postcondition `index`, if that clause
+    /// named a registered predicate.
+    pub fn ensure_unfolding(&self, index: usize) -> Option<&PredicateUnfolding> {
+        self.predicate_unfolding_clauses
+            .ensure(index)
+            .map(|unfolding| &self.predicate_unfoldings[unfolding])
     }
 
     /// The type of a pointer to a function with this interface. Whether the
@@ -1928,6 +1964,7 @@ impl ProgramFunction {
 
     pub fn with_predicate_unfoldings(mut self, unfoldings: Vec<PredicateUnfolding>) -> Self {
         let interface = Arc::make_mut(&mut self.contract_interface);
+        interface.predicate_unfolding_clauses = PredicateUnfoldingClauses::of(&unfoldings);
         interface.predicate_unfoldings = unfoldings;
         interface.refresh_population_ensure_marks();
         self
@@ -2149,6 +2186,16 @@ impl ProgramFunction {
         self.contract_interface.predicate_unfoldings()
     }
 
+    /// See [`FunctionContractInterface::requirement_unfolding`].
+    pub fn requirement_unfolding(&self, index: usize) -> Option<&PredicateUnfolding> {
+        self.contract_interface.requirement_unfolding(index)
+    }
+
+    /// See [`FunctionContractInterface::ensure_unfolding`].
+    pub fn ensure_unfolding(&self, index: usize) -> Option<&PredicateUnfolding> {
+        self.contract_interface.ensure_unfolding(index)
+    }
+
     /// The body-independent contract carrier used by direct calls, callback
     /// applications, refinement, and certification.
     pub fn contract_interface(&self) -> &FunctionContractInterface {
@@ -2157,7 +2204,12 @@ impl ProgramFunction {
 }
 
 impl PredicateUnfolding {
-    pub fn new(mut predicate: SpecProposition, body: SpecProposition) -> Self {
+    /// The unfolding of `predicate` to `body`, lowered from `clause`.
+    pub fn new(
+        mut predicate: SpecProposition,
+        body: SpecProposition,
+        clause: PredicateClause,
+    ) -> Self {
         if let SpecProposition::Predicate {
             resource_state_dependent,
             ..
@@ -2170,8 +2222,14 @@ impl PredicateUnfolding {
         Self {
             predicate,
             body,
+            clause: PredicateClauseSource(clause),
             requirement_source: PredicateRequirementSource::default(),
         }
+    }
+
+    /// The contract clause this unfolding was lowered from.
+    pub fn clause(&self) -> PredicateClause {
+        self.clause.0
     }
 
     pub(crate) fn with_requirement_source(mut self, source: usize) -> Self {
@@ -5393,6 +5451,70 @@ mod guarded_quantified_cell_tests {
 }
 
 #[cfg(test)]
+mod predicate_unfolding_clause_tests {
+    use super::*;
+
+    pub(super) fn opaque(name: &str) -> SpecProposition {
+        SpecProposition::Predicate {
+            name: name.into(),
+            arguments: vec![],
+            resource_state_dependent: false,
+        }
+    }
+
+    /// A function whose clause at position `registered` names `wrapped`,
+    /// whose lowered body is `body`; every other clause is written as that
+    /// same body.
+    pub(super) fn function_with_body_copies(clauses: usize, registered: usize) -> ProgramFunction {
+        let body = opaque("inner");
+        ProgramFunction::new(ProgramType::Void, "f", vec![], ProgramStatement::Skip)
+            .with_contract(
+                vec![body.clone(); clauses],
+                vec![body.clone(); clauses],
+                vec![],
+                vec![],
+                true,
+            )
+            .with_predicate_unfoldings(vec![
+                PredicateUnfolding::new(
+                    opaque("wrapped"),
+                    body.clone(),
+                    PredicateClause::Requirement(registered),
+                ),
+                PredicateUnfolding::new(
+                    opaque("wrapped"),
+                    body,
+                    PredicateClause::Ensure(registered),
+                ),
+            ])
+    }
+
+    #[test]
+    fn a_written_clause_equal_to_a_registered_body_keeps_its_own_identity() {
+        let function = function_with_body_copies(2, 1);
+        assert_eq!(
+            function.contract_ensures()[0],
+            function.contract_ensures()[1]
+        );
+        assert!(function.requirement_unfolding(0).is_none());
+        assert!(function.ensure_unfolding(0).is_none());
+        let requirement = function.requirement_unfolding(1).unwrap();
+        assert_eq!(requirement.clause(), PredicateClause::Requirement(1));
+        assert_eq!(requirement.predicate(), &opaque("wrapped"));
+        assert_eq!(
+            function.ensure_unfolding(1).unwrap().clause(),
+            PredicateClause::Ensure(1)
+        );
+        let identities = function
+            .contract_interface()
+            .contract_ensures_with_identities()
+            .map(|marked| marked.identity.map(PredicateUnfolding::clause))
+            .collect::<Vec<_>>();
+        assert_eq!(identities, vec![None, Some(PredicateClause::Ensure(1))]);
+    }
+}
+
+#[cfg(test)]
 mod retained_loadable_count_tests {
     use super::*;
     use crate::kernel::{ExecutionValue, KernelTerm, VerificationSession};
@@ -5558,29 +5680,75 @@ struct PopulationEnsureMark {
     /// population state.
     quotes: bool,
     /// The postcondition does not, but the registered predicate identity a
-    /// call publishes beside it (the first unfolding whose body it is) does.
+    /// call publishes beside it (the unfolding lowered from the same clause)
+    /// does.
     identity_quotes: bool,
 }
 
+/// A postcondition a call lowers, with the registered predicate identity
+/// lowered from the same clause, if any.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MarkedEnsure<'a> {
+    pub(crate) ensure: &'a SpecProposition,
+    pub(crate) identity: Option<&'a PredicateUnfolding>,
+}
+
+impl PredicateUnfoldingClauses {
+    /// The clause table of `unfoldings`. When two unfoldings name the same
+    /// clause, the first is the clause's identity.
+    pub(super) fn of(unfoldings: &[PredicateUnfolding]) -> Self {
+        let mut clauses = Self::default();
+        for (index, unfolding) in unfoldings.iter().enumerate() {
+            let (positions, position) = match unfolding.clause.0 {
+                PredicateClause::Requirement(position) => (&mut clauses.requirements, position),
+                PredicateClause::Ensure(position) => (&mut clauses.ensures, position),
+            };
+            if positions.len() <= position {
+                positions.resize(position + 1, None);
+            }
+            positions[position].get_or_insert(
+                u32::try_from(index).expect("a contract registers fewer than 2^32 unfoldings"),
+            );
+        }
+        clauses
+    }
+
+    pub(super) fn requirement(&self, position: usize) -> Option<usize> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.requirements
+            .get(position)
+            .copied()
+            .flatten()
+            .map(|index| index as usize)
+    }
+
+    pub(super) fn ensure(&self, position: usize) -> Option<usize> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.ensures
+            .get(position)
+            .copied()
+            .flatten()
+            .map(|index| index as usize)
+    }
+}
+
 impl PopulationEnsureMarks {
-    fn mark(
+    fn mark<'a>(
         ensures: &[SpecProposition],
-        unfoldings: &[PredicateUnfolding],
+        identity: impl Fn(usize) -> Option<&'a PredicateUnfolding>,
     ) -> Vec<PopulationEnsureMark> {
         use super::super::spec::predicate_dependencies::{
             identity_quotes_population_state, quotes_population_state,
         };
         ensures
             .iter()
-            .map(|ensure| {
+            .enumerate()
+            .map(|(index, ensure)| {
                 let quotes = quotes_population_state(ensure);
                 let identity_quotes = !quotes
-                    && unfoldings
-                        .iter()
-                        .find(|unfolding| unfolding.body() == ensure)
-                        .is_some_and(|unfolding| {
-                            identity_quotes_population_state(unfolding.predicate())
-                        });
+                    && identity(index).is_some_and(|unfolding| {
+                        identity_quotes_population_state(unfolding.predicate())
+                    });
                 PopulationEnsureMark {
                     quotes,
                     identity_quotes,
@@ -5592,23 +5760,26 @@ impl PopulationEnsureMarks {
     fn select<'a>(
         ensures: &'a [SpecProposition],
         marks: &'a [PopulationEnsureMark],
+        identity: impl Fn(usize) -> Option<&'a PredicateUnfolding> + 'a,
         quotes: bool,
-    ) -> impl Iterator<Item = &'a SpecProposition> {
-        Self::marked(ensures, marks, move |mark| mark.quotes == quotes)
+    ) -> impl Iterator<Item = MarkedEnsure<'a>> {
+        Self::marked(ensures, marks, identity, move |mark| mark.quotes == quotes)
     }
 
     fn with_identity<'a>(
         ensures: &'a [SpecProposition],
         marks: &'a [PopulationEnsureMark],
-    ) -> impl Iterator<Item = &'a SpecProposition> {
-        Self::marked(ensures, marks, |mark| mark.identity_quotes)
+        identity: impl Fn(usize) -> Option<&'a PredicateUnfolding> + 'a,
+    ) -> impl Iterator<Item = MarkedEnsure<'a>> {
+        Self::marked(ensures, marks, identity, |mark| mark.identity_quotes)
     }
 
     fn marked<'a>(
         ensures: &'a [SpecProposition],
         marks: &'a [PopulationEnsureMark],
+        identity: impl Fn(usize) -> Option<&'a PredicateUnfolding> + 'a,
         keep: impl Fn(&PopulationEnsureMark) -> bool + 'a,
-    ) -> impl Iterator<Item = &'a SpecProposition> {
+    ) -> impl Iterator<Item = MarkedEnsure<'a>> {
         debug_assert_eq!(
             ensures.len(),
             marks.len(),
@@ -5617,7 +5788,11 @@ impl PopulationEnsureMarks {
         ensures
             .iter()
             .zip(marks)
-            .filter(move |(_, mark)| keep(mark))
-            .map(|(ensure, _)| ensure)
+            .enumerate()
+            .filter(move |(_, (_, mark))| keep(mark))
+            .map(move |(index, (ensure, _))| MarkedEnsure {
+                ensure,
+                identity: identity(index),
+            })
     }
 }

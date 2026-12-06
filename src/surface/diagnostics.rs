@@ -5012,6 +5012,42 @@ pub(in crate::surface) fn diagnostic_source_pointer_cell(
     None
 }
 
+/// Whether the one struct field a named pointer parameter declares at exactly
+/// this address has a non-pointer type. A pointer read there, such as
+/// `load<uint64 *>(p)` of an `unsigned long` word, is not the field: the
+/// field's own spelling reads the integer.
+pub(in crate::surface) fn diagnostic_source_field_is_not_pointer(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+) -> bool {
+    parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .any(|(parameter, argument)| {
+            let (Some(base), Some(layout)) = (
+                argument.pointer_literal(),
+                parameter
+                    .pointee_struct_layout()
+                    .or_else(|| parameter.struct_layout()),
+            ) else {
+                return false;
+            };
+            let mut fields = layout.fields().iter().filter(|(_, field)| {
+                let expected = base.address().offset_by_layout(field.offset());
+                expected.base == pointer.base
+                    && crate::kernel::offsets_have_same_canonical_form(
+                        &expected.offset,
+                        &pointer.offset,
+                    )
+            });
+            matches!(
+                (fields.next(), fields.next()),
+                (Some((_, field)), None) if !field.interface_type().is_pointer()
+            )
+        })
+}
+
 /// The source spelling [`describe_source_cell`] gives an address, for the
 /// surface tests.
 #[cfg(test)]
@@ -6718,10 +6754,10 @@ pub(super) fn describe_program_value(
             describe_bitvector_with_context(value, parameter_binding),
             "i64",
         ),
-        ProgramValue::UInt64(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "u64",
-        ),
+        value @ ProgramValue::UInt64(_) => {
+            let (_, word) = value.written_integer_operand().expect("UInt64 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u64")
+        }
         value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
             if exact_float_literal_spelling(value).is_some() =>
         {
@@ -7046,6 +7082,46 @@ fn qualified_native_pointer_spelling(target: &str, constant: bool, volatile: boo
 /// binary operator and looser than every unary one, so an operand that is
 /// not a unary expression, or a chain of casts, is parenthesized; a caller
 /// that puts the cast under a unary operator parenthesizes the cast.
+/// The target a written cast names: `struct S *` for a pointer to a named
+/// struct, otherwise the program type, qualified as written.
+pub(in crate::surface) fn cast_target_spelling(
+    target_type: ProgramType,
+    pointee_struct: Option<&str>,
+    pointee_constant: bool,
+    pointee_volatile: bool,
+) -> String {
+    if let Some(struct_name) = pointee_struct {
+        return format!("struct {struct_name} *");
+    }
+    let spelling = match target_type {
+        ProgramType::Float32Pointer => "float*",
+        ProgramType::Float64Pointer => "double*",
+        _ => crate::kernel::program_type_spelling(target_type),
+    };
+    qualified_native_pointer_spelling(spelling, pointee_constant, pointee_volatile)
+}
+
+/// The written conversion a pointer converted from an integer word stands
+/// for: its word, and the cast's target type and pointee struct, recovered
+/// from the pointer's retained type and object class. The raiser and the
+/// diagnostic renderer both spell `(word as (T *))` from it.
+pub(in crate::surface) fn integer_pointer_cast(
+    pointer: &crate::kernel::Pointer,
+) -> Option<(
+    &crate::kernel::RetainedProgramValue,
+    ProgramType,
+    Option<String>,
+)> {
+    let word = pointer.integer_cast_operand()?;
+    let pointee_struct = match pointer.object_class() {
+        Some(crate::kernel::effective_type::CAccessClass::Struct(class)) => {
+            Some(class.tag().to_string())
+        }
+        _ => None,
+    };
+    Some((word, pointer.program_type(), pointee_struct))
+}
+
 pub(in crate::surface) fn click_cast(operand: &str, target: &str) -> String {
     let target = click_cast_target(target);
     if spells_cast_operand(operand) {
@@ -7241,7 +7317,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                     "({})",
                     click_cast(
                         &describe_program_expression(expression),
-                        &format!("struct {struct_name} *")
+                        &cast_target_spelling(*target_type, Some(struct_name), false, false)
                     )
                 );
             }
@@ -7253,13 +7329,8 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                     describe_program_expression(expression)
                 );
             }
-            let spelling = match target_type {
-                ProgramType::Float32Pointer => "float*",
-                ProgramType::Float64Pointer => "double*",
-                _ => crate::kernel::program_type_spelling(*target_type),
-            };
             let spelling =
-                qualified_native_pointer_spelling(spelling, *pointee_constant, *pointee_volatile);
+                cast_target_spelling(*target_type, None, *pointee_constant, *pointee_volatile);
             // Contract expressions use the `expression as type` cast syntax.
             // Wrap the complete cast so it remains a single term when it is
             // embedded in a generated comparison or another proposition.
@@ -10702,7 +10773,9 @@ mod wide_pointer_description_tests {
                             LoadKind::Int32,
                         ))
                     } else {
-                        ProgramValue::UInt64(OldMachineTerm::integer_address(address.clone()))
+                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                            OldMachineTerm::integer_address(address.clone()),
+                        ))
                     })
                 });
                 let roots = cells.each_ref().map(|cell| {

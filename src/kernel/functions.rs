@@ -3354,7 +3354,10 @@ fn representation_copy_arguments(
 
 fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
     match bytes {
-        ProgramValue::UInt64(bytes) => i64::try_from(bytes.uint64_as_const()?).ok(),
+        ProgramValue::UInt64(_) => {
+            let (_, word) = bytes.written_integer_operand()?;
+            i64::try_from(word.uint64_constant()?).ok()
+        }
         ProgramValue::Int32(bytes) => Some(i64::from(bytes.as_const()? as i32)),
         _ => None,
     }
@@ -4628,9 +4631,8 @@ fn execute_verified_function_applications_with_suspension(
                 &coordinate_entry,
                 interface,
                 interface
-                    .contract_ensures()
-                    .iter()
-                    .filter(|ensure| return_coordinate_ensure(ensure)),
+                    .contract_ensures_with_identities()
+                    .filter(|marked| return_coordinate_ensure(marked.ensure)),
                 EnsureLowering::Whole,
                 &coordinate_context,
                 budget,
@@ -5121,9 +5123,10 @@ fn execute_verified_function_applications_with_suspension(
                     &canonical_entry_contract_state,
                     interface,
                     interface
-                        .contract_ensures()
-                        .iter()
-                        .filter(|ensure| !early_coordinates || !return_coordinate_ensure(ensure)),
+                        .contract_ensures_with_identities()
+                        .filter(|marked| {
+                            !early_coordinates || !return_coordinate_ensure(marked.ensure)
+                        }),
                     EnsureLowering::Whole,
                     &effective_assumptions,
                     budget,
@@ -5338,8 +5341,8 @@ fn execute_verified_function_applications_with_suspension(
                 additional.interface,
                 &additional.argument_values,
             );
-            let selected = |ensure: &&SpecProposition| {
-                additional_ensure_selected(independent_guarantees_only, ensure)
+            let selected = |marked: &crate::kernel::primitives::MarkedEnsure<'_>| {
+                additional_ensure_selected(independent_guarantees_only, marked.ensure)
             };
             add_verified_function_ensure_facts_selected_with_interface(
                 &mut additional_facts,
@@ -5363,7 +5366,7 @@ fn execute_verified_function_applications_with_suspension(
                         .interface
                         .contract_ensures_with_population_identity(),
                 )
-                .any(|ensure| selected(&ensure))
+                .any(|marked| selected(&marked))
             {
                 population_ensure_lowerings.push((
                     additional_facts
@@ -10312,7 +10315,9 @@ fn add_verified_function_ensure_facts(
         post_contract_state,
         entry_contract_state,
         function.contract_interface(),
-        function.contract_ensures().iter(),
+        function
+            .contract_interface()
+            .contract_ensures_with_identities(),
         EnsureLowering::Whole,
         effective_assumptions,
         budget,
@@ -10452,8 +10457,8 @@ fn add_population_ensure_facts(
     {
         let mut additional_facts = entry_facts.clone();
         let entry_fact_count = additional_facts.len();
-        let selected = |ensure: &&SpecProposition| {
-            additional_ensure_selected(*independent_guarantees_only, ensure)
+        let selected = |marked: &crate::kernel::primitives::MarkedEnsure<'_>| {
+            additional_ensure_selected(*independent_guarantees_only, marked.ensure)
         };
         let post_at_ledger = at_ledger(post);
         add_verified_function_ensure_facts_selected_with_interface(
@@ -10509,7 +10514,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     post_contract_state: &ExecutionState,
     entry_contract_state: &ExecutionState,
     interface: &FunctionContractInterface,
-    ensures: impl Iterator<Item = &'a SpecProposition>,
+    ensures: impl Iterator<Item = crate::kernel::primitives::MarkedEnsure<'a>>,
     lowering: EnsureLowering,
     effective_assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -10540,7 +10545,11 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
     let entry_contract_state = opened_entry_state.as_ref().unwrap_or(entry_contract_state);
     let mut ensure_assumptions =
         assumptions_with_path_context(effective_assumptions, facts, obligations);
-    while let Some(ensure) = ensures.next() {
+    while let Some(crate::kernel::primitives::MarkedEnsure {
+        ensure,
+        identity: registered_identity,
+    }) = ensures.next()
+    {
         let published_before = facts.len();
         // A verified callee certifies that its ensures, including the memory
         // loads used to state them, are well-defined. Lower those loads into
@@ -10663,10 +10672,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // registered pair is its definitional surface identity.
         // The marks name the identities that quote the population state
         // (`FunctionContractInterface::contract_ensures_with_population_identity`).
-        if let Some(unfolding) = interface
-            .predicate_unfoldings()
-            .iter()
-            .find(|unfolding| unfolding.body() == ensure)
+        if let Some(unfolding) = registered_identity
             && match lowering {
                 EnsureLowering::Whole => true,
                 EnsureLowering::DeferPopulationIdentity => {
@@ -10734,11 +10740,14 @@ fn allocation_continuity(
             AllocationSizeKind::Int32 => MachineIntegerType::Int32,
             AllocationSizeKind::UInt64 => MachineIntegerType::UInt64,
         };
-        if program_values_proven_equal_for_memory_resolution(
-            &input_size.token_value(),
-            &output_size.token_value(),
-            assumptions,
-        ) {
+        if input_size == output_size
+            || machine_values_equal_for_memory_resolution(
+                format,
+                input_size.byte_operand(),
+                output_size.byte_operand(),
+                assumptions,
+            )
+        {
             return AllocationContinuity::Same;
         }
         let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
@@ -12089,9 +12098,7 @@ fn string_literal_instance_constant(
 ) -> Option<ProgramValue> {
     let value = u32::try_from(value).ok()?;
     Some(match program_type {
-        ProgramType::UInt64 => {
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::from(value)))
-        }
+        ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
         ProgramType::Int64 => {
             ProgramValue::Int64(OldMachineTerm::uint64_constant(u64::from(value)))
         }
@@ -15209,10 +15216,17 @@ fn bind_composite_witness_values(
             let [path] = paths.as_slice() else {
                 return None;
             };
-            match path.value.native().as_ref() {
-                ProgramValue::UInt64(term) | ProgramValue::Int64(term) => Some(term.clone()),
-                _ => None,
+            // A complete pointer-sized record is not a scalar witness.
+            // The tag recognizer and canonical witness name consume written words.
+            let value = path.value.native();
+            let (format, _) = value.written_integer_operand()?;
+            if !matches!(
+                format,
+                MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            ) {
+                return None;
             }
+            super::spec::program_value_bitvector_term(&value)
         });
         let origin = word
             .as_ref()
@@ -21723,9 +21737,9 @@ fn evaluate_function_declared_resource_spec(
             && matches!(&value, ProgramValue::Pointer(pointer) if pointer.program_type().pointee_type().is_some());
         let value = if name == ResourceFact::ALLOCATION_RESOURCE_NAME
             && index == 1
-            && let ProgramValue::UInt64(bytes) = value.numeric_value()
+            && matches!(value.numeric_value(), ProgramValue::UInt64(_))
         {
-            match uint64_allocation_size_argument(bytes, assumptions) {
+            match uint64_allocation_size_argument(value.numeric_value(), assumptions) {
                 Ok(value) => value,
                 Err(error) => return Ok(Err(error)),
             }
@@ -21803,10 +21817,16 @@ fn evaluate_function_declared_resource_spec(
 /// evaluation decides: a requirement at a call, a clause a function produces
 /// at its exit, and one an opaque or extern call returns to its caller.
 fn uint64_allocation_size_argument(
-    bytes: &OldMachineTerm,
+    value: &ProgramValue,
     assumptions: &PureFactContext,
 ) -> Result<ProgramValue, RuntimeError> {
-    if let Some(constant) = bytes.uint64_as_const()
+    let (MachineIntegerType::UInt64, bytes) = value
+        .written_integer_operand()
+        .expect("UInt64 allocation size")
+    else {
+        unreachable!("UInt64 allocation size");
+    };
+    if let Some(constant) = bytes.uint64_constant()
         && (1..=i32::MAX as u64).contains(&constant)
     {
         return Ok(int32(OldMachineTerm::constant(constant as u32)));
@@ -21815,18 +21835,15 @@ fn uint64_allocation_size_argument(
     // `isize::MAX`, `PTRDIFF_MAX`, and possibly 0. A zero-sized type's
     // allocation is zero bytes, as Rust's `Box` of one allocates none
     // (`design/abstract-types.md`, section 2).
-    if crate::kernel::TypeParameterName::of_size_term(bytes).is_some()
+    if crate::kernel::TypeParameterName::of_size_operand(bytes).is_some()
         || matches!(
-            crate::kernel::SymbolicLayoutName::of_term(bytes),
+            crate::kernel::SymbolicLayoutName::of_operand(bytes),
             Some((_, None))
         )
-    {
-        return Ok(ProgramValue::UInt64(bytes.clone()));
-    }
-    if assumptions.should_assume_entry_clause_spans()
+        || assumptions.should_assume_entry_clause_spans()
         || crate::kernel::eval::uint64_allocation_size_bytes_are_exact(bytes, assumptions)
     {
-        Ok(ProgramValue::UInt64(bytes.clone()))
+        Ok(value.clone())
     } else {
         Err(RuntimeError::FunctionContract(
             "resource `allocation` has a 64-bit byte count not proved to fit a heap block: \

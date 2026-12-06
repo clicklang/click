@@ -63,19 +63,18 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
                         | ProgramValue::Int32(bits)
                         | ProgramValue::UInt32(bits)
                         | ProgramValue::Int64(bits)
-                        | ProgramValue::UInt64(bits)
                         | ProgramValue::Int128(bits)
                         | ProgramValue::UInt128(bits)
                         | ProgramValue::Float32(bits)
-                        | ProgramValue::Float64(bits) => bits,
+                        | ProgramValue::Float64(bits) => MachineOperandView::Old(bits),
+                        ProgramValue::UInt64(word) => {
+                            MachineOperandView::Shared(word.operand_root())
+                        }
                         _ => unreachable!("numeric cell"),
                     };
                     // Scalar run values retain the read even when checking
                     // can resolve its source to a stored literal.
-                    assert!(matches!(
-                        bits,
-                        OldMachineTerm::MemoryLoad(..) | OldMachineTerm::RetainedVariable(_)
-                    ));
+                    assert!(bits.written_read_point().is_some() || bits.variable().is_some());
                     assert_eq!(canonical.cells.get(&run.slot_pointer(index)), Some(value));
                 }
                 assert!(canonical.cells.get(&run.slot_pointer(3)).is_none());

@@ -1584,10 +1584,9 @@ mod tests {
         }
         let pointer = Address::symbolic(Variable(782001));
         let first = SymbolicMemory::new();
-        let second = first.clone().store(
-            pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
-        );
+        let second = first
+            .clone()
+            .store(pointer.clone(), ProgramValue::uint64_literal(9));
         let fact = |memory| {
             Proposition::condition_is(
                 raw_machine_comparison(

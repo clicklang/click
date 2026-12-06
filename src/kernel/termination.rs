@@ -2892,10 +2892,7 @@ impl RankingMachineTerm {
                         _ => return None,
                     },
                 };
-                let crate::kernel::integer_c_value!(word) = written.numeric_value() else {
-                    return None;
-                };
-                crate::kernel::MachineOperandView::Old(word)
+                written.numeric_value().written_integer_operand()?.1
             }
         };
         // The affine and C arithmetic readers consume written machine syntax.
@@ -6035,7 +6032,7 @@ mod ranking_member_tests {
         let state = |value: u64| {
             typed_state(
                 "x",
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(value)),
+                ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(value)),
                 ProgramType::UInt64,
             )
         };

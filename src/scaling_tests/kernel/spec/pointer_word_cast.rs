@@ -27,9 +27,11 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         memory = memory.store(
             written.clone(),
             ProgramValue::PointerInteger(PointerIntegerValue {
-                numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
-                    target,
-                ))),
+                numeric: Box::new(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
+                        target,
+                    )),
+                )),
                 pointer: Box::new(pointer.clone()),
                 kind: PointerIntegerKind::Exact,
             }),
@@ -38,7 +40,7 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
         let word = OldMachineTerm::read_named(point.clone(), selected.clone(), kind);
         let cast = Pointer::from_read_at(
-            Address::from_integer_address(word),
+            Address::from_integer_address(word).expect("test value reconstructs a numeric address"),
             ProgramType::UInt64Pointer,
             &point,
             &selected,

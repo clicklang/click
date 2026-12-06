@@ -2018,6 +2018,12 @@ impl LocalEnvironment {
         self.bindings.get(&name)
     }
 
+    /// Whether `name` is bound here at all: a scalar, an array, an aggregate
+    /// or a global object, whatever its type.
+    pub(crate) fn binds(&self, name: impl Into<BindingName>) -> bool {
+        self.binding(name).is_some()
+    }
+
     pub(in crate::kernel) fn slot(&self, name: impl Into<BindingName>) -> Option<&Address> {
         let name = self.resolve_binding(&name.into());
         self.binding(&name).map(LocalBinding::slot)
@@ -2204,24 +2210,15 @@ fn unindex_name<K: Ord + Clone>(
     }
 }
 
-/// The numeric value of a scalar of integer or truth type.
-fn held_integer_term(binding: &LocalBinding) -> Option<&OldMachineTerm> {
-    let LocalBinding::Object { value, .. } = binding else {
-        return None;
-    };
-    match value.native_payload()?.numeric_value() {
-        ProgramValue::Bool(term)
-        | ProgramValue::Int8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term) => Some(term),
-        _ => None,
+/// These queries have always observed the numeric parts of complete words.
+fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
+    let numeric = value.numeric_value();
+    if let ProgramValue::Bool(term) = numeric {
+        Some(MachineOperandView::Old(term))
+    } else {
+        numeric
+            .written_integer_operand()
+            .map(|(_, operand)| operand)
     }
 }
 
@@ -2231,6 +2228,7 @@ fn held_integer_term(binding: &LocalBinding) -> Option<&OldMachineTerm> {
 pub(crate) enum RecordedInteger<'a> {
     Leaf(WrittenMachineLeaf),
     ApplicationCount(usize),
+    Read(u64, LoadKind),
     Compound(&'a OldMachineTerm),
 }
 
@@ -2240,12 +2238,30 @@ impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
     }
 }
 
-impl RecordedInteger<'_> {
-    fn from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+impl<'a> RecordedInteger<'a> {
+    fn from_operand(operand: MachineOperandView<'a>) -> Option<Self> {
         if let Some(application) = operand.counted_application() {
             return Some(Self::ApplicationCount(application.payload_id()));
         }
-        operand.written_leaf().map(Self::Leaf)
+        if let Some(leaf) = operand.written_leaf() {
+            return Some(Self::Leaf(leaf));
+        }
+        match operand {
+            MachineOperandView::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
+                Some(Self::Read(cell.load().id(), *kind))
+            }
+            MachineOperandView::Old(term) => Some(Self::Compound(term)),
+            MachineOperandView::Shared(root)
+                if root.ty() == &KernelType::Program(ProgramType::UInt64) =>
+            {
+                let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+                    return None;
+                };
+                let (load, kind) = read.identity();
+                read.is_registered().then_some(Self::Read(load.id(), kind))
+            }
+            MachineOperandView::Shared(_) => None,
+        }
     }
 
     pub(crate) fn fingerprint(self) -> u64 {
@@ -2254,6 +2270,7 @@ impl RecordedInteger<'_> {
             Self::Compound(term) => return held_term_fingerprint(term),
             Self::ApplicationCount(payload) => hash_held_count(payload, &mut hash),
             Self::Leaf(leaf) => leaf.hash(&mut hash),
+            Self::Read(..) => return held_read_fingerprint(),
         }
         hash.finish()
     }
@@ -2267,7 +2284,7 @@ fn recorded_integer(binding: &LocalBinding) -> Option<RecordedInteger<'_>> {
         MachineIntegerType::from_program_type(value.program_type())?;
         return RecordedInteger::from_operand(MachineOperandView::Shared(root));
     }
-    held_integer_term(binding).map(Into::into)
+    RecordedInteger::from_operand(recorded_integer_operand(value.native_payload()?)?)
 }
 
 /// The specification value a local of an abstract type holds, when it is a
@@ -2305,10 +2322,22 @@ fn held_fingerprint(binding: &LocalBinding) -> Option<u64> {
         if let Some(fingerprint) = value.held_word_fingerprint() {
             return Some(fingerprint);
         }
+        if let Some(fingerprint) = value
+            .native_payload()
+            .and_then(recorded_integer_operand)
+            .and_then(recorded_operand_fingerprint)
+        {
+            return Some(fingerprint);
+        }
     }
-    held_integer_term(binding)
-        .map(held_term_fingerprint)
-        .or_else(|| held_algebraic_value(binding).and_then(held_algebraic_fingerprint))
+    held_algebraic_value(binding).and_then(held_algebraic_fingerprint)
+}
+
+fn recorded_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
+    match operand {
+        MachineOperandView::Old(term) => Some(held_term_fingerprint(term)),
+        MachineOperandView::Shared(root) => held_kernel_term_fingerprint(root),
+    }
 }
 
 fn hash_held_count(payload: usize, hash: &mut impl std::hash::Hasher) {
@@ -2360,6 +2389,13 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         other => return std::mem::discriminant(other).hash(hasher),
     };
     shape.hash(hasher);
+}
+
+pub(crate) fn held_read_fingerprint() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    HeldMachineShape::Read.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// A constant-time fingerprint of a term: its root's variant and, for a
@@ -2428,6 +2464,13 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
     }
     if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
         leaf.hash(hash);
+        return Some(());
+    }
+    if matches!(
+        term.node().written_word_slot(),
+        Some(WrittenWordSlot::Read(..))
+    ) {
+        HeldMachineShape::Read.hash(hash);
         return Some(());
     }
     let shape = match term.node() {
@@ -2644,13 +2687,16 @@ impl LocalEnvironment {
                     KernelTermImport::default().machine(format, term) == *root
                 })
             } else {
-                held.native_payload()
-                    .is_some_and(|value| match value.numeric_value() {
-                        ProgramValue::Bool(bits) | integer_c_value!(bits) => {
-                            RecordedInteger::from(bits) == RecordedInteger::from(term)
-                        }
-                        _ => false,
-                    })
+                let Some(operand) = held.native_payload().and_then(recorded_integer_operand) else {
+                    return false;
+                };
+                if let Some(recorded) = RecordedInteger::from_operand(operand) {
+                    return recorded == RecordedInteger::from(term);
+                }
+                matches!(operand, MachineOperandView::Shared(root)
+                    if root.node().written_word_slot().is_none_or(|slot| !matches!(slot, WrittenWordSlot::Read(..)))
+                    && MachineIntegerType::from_program_type(held.program_type())
+                        .is_some_and(|format| KernelTermImport::default().machine(format, term) == *root))
             }
         })
     }
@@ -2672,11 +2718,27 @@ impl LocalEnvironment {
                 root.with_machine_observation_type(format) == *term
             } else {
                 held.native_payload()
-                    .is_some_and(|value| match value.numeric_value() {
-                        ProgramValue::Bool(bits) | integer_c_value!(bits) => {
+                    .and_then(recorded_integer_operand)
+                    .is_some_and(|operand| match operand {
+                        MachineOperandView::Old(bits) => {
                             KernelTermImport::default().machine(format, bits) == *term
                         }
-                        _ => false,
+                        MachineOperandView::Shared(root) => {
+                            match (
+                                RecordedInteger::from_operand(operand),
+                                RecordedInteger::from_operand(MachineOperandView::Shared(term)),
+                            ) {
+                                (Some(left), Some(right)) => left == right,
+                                _ if matches!(
+                                    root.node().written_word_slot(),
+                                    Some(WrittenWordSlot::Read(..))
+                                ) =>
+                                {
+                                    false
+                                }
+                                _ => root.with_machine_observation_type(format) == *term,
+                            }
+                        }
                     })
             }
         })
@@ -4299,14 +4361,23 @@ impl SymbolicMemory {
         let block = block.into();
         let size: crate::kernel::LayoutSize = size.into();
         std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), MemoryBlock::new(size));
-        self.record_diagnostic_transform(
+        self.record_diagnostic_transform_values(
             "declare synthetic block",
             vec![diagnostic_base],
             vec![
-                ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(0))),
+                ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(0)))
+                    .into(),
                 match size {
-                    crate::kernel::LayoutSize::Bytes(bytes) => ProgramValue::Int32(bytes.into()),
-                    crate::kernel::LayoutSize::Of(_) => ProgramValue::UInt64(size.term()),
+                    crate::kernel::LayoutSize::Bytes(bytes) => {
+                        ProgramValue::Int32(bytes.into()).into()
+                    }
+                    crate::kernel::LayoutSize::Of(_) => {
+                        let OldMachineTerm::PureFunctionApplication { name, .. } = size.term()
+                        else {
+                            unreachable!("symbolic layout size is a named query");
+                        };
+                        crate::kernel::program_expression::layout_query_value(name)
+                    }
                 },
             ],
         );
@@ -4941,11 +5012,12 @@ impl SymbolicMemory {
         pending: PendingReallocation,
     ) -> Self {
         let diagnostic_base = self.clone();
-        let arguments = vec![
+        let mut arguments = vec![
             ProgramValue::pointer(base.clone()),
             ProgramValue::pointer(pending.old_pointer.clone()),
-            pending.old_bytes.token_value(),
         ];
+        // A size with no public token spelling still belongs to the pending transition.
+        arguments.extend(pending.old_bytes.token_value());
         self.retains_written_cells |= pending
             .copied_cells
             .iter()
@@ -7628,6 +7700,11 @@ impl SymbolicMemory {
             .changed_concrete_values(earlier.map(|earlier| earlier.cells.as_ref()))
             .into_iter()
             .filter_map(|value| {
+                if value.program_type() == ProgramType::UInt64
+                    && value.written_machine_read().is_some()
+                {
+                    return value.exact_written_read().map(|_| held_read_fingerprint());
+                }
                 if let Some(root) = value.value().shared()
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
@@ -7638,17 +7715,15 @@ impl SymbolicMemory {
                             | KernelTermNode::IntegerAddress { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::Fold(_)
-                    ) && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
+                    ) || (value.program_type() == ProgramType::UInt64
+                        && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
                     {
-                        return Some(fingerprint);
+                        if let Some(fingerprint) = held_kernel_term_fingerprint(producer) {
+                            return Some(fingerprint);
+                        }
                     }
                 }
-                match value.native().numeric_value() {
-                    ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
-                        Some(held_term_fingerprint(term))
-                    }
-                    _ => None,
-                }
+                recorded_integer_operand(value.native()).and_then(recorded_operand_fingerprint)
             })
             .collect()
     }
@@ -9096,16 +9171,27 @@ impl SymbolicMemory {
 impl ProgramPoint {
     /// A `kind` read of `pointer` made at this point: named at the version
     /// the touch index selects, else exactly at this point.
+    #[cfg_attr(test, track_caller)]
+    fn symbolic_scalar_read_descriptor(
+        &self,
+        pointer: &Address,
+        kind: LoadKind,
+    ) -> WrittenMachineRead {
+        let point = self
+            .point_for_read(pointer, kind)
+            .unwrap_or_else(|| self.clone().for_exact_read());
+        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
+        crate::kernel::KernelMemoryRead::at(point, pointer).written_read(kind)
+    }
+
+    #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_scalar_read(
         &self,
         pointer: &Address,
         kind: LoadKind,
     ) -> OldMachineTerm {
-        let point = self
-            .point_for_read(pointer, kind)
-            .unwrap_or_else(|| self.clone().for_exact_read());
-        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
-        crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind)
+        self.symbolic_scalar_read_descriptor(pointer, kind)
+            .into_word()
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9166,7 +9252,14 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint64_load(&self, pointer: &Address) -> ProgramValue {
-        ProgramValue::UInt64(self.symbolic_scalar_read(pointer, LoadKind::Bits64))
+        ProgramValue::UInt64(self.symbolic_uint64_read(pointer))
+    }
+
+    #[cfg_attr(test, track_caller)]
+    pub(super) fn symbolic_uint64_read(&self, pointer: &Address) -> RetainedUInt64 {
+        let kind = LoadKind::of_type(ProgramType::UInt64).expect("UInt64 load kind");
+        RetainedUInt64::from_read(self.symbolic_scalar_read_descriptor(pointer, kind))
+            .expect("versioned UInt64 read")
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9551,12 +9644,6 @@ impl ExecutionState {
 
     /// Model reads may use an opening's captured fields. Resource operations
     /// use the separate live-instance lookup.
-    ///
-    /// A value is immutable, so a binder keeps naming the instance it was
-    /// bound to after this path stops holding it: an instance no longer held
-    /// or opened is read as it was retired, unfolded, consumed by a call or
-    /// folded into a parent (`ResourceContext::retired_instance`, one
-    /// lookup). This grants no ownership and supplies no fact.
     pub(crate) fn projected_resource_field(
         &self,
         identity: InstanceRef,
@@ -9568,7 +9655,6 @@ impl ExecutionState {
             return self
                 .resource_instance_fields(identity)
                 .or_else(|| self.opened_resource_at_path(identity, &[]))
-                .or_else(|| self.retired_resource_instance(identity))
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
@@ -9588,7 +9674,7 @@ impl ExecutionState {
                     identity = *children.get(slot)?;
                 }
                 _ => {
-                    let instance = held.or_else(|| self.resources.retired_instance(identity))?;
+                    let instance = held?;
                     let field = children[index..]
                         .iter()
                         .map(String::as_str)
@@ -9604,14 +9690,12 @@ impl ExecutionState {
                 }
             }
         }
-        let instance = self
-            .resources
-            .owned_instance(identity)
-            .or_else(|| match self.resources.instance_consumption(identity)? {
+        let instance = self.resources.owned_instance(identity).or_else(|| {
+            match self.resources.instance_consumption(identity)? {
                 InstanceConsumption::Opened { instance, .. } => Some(instance.as_ref()),
                 _ => None,
-            })
-            .or_else(|| self.resources.retired_instance(identity))?;
+            }
+        })?;
         let index = instance
             .schema()
             .fields()
@@ -12399,6 +12483,79 @@ mod hidden_local_distinctness_tests {
 }
 
 #[cfg(test)]
+mod pending_reallocation_diagnostics_tests {
+    use super::*;
+    use crate::kernel::eval::{capture_load_variable_registry, restore_load_variable_registry};
+
+    #[test]
+    fn reallocation_keeps_the_pending_state_when_the_diagnostic_token_refuses() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let old = Address::new(AddressBase::Heap(922_210), AddressOffset::constant(0));
+        let new = Address::symbolic(Variable(922_211));
+        let size_cell = Address::symbolic(Variable(922_212));
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let unregistered = capture_load_variable_registry();
+        let word = state
+            .program_point()
+            .for_exact_read()
+            .symbolic_uint64_read(&size_cell);
+        let read_identity = word.written_read().unwrap().identity();
+        let bytes = AllocationSize::from_value(ProgramValue::UInt64(word).into())
+            .expect("an admitted unsigned size");
+        let pending = PendingReallocation {
+            old_pointer: old.clone(),
+            old_bytes: bytes,
+            retirement_separation: None,
+            zeroed_prefix: Some(4),
+            copied_cells: vec![(
+                AddressOffset::constant(0),
+                ProgramValue::Int32(9.into()).into(),
+            )],
+            initialized_prefix: vec![(0, 4)],
+        };
+        let memory = state.memory();
+        let with_token = memory
+            .clone()
+            .with_pending_heap_reallocation(new.clone(), pending.clone());
+        let Some(MemoryConstructionKind::Transform { arguments, .. }) =
+            with_token.diagnostic_construction()
+        else {
+            panic!("pending reallocation retains its diagnostic source");
+        };
+        let [
+            new_argument,
+            old_argument,
+            ExecutionValue::Native(ProgramValue::UInt64(token)),
+        ] = arguments.as_slice()
+        else {
+            panic!("the representable size keeps its diagnostic argument");
+        };
+        assert_eq!(token.written_read().unwrap().identity(), read_identity);
+        let locations = [new_argument.clone(), old_argument.clone()];
+
+        restore_load_variable_registry(&unregistered);
+        assert!(pending.old_bytes.token_value().is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let without_token = memory
+            .clone()
+            .with_pending_heap_reallocation(new.clone(), pending.clone());
+        assert!(without_token.heap.pending_reallocations.get(&new) == Some(&pending));
+        assert!(with_token.heap.pending_reallocations.get(&new) == Some(&pending));
+        let Some(MemoryConstructionKind::Transform {
+            operation,
+            arguments,
+            ..
+        }) = without_token.diagnostic_construction()
+        else {
+            panic!("refusal only drops the size argument, not the transition");
+        };
+        assert_eq!(*operation, "register pending reallocation");
+        assert_eq!(arguments.as_slice(), &locations);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[cfg(test)]
 mod contract_retirement_tests {
     use super::*;
 
@@ -13101,8 +13258,11 @@ mod local_variable_spelling_tests {
             held_term_fingerprint(&sums[1])
         );
         for (a, b) in [(0, 1), (1, 0)] {
+            let previous_count =
+                RetainedUInt64::from_slice_count_operand(MachineOperandView::Old(&written[a]))
+                    .expect("written application count");
             let prior =
-                ExecutionState::new().with_local("prior", ProgramValue::UInt64(written[a].clone()));
+                ExecutionState::new().with_local("prior", ProgramValue::UInt64(previous_count));
             let state = prior
                 .clone()
                 .with_retained_local("now", ExecutionValue::Shared(roots[b].clone()));
@@ -13135,6 +13295,40 @@ mod local_variable_spelling_tests {
             );
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
+    }
+
+    #[test]
+    fn recorded_uint64_locals_keep_the_held_read_without_opening_native_syntax() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::symbolic(Variable(971_031));
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let word = state
+            .program_point()
+            .for_exact_read()
+            .symbolic_uint64_read(&address);
+        let root = word.operand_root().clone();
+        let written = word.written_read().unwrap().clone().into_word();
+        let exports = KernelTermExport::machine_export_count();
+        let state = state.with_local("selected", ProgramValue::UInt64(word));
+        let name = BindingName::from("selected");
+        assert!(state.locals().holds_integer(&name, (&written).into()));
+        assert_eq!(
+            state
+                .locals()
+                .names_holding_integer(&written)
+                .collect::<Vec<_>>(),
+            [&name]
+        );
+        assert_eq!(
+            state
+                .locals()
+                .names_holding_kernel_integer(&root)
+                .collect::<Vec<_>>(),
+            [&name]
+        );
+        assert!(matches!(root.node().written_word_slot(),
+            Some(WrittenWordSlot::Read(_, output)) if output.get().is_none()));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
@@ -13260,16 +13454,19 @@ mod local_variable_spelling_tests {
     }
 
     fn held_integer_term_of(value: &StoredExecutionValue) -> Option<&OldMachineTerm> {
-        match value.native_payload()?.numeric_value() {
-            crate::kernel::integer_c_value!(term) | ProgramValue::Bool(term) => Some(term),
-            _ => None,
+        match recorded_integer_operand(value.native_payload()?)? {
+            MachineOperandView::Old(term) => Some(term),
+            MachineOperandView::Shared(_) => None,
         }
     }
 
     #[test]
     fn local_variable_spelling_uses_current_memory_and_stable_slot_order() {
         let variable = Variable(971_010);
-        let value = ProgramValue::UInt64(OldMachineTerm::var(variable));
+        let value = ProgramValue::UInt64(
+            RetainedUInt64::from_exact_word(OldMachineTerm::var(variable))
+                .expect("written variable"),
+        );
         let state = scalar(
             scalar(ExecutionState::new(), "z", value.clone()),
             "a",
@@ -13290,7 +13487,7 @@ mod local_variable_spelling_tests {
         );
         let state = state.clone().with_memory(state.memory().clone().store(
             SymbolicMemory::local_pointer("a"),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+            ProgramValue::UInt64(RetainedUInt64::literal(0)),
         ));
         assert_eq!(
             state
@@ -13307,7 +13504,7 @@ mod local_variable_spelling_tests {
         );
         let state = state.clone().with_memory(state.memory().clone().store(
             SymbolicMemory::local_pointer("z"),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+            ProgramValue::UInt64(RetainedUInt64::literal(0)),
         ));
         assert_eq!(
             state

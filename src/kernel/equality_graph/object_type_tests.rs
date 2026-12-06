@@ -67,8 +67,8 @@ fn integer_address_word_aliases_do_not_supply_an_object_type() {
     let _session = VerificationSession::enter();
     let a = OldMachineTerm::var(Variable(880_010));
     let b = OldMachineTerm::var(Variable(880_011));
-    let p = Address::from_integer_address(a.clone());
-    let q = Address::from_integer_address(b.clone());
+    let p = Address::from_integer_address(a.clone()).expect("numeric test address");
+    let q = Address::from_integer_address(b.clone()).expect("numeric test address");
     let context = PureFactContext::new()
         .assume_proposition(source("typed", &p))
         .assume_condition_field(StoredConditionTerm::uint64_equal(a, b), true);
@@ -230,6 +230,38 @@ fn opaque_call_interning_cannot_supply_another_scopes_type_annotations() {
         Term::Algebraic(model.clone().into()),
         Term::Algebraic(model.into()),
     ));
+    assert!(!can_type(&context, &p));
+}
+
+/// `is_a<T>(p)` as a proof states it: the predicate names a pointer that
+/// carries no evidence of its own.
+fn proved(pointer: &Address, class: &CAccessClass) -> Proposition {
+    crate::kernel::object_types::checked_call_type_fact(&value(pointer, false), class)
+}
+/// A proved fact is about its pointer value, so it reaches an alias through
+/// a pointer equality, as the fact itself would.
+fn same_pointer(a: &Address, b: &Address) -> Proposition {
+    Proposition::condition_is(
+        StoredConditionTerm::pointer_equal(
+            &crate::kernel::Pointer::new(a.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(b.clone(), ProgramType::Int32Pointer),
+        ),
+        true,
+    )
+}
+
+#[test]
+fn a_proved_is_a_fact_types_its_pointer_and_its_aliases() {
+    let _session = VerificationSession::enter();
+    let (p, alias, other) = (pointer(1), pointer(2), pointer(3));
+    let context = PureFactContext::new()
+        .assume_proposition(proved(&p, &class()))
+        .assume_proposition(same_pointer(&p, &alias));
+    assert!(can_type(&context, &p));
+    assert!(can_type(&context, &alias));
+    assert!(!can_type(&context, &other));
+    let elsewhere = CAccessClass::Struct(CStructClass::opaque("other"));
+    let context = PureFactContext::new().assume_proposition(proved(&p, &elsewhere));
     assert!(!can_type(&context, &p));
 }
 

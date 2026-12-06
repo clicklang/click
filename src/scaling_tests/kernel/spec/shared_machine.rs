@@ -7,13 +7,16 @@ fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(980000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut expression =
-                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(981000))));
+            let mut expression = SpecExpression::value(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                    981000,
+                ))),
+            ));
             for _ in 0..size {
                 expression = SpecExpression::Add(
                     Box::new(expression),
                     Box::new(SpecExpression::value(ProgramValue::UInt64(
-                        OldMachineTerm::uint64_constant(1),
+                        crate::kernel::RetainedUInt64::literal(1),
                     ))),
                 );
             }
@@ -134,13 +137,14 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
 #[test]
 fn a_deferred_operand_rejects_one_preparation_without_importing_prefixes() {
     for size in [16, 64, 256] {
-        let mut expression =
-            SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(983000))));
+        let mut expression = SpecExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(983000))),
+        ));
         for _ in 0..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
                 Box::new(SpecExpression::value(ProgramValue::UInt64(
-                    OldMachineTerm::uint64_constant(1),
+                    crate::kernel::RetainedUInt64::literal(1),
                 ))),
             );
         }
@@ -231,7 +235,9 @@ fn deferred_results_and_integer_observations_retain_growing_prefixes() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().with_local(
             "x",
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(992200))),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::var(Variable(992200)),
+            )),
         );
         let mut expression =
             SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));
@@ -239,7 +245,7 @@ fn deferred_results_and_integer_observations_retain_growing_prefixes() {
             expression = SpecExpression::Add(
                 Box::new(expression),
                 Box::new(SpecExpression::value(ProgramValue::UInt64(
-                    OldMachineTerm::uint64_constant(1),
+                    crate::kernel::RetainedUInt64::literal(1),
                 ))),
             );
         }
@@ -327,8 +333,11 @@ fn deferred_opaque_shift_domains_keep_shared_prefixes() {
             );
             let mut value =
                 SpecValue::Shared(KernelTerm::retained_native_machine_operand(format, &leaf));
-            let right =
-                SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::var(Variable(992241))));
+            let right = SpecValue::Native(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
+                    992241,
+                ))),
+            ));
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
             budget.program_definedness = true;
@@ -360,7 +369,9 @@ fn same_format_casts_keep_deferred_prefixes_and_obligations() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().with_local(
             "x",
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(992200))),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::var(Variable(992200)),
+            )),
         );
         let mut expression =
             SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));
@@ -369,7 +380,7 @@ fn same_format_casts_keep_deferred_prefixes_and_obligations() {
                 Box::new(SpecExpression::Add(
                     Box::new(expression),
                     Box::new(SpecExpression::value(ProgramValue::UInt64(
-                        OldMachineTerm::uint64_constant(1),
+                        crate::kernel::RetainedUInt64::literal(1),
                     ))),
                 )),
                 ProgramType::UInt64,
@@ -433,7 +444,9 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                     MachineIntegerType::Int32 => ProgramValue::Int32(word),
                     MachineIntegerType::UInt32 => ProgramValue::UInt32(word),
                     MachineIntegerType::Int64 => ProgramValue::Int64(word),
-                    MachineIntegerType::UInt64 => ProgramValue::UInt64(word),
+                    MachineIntegerType::UInt64 => {
+                        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word))
+                    }
                     _ => unreachable!(),
                 })
             };

@@ -245,7 +245,6 @@ int32 arena_init(struct arena* arena, int32 capacity) {
     step();
     have separate(memory(occupied[0..capacity]), memory(*arena)) by { close(); }
     have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
-    mark initialize_entry;
     have arena->live_regions == 0;
     loop initialize_occupied {
         decreases to_integer(capacity) - to_integer(i);
@@ -257,33 +256,32 @@ int32 arena_init(struct arena* arena, int32 capacity) {
 
         initialize by close();
         maintain by {
-            mark iteration;
             step();
             step();
-            have to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;
-            have 0 <= to_integer(capacity) - to_integer(at(iteration, i) + 1);
+            have to_integer(at(initialize_occupied.head, i) + 1) == to_integer(at(initialize_occupied.head, i)) + 1;
+            have 0 <= to_integer(capacity) - to_integer(at(initialize_occupied.head, i) + 1);
             have forall (k: int32) { 0 <= k and k < i implies occupied[k] == 0 } by {
                 intro() {
                     intro() {
                         have 0 <= k;
                         have k < i;
-                        if k < at(iteration, i) {
-                            have at(iteration, occupied[k]) == 0 by {
-                                have at(iteration, 0) <= at(iteration, k) and at(iteration, k) < at(iteration, i);
+                        if k < at(initialize_occupied.head, i) {
+                            have at(initialize_occupied.head, occupied[k]) == 0 by {
+                                have at(initialize_occupied.head, 0) <= at(initialize_occupied.head, k) and at(initialize_occupied.head, k) < at(initialize_occupied.head, i);
                                 instantiate(forall (j: int32) {
-                                    at(iteration, 0) <= at(iteration, j) and at(iteration, j) < at(iteration, i) implies
-                                        at(iteration, occupied[j]) == at(iteration, 0)
+                                    at(initialize_occupied.head, 0) <= at(initialize_occupied.head, j) and at(initialize_occupied.head, j) < at(initialize_occupied.head, i) implies
+                                        at(initialize_occupied.head, occupied[j]) == at(initialize_occupied.head, 0)
                                 }, k);
                                 close();
                             }
-                            have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
-                            have at(iteration, separate(memory(occupied[i]), memory(occupied[k]))) by {
-                                apply(separation::separate_elements(occupied, at(iteration, i), k));
+                            have at(initialize_occupied.head, i) != k by { deduce(k < at(initialize_occupied.head, i)); }
+                            have at(initialize_occupied.head, separate(memory(occupied[i]), memory(occupied[k]))) by {
+                                apply(separation::separate_elements(occupied, at(initialize_occupied.head, i), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
-                                deduce(at(iteration, separate(memory(occupied[i]), memory(occupied[k]))));
+                                deduce(at(initialize_occupied.head, separate(memory(occupied[i]), memory(occupied[k]))));
                             }
-                            have at(loop(0).statement(0).exit, occupied[k]) == at(iteration, occupied[k]) by {
+                            have at(loop(0).statement(0).exit, occupied[k]) == at(initialize_occupied.head, occupied[k]) by {
                                 preserve(memory(occupied[k]), loop(0).statement(0));
                             }
                             have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
@@ -292,8 +290,8 @@ int32 arena_init(struct arena* arena, int32 capacity) {
                             }
                             close();
                         } else {
-                            have k == at(iteration, i) by { close(); }
-                            rewrite(k, at(iteration, i));
+                            have k == at(initialize_occupied.head, i) by { close(); }
+                            rewrite(k, at(initialize_occupied.head, i));
                             close();
                         }
                     }
@@ -302,7 +300,7 @@ int32 arena_init(struct arena* arena, int32 capacity) {
             close();
         }
     }
-    have at(initialize_entry, arena->live_regions) == 0;
+    have at(statement(14).entry, arena->live_regions) == 0;
     have contains(memory(occupied[0..capacity]), memory(occupied[0..capacity])) by {
         apply(separation::contains_refl(memory(occupied[0..capacity])));
     }
@@ -312,7 +310,7 @@ int32 arena_init(struct arena* arena, int32 capacity) {
     have separate(initialize_occupied.footprint, memory(arena->live_regions)) by {
         deduce(separate(memory(occupied[0..capacity]), memory(arena->live_regions)));
     }
-    have arena->live_regions == at(initialize_entry, arena->live_regions) by {
+    have arena->live_regions == at(statement(14).entry, arena->live_regions) by {
         preserve(memory(arena->live_regions), initialize_occupied);
     }
     have arena->live_regions == 0 by { close(); }
@@ -821,7 +819,6 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
             }
         }
         maintain by {
-            mark iteration;
             let { lo: lo, hi: hi } = unfold(run);
             have hi == i by {
                 close();
@@ -850,49 +847,49 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have lo <= k;
                             have k < i;
-                            if k < at(iteration, i) {
+                            if k < at(find_first_free_run.head, i) {
                                 have k < hi by {
                                     close();
                                 }
                                 instantiate(forall (j: int32) { lo <= j and j < hi implies arena->occupied[j] == 0 }, k);
                                 close();
                             } else {
-                                have k <= at(iteration, i) by {
+                                have k <= at(find_first_free_run.head, i) by {
                                     deduce( (at(region(13).entry, i) as int32) <
                                             (at(region(13).entry, arena->capacity) as int32), (k as int32) < (i as int32), (0 as int32) <= (at(region(13).entry, i) as int32), (at(function.entry, arena->capacity) as int32) <=
                                             (at(function.entry, 536870911) as int32) );
                                 }
-                                have k == at(iteration, i) by {
-                                    deduce(k <= at(iteration, i), not k < at(region(13).entry, i));
+                                have k == at(find_first_free_run.head, i) by {
+                                    deduce(k <= at(find_first_free_run.head, i), not k < at(region(13).entry, i));
                                 }
-                                rewrite(k, at(iteration, i));
+                                rewrite(k, at(find_first_free_run.head, i));
                                 close();
                             }
                         }
                     }
                 }
-                have to_integer(at(iteration, i)) < (to_integer(at(iteration, i)) + 1) by {
+                have to_integer(at(find_first_free_run.head, i)) < (to_integer(at(find_first_free_run.head, i)) + 1) by {
                     close();
                 }
-                have at(iteration, i) < i by {
+                have at(find_first_free_run.head, i) < i by {
                     deduce( (at(region(13).entry, i) as int32) < (at(region(13).entry,
                             arena->capacity) as int32) );
                 }
-                have at(iteration, i) <= i by {
-                    apply(integer::int32_less_than_implies_less_equal(at(iteration, i), i));
+                have at(find_first_free_run.head, i) <= i by {
+                    apply(integer::int32_less_than_implies_less_equal(at(find_first_free_run.head, i), i));
                 }
                 have lo <= i by {
-                    deduce(lo <= at(region(13).entry, i), at(iteration, i) < i);
+                    deduce(lo <= at(region(13).entry, i), at(find_first_free_run.head, i) < i);
                 }
                 have i <= arena->capacity by {
                     deduce( (at(region(13).entry, i) as int32) < (at(region(13).entry,
                             arena->capacity) as int32) );
                 }
-                have to_integer(run_length) == (to_integer(at(iteration, run_length)) + 1) by {
-                    have -2147483648 <= (to_integer(at(iteration, run_length)) + 1) by {
-                        deduce(0 <= to_integer(at(iteration, run_length)));
+                have to_integer(run_length) == (to_integer(at(find_first_free_run.head, run_length)) + 1) by {
+                    have -2147483648 <= (to_integer(at(find_first_free_run.head, run_length)) + 1) by {
+                        deduce(0 <= to_integer(at(find_first_free_run.head, run_length)));
                     }
-                    have (to_integer(at(iteration, run_length)) + 1) <= 2147483647 by {
+                    have (to_integer(at(find_first_free_run.head, run_length)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer(at(region(13).entry,
                                 (i as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                                 (arena->capacity as int32))), (let integer_value: Integer = to_integer((lo as int32)) +
@@ -900,51 +897,51 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                                 integer_value) == to_integer(at(region(13).entry, (i as int32))), 0 <= to_integer((lo as int32)), to_integer(at(region(0).entry, (arena->capacity as int32)))
                                 <= 536870911 );
                     }
-                    have to_integer(run_length) == (to_integer(at(iteration, run_length)) + 1) by {
-                        deduce(-2147483648 <= (to_integer(at(iteration, run_length)) + 1), (to_integer(at(iteration, run_length)) + 1) <= 2147483647);
+                    have to_integer(run_length) == (to_integer(at(find_first_free_run.head, run_length)) + 1) by {
+                        deduce(-2147483648 <= (to_integer(at(find_first_free_run.head, run_length)) + 1), (to_integer(at(find_first_free_run.head, run_length)) + 1) <= 2147483647);
                     }
                     close();
                 }
-                have (to_integer(lo) + to_integer(at(iteration, run_length))) == to_integer(at(iteration, i)) by {
+                have (to_integer(lo) + to_integer(at(find_first_free_run.head, run_length))) == to_integer(at(find_first_free_run.head, i)) by {
                     close();
                 }
                 have (to_integer(lo) + to_integer(run_length)) == to_integer(i) by {
                     have (to_integer(lo) + to_integer(run_length)) <= to_integer(i) by {
-                        deduce( (to_integer(lo) + to_integer(at(iteration, run_length))) ==
-                                to_integer(at(iteration, i)), to_integer(run_length) == (to_integer(at(iteration,
-                                run_length)) + 1), to_integer(at(iteration, i)) < to_integer(i) );
+                        deduce( (to_integer(lo) + to_integer(at(find_first_free_run.head, run_length))) ==
+                                to_integer(at(find_first_free_run.head, i)), to_integer(run_length) == (to_integer(at(find_first_free_run.head,
+                                run_length)) + 1), to_integer(at(find_first_free_run.head, i)) < to_integer(i) );
                     }
                     have to_integer(i) <= (to_integer(lo) + to_integer(run_length)) by {
-                        have -2147483648 <= (to_integer(at(iteration, run_length)) + 1) by {
-                            deduce(0 <= to_integer(at(iteration, run_length)));
+                        have -2147483648 <= (to_integer(at(find_first_free_run.head, run_length)) + 1) by {
+                            deduce(0 <= to_integer(at(find_first_free_run.head, run_length)));
                         }
-                        have (to_integer(at(iteration, run_length)) + 1) <= 2147483647 by {
+                        have (to_integer(at(find_first_free_run.head, run_length)) + 1) <= 2147483647 by {
                             deduce( (let integer_value: Integer =
                                     to_integer(at(region(13).entry, (i as int32))) + 1;
                                     integer_value) <= to_integer(at(region(0).entry,
-                                    (arena->capacity as int32))), (to_integer(lo) + to_integer(at(iteration, run_length)))
-                                    == to_integer(at(iteration, i)), 0 <= to_integer(lo), to_integer(at(region(0).entry, (arena->capacity as
+                                    (arena->capacity as int32))), (to_integer(lo) + to_integer(at(find_first_free_run.head, run_length)))
+                                    == to_integer(at(find_first_free_run.head, i)), 0 <= to_integer(lo), to_integer(at(region(0).entry, (arena->capacity as
                                     int32))) <= 536870911 );
                         }
-                        have to_integer(run_length) == (to_integer(at(iteration, run_length)) + 1) by {
-                            deduce( -2147483648 <= (to_integer(at(iteration, run_length)) +
-                                    1), (to_integer(at(iteration, run_length)) + 1) <= 2147483647 );
+                        have to_integer(run_length) == (to_integer(at(find_first_free_run.head, run_length)) + 1) by {
+                            deduce( -2147483648 <= (to_integer(at(find_first_free_run.head, run_length)) +
+                                    1), (to_integer(at(find_first_free_run.head, run_length)) + 1) <= 2147483647 );
                         }
-                        have -2147483648 <= (to_integer(at(iteration, i)) + 1) by {
-                            deduce(0 <= to_integer(at(iteration, i)));
+                        have -2147483648 <= (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                            deduce(0 <= to_integer(at(find_first_free_run.head, i)));
                         }
-                        have (to_integer(at(iteration, i)) + 1) <= 2147483647 by {
+                        have (to_integer(at(find_first_free_run.head, i)) + 1) <= 2147483647 by {
                             deduce( (let integer_value: Integer =
                                     to_integer(at(region(13).entry, (i as int32))) + 1;
                                     integer_value) <= to_integer(at(region(0).entry,
                                     (arena->capacity as int32))), to_integer(at(region(0).entry, (arena->capacity as
                                     int32))) <= 536870911 );
                         }
-                        have to_integer(i) == (to_integer(at(iteration, i)) + 1) by {
-                            deduce(-2147483648 <= (to_integer(at(iteration, i)) + 1), (to_integer(at(iteration, i)) + 1) <= 2147483647);
+                        have to_integer(i) == (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                            deduce(-2147483648 <= (to_integer(at(find_first_free_run.head, i)) + 1), (to_integer(at(find_first_free_run.head, i)) + 1) <= 2147483647);
                         }
-                        deduce( (to_integer(lo) + to_integer(at(iteration, run_length))) ==
-                                to_integer(at(iteration, i)), to_integer(i) == (to_integer(at(iteration, i)) + 1), to_integer(run_length) == (to_integer(at(iteration,
+                        deduce( (to_integer(lo) + to_integer(at(find_first_free_run.head, run_length))) ==
+                                to_integer(at(find_first_free_run.head, i)), to_integer(i) == (to_integer(at(find_first_free_run.head, i)) + 1), to_integer(run_length) == (to_integer(at(find_first_free_run.head,
                                 run_length)) + 1) );
                     }
                     deduce((to_integer(lo) + to_integer(run_length)) <= to_integer(i), to_integer(i) <= (to_integer(lo) + to_integer(run_length)));
@@ -971,28 +968,28 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 have (to_integer(run.lo) + to_integer(run_length)) == to_integer(i) by {
                     close();
                 }
-                have 0 <= at(iteration, i) by {
+                have 0 <= at(find_first_free_run.head, i) by {
                     close();
                 }
-                have to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration, i)) + 1) by {
-                    have -2147483648 <= (to_integer(at(iteration, i)) + 1) by {
-                        deduce(0 <= to_integer(at(iteration, i)));
+                have to_integer((at(find_first_free_run.head, i) + 1)) == (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                    have -2147483648 <= (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                        deduce(0 <= to_integer(at(find_first_free_run.head, i)));
                     }
-                    have (to_integer(at(iteration, i)) + 1) <= 2147483647 by {
+                    have (to_integer(at(find_first_free_run.head, i)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer(at(region(13).entry,
                                 (i as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                                 (arena->capacity as int32))), to_integer(at(region(0).entry, (arena->capacity as int32)))
                                 <= 536870911 );
                     }
-                    have to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration, i)) + 1) by {
-                        deduce(-2147483648 <= (to_integer(at(iteration, i)) + 1), (to_integer(at(iteration, i)) + 1) <= 2147483647);
+                    have to_integer((at(find_first_free_run.head, i) + 1)) == (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                        deduce(-2147483648 <= (to_integer(at(find_first_free_run.head, i)) + 1), (to_integer(at(find_first_free_run.head, i)) + 1) <= 2147483647);
                     }
                     close();
                 }
-                have 0 <= (to_integer(arena->capacity) - to_integer((at(iteration, i) + 1))) by {
+                have 0 <= (to_integer(arena->capacity) - to_integer((at(find_first_free_run.head, i) + 1))) by {
                     deduce( (let integer_value: Integer = to_integer(at(region(13).entry, (i
                             as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
-                            (arena->capacity as int32))), to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration,
+                            (arena->capacity as int32))), to_integer((at(find_first_free_run.head, i) + 1)) == (to_integer(at(find_first_free_run.head,
                             i)) + 1) );
                 }
                 have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == at(find_first_free_run.entry, arena->occupied[k]) } by {
@@ -1000,9 +997,9 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have 0 <= k;
                             have k < arena->capacity;
-                            have at(iteration, arena->occupied[k]) == at(find_first_free_run.entry, arena->occupied[k]) by {
-                                have at(iteration, 0) <= at(iteration, k) and at(iteration, k) < at(iteration, arena->capacity);
-                                instantiate(forall (j: int32) { at(iteration, 0) <= at(iteration, j) and at(iteration, j) < at(iteration, arena->capacity) implies at(iteration, arena->occupied[j]) == at(find_first_free_run.entry, arena->occupied[j]) }, k);
+                            have at(find_first_free_run.head, arena->occupied[k]) == at(find_first_free_run.entry, arena->occupied[k]) by {
+                                have at(find_first_free_run.head, 0) <= at(find_first_free_run.head, k) and at(find_first_free_run.head, k) < at(find_first_free_run.head, arena->capacity);
+                                instantiate(forall (j: int32) { at(find_first_free_run.head, 0) <= at(find_first_free_run.head, j) and at(find_first_free_run.head, j) < at(find_first_free_run.head, arena->capacity) implies at(find_first_free_run.head, arena->occupied[j]) == at(find_first_free_run.entry, arena->occupied[j]) }, k);
                                 close();
                             }
                             close();
@@ -1016,7 +1013,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     close();
                 }
                 have (to_integer(arena->capacity) - to_integer(i)) < at(region(13).entry, (to_integer(arena->capacity) - to_integer(i))) by {
-                    rewrite(to_integer((at(iteration, i) + 1)), (to_integer(at(iteration, i)) + 1));
+                    rewrite(to_integer((at(find_first_free_run.head, i) + 1)), (to_integer(at(find_first_free_run.head, i)) + 1));
                     close();
                 }
             } else {
@@ -1047,28 +1044,28 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     observe(at(find_first_free_run.entry, arena->occupied)[0..at(find_first_free_run.entry, arena->capacity)]);
                 }
                 let run = fold(arena_scan(arena->data, arena->occupied, arena->capacity), { lo: i, hi: i });
-                have 0 <= at(iteration, i) by {
+                have 0 <= at(find_first_free_run.head, i) by {
                     close();
                 }
-                have to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration, i)) + 1) by {
-                    have -2147483648 <= (to_integer(at(iteration, i)) + 1) by {
-                        deduce(0 <= to_integer(at(iteration, i)));
+                have to_integer((at(find_first_free_run.head, i) + 1)) == (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                    have -2147483648 <= (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                        deduce(0 <= to_integer(at(find_first_free_run.head, i)));
                     }
-                    have (to_integer(at(iteration, i)) + 1) <= 2147483647 by {
+                    have (to_integer(at(find_first_free_run.head, i)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer(at(region(13).entry,
                                 (i as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                                 (arena->capacity as int32))), to_integer(at(region(0).entry, (arena->capacity as int32)))
                                 <= 536870911 );
                     }
-                    have to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration, i)) + 1) by {
-                        deduce(-2147483648 <= (to_integer(at(iteration, i)) + 1), (to_integer(at(iteration, i)) + 1) <= 2147483647);
+                    have to_integer((at(find_first_free_run.head, i) + 1)) == (to_integer(at(find_first_free_run.head, i)) + 1) by {
+                        deduce(-2147483648 <= (to_integer(at(find_first_free_run.head, i)) + 1), (to_integer(at(find_first_free_run.head, i)) + 1) <= 2147483647);
                     }
                     close();
                 }
-                have 0 <= (to_integer(arena->capacity) - to_integer((at(iteration, i) + 1))) by {
+                have 0 <= (to_integer(arena->capacity) - to_integer((at(find_first_free_run.head, i) + 1))) by {
                     deduce( (let integer_value: Integer = to_integer(at(region(13).entry, (i
                             as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
-                            (arena->capacity as int32))), to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration,
+                            (arena->capacity as int32))), to_integer((at(find_first_free_run.head, i) + 1)) == (to_integer(at(find_first_free_run.head,
                             i)) + 1) );
                 }
                 have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == at(find_first_free_run.entry, arena->occupied[k]) } by {
@@ -1076,9 +1073,9 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have 0 <= k;
                             have k < arena->capacity;
-                            have at(iteration, arena->occupied[k]) == at(find_first_free_run.entry, arena->occupied[k]) by {
-                                have at(iteration, 0) <= at(iteration, k) and at(iteration, k) < at(iteration, arena->capacity);
-                                instantiate(forall (j: int32) { at(iteration, 0) <= at(iteration, j) and at(iteration, j) < at(iteration, arena->capacity) implies at(iteration, arena->occupied[j]) == at(find_first_free_run.entry, arena->occupied[j]) }, k);
+                            have at(find_first_free_run.head, arena->occupied[k]) == at(find_first_free_run.entry, arena->occupied[k]) by {
+                                have at(find_first_free_run.head, 0) <= at(find_first_free_run.head, k) and at(find_first_free_run.head, k) < at(find_first_free_run.head, arena->capacity);
+                                instantiate(forall (j: int32) { at(find_first_free_run.head, 0) <= at(find_first_free_run.head, j) and at(find_first_free_run.head, j) < at(find_first_free_run.head, arena->capacity) implies at(find_first_free_run.head, arena->occupied[j]) == at(find_first_free_run.entry, arena->occupied[j]) }, k);
                                 close();
                             }
                             close();
@@ -1141,7 +1138,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     }
                 }
                 have (to_integer(arena->capacity) - to_integer(i)) < at(region(13).entry, (to_integer(arena->capacity) - to_integer(i))) by {
-                    rewrite(to_integer((at(iteration, i) + 1)), (to_integer(at(iteration, i)) + 1));
+                    rewrite(to_integer((at(find_first_free_run.head, i) + 1)), (to_integer(at(find_first_free_run.head, i)) + 1));
                     close();
                 }
             }
@@ -1164,7 +1161,6 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
             }
         }
     }
-    mark scanned;
     if at(region(17).entry, run_length) < at(region(17).entry, count) {
         step();
         fold(arena_cells(arena->data, arena->occupied, arena->capacity));
@@ -1180,8 +1176,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have 0 <= k;
                     have k < arena->capacity;
                     have arena->occupied[k] == old(arena->occupied[k]) by {
-                        have at(scanned, 0) <= at(scanned, k) and at(scanned, k) < at(scanned, arena->capacity);
-                        instantiate(forall (j: int32) { at(scanned, 0) <= at(scanned, j) and at(scanned, j) < at(scanned, arena->capacity) implies at(scanned, arena->occupied[j]) == old(arena->occupied[j]) }, k);
+                        have at(find_first_free_run.exit, 0) <= at(find_first_free_run.exit, k) and at(find_first_free_run.exit, k) < at(find_first_free_run.exit, arena->capacity);
+                        instantiate(forall (j: int32) { at(find_first_free_run.exit, 0) <= at(find_first_free_run.exit, j) and at(find_first_free_run.exit, j) < at(find_first_free_run.exit, arena->capacity) implies at(find_first_free_run.exit, arena->occupied[j]) == old(arena->occupied[j]) }, k);
                         close();
                     }
                     close();
@@ -1426,8 +1422,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have 0 <= k;
                     have k < arena->capacity;
                     have arena->occupied[k] == old(arena->occupied[k]) by {
-                        have at(scanned, 0) <= at(scanned, k) and at(scanned, k) < at(scanned, arena->capacity);
-                        instantiate(forall (j: int32) { at(scanned, 0) <= at(scanned, j) and at(scanned, j) < at(scanned, arena->capacity) implies at(scanned, arena->occupied[j]) == old(arena->occupied[j]) }, k);
+                        have at(find_first_free_run.exit, 0) <= at(find_first_free_run.exit, k) and at(find_first_free_run.exit, k) < at(find_first_free_run.exit, arena->capacity);
+                        instantiate(forall (j: int32) { at(find_first_free_run.exit, 0) <= at(find_first_free_run.exit, j) and at(find_first_free_run.exit, j) < at(find_first_free_run.exit, arena->capacity) implies at(find_first_free_run.exit, arena->occupied[j]) == old(arena->occupied[j]) }, k);
                         close();
                     }
                     close();
@@ -1522,7 +1518,6 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 have i < arena->capacity by {
                     apply(integer::int32_less_than_less_equal_transitive(i, end, arena->capacity));
                 }
-                mark opened;
                 have contains(memory(*arena), memory(arena->occupied)) by {
                     close();
                 }
@@ -1551,112 +1546,112 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 have separate(statement(13).statement(0).footprint, memory(arena->occupied)) by {
                     close();
                 }
-                have arena->occupied == at(opened, arena->occupied) by {
+                have arena->occupied == at(mark_free_run.head, arena->occupied) by {
                     preserve(memory(arena->occupied), statement(13).statement(0));
                 }
                 have arena->occupied == old(arena->occupied) by {
                     close();
                 }
-                have at(opened, separate(statement(13).statement(0).footprint, memory(arena->capacity))) by {
+                have at(mark_free_run.head, separate(statement(13).statement(0).footprint, memory(arena->capacity))) by {
                     close();
                 }
-                have arena->capacity == at(opened, arena->capacity) by {
-                    preserve(at(opened, memory(arena->capacity)), statement(13).statement(0));
+                have arena->capacity == at(mark_free_run.head, arena->capacity) by {
+                    preserve(at(mark_free_run.head, memory(arena->capacity)), statement(13).statement(0));
                 }
                 have arena->capacity == old(arena->capacity) by { close(); }
                 have separate(statement(13).statement(0).footprint, memory(arena->data)) by {
                     close();
                 }
-                have arena->data == at(opened, arena->data) by {
+                have arena->data == at(mark_free_run.head, arena->data) by {
                     preserve(memory(arena->data), statement(13).statement(0));
                 }
                 have arena->data == old(arena->data) by {
                     close();
                 }
-                have forall (k: int32) { (to_integer(at(opened, i)) + 1) <= to_integer(k) and k < end implies arena->occupied[k] == 0 } by {
+                have forall (k: int32) { (to_integer(at(mark_free_run.head, i)) + 1) <= to_integer(k) and k < end implies arena->occupied[k] == 0 } by {
                     intro() {
                         intro() {
-                            have (to_integer(at(opened, i)) + 1) <= to_integer(k);
+                            have (to_integer(at(mark_free_run.head, i)) + 1) <= to_integer(k);
                             have k < end;
-                            have at(opened, i) < k by {
+                            have at(mark_free_run.head, i) < k by {
                                 deduce( (let integer_value: Integer = to_integer((i as int32)) + 1;
                                         integer_value) <= to_integer((k as int32)) );
                             }
-                            have at(opened, i) <= k by {
-                                apply(integer::int32_less_than_implies_less_equal(at(opened, i), k));
+                            have at(mark_free_run.head, i) <= k by {
+                                apply(integer::int32_less_than_implies_less_equal(at(mark_free_run.head, i), k));
                             }
                             have m <= k by {
                                 close();
                             }
-                            have at(opened, arena->occupied[k]) == 0 by {
-                                have at(opened, m) <= at(opened, k) and at(opened, k) < at(opened, end);
-                                instantiate(forall (j: int32) { at(opened, m) <= at(opened, j) and at(opened, j) < at(opened, end) implies at(opened, arena->occupied[j]) == at(opened, 0) }, k);
+                            have at(mark_free_run.head, arena->occupied[k]) == 0 by {
+                                have at(mark_free_run.head, m) <= at(mark_free_run.head, k) and at(mark_free_run.head, k) < at(mark_free_run.head, end);
+                                instantiate(forall (j: int32) { at(mark_free_run.head, m) <= at(mark_free_run.head, j) and at(mark_free_run.head, j) < at(mark_free_run.head, end) implies at(mark_free_run.head, arena->occupied[j]) == at(mark_free_run.head, 0) }, k);
                                 close();
                             }
                             have 0 <= k by {
                                 deduce( (at(function.entry, 0) as int32) <= (at(function.entry, i) as
-                                        int32), (at(opened, i) as int32) <= (k as int32) );
+                                        int32), (at(mark_free_run.head, i) as int32) <= (k as int32) );
                             }
-                            have k < at(opened, arena->capacity) by {
-                                apply(integer::int32_less_than_less_equal_transitive(k, end, at(opened, arena->capacity)));
+                            have k < at(mark_free_run.head, arena->capacity) by {
+                                apply(integer::int32_less_than_less_equal_transitive(k, end, at(mark_free_run.head, arena->capacity)));
                             }
-                            have at(opened, i) != k by { deduce(at(opened, i) < k); }
-                            have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                                apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                            have at(mark_free_run.head, i) != k by { deduce(at(mark_free_run.head, i) < k); }
+                            have at(mark_free_run.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                                apply(separation::separate_elements(at(mark_free_run.head, arena->occupied), at(mark_free_run.head, i), k));
                             }
-                            have separate(statement(13).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                            have separate(statement(13).statement(0).footprint, memory(at(mark_free_run.head, arena->occupied)[k])) by {
                                 close();
                             }
-                            have at(statement(13).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                                == at(statement(13).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                                preserve(memory(at(opened, arena->occupied)[k]), statement(13).statement(0));
+                            have at(statement(13).statement(0).exit, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k]))
+                                == at(statement(13).statement(0).entry, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k])) by {
+                                preserve(memory(at(mark_free_run.head, arena->occupied)[k]), statement(13).statement(0));
                             }
-                            rewrite(arena->occupied, at(opened, arena->occupied));
+                            rewrite(arena->occupied, at(mark_free_run.head, arena->occupied));
                             close();
                         }
                     }
                 }
-                have forall (k: int32) { start <= k and to_integer(k) < (to_integer(at(opened, i)) + 1) implies arena->occupied[k] == 1 } by {
+                have forall (k: int32) { start <= k and to_integer(k) < (to_integer(at(mark_free_run.head, i)) + 1) implies arena->occupied[k] == 1 } by {
                     intro() {
                         intro() {
                             have start <= k;
-                            have to_integer(k) < (to_integer(at(opened, i)) + 1);
-                            if k < at(opened, i) {
+                            have to_integer(k) < (to_integer(at(mark_free_run.head, i)) + 1);
+                            if k < at(mark_free_run.head, i) {
                                 have k < m by {
                                     close();
                                 }
-                                have at(opened, arena->occupied[k]) == 1 by {
-                                    have at(opened, start) <= at(opened, k) and at(opened, k) < at(opened, m);
-                                    instantiate(forall (j: int32) { at(opened, start) <= at(opened, j) and at(opened, j) < at(opened, m) implies at(opened, arena->occupied[j]) == at(opened, 1) }, k);
+                                have at(mark_free_run.head, arena->occupied[k]) == 1 by {
+                                    have at(mark_free_run.head, start) <= at(mark_free_run.head, k) and at(mark_free_run.head, k) < at(mark_free_run.head, m);
+                                    instantiate(forall (j: int32) { at(mark_free_run.head, start) <= at(mark_free_run.head, j) and at(mark_free_run.head, j) < at(mark_free_run.head, m) implies at(mark_free_run.head, arena->occupied[j]) == at(mark_free_run.head, 1) }, k);
                                     close();
                                 }
                                 have 0 <= k by {
                                     apply(click::integer::int32_less_equal_transitive(0, start, k));
                                 }
-                                have at(opened, i) != k by { deduce(k < at(opened, i)); }
-                                have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                                    apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                                have at(mark_free_run.head, i) != k by { deduce(k < at(mark_free_run.head, i)); }
+                                have at(mark_free_run.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                                    apply(separation::separate_elements(at(mark_free_run.head, arena->occupied), at(mark_free_run.head, i), k));
                                 }
-                                have separate(statement(13).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                                have separate(statement(13).statement(0).footprint, memory(at(mark_free_run.head, arena->occupied)[k])) by {
                                     close();
                                 }
-                                have at(statement(13).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                                    == at(statement(13).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                                    preserve(memory(at(opened, arena->occupied)[k]), statement(13).statement(0));
+                                have at(statement(13).statement(0).exit, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k]))
+                                    == at(statement(13).statement(0).entry, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k])) by {
+                                    preserve(memory(at(mark_free_run.head, arena->occupied)[k]), statement(13).statement(0));
                                 }
-                                rewrite(arena->occupied, at(opened, arena->occupied));
+                                rewrite(arena->occupied, at(mark_free_run.head, arena->occupied));
                                 close();
                             } else {
-                                have k <= at(opened, i) by {
+                                have k <= at(mark_free_run.head, i) by {
                                     deduce( (let integer_value: Integer = to_integer((k as int32));
                                             integer_value) < (to_integer((i as int32)) + 1) );
                                 }
-                                have k == at(opened, i) by {
-                                    deduce(k <= at(opened, i), not k < i);
+                                have k == at(mark_free_run.head, i) by {
+                                    deduce(k <= at(mark_free_run.head, i), not k < i);
                                 }
                                 have at(statement(13).statement(0).exit,
                                     (let occupied: int32* = old(arena->occupied); occupied[i])) == 1 by { close(); }
-                                rewrite(k, at(opened, i));
+                                rewrite(k, at(mark_free_run.head, i));
                                 rewrite(arena->occupied, old(arena->occupied));
                                 close();
                             }
@@ -1669,26 +1664,26 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have 0 <= k;
                             have k < start;
-                            have at(opened, arena->occupied[k]) == at(mark_free_run.entry, arena->occupied[k]) by {
-                                have at(opened, 0) <= at(opened, k) and at(opened, k) < at(opened, start);
-                                instantiate(forall (j: int32) { at(opened, 0) <= at(opened, j) and at(opened, j) < at(opened, start) implies at(opened, arena->occupied[j]) == at(mark_free_run.entry, arena->occupied[j]) }, k);
+                            have at(mark_free_run.head, arena->occupied[k]) == at(mark_free_run.entry, arena->occupied[k]) by {
+                                have at(mark_free_run.head, 0) <= at(mark_free_run.head, k) and at(mark_free_run.head, k) < at(mark_free_run.head, start);
+                                instantiate(forall (j: int32) { at(mark_free_run.head, 0) <= at(mark_free_run.head, j) and at(mark_free_run.head, j) < at(mark_free_run.head, start) implies at(mark_free_run.head, arena->occupied[j]) == at(mark_free_run.entry, arena->occupied[j]) }, k);
                                 close();
                             }
-                            have k < at(opened, i) by {
-                                apply(integer::int32_less_than_less_equal_transitive(k, start, at(opened, i)));
+                            have k < at(mark_free_run.head, i) by {
+                                apply(integer::int32_less_than_less_equal_transitive(k, start, at(mark_free_run.head, i)));
                             }
-                            have at(opened, i) != k by { deduce(k < at(opened, i)); }
-                            have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                                apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                            have at(mark_free_run.head, i) != k by { deduce(k < at(mark_free_run.head, i)); }
+                            have at(mark_free_run.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                                apply(separation::separate_elements(at(mark_free_run.head, arena->occupied), at(mark_free_run.head, i), k));
                             }
-                            have separate(statement(13).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                            have separate(statement(13).statement(0).footprint, memory(at(mark_free_run.head, arena->occupied)[k])) by {
                                 close();
                             }
-                            have at(statement(13).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                                == at(statement(13).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                                preserve(memory(at(opened, arena->occupied)[k]), statement(13).statement(0));
+                            have at(statement(13).statement(0).exit, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k]))
+                                == at(statement(13).statement(0).entry, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k])) by {
+                                preserve(memory(at(mark_free_run.head, arena->occupied)[k]), statement(13).statement(0));
                             }
-                            rewrite(arena->occupied, at(opened, arena->occupied));
+                            rewrite(arena->occupied, at(mark_free_run.head, arena->occupied));
                             close();
                         }
                     }
@@ -1698,35 +1693,35 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have end <= k;
                             have k < arena->capacity;
-                            have k < at(opened, arena->capacity) by {
+                            have k < at(mark_free_run.head, arena->capacity) by {
                                 close();
                             }
-                            have at(opened, arena->occupied[k]) == at(mark_free_run.entry, arena->occupied[k]) by {
-                                have at(opened, end) <= at(opened, k) and at(opened, k) < at(opened, arena->capacity);
-                                instantiate(forall (j: int32) { at(opened, end) <= at(opened, j) and at(opened, j) < at(opened, arena->capacity) implies at(opened, arena->occupied[j]) == at(mark_free_run.entry, arena->occupied[j]) }, k);
+                            have at(mark_free_run.head, arena->occupied[k]) == at(mark_free_run.entry, arena->occupied[k]) by {
+                                have at(mark_free_run.head, end) <= at(mark_free_run.head, k) and at(mark_free_run.head, k) < at(mark_free_run.head, arena->capacity);
+                                instantiate(forall (j: int32) { at(mark_free_run.head, end) <= at(mark_free_run.head, j) and at(mark_free_run.head, j) < at(mark_free_run.head, arena->capacity) implies at(mark_free_run.head, arena->occupied[j]) == at(mark_free_run.entry, arena->occupied[j]) }, k);
                                 close();
                             }
-                            have at(opened, i) < k by {
-                                apply(integer::int32_less_than_less_equal_transitive(at(opened, i), end, k));
+                            have at(mark_free_run.head, i) < k by {
+                                apply(integer::int32_less_than_less_equal_transitive(at(mark_free_run.head, i), end, k));
                             }
-                            have at(opened, i) <= k by {
-                                apply(integer::int32_less_than_implies_less_equal(at(opened, i), k));
+                            have at(mark_free_run.head, i) <= k by {
+                                apply(integer::int32_less_than_implies_less_equal(at(mark_free_run.head, i), k));
                             }
                             have 0 <= k by {
-                                deduce((0 as int32) <= (at(region(24).entry, i) as int32), (at(opened, i) as int32) <= (k as int32));
+                                deduce((0 as int32) <= (at(region(24).entry, i) as int32), (at(mark_free_run.head, i) as int32) <= (k as int32));
                             }
-                            have at(opened, i) != k by { deduce(at(opened, i) < k); }
-                            have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                                apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                            have at(mark_free_run.head, i) != k by { deduce(at(mark_free_run.head, i) < k); }
+                            have at(mark_free_run.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                                apply(separation::separate_elements(at(mark_free_run.head, arena->occupied), at(mark_free_run.head, i), k));
                             }
-                            have separate(statement(13).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                            have separate(statement(13).statement(0).footprint, memory(at(mark_free_run.head, arena->occupied)[k])) by {
                                 close();
                             }
-                            have at(statement(13).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                                == at(statement(13).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                                preserve(memory(at(opened, arena->occupied)[k]), statement(13).statement(0));
+                            have at(statement(13).statement(0).exit, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k]))
+                                == at(statement(13).statement(0).entry, (let saved: int32* = at(mark_free_run.head, arena->occupied); saved[k])) by {
+                                preserve(memory(at(mark_free_run.head, arena->occupied)[k]), statement(13).statement(0));
                             }
-                            rewrite(arena->occupied, at(opened, arena->occupied));
+                            rewrite(arena->occupied, at(mark_free_run.head, arena->occupied));
                             close();
                         }
                     }
@@ -1736,26 +1731,26 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have i <= k;
                             have k < end;
-                            have (to_integer(at(opened, i)) + 1) <= to_integer(k) by {
-                                have -2147483648 <= (to_integer(at(opened, i)) + 1) by {
-                                    deduce(0 <= to_integer(at(opened, i)));
+                            have (to_integer(at(mark_free_run.head, i)) + 1) <= to_integer(k) by {
+                                have -2147483648 <= (to_integer(at(mark_free_run.head, i)) + 1) by {
+                                    deduce(0 <= to_integer(at(mark_free_run.head, i)));
                                 }
-                                have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
+                                have (to_integer(at(mark_free_run.head, i)) + 1) <= 2147483647 by {
                                     deduce( (let integer_value: Integer = to_integer((run_lo as
                                             int32)) + to_integer((count as int32)); integer_value) <=
                                             2147483647, (let integer_value: Integer = to_integer((end as int32));
                                             integer_value) == (to_integer((run_lo as int32)) +
-                                            to_integer((count as int32))), to_integer(at(opened, i)) < to_integer((let
+                                            to_integer((count as int32))), to_integer(at(mark_free_run.head, i)) < to_integer((let
                                             integer_value: Integer = to_integer((end as int32));
                                             integer_value)) );
                                 }
-                                have to_integer((i as int32)) == (to_integer(at(opened, i)) + 1) by {
-                                    deduce(-2147483648 <= (to_integer(at(opened, i)) + 1), (to_integer(at(opened, i)) + 1) <= 2147483647);
+                                have to_integer((i as int32)) == (to_integer(at(mark_free_run.head, i)) + 1) by {
+                                    deduce(-2147483648 <= (to_integer(at(mark_free_run.head, i)) + 1), (to_integer(at(mark_free_run.head, i)) + 1) <= 2147483647);
                                 }
-                                rewrite(to_integer(at(opened, i)) + 1, to_integer(i));
+                                rewrite(to_integer(at(mark_free_run.head, i)) + 1, to_integer(i));
                                 close();
                             }
-                            instantiate(forall (j: int32) { (to_integer(at(opened, i)) + 1) <= to_integer(j) and j < end implies arena->occupied[j] == 0 }, k);
+                            instantiate(forall (j: int32) { (to_integer(at(mark_free_run.head, i)) + 1) <= to_integer(j) and j < end implies arena->occupied[j] == 0 }, k);
                             close();
                         }
                     }
@@ -1765,30 +1760,30 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         intro() {
                             have start <= k;
                             have k < i;
-                            have to_integer(k) < (to_integer(at(opened, i)) + 1) by {
-                                have -2147483648 <= (to_integer(at(opened, i)) + 1) by {
-                                    deduce(0 <= to_integer(at(opened, i)));
+                            have to_integer(k) < (to_integer(at(mark_free_run.head, i)) + 1) by {
+                                have -2147483648 <= (to_integer(at(mark_free_run.head, i)) + 1) by {
+                                    deduce(0 <= to_integer(at(mark_free_run.head, i)));
                                 }
-                                have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
+                                have (to_integer(at(mark_free_run.head, i)) + 1) <= 2147483647 by {
                                     deduce( (let integer_value: Integer = to_integer((run_lo as
                                             int32)) + to_integer((count as int32)); integer_value) <=
                                             2147483647, (let integer_value: Integer = to_integer((end as int32));
                                             integer_value) == (to_integer((run_lo as int32)) +
-                                            to_integer((count as int32))), to_integer(at(opened, i)) < to_integer((let
+                                            to_integer((count as int32))), to_integer(at(mark_free_run.head, i)) < to_integer((let
                                             integer_value: Integer = to_integer((end as int32));
                                             integer_value)) );
                                 }
-                                have to_integer((i as int32)) == (to_integer(at(opened, i)) + 1) by {
-                                    deduce(-2147483648 <= (to_integer(at(opened, i)) + 1), (to_integer(at(opened, i)) + 1) <= 2147483647);
+                                have to_integer((i as int32)) == (to_integer(at(mark_free_run.head, i)) + 1) by {
+                                    deduce(-2147483648 <= (to_integer(at(mark_free_run.head, i)) + 1), (to_integer(at(mark_free_run.head, i)) + 1) <= 2147483647);
                                 }
-                                deduce(to_integer((i as int32)) == (to_integer(at(opened, i)) + 1), to_integer(k) < to_integer((i as int32)));
+                                deduce(to_integer((i as int32)) == (to_integer(at(mark_free_run.head, i)) + 1), to_integer(k) < to_integer((i as int32)));
                             }
-                            instantiate(forall (j: int32) { start <= j and to_integer(j) < (to_integer(at(opened, i)) + 1) implies arena->occupied[j] == 1 }, k);
+                            instantiate(forall (j: int32) { start <= j and to_integer(j) < (to_integer(at(mark_free_run.head, i)) + 1) implies arena->occupied[j] == 1 }, k);
                             close();
                         }
                     }
                 }
-                observe(at(opened, arena->occupied)[0..at(opened, arena->capacity)]);
+                observe(at(mark_free_run.head, arena->occupied)[0..at(mark_free_run.head, arena->capacity)]);
                 have forall (k: int32) { i <= k and k < end implies load<int32>((old(arena->occupied) + k)) == 0 } by {
                     intro() {
                         intro() {
@@ -1811,34 +1806,34 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         }
                     }
                 }
-                have to_integer(i) == (to_integer(at(opened, i)) + 1) by {
-                    have -2147483648 <= (to_integer(at(opened, i)) + 1) by {
-                        deduce(0 <= to_integer(at(opened, i)));
+                have to_integer(i) == (to_integer(at(mark_free_run.head, i)) + 1) by {
+                    have -2147483648 <= (to_integer(at(mark_free_run.head, i)) + 1) by {
+                        deduce(0 <= to_integer(at(mark_free_run.head, i)));
                     }
-                    have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
+                    have (to_integer(at(mark_free_run.head, i)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer((run_lo as int32)) +
                                 to_integer((count as int32)); integer_value) <= 2147483647, (let integer_value: Integer = to_integer((end as int32));
                                 integer_value) == (to_integer((run_lo as int32)) + to_integer((count
-                                as int32))), to_integer(at(opened, i)) < to_integer((let integer_value:
+                                as int32))), to_integer(at(mark_free_run.head, i)) < to_integer((let integer_value:
                                 Integer = to_integer((end as int32)); integer_value)) );
                     }
-                    have to_integer(i) == (to_integer(at(opened, i)) + 1) by {
-                        deduce(-2147483648 <= (to_integer(at(opened, i)) + 1), (to_integer(at(opened, i)) + 1) <= 2147483647);
+                    have to_integer(i) == (to_integer(at(mark_free_run.head, i)) + 1) by {
+                        deduce(-2147483648 <= (to_integer(at(mark_free_run.head, i)) + 1), (to_integer(at(mark_free_run.head, i)) + 1) <= 2147483647);
                     }
                     close();
                 }
                 have start <= i by {
-                    deduce(start <= at(opened, i), to_integer(i) == to_integer(at(opened, i)) + 1);
+                    deduce(start <= at(mark_free_run.head, i), to_integer(i) == to_integer(at(mark_free_run.head, i)) + 1);
                 }
                 have i <= end by {
-                    deduce(at(opened, i) < end, to_integer(i) == to_integer(at(opened, i)) + 1);
+                    deduce(at(mark_free_run.head, i) < end, to_integer(i) == to_integer(at(mark_free_run.head, i)) + 1);
                 }
                 let w = fold(arena_window(old(arena->data), old(arena->occupied), old(arena->capacity), start, end), { next: i });
                 have 0 <= (to_integer(end) - to_integer(i)) by {
                     deduce(to_integer(i) <= to_integer(end));
                 }
-                have (to_integer(end) - to_integer(i)) < (to_integer(end) - to_integer(at(opened, i))) by {
-                    rewrite(to_integer(i), (to_integer(at(opened, i)) + 1));
+                have (to_integer(end) - to_integer(i)) < (to_integer(end) - to_integer(at(mark_free_run.head, i))) by {
+                    rewrite(to_integer(i), (to_integer(at(mark_free_run.head, i)) + 1));
                     close();
                 }
                 have w.next == i by {
@@ -1948,7 +1943,6 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 }
             }
         }
-        mark marked;
         step();
         step();
         step();
@@ -1993,51 +1987,51 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have k < arena->capacity by {
                         apply(integer::int32_less_than_less_equal_transitive(k, end, arena->capacity));
                     }
-                    have at(marked, start) <= at(marked, k) and at(marked, k) < at(marked, end);
-                    instantiate(forall (j: int32) { at(marked, start) <= at(marked, j) and at(marked, j) < at(marked, end) implies at(marked, arena->occupied[j]) == at(marked, 1) }, k);
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have at(mark_free_run.exit, start) <= at(mark_free_run.exit, k) and at(mark_free_run.exit, k) < at(mark_free_run.exit, end);
+                    instantiate(forall (j: int32) { at(mark_free_run.exit, start) <= at(mark_free_run.exit, j) and at(mark_free_run.exit, j) < at(mark_free_run.exit, end) implies at(mark_free_run.exit, arena->occupied[j]) == at(mark_free_run.exit, 1) }, k);
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->arena)) by { close(); }
-                    have separate(memory(region->arena), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->arena), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->arena), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->arena), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(14).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(14).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(14).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(14).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(14));
+                    have at(statement(14).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(14).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(14));
                     }
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->start)) by { close(); }
-                    have separate(memory(region->start), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->start), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->start), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->start), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(15).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(15).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(15).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(15).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(15));
+                    have at(statement(15).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(15).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(15));
                     }
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->end)) by { close(); }
-                    have separate(memory(region->end), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->end), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->end), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->end), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(16).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(16).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(16).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(16).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(16));
+                    have at(statement(16).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(16).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(16));
                     }
-                    have separate(memory(*arena), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*arena), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
-                    have separate(memory(arena->live_regions), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*arena), memory(arena->live_regions), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(arena->live_regions), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*arena), memory(arena->live_regions), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(17).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(17).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(17).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(17).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(17));
+                    have at(statement(17).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(17).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(17));
                     }
                     close();
                 }
@@ -2057,51 +2051,51 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have k < arena->capacity by {
                         apply(integer::int32_less_than_less_equal_transitive(k, end, arena->capacity));
                     }
-                    have at(marked, 0) <= at(marked, k) and at(marked, k) < at(marked, start);
-                    instantiate(forall (j: int32) { at(marked, 0) <= at(marked, j) and at(marked, j) < at(marked, start) implies at(marked, arena->occupied[j]) == old(arena->occupied[j]) }, k);
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have at(mark_free_run.exit, 0) <= at(mark_free_run.exit, k) and at(mark_free_run.exit, k) < at(mark_free_run.exit, start);
+                    instantiate(forall (j: int32) { at(mark_free_run.exit, 0) <= at(mark_free_run.exit, j) and at(mark_free_run.exit, j) < at(mark_free_run.exit, start) implies at(mark_free_run.exit, arena->occupied[j]) == old(arena->occupied[j]) }, k);
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->arena)) by { close(); }
-                    have separate(memory(region->arena), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->arena), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->arena), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->arena), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(14).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(14).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(14).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(14).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(14));
+                    have at(statement(14).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(14).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(14));
                     }
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->start)) by { close(); }
-                    have separate(memory(region->start), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->start), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->start), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->start), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(15).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(15).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(15).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(15).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(15));
+                    have at(statement(15).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(15).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(15));
                     }
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->end)) by { close(); }
-                    have separate(memory(region->end), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->end), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->end), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->end), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(16).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(16).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(16).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(16).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(16));
+                    have at(statement(16).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(16).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(16));
                     }
-                    have separate(memory(*arena), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*arena), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
-                    have separate(memory(arena->live_regions), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*arena), memory(arena->live_regions), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(arena->live_regions), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*arena), memory(arena->live_regions), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(17).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(17).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(17).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(17).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(17));
+                    have at(statement(17).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(17).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(17));
                     }
                     close();
                 }
@@ -2124,57 +2118,56 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                                 int32), (at(function.entry, end) as int32) <= (at(function.entry, k) as
                                 int32) );
                     }
-                    have at(marked, end) <= at(marked, k) and at(marked, k) < at(marked, arena->capacity);
-                    instantiate(forall (j: int32) { at(marked, end) <= at(marked, j) and at(marked, j) < at(marked, arena->capacity) implies at(marked, arena->occupied[j]) == old(arena->occupied[j]) }, k);
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have at(mark_free_run.exit, end) <= at(mark_free_run.exit, k) and at(mark_free_run.exit, k) < at(mark_free_run.exit, arena->capacity);
+                    instantiate(forall (j: int32) { at(mark_free_run.exit, end) <= at(mark_free_run.exit, j) and at(mark_free_run.exit, j) < at(mark_free_run.exit, arena->capacity) implies at(mark_free_run.exit, arena->occupied[j]) == old(arena->occupied[j]) }, k);
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->arena)) by { close(); }
-                    have separate(memory(region->arena), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->arena), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->arena), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->arena), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(14).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(14).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(14).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(14).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(14));
+                    have at(statement(14).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(14).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(14));
                     }
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->start)) by { close(); }
-                    have separate(memory(region->start), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->start), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->start), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->start), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(15).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(15).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(15).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(15).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(15));
+                    have at(statement(15).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(15).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(15));
                     }
-                    have separate(memory(*region), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*region), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*region), memory(region->end)) by { close(); }
-                    have separate(memory(region->end), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*region), memory(region->end), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(region->end), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*region), memory(region->end), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(16).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(16).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(16).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(16).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(16));
+                    have at(statement(16).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(16).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(16));
                     }
-                    have separate(memory(*arena), memory(at(marked, arena->occupied)[0..at(marked, arena->capacity)])) by { close(); }
+                    have separate(memory(*arena), memory(at(mark_free_run.exit, arena->occupied)[0..at(mark_free_run.exit, arena->capacity)])) by { close(); }
                     have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
-                    have separate(memory(arena->live_regions), memory(at(marked, arena->occupied)[k])) by {
-                        apply(selected_array_cell(memory(*arena), memory(arena->live_regions), at(marked, arena->occupied), at(marked, arena->capacity), k));
+                    have separate(memory(arena->live_regions), memory(at(mark_free_run.exit, arena->occupied)[k])) by {
+                        apply(selected_array_cell(memory(*arena), memory(arena->live_regions), at(mark_free_run.exit, arena->occupied), at(mark_free_run.exit, arena->capacity), k));
                     }
-                    have separate(statement(17).footprint, memory(at(marked, arena->occupied)[k])) by {
+                    have separate(statement(17).footprint, memory(at(mark_free_run.exit, arena->occupied)[k])) by {
                         close();
                     }
-                    have at(statement(17).exit, (let saved: int32* = at(marked, arena->occupied); saved[k])) == at(statement(17).entry, (let saved: int32* = at(marked, arena->occupied); saved[k])) by {
-                        preserve(memory(at(marked, arena->occupied)[k]), statement(17));
+                    have at(statement(17).exit, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) == at(statement(17).entry, (let saved: int32* = at(mark_free_run.exit, arena->occupied); saved[k])) by {
+                        preserve(memory(at(mark_free_run.exit, arena->occupied)[k]), statement(17));
                     }
                     close();
                 }
             }
         }
-        mark stored;
         have forall (k: int32) { region->start <= k and k < region->end implies old(arena->occupied[k]) == 0 } by {
             intro() {
                 intro() {
@@ -2288,8 +2281,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have region->start <= k;
                     have k < region->end;
                     have arena->occupied[k] == 1 by {
-                        have at(stored, region->start) <= at(stored, k) and at(stored, k) < at(stored, region->end);
-                        instantiate(forall (j: int32) { at(stored, region->start) <= at(stored, j) and at(stored, j) < at(stored, region->end) implies at(stored, arena->occupied[j]) == at(stored, 1) }, k);
+                        have at(statement(18).entry, region->start) <= at(statement(18).entry, k) and at(statement(18).entry, k) < at(statement(18).entry, region->end);
+                        instantiate(forall (j: int32) { at(statement(18).entry, region->start) <= at(statement(18).entry, j) and at(statement(18).entry, j) < at(statement(18).entry, region->end) implies at(statement(18).entry, arena->occupied[j]) == at(statement(18).entry, 1) }, k);
                         close();
                     }
                     close();
@@ -2303,8 +2296,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have 0 <= k;
                     have k < region->start;
                     have arena->occupied[k] == old(arena->occupied[k]) by {
-                        have at(stored, 0) <= at(stored, k) and at(stored, k) < at(stored, region->start);
-                        instantiate(forall (j: int32) { at(stored, 0) <= at(stored, j) and at(stored, j) < at(stored, region->start) implies at(stored, arena->occupied[j]) == old(arena->occupied[j]) }, k);
+                        have at(statement(18).entry, 0) <= at(statement(18).entry, k) and at(statement(18).entry, k) < at(statement(18).entry, region->start);
+                        instantiate(forall (j: int32) { at(statement(18).entry, 0) <= at(statement(18).entry, j) and at(statement(18).entry, j) < at(statement(18).entry, region->start) implies at(statement(18).entry, arena->occupied[j]) == old(arena->occupied[j]) }, k);
                         close();
                     }
                     close();
@@ -2318,8 +2311,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     have region->end <= k;
                     have k < arena->capacity;
                     have arena->occupied[k] == old(arena->occupied[k]) by {
-                        have at(stored, region->end) <= at(stored, k) and at(stored, k) < at(stored, arena->capacity);
-                        instantiate(forall (j: int32) { at(stored, region->end) <= at(stored, j) and at(stored, j) < at(stored, arena->capacity) implies at(stored, arena->occupied[j]) == old(arena->occupied[j]) }, k);
+                        have at(statement(18).entry, region->end) <= at(statement(18).entry, k) and at(statement(18).entry, k) < at(statement(18).entry, arena->capacity);
+                        instantiate(forall (j: int32) { at(statement(18).entry, region->end) <= at(statement(18).entry, j) and at(statement(18).entry, j) < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == old(arena->occupied[j]) }, k);
                         close();
                     }
                     close();
@@ -2332,8 +2325,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 intro() {
                     have region->start <= k;
                     have k < region->end;
-                    have at(stored, region->start) <= at(stored, k) and at(stored, k) < at(stored, region->end);
-                    instantiate(forall (j: int32) { at(stored, region->start) <= at(stored, j) and at(stored, j) < at(stored, region->end) implies old(arena->occupied[j]) == 0 }, k);
+                    have at(statement(18).entry, region->start) <= at(statement(18).entry, k) and at(statement(18).entry, k) < at(statement(18).entry, region->end);
+                    instantiate(forall (j: int32) { at(statement(18).entry, region->start) <= at(statement(18).entry, j) and at(statement(18).entry, j) < at(statement(18).entry, region->end) implies old(arena->occupied[j]) == 0 }, k);
                     close();
                 }
             }
@@ -2381,7 +2374,6 @@ void arena_free(struct region* region) {
     have separate(memory(*region), memory(region->arena->occupied[0..region->arena->capacity])) by {
         close();
     }
-    mark unfolded;
     step();
     have separate(statement(0).footprint, memory(region->arena)) by {
         deduce();
@@ -2483,36 +2475,36 @@ void arena_free(struct region* region) {
         }
     }
     have viewable(arena->occupied[0..arena->capacity]) by {
-        observe(at(unfolded, region->arena->occupied)[0..at(unfolded, region->arena->capacity)]);
+        observe(at(statement(0).entry, region->arena->occupied)[0..at(statement(0).entry, region->arena->capacity)]);
     }
     have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == old(region->arena->occupied[k]) } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have separate(statement(0).footprint, memory(at(unfolded, region->arena->occupied)[k])) by {
+                have separate(statement(0).footprint, memory(at(statement(0).entry, region->arena->occupied)[k])) by {
                     deduce();
                 }
-                have at(statement(0).exit, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) == at(statement(0).entry, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) by {
-                    preserve(memory(at(unfolded, region->arena->occupied)[k]), statement(0));
+                have at(statement(0).exit, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) == at(statement(0).entry, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) by {
+                    preserve(memory(at(statement(0).entry, region->arena->occupied)[k]), statement(0));
                 }
-                have separate(statement(1).footprint, memory(at(unfolded, region->arena->occupied)[k])) by {
+                have separate(statement(1).footprint, memory(at(statement(0).entry, region->arena->occupied)[k])) by {
                     deduce();
                 }
-                have at(statement(1).exit, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) == at(statement(1).entry, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) by {
-                    preserve(memory(at(unfolded, region->arena->occupied)[k]), statement(1));
+                have at(statement(1).exit, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) == at(statement(1).entry, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) by {
+                    preserve(memory(at(statement(0).entry, region->arena->occupied)[k]), statement(1));
                 }
-                have separate(statement(2).footprint, memory(at(unfolded, region->arena->occupied)[k])) by {
+                have separate(statement(2).footprint, memory(at(statement(0).entry, region->arena->occupied)[k])) by {
                     deduce();
                 }
-                have at(statement(2).exit, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) == at(statement(2).entry, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) by {
-                    preserve(memory(at(unfolded, region->arena->occupied)[k]), statement(2));
+                have at(statement(2).exit, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) == at(statement(2).entry, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) by {
+                    preserve(memory(at(statement(0).entry, region->arena->occupied)[k]), statement(2));
                 }
-                have separate(statement(3).footprint, memory(at(unfolded, region->arena->occupied)[k])) by {
+                have separate(statement(3).footprint, memory(at(statement(0).entry, region->arena->occupied)[k])) by {
                     deduce();
                 }
-                have at(statement(3).exit, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) == at(statement(3).entry, (let saved: int32* = at(unfolded, region->arena->occupied); saved[k])) by {
-                    preserve(memory(at(unfolded, region->arena->occupied)[k]), statement(3));
+                have at(statement(3).exit, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) == at(statement(3).entry, (let saved: int32* = at(statement(0).entry, region->arena->occupied); saved[k])) by {
+                    preserve(memory(at(statement(0).entry, region->arena->occupied)[k]), statement(3));
                 }
                 close();
             }
@@ -2579,7 +2571,6 @@ void arena_free(struct region* region) {
             have i < arena->capacity by {
                 apply(integer::int32_less_than_less_equal_transitive(i, region->end, arena->capacity));
             }
-            mark opened;
             have contains(memory(*arena), memory(arena->occupied)) by {
                 close();
             }
@@ -2623,84 +2614,83 @@ void arena_free(struct region* region) {
                 apply(selected_array_cell(memory(*arena), memory(arena->capacity), arena->occupied, arena->capacity, i));
             }
             step();
-            have at(opened, separate(loop(0).statement(0).footprint, memory(region->start))) by { close(); }
-            have region->start == at(opened, region->start) by {
-                preserve(at(opened, memory(region->start)), loop(0).statement(0));
+            have at(clear_occupied.head, separate(loop(0).statement(0).footprint, memory(region->start))) by { close(); }
+            have region->start == at(clear_occupied.head, region->start) by {
+                preserve(at(clear_occupied.head, memory(region->start)), loop(0).statement(0));
             }
-            have at(opened, separate(loop(0).statement(0).footprint, memory(region->end))) by { close(); }
-            have region->end == at(opened, region->end) by {
-                preserve(at(opened, memory(region->end)), loop(0).statement(0));
+            have at(clear_occupied.head, separate(loop(0).statement(0).footprint, memory(region->end))) by { close(); }
+            have region->end == at(clear_occupied.head, region->end) by {
+                preserve(at(clear_occupied.head, memory(region->end)), loop(0).statement(0));
             }
             have separate(statement(4).statement(0).footprint, memory(arena->occupied)) by {
-                deduce(at(opened, separate(memory(arena->occupied), memory(arena->occupied[i]))));
+                deduce(at(clear_occupied.head, separate(memory(arena->occupied), memory(arena->occupied[i]))));
             }
-            have arena->occupied == at(opened, arena->occupied) by {
+            have arena->occupied == at(clear_occupied.head, arena->occupied) by {
                 preserve(memory(arena->occupied), statement(4).statement(0));
             }
             have separate(statement(4).statement(0).footprint, memory(arena->data)) by {
-                deduce(at(opened, separate(memory(arena->data), memory(arena->occupied[i]))));
+                deduce(at(clear_occupied.head, separate(memory(arena->data), memory(arena->occupied[i]))));
             }
-            have arena->data == at(opened, arena->data) by {
+            have arena->data == at(clear_occupied.head, arena->data) by {
                 preserve(memory(arena->data), statement(4).statement(0));
             }
-            have at(opened, separate(loop(0).statement(0).footprint, memory(arena->capacity))) by { close(); }
-            have arena->capacity == at(opened, arena->capacity) by {
-                preserve(at(opened, memory(arena->capacity)), loop(0).statement(0));
+            have at(clear_occupied.head, separate(loop(0).statement(0).footprint, memory(arena->capacity))) by { close(); }
+            have arena->capacity == at(clear_occupied.head, arena->capacity) by {
+                preserve(at(clear_occupied.head, memory(arena->capacity)), loop(0).statement(0));
             }
             have separate(statement(4).statement(0).footprint, memory(region->arena)) by {
-                deduce(at(opened, separate(memory(region->arena), memory(arena->occupied[i]))));
+                deduce(at(clear_occupied.head, separate(memory(region->arena), memory(arena->occupied[i]))));
             }
-            have region->arena == at(opened, region->arena) by {
+            have region->arena == at(clear_occupied.head, region->arena) by {
                 preserve(memory(region->arena), statement(4).statement(0));
             }
-            mark cleared;
-            fold(at(opened, arena_clear_window(arena->data, arena->occupied, arena->capacity, region->start, region->end))[i]);
+            fold(at(clear_occupied.head, arena_clear_window(arena->data, arena->occupied, arena->capacity, region->start, region->end))[i]);
             step();
-            have to_integer(region->start) <= (to_integer(at(opened, i)) + 1) by {
-                deduce(to_integer(old(region->start)) <= to_integer(at(opened, i)), to_integer(region->start) == to_integer(old(region->start)));
+            have to_integer(region->start) <= (to_integer(at(clear_occupied.head, i)) + 1) by {
+                deduce(to_integer(old(region->start)) <= to_integer(at(clear_occupied.head, i)), to_integer(region->start) == to_integer(old(region->start)));
             }
-            have forall (k: int32) { region->start <= k and to_integer(k) < (to_integer(at(opened, i)) + 1) implies arena->occupied[k] == 0 } by {
+            have forall (k: int32) { region->start <= k and to_integer(k) < (to_integer(at(clear_occupied.head, i)) + 1) implies arena->occupied[k] == 0 } by {
                 intro() {
                     intro() {
                         have region->start <= k;
-                        have to_integer(k) < (to_integer(at(opened, i)) + 1);
-                        if k < at(opened, i) {
+                        have to_integer(k) < (to_integer(at(clear_occupied.head, i)) + 1);
+                        if k < at(clear_occupied.head, i) {
                             have k < m by {
                                 close();
                             }
-                            have at(opened, arena->occupied[k]) == 0 by {
-                                have at(opened, region->start) <= at(opened, k) and at(opened, k) < at(opened, m);
-                                instantiate(forall (j: int32) { at(opened, region->start) <= at(opened, j) and at(opened, j) < at(opened, m) implies at(opened, arena->occupied[j]) == at(opened, 0) }, k);
+                            have at(clear_occupied.head, arena->occupied[k]) == 0 by {
+                                have at(clear_occupied.head, region->start) <= at(clear_occupied.head, k) and at(clear_occupied.head, k) < at(clear_occupied.head, m);
+                                instantiate(forall (j: int32) { at(clear_occupied.head, region->start) <= at(clear_occupied.head, j) and at(clear_occupied.head, j) < at(clear_occupied.head, m) implies at(clear_occupied.head, arena->occupied[j]) == at(clear_occupied.head, 0) }, k);
                                 close();
                             }
                             have 0 <= k by {
                                 deduce( (at(function.entry, 0) as int32) <= (at(function.entry,
-                                        region->start) as int32), (region->start as int32) <= (k as int32), (region->start as int32) == (at(opened, region->start) as
+                                        region->start) as int32), (region->start as int32) <= (k as int32), (region->start as int32) == (at(clear_occupied.head, region->start) as
                                         int32) );
                             }
-                            have k < at(opened, arena->capacity) by {
+                            have k < at(clear_occupied.head, arena->capacity) by {
                                 deduce( at(region(5).entry, i) < at(region(5).entry, region->end), at(function.entry, region->end) <= at(function.entry,
                                         arena->capacity), k < at(region(5).entry, i) );
                             }
-                            have at(opened, i) != k by { deduce(k < at(opened, i)); }
-                            have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                                apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                            have at(clear_occupied.head, i) != k by { deduce(k < at(clear_occupied.head, i)); }
+                            have at(clear_occupied.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                                apply(separation::separate_elements(at(clear_occupied.head, arena->occupied), at(clear_occupied.head, i), k));
                             }
-                            have separate(loop(0).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                            have separate(loop(0).statement(0).footprint, memory(at(clear_occupied.head, arena->occupied)[k])) by {
                                 close();
                             }
-                            have at(loop(0).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                                == at(loop(0).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                                preserve(memory(at(opened, arena->occupied)[k]), loop(0).statement(0));
+                            have at(loop(0).statement(0).exit, (let saved: int32* = at(clear_occupied.head, arena->occupied); saved[k]))
+                                == at(loop(0).statement(0).entry, (let saved: int32* = at(clear_occupied.head, arena->occupied); saved[k])) by {
+                                preserve(memory(at(clear_occupied.head, arena->occupied)[k]), loop(0).statement(0));
                             }
-                            rewrite(arena->occupied, at(opened, arena->occupied));
+                            rewrite(arena->occupied, at(clear_occupied.head, arena->occupied));
                             close();
                         } else {
-                            have to_integer(k) == to_integer(at(opened, i)) by {
-                                deduce(to_integer(k) < (to_integer(at(opened, i)) + 1), not k < at(opened, i));
+                            have to_integer(k) == to_integer(at(clear_occupied.head, i)) by {
+                                deduce(to_integer(k) < (to_integer(at(clear_occupied.head, i)) + 1), not k < at(clear_occupied.head, i));
                             }
-                            rewrite(k, at(opened, i));
-                            rewrite(arena->occupied, at(opened, arena->occupied));
+                            rewrite(k, at(clear_occupied.head, i));
+                            rewrite(arena->occupied, at(clear_occupied.head, arena->occupied));
                             close();
                         }
                     }
@@ -2711,26 +2701,26 @@ void arena_free(struct region* region) {
                     intro() {
                         have 0 <= k;
                         have k < region->start;
-                        have at(opened, arena->occupied[k]) == at(clear_occupied.entry, arena->occupied[k]) by {
-                            have at(opened, 0) <= at(opened, k) and at(opened, k) < at(opened, region->start);
-                            instantiate(forall (j: int32) { at(opened, 0) <= at(opened, j) and at(opened, j) < at(opened, region->start) implies at(opened, arena->occupied[j]) == at(clear_occupied.entry, arena->occupied[j]) }, k);
+                        have at(clear_occupied.head, arena->occupied[k]) == at(clear_occupied.entry, arena->occupied[k]) by {
+                            have at(clear_occupied.head, 0) <= at(clear_occupied.head, k) and at(clear_occupied.head, k) < at(clear_occupied.head, region->start);
+                            instantiate(forall (j: int32) { at(clear_occupied.head, 0) <= at(clear_occupied.head, j) and at(clear_occupied.head, j) < at(clear_occupied.head, region->start) implies at(clear_occupied.head, arena->occupied[j]) == at(clear_occupied.entry, arena->occupied[j]) }, k);
                             close();
                         }
-                        have k < at(opened, i) by {
-                            deduce(at(region(3).exit, i) <= at(region(5).entry, i), region->start == at(opened, region->start), k < region->start);
+                        have k < at(clear_occupied.head, i) by {
+                            deduce(at(region(3).exit, i) <= at(region(5).entry, i), region->start == at(clear_occupied.head, region->start), k < region->start);
                         }
-                        have at(opened, i) != k by { deduce(k < at(opened, i)); }
-                        have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                            apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                        have at(clear_occupied.head, i) != k by { deduce(k < at(clear_occupied.head, i)); }
+                        have at(clear_occupied.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                            apply(separation::separate_elements(at(clear_occupied.head, arena->occupied), at(clear_occupied.head, i), k));
                         }
-                        have separate(loop(0).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                        have separate(loop(0).statement(0).footprint, memory(at(clear_occupied.head, arena->occupied)[k])) by {
                             close();
                         }
-                        have at(loop(0).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                            == at(loop(0).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                            preserve(memory(at(opened, arena->occupied)[k]), loop(0).statement(0));
+                        have at(loop(0).statement(0).exit, (let saved: int32* = at(clear_occupied.head, arena->occupied); saved[k]))
+                            == at(loop(0).statement(0).entry, (let saved: int32* = at(clear_occupied.head, arena->occupied); saved[k])) by {
+                            preserve(memory(at(clear_occupied.head, arena->occupied)[k]), loop(0).statement(0));
                         }
-                        rewrite(arena->occupied, at(opened, arena->occupied));
+                        rewrite(arena->occupied, at(clear_occupied.head, arena->occupied));
                         close();
                     }
                 }
@@ -2740,32 +2730,32 @@ void arena_free(struct region* region) {
                     intro() {
                         have region->end <= k;
                         have k < arena->capacity;
-                        have at(opened, arena->occupied[k]) == at(clear_occupied.entry, arena->occupied[k]) by {
-                            have at(opened, region->end) <= at(opened, k) and at(opened, k) < at(opened, arena->capacity);
-                            instantiate(forall (j: int32) { at(opened, region->end) <= at(opened, j) and at(opened, j) < at(opened, arena->capacity) implies at(opened, arena->occupied[j]) == at(clear_occupied.entry, arena->occupied[j]) }, k);
+                        have at(clear_occupied.head, arena->occupied[k]) == at(clear_occupied.entry, arena->occupied[k]) by {
+                            have at(clear_occupied.head, region->end) <= at(clear_occupied.head, k) and at(clear_occupied.head, k) < at(clear_occupied.head, arena->capacity);
+                            instantiate(forall (j: int32) { at(clear_occupied.head, region->end) <= at(clear_occupied.head, j) and at(clear_occupied.head, j) < at(clear_occupied.head, arena->capacity) implies at(clear_occupied.head, arena->occupied[j]) == at(clear_occupied.entry, arena->occupied[j]) }, k);
                             close();
                         }
-                        have at(opened, i) < k by {
-                            deduce(region->end <= k, region->end == at(opened, region->end), at(region(5).entry, i) < at(region(5).entry, region->end));
+                        have at(clear_occupied.head, i) < k by {
+                            deduce(region->end <= k, region->end == at(clear_occupied.head, region->end), at(region(5).entry, i) < at(region(5).entry, region->end));
                         }
-                        have at(opened, i) <= k by {
-                            apply(integer::int32_less_than_implies_less_equal(at(opened, i), k));
+                        have at(clear_occupied.head, i) <= k by {
+                            apply(integer::int32_less_than_implies_less_equal(at(clear_occupied.head, i), k));
                         }
                         have 0 <= k by {
-                            deduce((0 as int32) <= (at(region(5).entry, i) as int32), (at(opened, i) as int32) <= (k as int32));
+                            deduce((0 as int32) <= (at(region(5).entry, i) as int32), (at(clear_occupied.head, i) as int32) <= (k as int32));
                         }
-                        have at(opened, i) != k by { deduce(at(opened, i) < k); }
-                        have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
-                            apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
+                        have at(clear_occupied.head, i) != k by { deduce(at(clear_occupied.head, i) < k); }
+                        have at(clear_occupied.head, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
+                            apply(separation::separate_elements(at(clear_occupied.head, arena->occupied), at(clear_occupied.head, i), k));
                         }
-                        have separate(loop(0).statement(0).footprint, memory(at(opened, arena->occupied)[k])) by {
+                        have separate(loop(0).statement(0).footprint, memory(at(clear_occupied.head, arena->occupied)[k])) by {
                             close();
                         }
-                        have at(loop(0).statement(0).exit, (let saved: int32* = at(opened, arena->occupied); saved[k]))
-                            == at(loop(0).statement(0).entry, (let saved: int32* = at(opened, arena->occupied); saved[k])) by {
-                            preserve(memory(at(opened, arena->occupied)[k]), loop(0).statement(0));
+                        have at(loop(0).statement(0).exit, (let saved: int32* = at(clear_occupied.head, arena->occupied); saved[k]))
+                            == at(loop(0).statement(0).entry, (let saved: int32* = at(clear_occupied.head, arena->occupied); saved[k])) by {
+                            preserve(memory(at(clear_occupied.head, arena->occupied)[k]), loop(0).statement(0));
                         }
-                        rewrite(arena->occupied, at(opened, arena->occupied));
+                        rewrite(arena->occupied, at(clear_occupied.head, arena->occupied));
                         close();
                     }
                 }
@@ -2775,20 +2765,20 @@ void arena_free(struct region* region) {
                     intro() {
                         have region->start <= k;
                         have k < i;
-                        have to_integer(k) < (to_integer(at(opened, i)) + 1) by {
-                            have -2147483648 <= (to_integer(at(opened, i)) + 1) by {
-                                deduce(0 <= to_integer(at(opened, i)));
+                        have to_integer(k) < (to_integer(at(clear_occupied.head, i)) + 1) by {
+                            have -2147483648 <= (to_integer(at(clear_occupied.head, i)) + 1) by {
+                                deduce(0 <= to_integer(at(clear_occupied.head, i)));
                             }
-                            have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
-                                deduce( to_integer(at(opened, i)) < to_integer(at(region(5).entry,
+                            have (to_integer(at(clear_occupied.head, i)) + 1) <= 2147483647 by {
+                                deduce( to_integer(at(clear_occupied.head, i)) < to_integer(at(region(5).entry,
                                         arena->capacity)), to_integer(at(region(5).entry, arena->capacity)) <= 536870911 );
                             }
-                            have to_integer((i as int32)) == (to_integer(at(opened, i)) + 1) by {
-                                deduce(-2147483648 <= (to_integer(at(opened, i)) + 1), (to_integer(at(opened, i)) + 1) <= 2147483647);
+                            have to_integer((i as int32)) == (to_integer(at(clear_occupied.head, i)) + 1) by {
+                                deduce(-2147483648 <= (to_integer(at(clear_occupied.head, i)) + 1), (to_integer(at(clear_occupied.head, i)) + 1) <= 2147483647);
                             }
-                            deduce(to_integer((i as int32)) == (to_integer(at(opened, i)) + 1), to_integer(k) < to_integer((i as int32)));
+                            deduce(to_integer((i as int32)) == (to_integer(at(clear_occupied.head, i)) + 1), to_integer(k) < to_integer((i as int32)));
                         }
-                        instantiate(forall (j: int32) { region->start <= j and to_integer(j) < (to_integer(at(opened, i)) + 1) implies arena->occupied[j] == 0 }, k);
+                        instantiate(forall (j: int32) { region->start <= j and to_integer(j) < (to_integer(at(clear_occupied.head, i)) + 1) implies arena->occupied[j] == 0 }, k);
                         close();
                     }
                 }
@@ -2821,9 +2811,9 @@ void arena_free(struct region* region) {
             have region->start <= region->end by {
                 close();
             }
-            have region->arena == at(opened, region->arena) by {
+            have region->arena == at(clear_occupied.head, region->arena) by {
                 have separate(loop(0).statement(1).footprint, memory(region->arena)) by { close(); }
-                have region->arena == at(cleared, region->arena) by {
+                have region->arena == at(statement(4).statement(1).entry, region->arena) by {
                     preserve(memory(region->arena), loop(0).statement(1));
                 }
                 close();
@@ -2831,24 +2821,24 @@ void arena_free(struct region* region) {
             have region->arena == old(region->arena) by {
                 close();
             }
-            have to_integer(i) == (to_integer(at(opened, i)) + 1) by {
-                have -2147483648 <= (to_integer(at(opened, i)) + 1) by {
-                    deduce(0 <= to_integer(at(opened, i)));
+            have to_integer(i) == (to_integer(at(clear_occupied.head, i)) + 1) by {
+                have -2147483648 <= (to_integer(at(clear_occupied.head, i)) + 1) by {
+                    deduce(0 <= to_integer(at(clear_occupied.head, i)));
                 }
-                have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
-                    deduce( to_integer(at(opened, i)) < to_integer(at(region(5).entry,
+                have (to_integer(at(clear_occupied.head, i)) + 1) <= 2147483647 by {
+                    deduce( to_integer(at(clear_occupied.head, i)) < to_integer(at(region(5).entry,
                             arena->capacity)), to_integer(at(region(5).entry, arena->capacity)) <= 536870911 );
                 }
-                have to_integer(i) == (to_integer(at(opened, i)) + 1) by {
-                    deduce(-2147483648 <= (to_integer(at(opened, i)) + 1), (to_integer(at(opened, i)) + 1) <= 2147483647);
+                have to_integer(i) == (to_integer(at(clear_occupied.head, i)) + 1) by {
+                    deduce(-2147483648 <= (to_integer(at(clear_occupied.head, i)) + 1), (to_integer(at(clear_occupied.head, i)) + 1) <= 2147483647);
                 }
                 close();
             }
             have 0 <= (to_integer(region->end) - to_integer(i)) by {
                 deduce(to_integer(i) <= to_integer(old(region->end)), to_integer(region->end) == to_integer(old(region->end)));
             }
-            have (to_integer(region->end) - to_integer(i)) < (to_integer(region->end) - to_integer(at(opened, i))) by {
-                rewrite(to_integer(i), (to_integer(at(opened, i)) + 1));
+            have (to_integer(region->end) - to_integer(i)) < (to_integer(region->end) - to_integer(at(clear_occupied.head, i))) by {
+                rewrite(to_integer(i), (to_integer(at(clear_occupied.head, i)) + 1));
                 close();
             }
             have w.next == i by {
@@ -2981,14 +2971,13 @@ void arena_free(struct region* region) {
             }
         }
     }
-    mark cleared;
-    have at(cleared, separate(memory(arena->live_regions), memory(region->arena))) by {
+    have at(clear_occupied.exit, separate(memory(arena->live_regions), memory(region->arena))) by {
         close();
     }
-    have at(cleared, separate(memory(arena->live_regions), memory(arena->data))) by {
+    have at(clear_occupied.exit, separate(memory(arena->live_regions), memory(arena->data))) by {
         close();
     }
-    have at(cleared, separate(memory(arena->live_regions), memory(arena->occupied))) by {
+    have at(clear_occupied.exit, separate(memory(arena->live_regions), memory(arena->occupied))) by {
         close();
     }
     have 1 <= n by {
@@ -2997,26 +2986,26 @@ void arena_free(struct region* region) {
     step();
     have separate(statement(5).footprint, memory(region->arena)) by {
         deduce(
-            at(cleared, separate(memory(arena->live_regions), memory(region->arena)))
+            at(clear_occupied.exit, separate(memory(arena->live_regions), memory(region->arena)))
         );
     }
-    have region->arena == at(cleared, region->arena) by {
+    have region->arena == at(clear_occupied.exit, region->arena) by {
         preserve(memory(region->arena), statement(5));
     }
     have separate(statement(5).footprint, memory(arena->data)) by {
         deduce(
-            at(cleared, separate(memory(arena->live_regions), memory(arena->data)))
+            at(clear_occupied.exit, separate(memory(arena->live_regions), memory(arena->data)))
         );
     }
-    have arena->data == at(cleared, arena->data) by {
+    have arena->data == at(clear_occupied.exit, arena->data) by {
         preserve(memory(arena->data), statement(5));
     }
     have separate(statement(5).footprint, memory(arena->occupied)) by {
         deduce(
-            at(cleared, separate(memory(arena->live_regions), memory(arena->occupied)))
+            at(clear_occupied.exit, separate(memory(arena->live_regions), memory(arena->occupied)))
         );
     }
-    have arena->occupied == at(cleared, arena->occupied) by {
+    have arena->occupied == at(clear_occupied.exit, arena->occupied) by {
         preserve(memory(arena->occupied), statement(5));
     }
     have forall (k: int32) { region->start <= k and k < region->end implies region->arena->occupied[k] == 0 } by {
@@ -3030,21 +3019,21 @@ void arena_free(struct region* region) {
                 have k < arena->capacity by {
                     apply(integer::int32_less_than_less_equal_transitive(k, region->end, arena->capacity));
                 }
-                have at(cleared, region->start) <= at(cleared, k) and at(cleared, k) < at(cleared, region->end);
-                instantiate(forall (j: int32) { at(cleared, region->start) <= at(cleared, j) and at(cleared, j) < at(cleared, region->end) implies at(cleared, arena->occupied[j]) == at(cleared, 0) }, k);
+                have at(clear_occupied.exit, region->start) <= at(clear_occupied.exit, k) and at(clear_occupied.exit, k) < at(clear_occupied.exit, region->end);
+                instantiate(forall (j: int32) { at(clear_occupied.exit, region->start) <= at(clear_occupied.exit, j) and at(clear_occupied.exit, j) < at(clear_occupied.exit, region->end) implies at(clear_occupied.exit, arena->occupied[j]) == at(clear_occupied.exit, 0) }, k);
                 have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
                 have separate(memory(arena->live_regions), memory(arena->occupied[k])) by {
                     apply(selected_array_cell(memory(*arena), memory(arena->live_regions), arena->occupied, arena->capacity, k));
                 }
-                have separate(statement(5).footprint, memory(at(cleared, arena->occupied)[k])) by {
-                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(cleared, arena->occupied));
+                have separate(statement(5).footprint, memory(at(clear_occupied.exit, arena->occupied)[k])) by {
+                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(clear_occupied.exit, arena->occupied));
                 }
-                have at(statement(5).exit, (let saved: int32* = at(cleared, arena->occupied); saved[k]))
-                    == at(statement(5).entry, (let saved: int32* = at(cleared, arena->occupied); saved[k])) by {
-                    preserve(memory(at(cleared, arena->occupied)[k]), statement(5));
+                have at(statement(5).exit, (let saved: int32* = at(clear_occupied.exit, arena->occupied); saved[k]))
+                    == at(statement(5).entry, (let saved: int32* = at(clear_occupied.exit, arena->occupied); saved[k])) by {
+                    preserve(memory(at(clear_occupied.exit, arena->occupied)[k]), statement(5));
                 }
                 rewrite(region->arena, arena);
-                rewrite(arena->occupied, at(cleared, arena->occupied));
+                rewrite(arena->occupied, at(clear_occupied.exit, arena->occupied));
                 close();
             }
         }
@@ -3060,21 +3049,21 @@ void arena_free(struct region* region) {
                 have k < arena->capacity by {
                     apply(integer::int32_less_than_less_equal_transitive(k, region->end, arena->capacity));
                 }
-                have at(cleared, 0) <= at(cleared, k) and at(cleared, k) < at(cleared, region->start);
-                instantiate(forall (j: int32) { at(cleared, 0) <= at(cleared, j) and at(cleared, j) < at(cleared, region->start) implies at(cleared, arena->occupied[j]) == old(region->arena->occupied[j]) }, k);
+                have at(clear_occupied.exit, 0) <= at(clear_occupied.exit, k) and at(clear_occupied.exit, k) < at(clear_occupied.exit, region->start);
+                instantiate(forall (j: int32) { at(clear_occupied.exit, 0) <= at(clear_occupied.exit, j) and at(clear_occupied.exit, j) < at(clear_occupied.exit, region->start) implies at(clear_occupied.exit, arena->occupied[j]) == old(region->arena->occupied[j]) }, k);
                 have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
                 have separate(memory(arena->live_regions), memory(arena->occupied[k])) by {
                     apply(selected_array_cell(memory(*arena), memory(arena->live_regions), arena->occupied, arena->capacity, k));
                 }
-                have separate(statement(5).footprint, memory(at(cleared, arena->occupied)[k])) by {
-                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(cleared, arena->occupied));
+                have separate(statement(5).footprint, memory(at(clear_occupied.exit, arena->occupied)[k])) by {
+                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(clear_occupied.exit, arena->occupied));
                 }
-                have at(statement(5).exit, (let saved: int32* = at(cleared, arena->occupied); saved[k]))
-                    == at(statement(5).entry, (let saved: int32* = at(cleared, arena->occupied); saved[k])) by {
-                    preserve(memory(at(cleared, arena->occupied)[k]), statement(5));
+                have at(statement(5).exit, (let saved: int32* = at(clear_occupied.exit, arena->occupied); saved[k]))
+                    == at(statement(5).entry, (let saved: int32* = at(clear_occupied.exit, arena->occupied); saved[k])) by {
+                    preserve(memory(at(clear_occupied.exit, arena->occupied)[k]), statement(5));
                 }
                 rewrite(region->arena, arena);
-                rewrite(arena->occupied, at(cleared, arena->occupied));
+                rewrite(arena->occupied, at(clear_occupied.exit, arena->occupied));
                 close();
             }
         }
@@ -3087,21 +3076,21 @@ void arena_free(struct region* region) {
                 have 0 <= k by {
                     deduce(at(function.entry, 0) <= at(function.entry, region->end), at(region(0).entry, region->end) <= k);
                 }
-                have at(cleared, region->end) <= at(cleared, k) and at(cleared, k) < at(cleared, arena->capacity);
-                instantiate(forall (j: int32) { at(cleared, region->end) <= at(cleared, j) and at(cleared, j) < at(cleared, arena->capacity) implies at(cleared, arena->occupied[j]) == old(region->arena->occupied[j]) }, k);
+                have at(clear_occupied.exit, region->end) <= at(clear_occupied.exit, k) and at(clear_occupied.exit, k) < at(clear_occupied.exit, arena->capacity);
+                instantiate(forall (j: int32) { at(clear_occupied.exit, region->end) <= at(clear_occupied.exit, j) and at(clear_occupied.exit, j) < at(clear_occupied.exit, arena->capacity) implies at(clear_occupied.exit, arena->occupied[j]) == old(region->arena->occupied[j]) }, k);
                 have contains(memory(*arena), memory(arena->live_regions)) by { close(); }
                 have separate(memory(arena->live_regions), memory(arena->occupied[k])) by {
                     apply(selected_array_cell(memory(*arena), memory(arena->live_regions), arena->occupied, arena->capacity, k));
                 }
-                have separate(statement(5).footprint, memory(at(cleared, arena->occupied)[k])) by {
-                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(cleared, arena->occupied));
+                have separate(statement(5).footprint, memory(at(clear_occupied.exit, arena->occupied)[k])) by {
+                    deduce(separate(memory(arena->live_regions), memory(arena->occupied[k])), arena->occupied == at(clear_occupied.exit, arena->occupied));
                 }
-                have at(statement(5).exit, (let saved: int32* = at(cleared, arena->occupied); saved[k]))
-                    == at(statement(5).entry, (let saved: int32* = at(cleared, arena->occupied); saved[k])) by {
-                    preserve(memory(at(cleared, arena->occupied)[k]), statement(5));
+                have at(statement(5).exit, (let saved: int32* = at(clear_occupied.exit, arena->occupied); saved[k]))
+                    == at(statement(5).entry, (let saved: int32* = at(clear_occupied.exit, arena->occupied); saved[k])) by {
+                    preserve(memory(at(clear_occupied.exit, arena->occupied)[k]), statement(5));
                 }
                 rewrite(region->arena, arena);
-                rewrite(arena->occupied, at(cleared, arena->occupied));
+                rewrite(arena->occupied, at(clear_occupied.exit, arena->occupied));
                 close();
             }
         }
@@ -3209,7 +3198,6 @@ void arena_write(struct region* region, int32 index, int32 value) {
     );
     have separate(memory(*region->arena), memory(region->arena->data[0..region->arena->capacity])) by close();
     have separate(memory(*region->arena), memory(region->arena->occupied[0..region->arena->capacity])) by close();
-    mark w;
     step();
     have separate(statement(0).footprint, memory(region->arena)) by { close(); }
     have region->arena == at(statement(0).entry, region->arena) by {
@@ -3236,28 +3224,27 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have region->arena->occupied == at(statement(1).entry, region->arena->occupied) by {
         preserve(memory(region->arena->occupied), statement(1));
     }
-    mark before_access;
-    have at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena)));
-    have at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->data)));
-    have at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->occupied)));
-    have at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->capacity)));
+    have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena)));
+    have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->data)));
+    have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->occupied)));
+    have at(statement(2).entry, separate(memory(region->arena->data[region->start + index]), memory(region->arena->capacity)));
     step();
     have separate(statement(2).footprint, memory(region->arena->capacity)) by {
         close();
     }
-    have region->arena->capacity == at(before_access, region->arena->capacity) by {
+    have region->arena->capacity == at(statement(2).entry, region->arena->capacity) by {
         preserve(memory(region->arena->capacity), statement(2));
     }
     have separate(statement(2).footprint, memory(region->arena)) by { close(); }
-    have region->arena == at(before_access, region->arena) by {
+    have region->arena == at(statement(2).entry, region->arena) by {
         preserve(memory(region->arena), statement(2));
     }
     have separate(statement(2).footprint, memory(region->arena->data)) by { close(); }
-    have region->arena->data == at(before_access, region->arena->data) by {
+    have region->arena->data == at(statement(2).entry, region->arena->data) by {
         preserve(memory(region->arena->data), statement(2));
     }
     have separate(statement(2).footprint, memory(region->arena->occupied)) by { close(); }
-    have region->arena->occupied == at(before_access, region->arena->occupied) by {
+    have region->arena->occupied == at(statement(2).entry, region->arena->occupied) by {
         preserve(memory(region->arena->occupied), statement(2));
     }
 
@@ -3273,29 +3260,29 @@ void arena_write(struct region* region, int32 index, int32 value) {
     }
 
     have forall (k: int32) {
-        0 <= k and k < at(w, region->arena->capacity) implies
-            at(w, region->arena->occupied[k]) == region->arena->occupied[k]
+        0 <= k and k < at(statement(0).entry, region->arena->capacity) implies
+            at(statement(0).entry, region->arena->occupied[k]) == region->arena->occupied[k]
     } by {
         intro() {
             intro() {
                 have 0 <= k;
-                have k < at(w, region->arena->capacity);
+                have k < at(statement(0).entry, region->arena->capacity);
                 have k < region->arena->capacity by { close(); }
                 have contains(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->occupied[k])) by {
                     apply(separation::contains_element(region->arena->occupied, 0, region->arena->capacity, k));
                 }
-                have 0 <= at(before_access, region->start + index) by { close(); }
-                have at(before_access, region->start + index) < region->arena->capacity by { close(); }
-                have 0 <= to_integer(at(before_access, region->start + index)) by { close(); }
-                have to_integer(at(before_access, region->start + index)) < to_integer(region->arena->capacity) by { close(); }
-                have at(before_access, region->arena->data) == region->arena->data by { close(); }
-                have contains(memory(at(before_access, region->arena->data)[0..region->arena->capacity]), memory(at(before_access, region->arena->data)[at(before_access, region->start + index)])) by {
-                    apply(separation::contains_element(at(before_access, region->arena->data), 0, region->arena->capacity, at(before_access, region->start + index)));
+                have 0 <= at(statement(2).entry, region->start + index) by { close(); }
+                have at(statement(2).entry, region->start + index) < region->arena->capacity by { close(); }
+                have 0 <= to_integer(at(statement(2).entry, region->start + index)) by { close(); }
+                have to_integer(at(statement(2).entry, region->start + index)) < to_integer(region->arena->capacity) by { close(); }
+                have at(statement(2).entry, region->arena->data) == region->arena->data by { close(); }
+                have contains(memory(at(statement(2).entry, region->arena->data)[0..region->arena->capacity]), memory(at(statement(2).entry, region->arena->data)[at(statement(2).entry, region->start + index)])) by {
+                    apply(separation::contains_element(at(statement(2).entry, region->arena->data), 0, region->arena->capacity, at(statement(2).entry, region->start + index)));
                 }
-                have contains(memory(region->arena->data[0..region->arena->capacity]), memory(at(before_access, region->arena->data)[at(before_access, region->start + index)])) by { rewrite(region->arena->data, at(before_access, region->arena->data)); close(); }
-                have separate(memory(at(before_access, region->arena->data)[at(before_access, region->start + index)]), memory(region->arena->occupied[k])) by {
+                have contains(memory(region->arena->data[0..region->arena->capacity]), memory(at(statement(2).entry, region->arena->data)[at(statement(2).entry, region->start + index)])) by { rewrite(region->arena->data, at(statement(2).entry, region->arena->data)); close(); }
+                have separate(memory(at(statement(2).entry, region->arena->data)[at(statement(2).entry, region->start + index)]), memory(region->arena->occupied[k])) by {
                     apply(separation::separate_symm(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->data[0..region->arena->capacity])));
-                    apply(separation::separate_restrict(memory(region->arena->data[0..region->arena->capacity]), memory(region->arena->occupied[0..region->arena->capacity]), memory(at(before_access, region->arena->data)[at(before_access, region->start + index)]), memory(region->arena->occupied[k])));
+                    apply(separation::separate_restrict(memory(region->arena->data[0..region->arena->capacity]), memory(region->arena->occupied[0..region->arena->capacity]), memory(at(statement(2).entry, region->arena->data)[at(statement(2).entry, region->start + index)]), memory(region->arena->occupied[k])));
                 }
                 have separate(statement(0).footprint, memory(old(region->arena->occupied)[k])) by { close(); }
                 have at(statement(0).exit, (let saved: int32* = old(region->arena->occupied); saved[k]))
@@ -3390,7 +3377,6 @@ int32 arena_read(struct region* region, int32 index) {
     have to_integer(region->start + index) < to_integer(region->arena->capacity);
     have to_integer(s) <= to_integer(s + index);
     have to_integer(s + index) < to_integer(e);
-    mark w;
     step();
     have separate(statement(0).footprint, memory(region->arena)) by { close(); }
     have region->arena == at(statement(0).entry, region->arena) by {
@@ -3417,19 +3403,18 @@ int32 arena_read(struct region* region, int32 index) {
     have region->arena->occupied == at(statement(1).entry, region->arena->occupied) by {
         preserve(memory(region->arena->occupied), statement(1));
     }
-    mark before_access;
     step();
-    have region->arena == at(before_access, region->arena) by { close(); }
-    have region->arena->data == at(before_access, region->arena->data) by { close(); }
-    have region->arena->occupied == at(before_access, region->arena->occupied) by { close(); }
+    have region->arena == at(statement(2).entry, region->arena) by { close(); }
+    have region->arena->data == at(statement(2).entry, region->arena->data) by { close(); }
+    have region->arena->occupied == at(statement(2).entry, region->arena->occupied) by { close(); }
     have forall (k: int32) {
-        0 <= k and k < at(w, region->arena->capacity) implies
-            at(w, region->arena->occupied[k]) == region->arena->occupied[k]
+        0 <= k and k < at(statement(0).entry, region->arena->capacity) implies
+            at(statement(0).entry, region->arena->occupied[k]) == region->arena->occupied[k]
     } by {
         intro() {
             intro() {
                 have 0 <= k;
-                have k < at(w, region->arena->capacity);
+                have k < at(statement(0).entry, region->arena->capacity);
                 close();
             }
         }
@@ -3559,24 +3544,22 @@ int32 arena_pipeline(
             }
         }
     }
-    mark a1;
     let { outcome: o1 } = step(arena_alloc, { st: s0 });
-    mark after_first_alloc;
     step();
     have separate(memory(allocated), memory(first->arena)) by { close(); }
     have separate(statement(7).assignment(allocated, 0).footprint, memory(first->arena)) by {
         deduce(separate(memory(allocated), memory(first->arena)));
     }
-    have first->arena == at(after_first_alloc, first->arena) by {
+    have first->arena == at(statement(7).region(1).entry, first->arena) by {
         preserve(memory(first->arena), statement(7).assignment(allocated, 0));
     }
     have allocated == 1 implies first->arena == arena by {
         intro() {
-            have at(after_first_alloc, first->arena) == arena;
+            have at(statement(7).region(1).entry, first->arena) == arena;
             close();
         }
     }
-    have arena->capacity == at(a1, arena->capacity) by {
+    have arena->capacity == at(statement(7).entry, arena->capacity) by {
         close();
     }
     if at(region(12).entry, allocated) == at(region(12).entry, 0) {
@@ -3587,15 +3570,15 @@ int32 arena_pipeline(
                 intro() {
                     have 0 <= k;
                     have k < arena->capacity;
-                    have arena->occupied[k] == at(a1, arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(a1, arena->occupied[j]) }, k);
+                    have arena->occupied[k] == at(statement(7).entry, arena->occupied[k]) by {
+                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(statement(7).entry, arena->occupied[j]) }, k);
                         close();
                     }
-                    have k < at(a1, arena->capacity) by {
+                    have k < at(statement(7).entry, arena->capacity) by {
                         close();
                     }
-                    have at(a1, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(a1, arena->capacity) implies at(a1, arena->occupied[j]) == 0 }, k);
+                    have at(statement(7).entry, arena->occupied[k]) == 0 by {
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(7).entry, arena->capacity) implies at(statement(7).entry, arena->occupied[j]) == 0 }, k);
                         close();
                     }
                     close();
@@ -3631,43 +3614,42 @@ int32 arena_pipeline(
     have first->end <= arena->capacity by close();
     let { allocated: r1 } = unfold(o1);
     have first->arena == arena by close();
-    mark z1;
-    have r1.start == at(z1, first->start) by {
+    have r1.start == at(statement(9).entry, first->start) by {
         close();
     }
-    have r1.end == at(z1, first->end) by {
+    have r1.end == at(statement(9).entry, first->end) by {
         close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
-                have k < at(a1, arena->capacity) by {
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                have k < at(statement(7).entry, arena->capacity) by {
                     close();
                 }
-                have at(a1, arena->occupied[k]) == 0 by {
-                    instantiate(forall (j: int32) { 0 <= j and j < at(a1, arena->capacity) implies at(a1, arena->occupied[j]) == 0 }, k);
+                have at(statement(7).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(7).entry, arena->capacity) implies at(statement(7).entry, arena->occupied[j]) == 0 }, k);
                     close();
                 }
                 cases {
-                    k < at(z1, first->start) => {
+                    k < at(statement(9).entry, first->start) => {
                         have k < first->start by {
                             close();
                         }
-                        have arena->occupied[k] == at(a1, arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < first->start implies arena->occupied[j] == at(a1, arena->occupied[j]) }, k);
+                        have arena->occupied[k] == at(statement(7).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < first->start implies arena->occupied[j] == at(statement(7).entry, arena->occupied[j]) }, k);
                             close();
                         }
                         close();
                     }
-                    at(z1, first->end) <= k => {
+                    at(statement(9).entry, first->end) <= k => {
                         have first->end <= k by {
                             close();
                         }
-                        have arena->occupied[k] == at(a1, arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { allocated == 1 and first->end <= j and j < arena->capacity implies arena->occupied[j] == at(a1, arena->occupied[j]) }, k);
+                        have arena->occupied[k] == at(statement(7).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 1 and first->end <= j and j < arena->capacity implies arena->occupied[j] == at(statement(7).entry, arena->occupied[j]) }, k);
                             close();
                         }
                         close();
@@ -3676,7 +3658,7 @@ int32 arena_pipeline(
             }
         }
     }
-    have at(a1, s0.live) == 0 by {
+    have at(statement(7).entry, s0.live) == 0 by {
         close();
     }
     have s0.live == 1 by {
@@ -3706,65 +3688,63 @@ int32 arena_pipeline(
         requires 0 <= (retained_first_start as int32) by close();
         requires (retained_first_start as int32) < (retained_first_end as int32) by close();
     };
-    mark a2;
     let { outcome: o2 } = step(arena_alloc, { st: s0 });
-    have contains(at(a2, s0) * memory(*second), statement(9).call(0).footprint) by { close(); }
+    have contains(at(statement(9).entry, s0) * memory(*second), statement(9).call(0).footprint) by { close(); }
     have contains(memory(*first), memory(first->arena)) by { close(); }
     have separate(statement(9).call(0).footprint, memory(first->arena)) by {
-        apply(separation::separate_restrict(at(a2, s0) * memory(*second), memory(*first), statement(9).call(0).footprint, memory(first->arena)));
+        apply(separation::separate_restrict(at(statement(9).entry, s0) * memory(*second), memory(*first), statement(9).call(0).footprint, memory(first->arena)));
     }
-    have first->arena == at(a2, first->arena) by {
+    have first->arena == at(statement(9).entry, first->arena) by {
         preserve(memory(first->arena), statement(9).call(0));
     }
-    mark after_second_alloc;
     step();
     have separate(memory(allocated), memory(second->arena)) by { close(); }
     have separate(statement(9).assignment(allocated, 0).footprint, memory(second->arena)) by {
         deduce(separate(memory(allocated), memory(second->arena)));
     }
-    have second->arena == at(after_second_alloc, second->arena) by {
+    have second->arena == at(statement(9).region(1).entry, second->arena) by {
         preserve(memory(second->arena), statement(9).assignment(allocated, 0));
     }
     have allocated == 1 implies second->arena == arena by {
         intro() {
-            have at(after_second_alloc, second->arena) == arena;
+            have at(statement(9).region(1).entry, second->arena) == arena;
             close();
         }
     }
-    have arena->capacity == at(a2, arena->capacity) by {
+    have arena->capacity == at(statement(9).entry, arena->capacity) by {
         close();
     }
     if at(region(18).entry, allocated) == at(region(18).entry, 0) {
         step();
         have o2.model == ArenaAllocOutcome::Failure() by close();
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) implies arena->occupied[k] == 0 } by {
+        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) implies arena->occupied[k] == 0 } by {
             intro() {
                 intro() {
                     have 0 <= k;
                     have k < arena->capacity;
-                    have k < at(z1, first->start) or at(z1, first->end) <= k;
-                    have arena->occupied[k] == at(a2, arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(a2, arena->occupied[j]) }, k);
+                    have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                    have arena->occupied[k] == at(statement(9).entry, arena->occupied[k]) by {
+                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(statement(9).entry, arena->occupied[j]) }, k);
                         close();
                     }
-                    have k < at(a2, arena->capacity) by {
+                    have k < at(statement(9).entry, arena->capacity) by {
                         close();
                     }
-                    have at(a2, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(a2, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) implies at(a2, arena->occupied[j]) == 0 }, k);
+                    have at(statement(9).entry, arena->occupied[k]) == 0 by {
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(9).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) implies at(statement(9).entry, arena->occupied[j]) == 0 }, k);
                         close();
                     }
                     close();
                 }
             }
         }
-        have at(a2, s0.live) == 1 by {
+        have at(statement(9).entry, s0.live) == 1 by {
             close();
         }
         have s0.live == 1 by {
             close();
         }
-        have r1.end <= at(z1, arena->capacity) by {
+        have r1.end <= at(statement(9).entry, arena->capacity) by {
             close();
         }
         have s0.capacity == arena->capacity by {
@@ -3780,7 +3760,7 @@ int32 arena_pipeline(
         have first->arena == arena by {
             close();
         }
-        mark f1;
+        let f1 = statement(10).statement(0).entry;
         let { after: g1 } = step(arena_free, { r: r1, st: s0 });
         have first->arena == arena by {
             close();
@@ -3797,10 +3777,10 @@ int32 arena_pipeline(
         have arena->capacity == at(f1, arena->capacity) by {
             close();
         }
-        have first->start == at(z1, first->start) by {
+        have first->start == at(statement(9).entry, first->start) by {
             close();
         }
-        have first->end == at(z1, first->end) by {
+        have first->end == at(statement(9).entry, first->end) by {
             close();
         }
         have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
@@ -3820,14 +3800,14 @@ int32 arena_pipeline(
                             have k < at(f1, arena->capacity) by {
                                 close();
                             }
-                            have k < at(z1, first->start) by {
+                            have k < at(statement(9).entry, first->start) by {
                                 close();
                             }
-                            have k < at(z1, first->start) or at(z1, first->end) <= k by {
+                            have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k by {
                                 close();
                             }
                             have at(f1, arena->occupied[k]) == 0 by {
-                                instantiate(forall (j: int32) { 0 <= j and j < at(f1, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) implies at(f1, arena->occupied[j]) == 0 }, k);
+                                instantiate(forall (j: int32) { 0 <= j and j < at(f1, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) implies at(f1, arena->occupied[j]) == 0 }, k);
                                 close();
                             }
                             rewrite(arena, first->arena);
@@ -3864,14 +3844,14 @@ int32 arena_pipeline(
                             have k < at(f1, arena->capacity) by {
                                 close();
                             }
-                            have at(z1, first->end) <= k by {
+                            have at(statement(9).entry, first->end) <= k by {
                                 close();
                             }
-                            have k < at(z1, first->start) or at(z1, first->end) <= k by {
+                            have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k by {
                                 close();
                             }
                             have at(f1, arena->occupied[k]) == 0 by {
-                                instantiate(forall (j: int32) { 0 <= j and j < at(f1, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) implies at(f1, arena->occupied[j]) == 0 }, k);
+                                instantiate(forall (j: int32) { 0 <= j and j < at(f1, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) implies at(f1, arena->occupied[j]) == 0 }, k);
                                 close();
                             }
                             rewrite(arena, first->arena);
@@ -3934,50 +3914,49 @@ int32 arena_pipeline(
     have second->end <= arena->capacity by close();
     let { allocated: r2 } = unfold(o2);
     have second->arena == arena by close();
-    have at(a2, s0.live) == 1 by {
+    have at(statement(9).entry, s0.live) == 1 by {
         close();
     }
     have s0.live == 2 by {
         close();
     }
-    mark z2;
-    have r2.start == at(z2, second->start) by {
+    have r2.start == at(statement(11).entry, second->start) by {
         close();
     }
-    have r2.end == at(z2, second->end) by {
+    have r2.end == at(statement(11).entry, second->end) by {
         close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) and (k < at(z2, second->start) or at(z2, second->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) and (k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
-                have k < at(z2, second->start) or at(z2, second->end) <= k;
-                have k < at(a2, arena->capacity) by {
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k;
+                have k < at(statement(9).entry, arena->capacity) by {
                     close();
                 }
-                have at(a2, arena->occupied[k]) == 0 by {
-                    instantiate(forall (j: int32) { 0 <= j and j < at(a2, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) implies at(a2, arena->occupied[j]) == 0 }, k);
+                have at(statement(9).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(9).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) implies at(statement(9).entry, arena->occupied[j]) == 0 }, k);
                     close();
                 }
                 cases {
-                    k < at(z2, second->start) => {
+                    k < at(statement(11).entry, second->start) => {
                         have k < second->start by {
                             close();
                         }
-                        have arena->occupied[k] == at(a2, arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < second->start implies arena->occupied[j] == at(a2, arena->occupied[j]) }, k);
+                        have arena->occupied[k] == at(statement(9).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < second->start implies arena->occupied[j] == at(statement(9).entry, arena->occupied[j]) }, k);
                             close();
                         }
                         close();
                     }
-                    at(z2, second->end) <= k => {
+                    at(statement(11).entry, second->end) <= k => {
                         have second->end <= k by {
                             close();
                         }
-                        have arena->occupied[k] == at(a2, arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { allocated == 1 and second->end <= j and j < arena->capacity implies arena->occupied[j] == at(a2, arena->occupied[j]) }, k);
+                        have arena->occupied[k] == at(statement(9).entry, arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { allocated == 1 and second->end <= j and j < arena->capacity implies arena->occupied[j] == at(statement(9).entry, arena->occupied[j]) }, k);
                             close();
                         }
                         close();
@@ -3990,13 +3969,13 @@ int32 arena_pipeline(
         close();
     }
     have r1.start < r1.end by close();
-    have r1.end <= at(z1, arena->capacity) by {
+    have r1.end <= at(statement(9).entry, arena->capacity) by {
         close();
     }
     have s0.capacity == arena->capacity by {
         close();
     }
-    have arena->capacity == at(z1, arena->capacity) by {
+    have arena->capacity == at(statement(9).entry, arena->capacity) by {
         close();
     }
     have r1.end <= s0.capacity by {
@@ -4014,7 +3993,6 @@ int32 arena_pipeline(
         apply(separation::separate_star(r1, s0, memory(*second)));
     }
     let r2 = fold(arena_region(second), { start: w1_start, end: w1_end });
-    mark w1;
     step(arena_write, { r: r1, st: s0 }) {
         requires 0 <= 0 by { close(); }
         requires r1.end <= s0.capacity by close();
@@ -4029,117 +4007,117 @@ int32 arena_pipeline(
             }
         }
     }
-    have contains(at(w1, r1) * at(w1, s0), statement(11).footprint) by { close(); }
+    have contains(at(statement(11).entry, r1) * at(statement(11).entry, s0), statement(11).footprint) by { close(); }
     have contains(memory(*second), memory(second->arena)) by { close(); }
     have separate(statement(11).footprint, memory(second->arena)) by {
-        apply(separation::separate_restrict(at(w1, r1) * at(w1, s0), memory(*second), statement(11).footprint, memory(second->arena)));
+        apply(separation::separate_restrict(at(statement(11).entry, r1) * at(statement(11).entry, s0), memory(*second), statement(11).footprint, memory(second->arena)));
     }
-    have second->arena == at(w1, second->arena) by {
+    have second->arena == at(statement(11).entry, second->arena) by {
         preserve(memory(second->arena), statement(11));
     }
-    have r1.start == at(w1, r1.start) by {
+    have r1.start == at(statement(11).entry, r1.start) by {
         close();
     }
-    have at(w1, r1.start) == at(z1, first->start) by {
+    have at(statement(11).entry, r1.start) == at(statement(9).entry, first->start) by {
         close();
     }
-    have r1.start == at(z1, first->start) by {
+    have r1.start == at(statement(9).entry, first->start) by {
         deduce(
-            r1.start == at(w1, r1.start),
-            at(w1, r1.start) == at(z1, first->start)
+            r1.start == at(statement(11).entry, r1.start),
+            at(statement(11).entry, r1.start) == at(statement(9).entry, first->start)
         );
     }
-    have r1.end == at(w1, r1.end) by {
+    have r1.end == at(statement(11).entry, r1.end) by {
         close();
     }
-    have at(w1, r1.end) == at(z1, first->end) by {
+    have at(statement(11).entry, r1.end) == at(statement(9).entry, first->end) by {
         close();
     }
-    have r1.end == at(z1, first->end) by {
+    have r1.end == at(statement(9).entry, first->end) by {
         deduce(
-            r1.end == at(w1, r1.end),
-            at(w1, r1.end) == at(z1, first->end)
+            r1.end == at(statement(11).entry, r1.end),
+            at(statement(11).entry, r1.end) == at(statement(9).entry, first->end)
         );
     }
-    have s0.live == at(w1, s0.live) by {
+    have s0.live == at(statement(11).entry, s0.live) by {
         close();
     }
-    have at(w1, s0.live) == 2 by {
+    have at(statement(11).entry, s0.live) == 2 by {
         close();
     }
     have s0.live == 2 by {
         deduce(
-            s0.live == at(w1, s0.live),
-            at(w1, s0.live) == 2
+            s0.live == at(statement(11).entry, s0.live),
+            at(statement(11).entry, s0.live) == 2
         );
     }
-    have r2.start == at(w1, r2.start) by {
+    have r2.start == at(statement(11).entry, r2.start) by {
         close();
     }
-    have at(w1, r2.start) == at(z2, second->start) by {
+    have at(statement(11).entry, r2.start) == at(statement(11).entry, second->start) by {
         close();
     }
-    have r2.start == at(z2, second->start) by {
+    have r2.start == at(statement(11).entry, second->start) by {
         deduce(
-            r2.start == at(w1, r2.start),
-            at(w1, r2.start) == at(z2, second->start)
+            r2.start == at(statement(11).entry, r2.start),
+            at(statement(11).entry, r2.start) == at(statement(11).entry, second->start)
         );
     }
-    have r2.end == at(w1, r2.end) by {
+    have r2.end == at(statement(11).entry, r2.end) by {
         close();
     }
-    have at(w1, r2.end) == at(z2, second->end) by {
+    have at(statement(11).entry, r2.end) == at(statement(11).entry, second->end) by {
         close();
     }
-    have r2.end == at(z2, second->end) by {
+    have r2.end == at(statement(11).entry, second->end) by {
         deduce(
-            r2.end == at(w1, r2.end),
-            at(w1, r2.end) == at(z2, second->end)
+            r2.end == at(statement(11).entry, r2.end),
+            at(statement(11).entry, r2.end) == at(statement(11).entry, second->end)
         );
     }
     have first->arena == arena by {
         close();
     }
-    have first->arena->capacity == at(w1, first->arena->capacity) by {
+    have first->arena->capacity == at(statement(11).entry, first->arena->capacity) by {
         close();
     }
     have arena->capacity == first->arena->capacity by {
         close();
     }
-    have at(w1, first->arena->capacity) == at(w1, arena->capacity) by {
+    have at(statement(11).entry, first->arena->capacity) == at(statement(11).entry, arena->capacity) by {
         close();
     }
-    have arena->capacity == at(w1, arena->capacity) by {
+    have arena->capacity == at(statement(11).entry, arena->capacity) by {
         close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) and (k < at(z2, second->start) or at(z2, second->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) and (k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
-                have k < at(z2, second->start) or at(z2, second->end) <= k;
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k;
                 have k < first->arena->capacity by {
                     close();
                 }
-                have first->arena->occupied[k] == at(w1, first->arena->occupied[k]) by {
-                    instantiate(forall (j: int32) { 0 <= j and j < first->arena->capacity implies first->arena->occupied[j] == at(w1, first->arena->occupied[j]) }, k);
+                have first->arena->occupied[k] == at(statement(11).entry, first->arena->occupied[k]) by {
+                    instantiate(forall (j: int32) { 0 <= j and j < first->arena->capacity implies first->arena->occupied[j] == at(statement(11).entry, first->arena->occupied[j]) }, k);
                     close();
                 }
-                have at(w1, first->arena->occupied[k]) == at(w1, arena->occupied[k]) by {
+                have at(statement(11).entry, first->arena->occupied[k]) == at(statement(11).entry, arena->occupied[k]) by {
                     close();
                 }
-                have k < at(w1, arena->capacity) by {
+                have k < at(statement(11).entry, arena->capacity) by {
                     close();
                 }
-                have at(w1, arena->occupied[k]) == 0 by {
-                    instantiate(forall (j: int32) { 0 <= j and j < at(w1, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) and (j < at(z2, second->start) or at(z2, second->end) <= j) implies at(w1, arena->occupied[j]) == 0 }, k);
+                have at(statement(11).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(11).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) and (j < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= j) implies at(statement(11).entry, arena->occupied[j]) == 0 }, k);
                     close();
                 }
                 rewrite(arena, first->arena);
-                rewrite(first->arena->occupied[k], at(w1, first->arena->occupied[k]));
-                rewrite(at(w1, first->arena->occupied[k]), at(w1, arena->occupied[k]));
-                rewrite(at(w1, arena->occupied[k]), 0);
+                rewrite(first->arena->occupied[k], at(statement(11).entry, first->arena->occupied[k]));
+                rewrite(at(statement(11).entry, first->arena->occupied[k]), at(statement(11).entry, arena->occupied[k]));
+                rewrite(at(statement(11).entry, arena->occupied[k]), 0);
                 close();
             }
         }
@@ -4148,19 +4126,19 @@ int32 arena_pipeline(
         close();
     }
     have r2.start < r2.end by close();
-    have r2.end <= at(z2, arena->capacity) by {
+    have r2.end <= at(statement(11).entry, arena->capacity) by {
         close();
     }
-    have s0.capacity == at(w1, s0.capacity) by {
+    have s0.capacity == at(statement(11).entry, s0.capacity) by {
         close();
     }
-    have at(w1, s0.capacity) == at(w1, arena->capacity) by {
+    have at(statement(11).entry, s0.capacity) == at(statement(11).entry, arena->capacity) by {
         close();
     }
     have s0.capacity == arena->capacity by {
         close();
     }
-    have arena->capacity == at(z2, arena->capacity) by {
+    have arena->capacity == at(statement(11).entry, arena->capacity) by {
         close();
     }
     have r2.end <= s0.capacity by {
@@ -4171,8 +4149,7 @@ int32 arena_pipeline(
     }
     let { live: w2_live, capacity: w2_capacity } = unfold(s0);
     let { start: w2_start, end: w2_end } = unfold(r1);
-    mark w2_open;
-    have first->arena->data == at(w2_open, arena->data) by {
+    have first->arena->data == at(statement(12).entry, arena->data) by {
         rewrite(first->arena, arena);
         close();
     }
@@ -4182,29 +4159,28 @@ int32 arena_pipeline(
     have separate(r2 * s0, memory(*first)) by {
         apply(separation::separate_star(r2, s0, memory(*first)));
     }
-    have separate(r2, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
-        rewrite(at(w2_open, arena->data), first->arena->data);
+    have separate(r2, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
+        rewrite(at(statement(12).entry, arena->data), first->arena->data);
         close();
     }
-    have separate(s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
-        rewrite(at(w2_open, arena->data), first->arena->data);
+    have separate(s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
+        rewrite(at(statement(12).entry, arena->data), first->arena->data);
         close();
     }
-    have separate(r2 * s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
-        apply(separation::separate_star(r2, s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])));
+    have separate(r2 * s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
+        apply(separation::separate_star(r2, s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)])));
     }
     have (w2_start as int32) <= ((first->start + 0) as int32) by { close(); }
     have ((first->start + 0) as int32) < (w2_end as int32) by { close(); }
     have defined(first->start + 0) by { close(); }
-    have contains(memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)]), memory(at(w2_open, arena->data)[first->start + 0])) by {
-        apply(separation::contains_element(at(w2_open, arena->data), (w2_start as int32), (w2_end as int32), first->start + 0));
+    have contains(memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)]), memory(at(statement(12).entry, arena->data)[first->start + 0])) by {
+        apply(separation::contains_element(at(statement(12).entry, arena->data), (w2_start as int32), (w2_end as int32), first->start + 0));
     }
     have contains(r2 * s0, r2 * s0) by { apply(separation::contains_refl(r2 * s0)); }
-    have separate(r2 * s0, memory(at(w2_open, arena->data)[first->start + 0])) by {
-        apply(separation::separate_restrict(r2 * s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)]), r2 * s0, memory(at(w2_open, arena->data)[first->start + 0])));
+    have separate(r2 * s0, memory(at(statement(12).entry, arena->data)[first->start + 0])) by {
+        apply(separation::separate_restrict(r2 * s0, memory(at(statement(12).entry, arena->data)[(w2_start as int32)..(w2_end as int32)]), r2 * s0, memory(at(statement(12).entry, arena->data)[first->start + 0])));
     }
     let r1 = fold(arena_region(first), { start: w2_start, end: w2_end });
-    mark w2;
     step(arena_write, { r: r2, st: s0 }) {
         requires 0 <= 0 by { close(); }
         requires r2.end <= s0.capacity by close();
@@ -4219,131 +4195,131 @@ int32 arena_pipeline(
             }
         }
     }
-    have contains(at(w2, r2) * at(w2, s0), statement(12).footprint) by { close(); }
+    have contains(at(statement(12).entry, r2) * at(statement(12).entry, s0), statement(12).footprint) by { close(); }
     have contains(memory(*first), memory(first->arena)) by { close(); }
     have separate(statement(12).footprint, memory(first->arena)) by {
-        apply(separation::separate_restrict(at(w2, r2) * at(w2, s0), memory(*first), statement(12).footprint, memory(first->arena)));
+        apply(separation::separate_restrict(at(statement(12).entry, r2) * at(statement(12).entry, s0), memory(*first), statement(12).footprint, memory(first->arena)));
     }
-    have first->arena == at(w2, first->arena) by {
+    have first->arena == at(statement(12).entry, first->arena) by {
         preserve(memory(first->arena), statement(12));
     }
     have contains(memory(*first), memory(first->start)) by { close(); }
     have separate(statement(12).footprint, memory(first->start)) by {
-        apply(separation::separate_restrict(at(w2, r2) * at(w2, s0), memory(*first), statement(12).footprint, memory(first->start)));
+        apply(separation::separate_restrict(at(statement(12).entry, r2) * at(statement(12).entry, s0), memory(*first), statement(12).footprint, memory(first->start)));
     }
-    have first->start == at(w2, first->start) by {
+    have first->start == at(statement(12).entry, first->start) by {
         preserve(memory(first->start), statement(12));
     }
-    have r1.start == at(w2, r1.start) by {
+    have r1.start == at(statement(12).entry, r1.start) by {
         close();
     }
-    have at(w2, r1.start) == at(z1, first->start) by {
+    have at(statement(12).entry, r1.start) == at(statement(9).entry, first->start) by {
         close();
     }
-    have r1.start == at(z1, first->start) by {
+    have r1.start == at(statement(9).entry, first->start) by {
         deduce(
-            r1.start == at(w2, r1.start),
-            at(w2, r1.start) == at(z1, first->start)
+            r1.start == at(statement(12).entry, r1.start),
+            at(statement(12).entry, r1.start) == at(statement(9).entry, first->start)
         );
     }
-    have r1.end == at(w2, r1.end) by {
+    have r1.end == at(statement(12).entry, r1.end) by {
         close();
     }
-    have at(w2, r1.end) == at(z1, first->end) by {
+    have at(statement(12).entry, r1.end) == at(statement(9).entry, first->end) by {
         close();
     }
-    have r1.end == at(z1, first->end) by {
+    have r1.end == at(statement(9).entry, first->end) by {
         deduce(
-            r1.end == at(w2, r1.end),
-            at(w2, r1.end) == at(z1, first->end)
+            r1.end == at(statement(12).entry, r1.end),
+            at(statement(12).entry, r1.end) == at(statement(9).entry, first->end)
         );
     }
-    have s0.live == at(w2, s0.live) by {
+    have s0.live == at(statement(12).entry, s0.live) by {
         close();
     }
-    have at(w2, s0.live) == 2 by {
+    have at(statement(12).entry, s0.live) == 2 by {
         close();
     }
     have s0.live == 2 by {
         close();
     }
-    have r2.start == at(w2, r2.start) by {
+    have r2.start == at(statement(12).entry, r2.start) by {
         close();
     }
-    have at(w2, r2.start) == at(z2, second->start) by {
+    have at(statement(12).entry, r2.start) == at(statement(11).entry, second->start) by {
         close();
     }
-    have r2.start == at(z2, second->start) by {
+    have r2.start == at(statement(11).entry, second->start) by {
         deduce(
-            r2.start == at(w2, r2.start),
-            at(w2, r2.start) == at(z2, second->start)
+            r2.start == at(statement(12).entry, r2.start),
+            at(statement(12).entry, r2.start) == at(statement(11).entry, second->start)
         );
     }
-    have r2.end == at(w2, r2.end) by {
+    have r2.end == at(statement(12).entry, r2.end) by {
         close();
     }
-    have at(w2, r2.end) == at(z2, second->end) by {
+    have at(statement(12).entry, r2.end) == at(statement(11).entry, second->end) by {
         close();
     }
-    have r2.end == at(z2, second->end) by {
+    have r2.end == at(statement(11).entry, second->end) by {
         deduce(
-            r2.end == at(w2, r2.end),
-            at(w2, r2.end) == at(z2, second->end)
+            r2.end == at(statement(12).entry, r2.end),
+            at(statement(12).entry, r2.end) == at(statement(11).entry, second->end)
         );
     }
     have second->arena == arena by {
         close();
     }
-    have second->arena->capacity == at(w2, second->arena->capacity) by {
+    have second->arena->capacity == at(statement(12).entry, second->arena->capacity) by {
         close();
     }
     have arena->capacity == second->arena->capacity by {
         close();
     }
-    have at(w2, second->arena->capacity) == at(w2, arena->capacity) by {
+    have at(statement(12).entry, second->arena->capacity) == at(statement(12).entry, arena->capacity) by {
         close();
     }
-    have arena->capacity == at(w2, arena->capacity) by {
+    have arena->capacity == at(statement(12).entry, arena->capacity) by {
         close();
     }
-    have s0.capacity == at(w2, s0.capacity) by {
+    have s0.capacity == at(statement(12).entry, s0.capacity) by {
         close();
     }
     have s0.capacity == arena->capacity by {
-        rewrite(s0.capacity, at(w2, s0.capacity));
-        rewrite(at(w2, s0.capacity), at(w2, arena->capacity));
-        rewrite(arena->capacity, at(w2, arena->capacity));
+        rewrite(s0.capacity, at(statement(12).entry, s0.capacity));
+        rewrite(at(statement(12).entry, s0.capacity), at(statement(12).entry, arena->capacity));
+        rewrite(arena->capacity, at(statement(12).entry, arena->capacity));
         close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) and (k < at(z2, second->start) or at(z2, second->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) and (k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
-                have k < at(z2, second->start) or at(z2, second->end) <= k;
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k;
                 have k < second->arena->capacity by {
                     close();
                 }
-                have second->arena->occupied[k] == at(w2, second->arena->occupied[k]) by {
-                    instantiate(forall (j: int32) { 0 <= j and j < second->arena->capacity implies second->arena->occupied[j] == at(w2, second->arena->occupied[j]) }, k);
+                have second->arena->occupied[k] == at(statement(12).entry, second->arena->occupied[k]) by {
+                    instantiate(forall (j: int32) { 0 <= j and j < second->arena->capacity implies second->arena->occupied[j] == at(statement(12).entry, second->arena->occupied[j]) }, k);
                     close();
                 }
-                have at(w2, second->arena->occupied[k]) == at(w2, arena->occupied[k]) by {
+                have at(statement(12).entry, second->arena->occupied[k]) == at(statement(12).entry, arena->occupied[k]) by {
                     close();
                 }
-                have k < at(w2, arena->capacity) by {
-                    rewrite(at(w2, arena->capacity), arena->capacity);
+                have k < at(statement(12).entry, arena->capacity) by {
+                    rewrite(at(statement(12).entry, arena->capacity), arena->capacity);
                     close();
                 }
-                have at(w2, arena->occupied[k]) == 0 by {
-                    instantiate(forall (j: int32) { 0 <= j and j < at(w2, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) and (j < at(z2, second->start) or at(z2, second->end) <= j) implies at(w2, arena->occupied[j]) == 0 }, k);
+                have at(statement(12).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(12).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) and (j < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= j) implies at(statement(12).entry, arena->occupied[j]) == 0 }, k);
                     close();
                 }
                 rewrite(arena, second->arena);
-                rewrite(second->arena->occupied[k], at(w2, second->arena->occupied[k]));
-                rewrite(at(w2, second->arena->occupied[k]), at(w2, arena->occupied[k]));
-                rewrite(at(w2, arena->occupied[k]), 0);
+                rewrite(second->arena->occupied[k], at(statement(12).entry, second->arena->occupied[k]));
+                rewrite(at(statement(12).entry, second->arena->occupied[k]), at(statement(12).entry, arena->occupied[k]));
+                rewrite(at(statement(12).entry, arena->occupied[k]), 0);
                 close();
             }
         }
@@ -4351,7 +4327,7 @@ int32 arena_pipeline(
     have first->arena == arena by {
         close();
     }
-    have s0.capacity == at(w2, s0.capacity) by {
+    have s0.capacity == at(statement(12).entry, s0.capacity) by {
         close();
     }
     have r1.end <= s0.capacity by {
@@ -4360,24 +4336,24 @@ int32 arena_pipeline(
     have first->arena->data == second->arena->data by {
         close();
     }
-    have at(w2, first->arena->data[(first->start + 0)]) == 11 by {
+    have at(statement(12).entry, first->arena->data[(first->start + 0)]) == 11 by {
         close();
     }
-    have first->start == at(w2, first->start) by {
+    have first->start == at(statement(12).entry, first->start) by {
         close();
     }
-    have second->arena->data == at(w2, second->arena->data) by {
+    have second->arena->data == at(statement(12).entry, second->arena->data) by {
         close();
     }
-    have at(w2, second->arena->data) == at(w2, first->arena->data) by {
+    have at(statement(12).entry, second->arena->data) == at(statement(12).entry, first->arena->data) by {
         close();
     }
-    have first->arena->data == at(w2, first->arena->data) by {
+    have first->arena->data == at(statement(12).entry, first->arena->data) by {
         close();
     }
-    have &first->arena->data[first->start + 0] == at(w2, &first->arena->data[first->start + 0]) by {
-        rewrite(first->arena->data, at(w2, first->arena->data));
-        rewrite(first->start, at(w2, first->start));
+    have &first->arena->data[first->start + 0] == at(statement(12).entry, &first->arena->data[first->start + 0]) by {
+        rewrite(first->arena->data, at(statement(12).entry, first->arena->data));
+        rewrite(first->start, at(statement(12).entry, first->start));
         close();
     }
     let { live: framed_live, capacity: framed_capacity } = unfold(s0);
@@ -4417,33 +4393,32 @@ int32 arena_pipeline(
         rewrite(first->start, r1.start);
         deduce(r1.start < r1.end);
     }
-    have contains(memory(at(w2_open, arena->data)[at(w2, first->start) + 0]), memory(at(w2_open, arena->data)[at(w2, first->start) + 0])) by { apply(separation::contains_refl(memory(at(w2_open, arena->data)[at(w2, first->start) + 0]))); }
-    have separate(statement(12).footprint, memory(at(w2_open, arena->data)[at(w2, first->start) + 0])) by {
-        apply(separation::separate_restrict(at(w2, r2) * at(w2, s0), memory(at(w2_open, arena->data)[at(w2, first->start) + 0]), statement(12).footprint, memory(at(w2_open, arena->data)[at(w2, first->start) + 0])));
+    have contains(memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0]), memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0])) by { apply(separation::contains_refl(memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0]))); }
+    have separate(statement(12).footprint, memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0])) by {
+        apply(separation::separate_restrict(at(statement(12).entry, r2) * at(statement(12).entry, s0), memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0]), statement(12).footprint, memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0])));
     }
-    have at(w2_open, arena->data)[at(w2, first->start) + 0] == at(w2, at(w2_open, arena->data)[first->start + 0]) by { close(); }
-    have at(w2, first->arena->data) == at(w2_open, arena->data) by { close(); }
-    have first->arena->data == at(w2_open, arena->data) by {
-        rewrite(first->arena->data, at(w2, first->arena->data));
+    have at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0] == at(statement(12).entry, at(statement(12).entry, arena->data)[first->start + 0]) by { close(); }
+    have at(statement(12).entry, first->arena->data) == at(statement(12).entry, arena->data) by { close(); }
+    have first->arena->data == at(statement(12).entry, arena->data) by {
+        rewrite(first->arena->data, at(statement(12).entry, first->arena->data));
         close();
     }
-    have at(statement(12).exit, (let data: int32* = at(w2_open, arena->data); data[at(w2, first->start) + 0]))
-        == at(statement(12).entry, (let data: int32* = at(w2_open, arena->data); data[at(w2, first->start) + 0])) by {
-        preserve(memory(at(w2_open, arena->data)[at(w2, first->start) + 0]), statement(12));
+    have at(statement(12).exit, (let data: int32* = at(statement(12).entry, arena->data); data[at(statement(12).entry, first->start) + 0]))
+        == at(statement(12).entry, (let data: int32* = at(statement(12).entry, arena->data); data[at(statement(12).entry, first->start) + 0])) by {
+        preserve(memory(at(statement(12).entry, arena->data)[at(statement(12).entry, first->start) + 0]), statement(12));
     }
-    have first->arena->data[(first->start + 0)] == at(w2, first->arena->data[(first->start + 0)]) by {
-        rewrite(first->arena->data, at(w2_open, arena->data));
-        rewrite(first->start, at(w2, first->start));
+    have first->arena->data[(first->start + 0)] == at(statement(12).entry, first->arena->data[(first->start + 0)]) by {
+        rewrite(first->arena->data, at(statement(12).entry, arena->data));
+        rewrite(first->start, at(statement(12).entry, first->start));
         close();
     }
     have first->arena->data[(first->start + 0)] == 11 by {
-        rewrite(first->arena->data[(first->start + 0)], at(w2, first->arena->data[(first->start +
+        rewrite(first->arena->data[(first->start + 0)], at(statement(12).entry, first->arena->data[(first->start +
                 0)])); close();
     }
     have second->arena->data[(second->start + 0)] == 22 by {
         close();
     }
-    mark m3;
     let { live: kept_live, capacity: kept_capacity } = unfold(s0);
     let { start: kept_start, end: kept_end } = unfold(r2);
     have ((second->start + 0) as int32) == (kept_start as int32) by {
@@ -4479,108 +4454,108 @@ int32 arena_pipeline(
     }
     let {  } = unfold(kept);
     let s0 = fold(arena_state(arena), { live: returned_live, capacity: returned_capacity });
-    have r1.start == at(m3, r1.start) by {
+    have r1.start == at(statement(13).entry, r1.start) by {
         close();
     }
-    have at(m3, r1.start) == at(z1, first->start) by {
+    have at(statement(13).entry, r1.start) == at(statement(9).entry, first->start) by {
         close();
     }
-    have r1.start == at(z1, first->start) by {
-        rewrite(r1.start, at(m3, r1.start)); close();
+    have r1.start == at(statement(9).entry, first->start) by {
+        rewrite(r1.start, at(statement(13).entry, r1.start)); close();
     }
-    have r1.end == at(m3, r1.end) by {
+    have r1.end == at(statement(13).entry, r1.end) by {
         close();
     }
-    have at(m3, r1.end) == at(z1, first->end) by {
+    have at(statement(13).entry, r1.end) == at(statement(9).entry, first->end) by {
         close();
     }
-    have r1.end == at(z1, first->end) by {
-        rewrite(r1.end, at(m3, r1.end)); close();
+    have r1.end == at(statement(9).entry, first->end) by {
+        rewrite(r1.end, at(statement(13).entry, r1.end)); close();
     }
-    have s0.live == at(m3, s0.live) by {
+    have s0.live == at(statement(13).entry, s0.live) by {
         close();
     }
-    have at(m3, s0.live) == 2 by {
+    have at(statement(13).entry, s0.live) == 2 by {
         close();
     }
     have s0.live == 2 by {
-        rewrite(s0.live, at(m3, s0.live)); close();
+        rewrite(s0.live, at(statement(13).entry, s0.live)); close();
     }
-    have kept_start == at(m3, kept_start) by {
+    have kept_start == at(statement(13).entry, kept_start) by {
         close();
     }
-    have at(m3, kept_start) == at(z2, second->start) by {
+    have at(statement(13).entry, kept_start) == at(statement(11).entry, second->start) by {
         close();
     }
-    have kept_start == at(z2, second->start) by {
-        rewrite(kept_start, at(m3, kept_start)); close();
+    have kept_start == at(statement(11).entry, second->start) by {
+        rewrite(kept_start, at(statement(13).entry, kept_start)); close();
     }
-    have kept_end == at(m3, kept_end) by {
+    have kept_end == at(statement(13).entry, kept_end) by {
         close();
     }
-    have at(m3, kept_end) == at(z2, second->end) by {
+    have at(statement(13).entry, kept_end) == at(statement(11).entry, second->end) by {
         close();
     }
-    have kept_end == at(z2, second->end) by {
-        rewrite(kept_end, at(m3, kept_end)); close();
+    have kept_end == at(statement(11).entry, second->end) by {
+        rewrite(kept_end, at(statement(13).entry, kept_end)); close();
     }
     have first_value == 11 by {
         close();
     }
     have first->arena == arena by {
-        rewrite(first->arena, at(m3, first->arena)); close();
+        rewrite(first->arena, at(statement(13).entry, first->arena)); close();
     }
-    have first->arena->capacity == at(m3, first->arena->capacity) by {
+    have first->arena->capacity == at(statement(13).entry, first->arena->capacity) by {
         close();
     }
     have arena->capacity == first->arena->capacity by {
         close();
     }
-    have at(m3, first->arena->capacity) == at(m3, arena->capacity) by {
+    have at(statement(13).entry, first->arena->capacity) == at(statement(13).entry, arena->capacity) by {
         close();
     }
-    have arena->capacity == at(m3, arena->capacity) by {
+    have arena->capacity == at(statement(13).entry, arena->capacity) by {
         rewrite(arena->capacity, first->arena->capacity);
-        rewrite(first->arena->capacity, at(m3, first->arena->capacity));
-        rewrite(at(m3, first->arena->capacity), at(m3, arena->capacity));
+        rewrite(first->arena->capacity, at(statement(13).entry, first->arena->capacity));
+        rewrite(at(statement(13).entry, first->arena->capacity), at(statement(13).entry, arena->capacity));
         close();
     }
-    have s0.capacity == at(m3, s0.capacity) by {
+    have s0.capacity == at(statement(13).entry, s0.capacity) by {
         close();
     }
     have s0.capacity == arena->capacity by {
         close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) and (k < at(z2, second->start) or at(z2, second->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) and (k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
-                have k < at(z2, second->start) or at(z2, second->end) <= k;
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k;
                 have k < first->arena->capacity by {
                     close();
                 }
-                have first->arena->occupied[k] == at(m3, first->arena->occupied[k]) by {
-                    instantiate(forall (j: int32) { 0 <= j and j < first->arena->capacity implies first->arena->occupied[j] == at(m3, first->arena->occupied[j]) }, k);
+                have first->arena->occupied[k] == at(statement(13).entry, first->arena->occupied[k]) by {
+                    instantiate(forall (j: int32) { 0 <= j and j < first->arena->capacity implies first->arena->occupied[j] == at(statement(13).entry, first->arena->occupied[j]) }, k);
                     close();
                 }
-                have at(m3, first->arena->occupied[k]) == at(m3, arena->occupied[k]) by {
-                    rewrite(at(m3, first->arena), arena);
+                have at(statement(13).entry, first->arena->occupied[k]) == at(statement(13).entry, arena->occupied[k]) by {
+                    rewrite(at(statement(13).entry, first->arena), arena);
                     close();
                 }
-                have k < at(m3, arena->capacity) by {
-                    rewrite(at(m3, arena->capacity), arena->capacity);
+                have k < at(statement(13).entry, arena->capacity) by {
+                    rewrite(at(statement(13).entry, arena->capacity), arena->capacity);
                     close();
                 }
-                have at(m3, arena->occupied[k]) == 0 by {
-                    instantiate(forall (j: int32) { 0 <= j and j < at(m3, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) and (j < at(z2, second->start) or at(z2, second->end) <= j) implies at(m3, arena->occupied[j]) == 0 }, k);
+                have at(statement(13).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(13).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) and (j < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= j) implies at(statement(13).entry, arena->occupied[j]) == 0 }, k);
                     close();
                 }
                 rewrite(arena, first->arena);
-                rewrite(first->arena->occupied[k], at(m3, first->arena->occupied[k]));
-                rewrite(at(m3, first->arena->occupied[k]), at(m3, arena->occupied[k]));
-                rewrite(at(m3, arena->occupied[k]), 0);
+                rewrite(first->arena->occupied[k], at(statement(13).entry, first->arena->occupied[k]));
+                rewrite(at(statement(13).entry, first->arena->occupied[k]), at(statement(13).entry, arena->occupied[k]));
+                rewrite(at(statement(13).entry, arena->occupied[k]), 0);
                 close();
             }
         }
@@ -4588,39 +4563,39 @@ int32 arena_pipeline(
     have second->arena == arena by {
         close();
     }
-    have second->start == at(m3, second->start) by {
+    have second->start == at(statement(13).entry, second->start) by {
         close();
     }
-    have first->arena->data == at(m3, first->arena->data) by {
+    have first->arena->data == at(statement(13).entry, first->arena->data) by {
         close();
     }
     have second->arena->data == first->arena->data by {
         close();
     }
-    have at(m3, first->arena->data) == at(m3, second->arena->data) by {
+    have at(statement(13).entry, first->arena->data) == at(statement(13).entry, second->arena->data) by {
         close();
     }
-    have second->arena->data == at(m3, second->arena->data) by {
+    have second->arena->data == at(statement(13).entry, second->arena->data) by {
         close();
     }
-    have &second->arena->data[second->start + 0] == (at(m3, second->arena->data) + kept_start) by {
-        rewrite(second->arena->data, at(m3, second->arena->data));
-        rewrite(second->start, at(m3, second->start));
-        rewrite(at(m3, second->start), kept_start);
+    have &second->arena->data[second->start + 0] == (at(statement(13).entry, second->arena->data) + kept_start) by {
+        rewrite(second->arena->data, at(statement(13).entry, second->arena->data));
+        rewrite(second->start, at(statement(13).entry, second->start));
+        rewrite(at(statement(13).entry, second->start), kept_start);
         close();
     }
     have second->arena->data[(second->start + 0)] == 22 by {
-        rewrite(&second->arena->data[second->start + 0], (at(m3, second->arena->data) + kept_start));
+        rewrite(&second->arena->data[second->start + 0], (at(statement(13).entry, second->arena->data) + kept_start));
         close();
     }
-    have (at(m3, second->arena->data) + at(m3, second->start)) == (second->arena->data + kept_start) by {
-        rewrite(second->arena->data, at(m3, second->arena->data));
-        rewrite(at(m3, second->start), kept_start);
+    have (at(statement(13).entry, second->arena->data) + at(statement(13).entry, second->start)) == (second->arena->data + kept_start) by {
+        rewrite(second->arena->data, at(statement(13).entry, second->arena->data));
+        rewrite(at(statement(13).entry, second->start), kept_start);
         close();
     }
-    have (at(m3, second->arena->data) + (at(m3, second->start) + 1)) == (second->arena->data + (kept_start + 1)) by {
-        rewrite(second->arena->data, at(m3, second->arena->data));
-        rewrite(at(m3, second->start), kept_start);
+    have (at(statement(13).entry, second->arena->data) + (at(statement(13).entry, second->start) + 1)) == (second->arena->data + (kept_start + 1)) by {
+        rewrite(second->arena->data, at(statement(13).entry, second->arena->data));
+        rewrite(at(statement(13).entry, second->start), kept_start);
         close();
     }
     let r2 = fold(arena_region(second), { start: kept_start, end: kept_end });
@@ -4636,7 +4611,6 @@ int32 arena_pipeline(
         apply(separation::separate_star(r2, s0, memory(*first)));
     }
     let r1 = fold(arena_region(first), { start: m4_start, end: m4_end });
-    mark m4;
     have second->arena == arena by close();
     have forall (k: int32) { 0 <= k and k < arena->capacity implies second->arena->occupied[k] == arena->occupied[k] } by {
         intro() {
@@ -4647,59 +4621,59 @@ int32 arena_pipeline(
         }
     }
     step(arena_read, { r: r2, st: s0 });
-    have contains(at(m4, r2) * at(m4, s0), statement(14).call(0).footprint) by { close(); }
+    have contains(at(statement(14).entry, r2) * at(statement(14).entry, s0), statement(14).call(0).footprint) by { close(); }
     have contains(memory(*first), memory(first->arena)) by { close(); }
     have separate(statement(14).call(0).footprint, memory(first->arena)) by {
-        apply(separation::separate_restrict(at(m4, r2) * at(m4, s0), memory(*first), statement(14).call(0).footprint, memory(first->arena)));
+        apply(separation::separate_restrict(at(statement(14).entry, r2) * at(statement(14).entry, s0), memory(*first), statement(14).call(0).footprint, memory(first->arena)));
     }
-    have first->arena == at(m4, first->arena) by {
+    have first->arena == at(statement(14).entry, first->arena) by {
         preserve(memory(first->arena), statement(14).call(0));
     }
     step();
-    have r1.start == at(m4, r1.start) by {
+    have r1.start == at(statement(14).entry, r1.start) by {
         close();
     }
-    have at(m4, r1.start) == at(z1, first->start) by {
+    have at(statement(14).entry, r1.start) == at(statement(9).entry, first->start) by {
         close();
     }
-    have r1.start == at(z1, first->start) by {
-        rewrite(r1.start, at(m4, r1.start)); close();
+    have r1.start == at(statement(9).entry, first->start) by {
+        rewrite(r1.start, at(statement(14).entry, r1.start)); close();
     }
-    have r1.end == at(m4, r1.end) by {
+    have r1.end == at(statement(14).entry, r1.end) by {
         close();
     }
-    have at(m4, r1.end) == at(z1, first->end) by {
+    have at(statement(14).entry, r1.end) == at(statement(9).entry, first->end) by {
         close();
     }
-    have r1.end == at(z1, first->end) by {
-        rewrite(r1.end, at(m4, r1.end)); close();
+    have r1.end == at(statement(9).entry, first->end) by {
+        rewrite(r1.end, at(statement(14).entry, r1.end)); close();
     }
-    have s0.live == at(m4, s0.live) by {
+    have s0.live == at(statement(14).entry, s0.live) by {
         close();
     }
-    have at(m4, s0.live) == 2 by {
+    have at(statement(14).entry, s0.live) == 2 by {
         close();
     }
     have s0.live == 2 by {
-        rewrite(s0.live, at(m4, s0.live)); close();
+        rewrite(s0.live, at(statement(14).entry, s0.live)); close();
     }
-    have r2.start == at(m4, r2.start) by {
+    have r2.start == at(statement(14).entry, r2.start) by {
         close();
     }
-    have at(m4, r2.start) == at(z2, second->start) by {
+    have at(statement(14).entry, r2.start) == at(statement(11).entry, second->start) by {
         close();
     }
-    have r2.start == at(z2, second->start) by {
-        rewrite(r2.start, at(m4, r2.start)); close();
+    have r2.start == at(statement(11).entry, second->start) by {
+        rewrite(r2.start, at(statement(14).entry, r2.start)); close();
     }
-    have r2.end == at(m4, r2.end) by {
+    have r2.end == at(statement(14).entry, r2.end) by {
         close();
     }
-    have at(m4, r2.end) == at(z2, second->end) by {
+    have at(statement(14).entry, r2.end) == at(statement(11).entry, second->end) by {
         close();
     }
-    have r2.end == at(z2, second->end) by {
-        rewrite(r2.end, at(m4, r2.end)); close();
+    have r2.end == at(statement(11).entry, second->end) by {
+        rewrite(r2.end, at(statement(14).entry, r2.end)); close();
     }
     have second_value == 22 by {
         close();
@@ -4714,59 +4688,59 @@ int32 arena_pipeline(
     have second->arena == arena by {
         close();
     }
-    have second->arena->capacity == at(m4, second->arena->capacity) by {
+    have second->arena->capacity == at(statement(14).entry, second->arena->capacity) by {
         close();
     }
     have arena->capacity == second->arena->capacity by {
         close();
     }
-    have at(m4, second->arena->capacity) == at(m4, arena->capacity) by {
-        rewrite(at(m4, second->arena), arena);
+    have at(statement(14).entry, second->arena->capacity) == at(statement(14).entry, arena->capacity) by {
+        rewrite(at(statement(14).entry, second->arena), arena);
         close();
     }
-    have arena->capacity == at(m4, arena->capacity) by {
+    have arena->capacity == at(statement(14).entry, arena->capacity) by {
         rewrite(arena->capacity, second->arena->capacity);
-        rewrite(second->arena->capacity, at(m4, second->arena->capacity));
-        rewrite(at(m4, second->arena->capacity), at(m4, arena->capacity));
+        rewrite(second->arena->capacity, at(statement(14).entry, second->arena->capacity));
+        rewrite(at(statement(14).entry, second->arena->capacity), at(statement(14).entry, arena->capacity));
         close();
     }
-    have s0.capacity == at(m4, s0.capacity) by {
+    have s0.capacity == at(statement(14).entry, s0.capacity) by {
         close();
     }
     have s0.capacity == arena->capacity by {
         close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) and (k < at(z2, second->start) or at(z2, second->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) and (k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
-                have k < at(z2, second->start) or at(z2, second->end) <= k;
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
+                have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k;
                 have k < second->arena->capacity by {
                     rewrite(second->arena->capacity, arena->capacity);
                     close();
                 }
-                have second->arena->occupied[k] == at(m4, second->arena->occupied[k]) by {
-                    instantiate(forall (j: int32) { 0 <= j and j < second->arena->capacity implies second->arena->occupied[j] == at(m4, second->arena->occupied[j]) }, k);
+                have second->arena->occupied[k] == at(statement(14).entry, second->arena->occupied[k]) by {
+                    instantiate(forall (j: int32) { 0 <= j and j < second->arena->capacity implies second->arena->occupied[j] == at(statement(14).entry, second->arena->occupied[j]) }, k);
                     close();
                 }
-                have k < at(m4, arena->capacity) by {
-                    rewrite(at(m4, arena->capacity), arena->capacity);
+                have k < at(statement(14).entry, arena->capacity) by {
+                    rewrite(at(statement(14).entry, arena->capacity), arena->capacity);
                     close();
                 }
-                have at(m4, second->arena->occupied[k]) == at(m4, arena->occupied[k]) by {
-                    instantiate(at(m4, forall (j: int32) { 0 <= j and j < arena->capacity implies second->arena->occupied[j] == arena->occupied[j] }), k);
+                have at(statement(14).entry, second->arena->occupied[k]) == at(statement(14).entry, arena->occupied[k]) by {
+                    instantiate(at(statement(14).entry, forall (j: int32) { 0 <= j and j < arena->capacity implies second->arena->occupied[j] == arena->occupied[j] }), k);
                     close();
                 }
-                have at(m4, arena->occupied[k]) == 0 by {
-                    instantiate(forall (j: int32) { 0 <= j and j < at(m4, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) and (j < at(z2, second->start) or at(z2, second->end) <= j) implies at(m4, arena->occupied[j]) == 0 }, k);
+                have at(statement(14).entry, arena->occupied[k]) == 0 by {
+                    instantiate(forall (j: int32) { 0 <= j and j < at(statement(14).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) and (j < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= j) implies at(statement(14).entry, arena->occupied[j]) == 0 }, k);
                     close();
                 }
                 rewrite(arena, second->arena);
-                rewrite(second->arena->occupied[k], at(m4, second->arena->occupied[k]));
-                rewrite(at(m4, second->arena->occupied[k]), at(m4, arena->occupied[k]));
-                rewrite(at(m4, arena->occupied[k]), 0);
+                rewrite(second->arena->occupied[k], at(statement(14).entry, second->arena->occupied[k]));
+                rewrite(at(statement(14).entry, second->arena->occupied[k]), at(statement(14).entry, arena->occupied[k]));
+                rewrite(at(statement(14).entry, arena->occupied[k]), 0);
                 close();
             }
         }
@@ -4785,13 +4759,13 @@ int32 arena_pipeline(
         close();
     }
     have r1.end <= s0.capacity by {
-        have r1.end == at(m4, r1.end) by {
+        have r1.end == at(statement(14).entry, r1.end) by {
             close();
         }
-        have s0.capacity == at(m4, s0.capacity) by {
+        have s0.capacity == at(statement(14).entry, s0.capacity) by {
             close();
         }
-        have at(m4, r1.end) <= at(m4, s0.capacity) by {
+        have at(statement(14).entry, r1.end) <= at(statement(14).entry, s0.capacity) by {
             close();
         }
         close();
@@ -4811,7 +4785,6 @@ int32 arena_pipeline(
         apply(separation::separate_star(r2, s0, memory(*first)));
     }
     let r1 = fold(arena_region(first), { start: f2_start, end: f2_end });
-    mark f2;
     have second->arena == arena by close();
     have second->arena->occupied == arena->occupied by {
         rewrite(second->arena, arena);
@@ -4826,103 +4799,103 @@ int32 arena_pipeline(
         }
     }
     let { after: g2 } = step(arena_free, { r: r2, st: s0 });
-    have contains(at(f2, r2) * at(f2, s0), statement(16).footprint) by { close(); }
+    have contains(at(statement(16).entry, r2) * at(statement(16).entry, s0), statement(16).footprint) by { close(); }
     have contains(memory(*first), memory(first->arena)) by { close(); }
     have separate(statement(16).footprint, memory(first->arena)) by {
-        apply(separation::separate_restrict(at(f2, r2) * at(f2, s0), memory(*first), statement(16).footprint, memory(first->arena)));
+        apply(separation::separate_restrict(at(statement(16).entry, r2) * at(statement(16).entry, s0), memory(*first), statement(16).footprint, memory(first->arena)));
     }
-    have first->arena == at(f2, first->arena) by {
+    have first->arena == at(statement(16).entry, first->arena) by {
         preserve(memory(first->arena), statement(16));
     }
-    have r1.start == at(f2, r1.start) by {
+    have r1.start == at(statement(16).entry, r1.start) by {
         close();
     }
-    have at(f2, r1.start) == at(z1, first->start) by {
+    have at(statement(16).entry, r1.start) == at(statement(9).entry, first->start) by {
         close();
     }
-    have r1.start == at(z1, first->start) by {
-        rewrite(r1.start, at(f2, r1.start)); close();
+    have r1.start == at(statement(9).entry, first->start) by {
+        rewrite(r1.start, at(statement(16).entry, r1.start)); close();
     }
-    have r1.end == at(f2, r1.end) by {
+    have r1.end == at(statement(16).entry, r1.end) by {
         close();
     }
-    have at(f2, r1.end) == at(z1, first->end) by {
+    have at(statement(16).entry, r1.end) == at(statement(9).entry, first->end) by {
         close();
     }
-    have r1.end == at(z1, first->end) by {
-        rewrite(r1.end, at(f2, r1.end)); close();
+    have r1.end == at(statement(9).entry, first->end) by {
+        rewrite(r1.end, at(statement(16).entry, r1.end)); close();
     }
     have second->arena == arena by {
         close();
     }
-    have second->arena->capacity == at(f2, second->arena->capacity) by {
+    have second->arena->capacity == at(statement(16).entry, second->arena->capacity) by {
         close();
     }
     have arena->capacity == second->arena->capacity by {
         close();
     }
-    have at(f2, second->arena->capacity) == at(f2, arena->capacity) by {
-        rewrite(at(f2, second->arena), arena);
+    have at(statement(16).entry, second->arena->capacity) == at(statement(16).entry, arena->capacity) by {
+        rewrite(at(statement(16).entry, second->arena), arena);
         close();
     }
-    have arena->capacity == at(f2, arena->capacity) by {
+    have arena->capacity == at(statement(16).entry, arena->capacity) by {
         rewrite(arena->capacity, second->arena->capacity);
-        rewrite(second->arena->capacity, at(f2, second->arena->capacity));
-        rewrite(at(f2, second->arena->capacity), at(f2, arena->capacity));
+        rewrite(second->arena->capacity, at(statement(16).entry, second->arena->capacity));
+        rewrite(at(statement(16).entry, second->arena->capacity), at(statement(16).entry, arena->capacity));
         close();
     }
-    have second->start == at(f2, r2.start) by {
+    have second->start == at(statement(16).entry, r2.start) by {
         close();
     }
-    have at(f2, r2.start) == at(z2, second->start) by {
+    have at(statement(16).entry, r2.start) == at(statement(11).entry, second->start) by {
         close();
     }
-    have second->start == at(z2, second->start) by {
-        rewrite(second->start, at(f2, r2.start)); close();
+    have second->start == at(statement(11).entry, second->start) by {
+        rewrite(second->start, at(statement(16).entry, r2.start)); close();
     }
-    have second->end == at(f2, r2.end) by {
+    have second->end == at(statement(16).entry, r2.end) by {
         close();
     }
-    have at(f2, r2.end) == at(z2, second->end) by {
+    have at(statement(16).entry, r2.end) == at(statement(11).entry, second->end) by {
         close();
     }
-    have second->end == at(z2, second->end) by {
-        rewrite(second->end, at(f2, r2.end)); close();
+    have second->end == at(statement(11).entry, second->end) by {
+        rewrite(second->end, at(statement(16).entry, r2.end)); close();
     }
-    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z1, first->start) or at(z1, first->end) <= k) implies arena->occupied[k] == 0 } by {
+    have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k) implies arena->occupied[k] == 0 } by {
         intro() {
             intro() {
                 have 0 <= k;
                 have k < arena->capacity;
-                have k < at(z1, first->start) or at(z1, first->end) <= k;
+                have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k;
                 have k < second->start implies arena->occupied[k] == 0 by {
                     intro() {
-                        have second->arena->occupied[k] == at(f2, second->arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { 0 <= j and j < second->start implies second->arena->occupied[j] == at(f2, second->arena->occupied[j]) }, k);
+                        have second->arena->occupied[k] == at(statement(16).entry, second->arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { 0 <= j and j < second->start implies second->arena->occupied[j] == at(statement(16).entry, second->arena->occupied[j]) }, k);
                             close();
                         }
-                        have k < at(f2, arena->capacity) by {
-                            rewrite(at(f2, arena->capacity), arena->capacity);
+                        have k < at(statement(16).entry, arena->capacity) by {
+                            rewrite(at(statement(16).entry, arena->capacity), arena->capacity);
                             close();
                         }
-                        have at(f2, second->arena->occupied[k]) == at(f2, arena->occupied[k]) by {
-                            instantiate(at(f2, forall (j: int32) { 0 <= j and j < arena->capacity implies second->arena->occupied[j] == arena->occupied[j] }), k);
+                        have at(statement(16).entry, second->arena->occupied[k]) == at(statement(16).entry, arena->occupied[k]) by {
+                            instantiate(at(statement(16).entry, forall (j: int32) { 0 <= j and j < arena->capacity implies second->arena->occupied[j] == arena->occupied[j] }), k);
                             close();
                         }
-                        have k < at(z2, second->start) by {
+                        have k < at(statement(11).entry, second->start) by {
                             close();
                         }
-                        have k < at(z2, second->start) or at(z2, second->end) <= k by {
+                        have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k by {
                             close();
                         }
-                        have at(f2, arena->occupied[k]) == 0 by {
-                            instantiate(forall (j: int32) { 0 <= j and j < at(f2, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) and (j < at(z2, second->start) or at(z2, second->end) <= j) implies at(f2, arena->occupied[j]) == 0 }, k);
+                        have at(statement(16).entry, arena->occupied[k]) == 0 by {
+                            instantiate(forall (j: int32) { 0 <= j and j < at(statement(16).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) and (j < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= j) implies at(statement(16).entry, arena->occupied[j]) == 0 }, k);
                             close();
                         }
                         rewrite(arena, second->arena);
-                        rewrite(second->arena->occupied[k], at(f2, second->arena->occupied[k]));
-                        rewrite(at(f2, second->arena->occupied[k]), at(f2, arena->occupied[k]));
-                        rewrite(at(f2, arena->occupied[k]), 0);
+                        rewrite(second->arena->occupied[k], at(statement(16).entry, second->arena->occupied[k]));
+                        rewrite(at(statement(16).entry, second->arena->occupied[k]), at(statement(16).entry, arena->occupied[k]));
+                        rewrite(at(statement(16).entry, arena->occupied[k]), 0);
                         close();
                     }
                 }
@@ -4944,33 +4917,33 @@ int32 arena_pipeline(
                             rewrite(second->arena->capacity, arena->capacity);
                             close();
                         }
-                        have second->arena->occupied[k] == at(f2, second->arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { second->end <= j and j < second->arena->capacity implies second->arena->occupied[j] == at(f2, second->arena->occupied[j]) }, k);
+                        have second->arena->occupied[k] == at(statement(16).entry, second->arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { second->end <= j and j < second->arena->capacity implies second->arena->occupied[j] == at(statement(16).entry, second->arena->occupied[j]) }, k);
                             close();
                         }
-                        have k < at(f2, arena->capacity) by {
-                            rewrite(at(f2, arena->capacity), arena->capacity);
+                        have k < at(statement(16).entry, arena->capacity) by {
+                            rewrite(at(statement(16).entry, arena->capacity), arena->capacity);
                             close();
                         }
-                        have at(f2, second->arena->occupied[k]) == at(f2, arena->occupied[k]) by {
-                            instantiate(at(f2, forall (j: int32) { 0 <= j and j < arena->capacity implies second->arena->occupied[j] == arena->occupied[j] }), k);
+                        have at(statement(16).entry, second->arena->occupied[k]) == at(statement(16).entry, arena->occupied[k]) by {
+                            instantiate(at(statement(16).entry, forall (j: int32) { 0 <= j and j < arena->capacity implies second->arena->occupied[j] == arena->occupied[j] }), k);
                             close();
                         }
-                        have at(z2, second->end) <= k by {
-                            rewrite(at(z2, second->end), second->end);
+                        have at(statement(11).entry, second->end) <= k by {
+                            rewrite(at(statement(11).entry, second->end), second->end);
                             close();
                         }
-                        have k < at(z2, second->start) or at(z2, second->end) <= k by {
+                        have k < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= k by {
                             close();
                         }
-                        have at(f2, arena->occupied[k]) == 0 by {
-                            instantiate(forall (j: int32) { 0 <= j and j < at(f2, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) and (j < at(z2, second->start) or at(z2, second->end) <= j) implies at(f2, arena->occupied[j]) == 0 }, k);
+                        have at(statement(16).entry, arena->occupied[k]) == 0 by {
+                            instantiate(forall (j: int32) { 0 <= j and j < at(statement(16).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) and (j < at(statement(11).entry, second->start) or at(statement(11).entry, second->end) <= j) implies at(statement(16).entry, arena->occupied[j]) == 0 }, k);
                             close();
                         }
                         rewrite(arena, second->arena);
-                        rewrite(second->arena->occupied[k], at(f2, second->arena->occupied[k]));
-                        rewrite(at(f2, second->arena->occupied[k]), at(f2, arena->occupied[k]));
-                        rewrite(at(f2, arena->occupied[k]), 0);
+                        rewrite(second->arena->occupied[k], at(statement(16).entry, second->arena->occupied[k]));
+                        rewrite(at(statement(16).entry, second->arena->occupied[k]), at(statement(16).entry, arena->occupied[k]));
+                        rewrite(at(statement(16).entry, arena->occupied[k]), 0);
                         close();
                     }
                 }
@@ -5005,20 +4978,20 @@ int32 arena_pipeline(
         deduce( (at(region(31).entry, g2.live) as int32) == (at(region(31).entry, 1) as
                 int32) );
     }
-    have g2.capacity == at(f2, s0.capacity) by {
+    have g2.capacity == at(statement(16).entry, s0.capacity) by {
         close();
     }
-    have at(f2, s0.capacity) == at(f2, arena->capacity) by {
+    have at(statement(16).entry, s0.capacity) == at(statement(16).entry, arena->capacity) by {
         close();
     }
     have g2.capacity == arena->capacity by {
         close();
     }
     have r1.end <= g2.capacity by {
-        have r1.end == at(f2, r1.end) by {
+        have r1.end == at(statement(16).entry, r1.end) by {
             close();
         }
-        have at(f2, r1.end) <= at(f2, s0.capacity) by {
+        have at(statement(16).entry, r1.end) <= at(statement(16).entry, s0.capacity) by {
             close();
         }
         close();
@@ -5026,43 +4999,42 @@ int32 arena_pipeline(
     have first->arena == arena by {
         close();
     }
-    mark f3;
     let { after: g3 } = step(arena_free, { r: r1, st: g2 });
     have first->arena == arena by {
-        rewrite(first->arena, at(f3, first->arena)); close();
+        rewrite(first->arena, at(statement(17).entry, first->arena)); close();
     }
-    have first->arena->capacity == at(f3, first->arena->capacity) by {
+    have first->arena->capacity == at(statement(17).entry, first->arena->capacity) by {
         close();
     }
     have arena->capacity == first->arena->capacity by {
         close();
     }
-    have at(f3, first->arena->capacity) == at(f3, arena->capacity) by {
+    have at(statement(17).entry, first->arena->capacity) == at(statement(17).entry, arena->capacity) by {
         close();
     }
-    have arena->capacity == at(f3, arena->capacity) by {
+    have arena->capacity == at(statement(17).entry, arena->capacity) by {
         rewrite(arena->capacity, first->arena->capacity);
-        rewrite(first->arena->capacity, at(f3, first->arena->capacity));
-        rewrite(at(f3, first->arena->capacity), at(f3, arena->capacity));
+        rewrite(first->arena->capacity, at(statement(17).entry, first->arena->capacity));
+        rewrite(at(statement(17).entry, first->arena->capacity), at(statement(17).entry, arena->capacity));
         close();
     }
-    have first->start == at(f3, r1.start) by {
+    have first->start == at(statement(17).entry, r1.start) by {
         close();
     }
-    have at(f3, r1.start) == at(z1, first->start) by {
+    have at(statement(17).entry, r1.start) == at(statement(9).entry, first->start) by {
         close();
     }
-    have first->start == at(z1, first->start) by {
-        rewrite(first->start, at(f3, r1.start)); close();
+    have first->start == at(statement(9).entry, first->start) by {
+        rewrite(first->start, at(statement(17).entry, r1.start)); close();
     }
-    have first->end == at(f3, r1.end) by {
+    have first->end == at(statement(17).entry, r1.end) by {
         close();
     }
-    have at(f3, r1.end) == at(z1, first->end) by {
+    have at(statement(17).entry, r1.end) == at(statement(9).entry, first->end) by {
         close();
     }
-    have first->end == at(z1, first->end) by {
-        rewrite(first->end, at(f3, r1.end)); close();
+    have first->end == at(statement(9).entry, first->end) by {
+        rewrite(first->end, at(statement(17).entry, r1.end)); close();
     }
     have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
         intro() {
@@ -5071,31 +5043,31 @@ int32 arena_pipeline(
                 have k < arena->capacity;
                 have k < first->start implies arena->occupied[k] == 0 by {
                     intro() {
-                        have first->arena->occupied[k] == at(f3, first->arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { 0 <= j and j < first->start implies first->arena->occupied[j] == at(f3, first->arena->occupied[j]) }, k);
+                        have first->arena->occupied[k] == at(statement(17).entry, first->arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { 0 <= j and j < first->start implies first->arena->occupied[j] == at(statement(17).entry, first->arena->occupied[j]) }, k);
                             close();
                         }
-                        have at(f3, first->arena->occupied[k]) == at(f3, arena->occupied[k]) by {
-                            rewrite(at(f3, first->arena), arena);
+                        have at(statement(17).entry, first->arena->occupied[k]) == at(statement(17).entry, arena->occupied[k]) by {
+                            rewrite(at(statement(17).entry, first->arena), arena);
                             close();
                         }
-                        have k < at(f3, arena->capacity) by {
+                        have k < at(statement(17).entry, arena->capacity) by {
                             close();
                         }
-                        have k < at(z1, first->start) by {
+                        have k < at(statement(9).entry, first->start) by {
                             close();
                         }
-                        have k < at(z1, first->start) or at(z1, first->end) <= k by {
+                        have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k by {
                             close();
                         }
-                        have at(f3, arena->occupied[k]) == 0 by {
-                            instantiate(forall (j: int32) { 0 <= j and j < at(f3, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) implies at(f3, arena->occupied[j]) == 0 }, k);
+                        have at(statement(17).entry, arena->occupied[k]) == 0 by {
+                            instantiate(forall (j: int32) { 0 <= j and j < at(statement(17).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) implies at(statement(17).entry, arena->occupied[j]) == 0 }, k);
                             close();
                         }
                         rewrite(arena, first->arena);
-                        rewrite(first->arena->occupied[k], at(f3, first->arena->occupied[k]));
-                        rewrite(at(f3, first->arena->occupied[k]), at(f3, arena->occupied[k]));
-                        rewrite(at(f3, arena->occupied[k]), 0);
+                        rewrite(first->arena->occupied[k], at(statement(17).entry, first->arena->occupied[k]));
+                        rewrite(at(statement(17).entry, first->arena->occupied[k]), at(statement(17).entry, arena->occupied[k]));
+                        rewrite(at(statement(17).entry, arena->occupied[k]), 0);
                         close();
                     }
                 }
@@ -5116,31 +5088,31 @@ int32 arena_pipeline(
                         have k < first->arena->capacity by {
                             close();
                         }
-                        have first->arena->occupied[k] == at(f3, first->arena->occupied[k]) by {
-                            instantiate(forall (j: int32) { first->end <= j and j < first->arena->capacity implies first->arena->occupied[j] == at(f3, first->arena->occupied[j]) }, k);
+                        have first->arena->occupied[k] == at(statement(17).entry, first->arena->occupied[k]) by {
+                            instantiate(forall (j: int32) { first->end <= j and j < first->arena->capacity implies first->arena->occupied[j] == at(statement(17).entry, first->arena->occupied[j]) }, k);
                             close();
                         }
-                        have at(f3, first->arena->occupied[k]) == at(f3, arena->occupied[k]) by {
-                            rewrite(at(f3, first->arena), arena);
+                        have at(statement(17).entry, first->arena->occupied[k]) == at(statement(17).entry, arena->occupied[k]) by {
+                            rewrite(at(statement(17).entry, first->arena), arena);
                             close();
                         }
-                        have k < at(f3, arena->capacity) by {
+                        have k < at(statement(17).entry, arena->capacity) by {
                             close();
                         }
-                        have at(z1, first->end) <= k by {
+                        have at(statement(9).entry, first->end) <= k by {
                             close();
                         }
-                        have k < at(z1, first->start) or at(z1, first->end) <= k by {
+                        have k < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= k by {
                             close();
                         }
-                        have at(f3, arena->occupied[k]) == 0 by {
-                            instantiate(forall (j: int32) { 0 <= j and j < at(f3, arena->capacity) and (j < at(z1, first->start) or at(z1, first->end) <= j) implies at(f3, arena->occupied[j]) == 0 }, k);
+                        have at(statement(17).entry, arena->occupied[k]) == 0 by {
+                            instantiate(forall (j: int32) { 0 <= j and j < at(statement(17).entry, arena->capacity) and (j < at(statement(9).entry, first->start) or at(statement(9).entry, first->end) <= j) implies at(statement(17).entry, arena->occupied[j]) == 0 }, k);
                             close();
                         }
                         rewrite(arena, first->arena);
-                        rewrite(first->arena->occupied[k], at(f3, first->arena->occupied[k]));
-                        rewrite(at(f3, first->arena->occupied[k]), at(f3, arena->occupied[k]));
-                        rewrite(at(f3, arena->occupied[k]), 0);
+                        rewrite(first->arena->occupied[k], at(statement(17).entry, first->arena->occupied[k]));
+                        rewrite(at(statement(17).entry, first->arena->occupied[k]), at(statement(17).entry, arena->occupied[k]));
+                        rewrite(at(statement(17).entry, arena->occupied[k]), 0);
                         close();
                     }
                 }
@@ -5175,24 +5147,22 @@ int32 arena_pipeline(
         rewrite(g3.live, 0);
         close();
     }
-    mark a3;
     let { outcome: o3 } = step(arena_alloc, { st: g3 });
-    mark after_combined_alloc;
     step();
     have separate(memory(allocated), memory(combined->arena)) by { close(); }
     have separate(statement(18).assignment(allocated, 0).footprint, memory(combined->arena)) by {
         deduce(separate(memory(allocated), memory(combined->arena)));
     }
-    have combined->arena == at(after_combined_alloc, combined->arena) by {
+    have combined->arena == at(statement(18).region(1).entry, combined->arena) by {
         preserve(memory(combined->arena), statement(18).assignment(allocated, 0));
     }
     have allocated == 1 implies combined->arena == arena by {
         intro() {
-            have at(after_combined_alloc, combined->arena) == arena;
+            have at(statement(18).region(1).entry, combined->arena) == arena;
             close();
         }
     }
-    have arena->capacity == at(a3, arena->capacity) by {
+    have arena->capacity == at(statement(18).entry, arena->capacity) by {
         close();
     }
     if at(region(34).entry, allocated) == at(region(34).entry, 0) {
@@ -5203,19 +5173,19 @@ int32 arena_pipeline(
                 intro() {
                     have 0 <= k;
                     have k < arena->capacity;
-                    have arena->occupied[k] == at(a3, arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(a3, arena->occupied[j]) }, k);
+                    have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
+                        instantiate(forall (j: int32) { allocated == 0 and 0 <= j and j < arena->capacity implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
                         close();
                     }
-                    have k < at(a3, arena->capacity) by {
+                    have k < at(statement(18).entry, arena->capacity) by {
                         close();
                     }
-                    have at(a3, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(a3, arena->capacity) implies at(a3, arena->occupied[j]) == 0 }, k);
+                    have at(statement(18).entry, arena->occupied[k]) == 0 by {
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == 0 }, k);
                         close();
                     }
-                    rewrite(arena->occupied[k], at(a3, arena->occupied[k]));
-                    rewrite(at(a3, arena->occupied[k]), 0);
+                    rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
+                    rewrite(at(statement(18).entry, arena->occupied[k]), 0);
                     close();
                 }
             }
@@ -5260,49 +5230,48 @@ int32 arena_pipeline(
             close();
         }
         let { allocated: r3 } = unfold(o3);
-        mark z3;
-        have r3.start == at(z3, combined->start) by {
+        have r3.start == at(statement(20).entry, combined->start) by {
             close();
         }
-        have r3.end == at(z3, combined->end) by {
+        have r3.end == at(statement(20).entry, combined->end) by {
             close();
         }
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z3, combined->start) or at(z3, combined->end) <= k) implies arena->occupied[k] == 0 } by {
+        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies arena->occupied[k] == 0 } by {
             intro() {
                 intro() {
                     have 0 <= k;
                     have k < arena->capacity;
-                    have k < at(z3, combined->start) or at(z3, combined->end) <= k;
-                    have k < at(a3, arena->capacity) by {
+                    have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
+                    have k < at(statement(18).entry, arena->capacity) by {
                         close();
                     }
-                    have at(a3, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(a3, arena->capacity) implies at(a3, arena->occupied[j]) == 0 }, k);
+                    have at(statement(18).entry, arena->occupied[k]) == 0 by {
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(18).entry, arena->capacity) implies at(statement(18).entry, arena->occupied[j]) == 0 }, k);
                         close();
                     }
                     cases {
-                        k < at(z3, combined->start) => {
+                        k < at(statement(20).entry, combined->start) => {
                             have k < combined->start by {
                                 close();
                             }
-                            have arena->occupied[k] == at(a3, arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < combined->start implies arena->occupied[j] == at(a3, arena->occupied[j]) }, k);
+                            have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
+                                instantiate(forall (j: int32) { allocated == 1 and 0 <= j and j < combined->start implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
                                 close();
                             }
-                            rewrite(arena->occupied[k], at(a3, arena->occupied[k]));
-                            rewrite(at(a3, arena->occupied[k]), 0);
+                            rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
+                            rewrite(at(statement(18).entry, arena->occupied[k]), 0);
                             close();
                         }
-                        at(z3, combined->end) <= k => {
+                        at(statement(20).entry, combined->end) <= k => {
                             have combined->end <= k by {
                                 close();
                             }
-                            have arena->occupied[k] == at(a3, arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { allocated == 1 and combined->end <= j and j < arena->capacity implies arena->occupied[j] == at(a3, arena->occupied[j]) }, k);
+                            have arena->occupied[k] == at(statement(18).entry, arena->occupied[k]) by {
+                                instantiate(forall (j: int32) { allocated == 1 and combined->end <= j and j < arena->capacity implies arena->occupied[j] == at(statement(18).entry, arena->occupied[j]) }, k);
                                 close();
                             }
-                            rewrite(arena->occupied[k], at(a3, arena->occupied[k]));
-                            rewrite(at(a3, arena->occupied[k]), 0);
+                            rewrite(arena->occupied[k], at(statement(18).entry, arena->occupied[k]));
+                            rewrite(at(statement(18).entry, arena->occupied[k]), 0);
                             close();
                         }
                     }
@@ -5335,31 +5304,31 @@ int32 arena_pipeline(
             }
             close();
         }
-        have at(z3, combined->start) == r3.start by {
+        have at(statement(20).entry, combined->start) == r3.start by {
             close();
         }
-        have to_integer((at(z3, combined->start) + 4)) == (to_integer(at(z3, combined->start)) + 4) by {
-            have -2147483648 <= (to_integer(at(z3, combined->start)) + 4) by {
+        have to_integer((at(statement(20).entry, combined->start) + 4)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
+            have -2147483648 <= (to_integer(at(statement(20).entry, combined->start)) + 4) by {
                 close();
             }
-            have (to_integer(at(z3, combined->start)) + 4) <= 2147483647 by {
+            have (to_integer(at(statement(20).entry, combined->start)) + 4) <= 2147483647 by {
                 close();
             }
-            have to_integer((at(z3, combined->start) + 4)) == (to_integer(at(z3, combined->start)) + 4) by {
-                deduce(-2147483648 <= (to_integer(at(z3, combined->start)) + 4), (to_integer(at(z3, combined->start)) + 4) <= 2147483647);
+            have to_integer((at(statement(20).entry, combined->start) + 4)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
+                deduce(-2147483648 <= (to_integer(at(statement(20).entry, combined->start)) + 4), (to_integer(at(statement(20).entry, combined->start)) + 4) <= 2147483647);
             }
             close();
         }
-        have to_integer(at(z3, combined->end)) == to_integer((at(z3, combined->start) + 4)) by {
-            rewrite(to_integer((at(z3, combined->start) + 4)), (to_integer(at(z3, combined->start)) + 4));
-            have to_integer(at(z3, combined->end)) == (to_integer(at(z3, combined->start)) + 4); close();
+        have to_integer(at(statement(20).entry, combined->end)) == to_integer((at(statement(20).entry, combined->start) + 4)) by {
+            rewrite(to_integer((at(statement(20).entry, combined->start) + 4)), (to_integer(at(statement(20).entry, combined->start)) + 4));
+            have to_integer(at(statement(20).entry, combined->end)) == (to_integer(at(statement(20).entry, combined->start)) + 4); close();
         }
-        have to_integer(at(z3, combined->end)) == (to_integer(at(z3, combined->start)) + 4) by {
-            rewrite(to_integer(at(z3, combined->end)), to_integer((at(z3, combined->start) + 4))); close();
+        have to_integer(at(statement(20).entry, combined->end)) == (to_integer(at(statement(20).entry, combined->start)) + 4) by {
+            rewrite(to_integer(at(statement(20).entry, combined->end)), to_integer((at(statement(20).entry, combined->start) + 4))); close();
         }
         have to_integer(r3.end) == (to_integer(r3.start) + 4) by {
-            rewrite(r3.start, at(z3, combined->start));
-            rewrite(r3.end, at(z3, combined->end));
+            rewrite(r3.start, at(statement(20).entry, combined->start));
+            rewrite(r3.end, at(statement(20).entry, combined->end));
             close();
         }
         have r3.end <= g3.capacity by {
@@ -5380,15 +5349,14 @@ int32 arena_pipeline(
             close();
         }
         have (to_integer(r3.start) + 3) < to_integer(r3.end) by {
-            rewrite(to_integer(at(z3, combined->end)), (to_integer(at(z3, combined->start)) + 4));
+            rewrite(to_integer(at(statement(20).entry, combined->end)), (to_integer(at(statement(20).entry, combined->start)) + 4));
             close();
         }
         have value == 33 by {
             close();
         }
-        mark w3;
         step(arena_write, { r: r3, st: g3 });
-        have r3.start == at(w3, r3.start) by {
+        have r3.start == at(statement(20).entry, r3.start) by {
             close();
         }
         have defined((r3.start + 3)) by {
@@ -5400,78 +5368,78 @@ int32 arena_pipeline(
         have combined->arena == arena by {
             close();
         }
-        have combined->arena->capacity == at(w3, combined->arena->capacity) by {
+        have combined->arena->capacity == at(statement(20).entry, combined->arena->capacity) by {
             close();
         }
         have arena->capacity == combined->arena->capacity by {
             close();
         }
-        have at(w3, combined->arena->capacity) == at(w3, arena->capacity) by {
+        have at(statement(20).entry, combined->arena->capacity) == at(statement(20).entry, arena->capacity) by {
             close();
         }
-        have arena->capacity == at(w3, arena->capacity) by {
+        have arena->capacity == at(statement(20).entry, arena->capacity) by {
             close();
         }
-        have g3.capacity == at(w3, g3.capacity) by {
+        have g3.capacity == at(statement(20).entry, g3.capacity) by {
             close();
         }
         have g3.capacity == arena->capacity by {
             close();
         }
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z3, combined->start) or at(z3, combined->end) <= k) implies arena->occupied[k] == 0 } by {
+        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies arena->occupied[k] == 0 } by {
             intro() {
                 intro() {
                     have 0 <= k;
                     have k < arena->capacity;
-                    have k < at(z3, combined->start) or at(z3, combined->end) <= k;
+                    have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
                     have k < combined->arena->capacity by {
                         close();
                     }
-                    have combined->arena->occupied[k] == at(w3, combined->arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(w3, combined->arena->occupied[j]) }, k);
+                    have combined->arena->occupied[k] == at(statement(20).entry, combined->arena->occupied[k]) by {
+                        instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(20).entry, combined->arena->occupied[j]) }, k);
                         close();
                     }
-                    have at(w3, combined->arena->occupied[k]) == at(w3, arena->occupied[k]) by {
+                    have at(statement(20).entry, combined->arena->occupied[k]) == at(statement(20).entry, arena->occupied[k]) by {
                         close();
                     }
-                    have k < at(w3, arena->capacity) by {
+                    have k < at(statement(20).entry, arena->capacity) by {
                         close();
                     }
-                    have at(w3, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(w3, arena->capacity) and (j < at(z3, combined->start) or at(z3, combined->end) <= j) implies at(w3, arena->occupied[j]) == 0 }, k);
+                    have at(statement(20).entry, arena->occupied[k]) == 0 by {
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(20).entry, arena->capacity) and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies at(statement(20).entry, arena->occupied[j]) == 0 }, k);
                         close();
                     }
                     rewrite(arena, combined->arena);
-                    rewrite(combined->arena->occupied[k], at(w3, combined->arena->occupied[k]));
-                    rewrite(at(w3, combined->arena->occupied[k]), at(w3, arena->occupied[k]));
-                    rewrite(at(w3, arena->occupied[k]), 0);
+                    rewrite(combined->arena->occupied[k], at(statement(20).entry, combined->arena->occupied[k]));
+                    rewrite(at(statement(20).entry, combined->arena->occupied[k]), at(statement(20).entry, arena->occupied[k]));
+                    rewrite(at(statement(20).entry, arena->occupied[k]), 0);
                     close();
                 }
             }
         }
-        have g3.live == at(w3, g3.live) by {
+        have g3.live == at(statement(20).entry, g3.live) by {
             close();
         }
         have g3.live == 1 by {
             close();
         }
-        have r3.start == at(w3, r3.start) by {
+        have r3.start == at(statement(20).entry, r3.start) by {
             close();
         }
-        have r3.end == at(w3, r3.end) by {
+        have r3.end == at(statement(20).entry, r3.end) by {
             close();
         }
-        have r3.start == at(z3, combined->start) by {
+        have r3.start == at(statement(20).entry, combined->start) by {
             close();
         }
-        have r3.end == at(z3, combined->end) by {
+        have r3.end == at(statement(20).entry, combined->end) by {
             close();
         }
         have r3.end <= g3.capacity by {
-            have r3.end <= at(w3, g3.capacity) by {
+            have r3.end <= at(statement(20).entry, g3.capacity) by {
                 close();
             }
-            rewrite(g3.capacity, at(w3, g3.capacity));
+            rewrite(g3.capacity, at(statement(20).entry, g3.capacity));
             close();
         }
         have defined((r3.start + 3)) by {
@@ -5483,10 +5451,9 @@ int32 arena_pipeline(
         have combined->arena->data[(r3.start + 3)] == 33 by {
             close();
         }
-        mark m5;
         step(arena_read, { r: r3, st: g3 });
         step();
-        have value == at(m5, combined->arena->data[(r3.start + 3)]) by {
+        have value == at(statement(21).entry, combined->arena->data[(r3.start + 3)]) by {
             close();
         }
         have value == 33 by {
@@ -5495,50 +5462,50 @@ int32 arena_pipeline(
         have combined->arena == arena by {
             close();
         }
-        have combined->arena->capacity == at(m5, combined->arena->capacity) by {
+        have combined->arena->capacity == at(statement(21).entry, combined->arena->capacity) by {
             close();
         }
         have arena->capacity == combined->arena->capacity by {
             close();
         }
-        have at(m5, combined->arena->capacity) == at(m5, arena->capacity) by {
+        have at(statement(21).entry, combined->arena->capacity) == at(statement(21).entry, arena->capacity) by {
             close();
         }
-        have arena->capacity == at(m5, arena->capacity) by {
+        have arena->capacity == at(statement(21).entry, arena->capacity) by {
             close();
         }
-        have g3.capacity == at(m5, g3.capacity) by {
+        have g3.capacity == at(statement(21).entry, g3.capacity) by {
             close();
         }
         have g3.capacity == arena->capacity by {
             close();
         }
-        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(z3, combined->start) or at(z3, combined->end) <= k) implies combined->arena->occupied[k] == 0 } by {
+        have forall (k: int32) { 0 <= k and k < arena->capacity and (k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k) implies combined->arena->occupied[k] == 0 } by {
             intro() {
                 intro() {
                     have 0 <= k;
                     have k < arena->capacity;
-                    have k < at(z3, combined->start) or at(z3, combined->end) <= k;
+                    have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k;
                     have k < combined->arena->capacity by {
                         close();
                     }
-                    have combined->arena->occupied[k] == at(m5, combined->arena->occupied[k]) by {
-                        instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(m5, combined->arena->occupied[j]) }, k);
+                    have combined->arena->occupied[k] == at(statement(21).entry, combined->arena->occupied[k]) by {
+                        instantiate(forall (j: int32) { 0 <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(21).entry, combined->arena->occupied[j]) }, k);
                         close();
                     }
-                    have at(m5, combined->arena->occupied[k]) == at(m5, arena->occupied[k]) by {
+                    have at(statement(21).entry, combined->arena->occupied[k]) == at(statement(21).entry, arena->occupied[k]) by {
                         close();
                     }
-                    have k < at(m5, arena->capacity) by {
+                    have k < at(statement(21).entry, arena->capacity) by {
                         close();
                     }
-                    have at(m5, arena->occupied[k]) == 0 by {
-                        instantiate(forall (j: int32) { 0 <= j and j < at(m5, arena->capacity) and (j < at(z3, combined->start) or at(z3, combined->end) <= j) implies at(m5, arena->occupied[j]) == 0 }, k);
+                    have at(statement(21).entry, arena->occupied[k]) == 0 by {
+                        instantiate(forall (j: int32) { 0 <= j and j < at(statement(21).entry, arena->capacity) and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies at(statement(21).entry, arena->occupied[j]) == 0 }, k);
                         close();
                     }
-                    rewrite(combined->arena->occupied[k], at(m5, combined->arena->occupied[k]));
-                    rewrite(at(m5, combined->arena->occupied[k]), at(m5, arena->occupied[k]));
-                    rewrite(at(m5, arena->occupied[k]), 0);
+                    rewrite(combined->arena->occupied[k], at(statement(21).entry, combined->arena->occupied[k]));
+                    rewrite(at(statement(21).entry, combined->arena->occupied[k]), at(statement(21).entry, arena->occupied[k]));
+                    rewrite(at(statement(21).entry, arena->occupied[k]), 0);
                     close();
                 }
             }
@@ -5549,43 +5516,42 @@ int32 arena_pipeline(
         have 1 <= g3.live by {
             close();
         }
-        have r3.start == at(z3, combined->start) by {
+        have r3.start == at(statement(20).entry, combined->start) by {
             close();
         }
-        have r3.end == at(z3, combined->end) by {
+        have r3.end == at(statement(20).entry, combined->end) by {
             close();
         }
         have r3.end <= g3.capacity by {
-            have r3.end == at(m5, r3.end) by {
+            have r3.end == at(statement(21).entry, r3.end) by {
                 close();
             }
-            have r3.end <= at(m5, g3.capacity) by {
+            have r3.end <= at(statement(21).entry, g3.capacity) by {
                 close();
             }
-            rewrite(g3.capacity, at(m5, g3.capacity));
+            rewrite(g3.capacity, at(statement(21).entry, g3.capacity));
             close();
         }
-        mark f4;
         let { after: g4 } = step(arena_free, { r: r3, st: g3 });
         have combined->arena == arena by {
             close();
         }
-        have combined->arena->capacity == at(f4, combined->arena->capacity) by {
+        have combined->arena->capacity == at(statement(22).entry, combined->arena->capacity) by {
             close();
         }
         have arena->capacity == combined->arena->capacity by {
             close();
         }
-        have at(f4, combined->arena->capacity) == at(f4, arena->capacity) by {
+        have at(statement(22).entry, combined->arena->capacity) == at(statement(22).entry, arena->capacity) by {
             close();
         }
-        have arena->capacity == at(f4, arena->capacity) by {
+        have arena->capacity == at(statement(22).entry, arena->capacity) by {
             close();
         }
-        have combined->start == at(z3, combined->start) by {
+        have combined->start == at(statement(20).entry, combined->start) by {
             close();
         }
-        have combined->end == at(z3, combined->end) by {
+        have combined->end == at(statement(20).entry, combined->end) by {
             close();
         }
         have forall (k: int32) { 0 <= k and k < arena->capacity implies arena->occupied[k] == 0 } by {
@@ -5595,28 +5561,28 @@ int32 arena_pipeline(
                     have k < arena->capacity;
                     have k < combined->start implies arena->occupied[k] == 0 by {
                         intro() {
-                            have combined->arena->occupied[k] == at(f4, combined->arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { 0 <= j and j < combined->start implies combined->arena->occupied[j] == at(f4, combined->arena->occupied[j]) }, k);
+                            have combined->arena->occupied[k] == at(statement(22).entry, combined->arena->occupied[k]) by {
+                                instantiate(forall (j: int32) { 0 <= j and j < combined->start implies combined->arena->occupied[j] == at(statement(22).entry, combined->arena->occupied[j]) }, k);
                                 close();
                             }
-                            have k < at(f4, arena->capacity) by {
-                                rewrite(at(f4, arena->capacity), arena->capacity);
+                            have k < at(statement(22).entry, arena->capacity) by {
+                                rewrite(at(statement(22).entry, arena->capacity), arena->capacity);
                                 close();
                             }
-                            have k < at(z3, combined->start) by {
-                                rewrite(at(z3, combined->start), combined->start);
+                            have k < at(statement(20).entry, combined->start) by {
+                                rewrite(at(statement(20).entry, combined->start), combined->start);
                                 close();
                             }
-                            have k < at(z3, combined->start) or at(z3, combined->end) <= k by {
+                            have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k by {
                                 close();
                             }
-                            have at(f4, combined->arena->occupied[k]) == 0 by {
-                                instantiate(at(f4, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(z3, combined->start) or at(z3, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
+                            have at(statement(22).entry, combined->arena->occupied[k]) == 0 by {
+                                instantiate(at(statement(22).entry, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
                                 close();
                             }
                             rewrite(arena, combined->arena);
-                            rewrite(combined->arena->occupied[k], at(f4, combined->arena->occupied[k]));
-                            rewrite(at(f4, combined->arena->occupied[k]), 0);
+                            rewrite(combined->arena->occupied[k], at(statement(22).entry, combined->arena->occupied[k]));
+                            rewrite(at(statement(22).entry, combined->arena->occupied[k]), 0);
                             close();
                         }
                     }
@@ -5638,28 +5604,28 @@ int32 arena_pipeline(
                                 rewrite(combined->arena->capacity, arena->capacity);
                                 close();
                             }
-                            have combined->arena->occupied[k] == at(f4, combined->arena->occupied[k]) by {
-                                instantiate(forall (j: int32) { combined->end <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(f4, combined->arena->occupied[j]) }, k);
+                            have combined->arena->occupied[k] == at(statement(22).entry, combined->arena->occupied[k]) by {
+                                instantiate(forall (j: int32) { combined->end <= j and j < combined->arena->capacity implies combined->arena->occupied[j] == at(statement(22).entry, combined->arena->occupied[j]) }, k);
                                 close();
                             }
-                            have k < at(f4, arena->capacity) by {
-                                rewrite(at(f4, arena->capacity), arena->capacity);
+                            have k < at(statement(22).entry, arena->capacity) by {
+                                rewrite(at(statement(22).entry, arena->capacity), arena->capacity);
                                 close();
                             }
-                            have at(z3, combined->end) <= k by {
-                                rewrite(at(z3, combined->end), combined->end);
+                            have at(statement(20).entry, combined->end) <= k by {
+                                rewrite(at(statement(20).entry, combined->end), combined->end);
                                 close();
                             }
-                            have k < at(z3, combined->start) or at(z3, combined->end) <= k by {
+                            have k < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= k by {
                                 close();
                             }
-                            have at(f4, combined->arena->occupied[k]) == 0 by {
-                                instantiate(at(f4, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(z3, combined->start) or at(z3, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
+                            have at(statement(22).entry, combined->arena->occupied[k]) == 0 by {
+                                instantiate(at(statement(22).entry, forall (j: int32) { 0 <= j and j < arena->capacity and (j < at(statement(20).entry, combined->start) or at(statement(20).entry, combined->end) <= j) implies combined->arena->occupied[j] == 0 }), k);
                                 close();
                             }
                             rewrite(arena, combined->arena);
-                            rewrite(combined->arena->occupied[k], at(f4, combined->arena->occupied[k]));
-                            rewrite(at(f4, combined->arena->occupied[k]), 0);
+                            rewrite(combined->arena->occupied[k], at(statement(22).entry, combined->arena->occupied[k]));
+                            rewrite(at(statement(22).entry, combined->arena->occupied[k]), 0);
                             close();
                         }
                     }
@@ -5778,17 +5744,16 @@ int32 arena_reuse(struct region* middle, struct region* reused) {
     have separate(after * memory(*reused), memory(*middle)) by {
         apply(separation::separate_star(after, memory(*reused), memory(*middle)));
     }
-    mark allocating;
     let { outcome: outcome } = step(arena_alloc, { st: after });
     step();
-    have contains(at(allocating, after) * memory(*reused), statement(2).call(arena_alloc, 0).footprint) by close();
+    have contains(at(statement(2).entry, after) * memory(*reused), statement(2).call(arena_alloc, 0).footprint) by close();
     have contains(memory(*middle), memory(middle->arena)) by close();
-    apply(separation::separate_restrict(at(allocating, after) * memory(*reused), memory(*middle),
+    apply(separation::separate_restrict(at(statement(2).entry, after) * memory(*reused), memory(*middle),
         statement(2).call(arena_alloc, 0).footprint, memory(middle->arena)));
     have at(statement(2).call(arena_alloc, 0).exit, middle->arena) == at(statement(2).call(arena_alloc, 0).entry, middle->arena) by {
         preserve(memory(middle->arena), statement(2).call(arena_alloc, 0));
     }
-    have middle->arena->capacity == at(allocating, middle->arena->capacity);
+    have middle->arena->capacity == at(statement(2).entry, middle->arena->capacity);
     have forall (k: int32) {
         allocated == 1 and reused->start <= k and k < reused->end implies 2 <= k and k < 4
     } by {
@@ -5799,21 +5764,21 @@ int32 arena_reuse(struct region* middle, struct region* reused) {
                 have k < reused->end;
                 instantiate(forall (j: int32) {
                     allocated == 1 and reused->start <= j and j < reused->end implies
-                        at(allocating, middle->arena->occupied[j]) == 0
+                        at(statement(2).entry, middle->arena->occupied[j]) == 0
                 }, k);
                 have 0 <= reused->start;
                 have 0 <= k;
                 have reused->end <= middle->arena->capacity;
-                have k < at(allocating, middle->arena->capacity) by {
+                have k < at(statement(2).entry, middle->arena->capacity) by {
                     deduce(
                         k < reused->end,
                         reused->end <= middle->arena->capacity,
-                        middle->arena->capacity == at(allocating, middle->arena->capacity)
+                        middle->arena->capacity == at(statement(2).entry, middle->arena->capacity)
                     );
                 }
                 instantiate(forall (j: int32) {
-                    0 <= j and j < at(allocating, middle->arena->capacity) implies
-                        (at(allocating, middle->arena->occupied[j]) == 0 implies 2 <= j and j < 4)
+                    0 <= j and j < at(statement(2).entry, middle->arena->capacity) implies
+                        (at(statement(2).entry, middle->arena->occupied[j]) == 0 implies 2 <= j and j < 4)
                 }, k);
                 close();
             }

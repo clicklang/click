@@ -2352,10 +2352,8 @@ fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
         let context = PureFactContext::new().assume_proposition(premise.clone());
         // Equal physical addresses do not grant pointer provenance.
         assert!(!context.pointers_known_equal(&q, &p.offset_by_bytes(shift)));
-        let before = intern_memory(SymbolicMemory::new().store(
-            p.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(17)),
-        ));
+        let before =
+            intern_memory(SymbolicMemory::new().store(p.clone(), ProgramValue::uint64_literal(17)));
         let cache = before
             .memory()
             .without_possible_aliasing_cells(&q, 8, &context);
@@ -2461,10 +2459,8 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
     // address endpoint of the stated equality. The owner proves separation.
     assert!(context.addresses_numerically_connected(&q, &q));
     assert!(!context.addresses_numerically_connected(&q, &p));
-    let before = intern_memory(SymbolicMemory::new().store(
-        p.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(17)),
-    ));
+    let before =
+        intern_memory(SymbolicMemory::new().store(p.clone(), ProgramValue::uint64_literal(17)));
     let cache = before
         .memory()
         .without_possible_aliasing_cells(&q, 8, &context);
@@ -2598,10 +2594,12 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
         .assume_proposition(second.clone());
     assert!(context.pointers_known_equal(&left, &right));
     let before = intern_memory(SymbolicMemory::new());
-    let after = intern_memory(before.memory().clone().store(
-        right,
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-    ));
+    let after = intern_memory(
+        before
+            .memory()
+            .clone()
+            .store(right, ProgramValue::uint64_literal(0)),
+    );
     let load = |memory: &SharedMemory, pointer: &Address| {
         OldMachineTerm::read_named(
             ProgramPoint::at(memory),
@@ -2656,10 +2654,12 @@ fn stated_separation_frames_equal_model_and_program_origins() {
         ))),
     };
     let before = intern_memory(SymbolicMemory::new());
-    let after = intern_memory(before.memory().clone().store(
-        node.offset_by_bytes(16),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(19)),
-    ));
+    let after = intern_memory(
+        before
+            .memory()
+            .clone()
+            .store(node.offset_by_bytes(16), ProgramValue::uint64_literal(19)),
+    );
     let read = entry.offset_by_bytes(8);
     let original = PureFactContext::new().assume_proposition(separation.clone());
     for separation_first in [true, false] {

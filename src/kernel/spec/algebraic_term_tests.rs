@@ -177,24 +177,24 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
         )
         .unwrap();
         assert_eq!(paths.len(), 1);
-        if !concrete {
-            assert!(
-                matches!(&paths[0].value, AlgebraicResult::Shared(root) if matches!(root.node(), crate::kernel::KernelTermNode::Match(_)))
-            );
-        }
+        // A constructor scrutinee keeps the match too; checking selects it.
+        assert!(
+            matches!(&paths[0].value, AlgebraicResult::Shared(root) if matches!(root.node(), crate::kernel::KernelTermNode::Match(_)))
+        );
         let native = paths[0].value.clone().into_native_compat();
-        let (body, expected) = if concrete {
-            (&native, AlgebraicValue::Integer(payload.clone()))
-        } else {
-            let AlgebraicTermNode::Match { arms, .. } = &native.node else {
-                panic!("symbolic match must remain a match");
-            };
-            (&arms[0].body, arms[0].bindings[0].clone())
+        let AlgebraicTermNode::Match { scrutinee, arms } = &native.node else {
+            panic!("a match must remain a match");
         };
-        let AlgebraicTermNode::Constructor { fields, .. } = &body.node else {
+        if concrete {
+            let AlgebraicTermNode::Constructor { fields, .. } = &scrutinee.node else {
+                panic!("a concrete scrutinee stays its constructor");
+            };
+            assert_eq!(fields, &vec![AlgebraicValue::Integer(payload.clone())]);
+        }
+        let AlgebraicTermNode::Constructor { fields, .. } = &arms[0].body.node else {
             panic!("arm must return its constructor");
         };
-        assert_eq!(fields, &vec![expected]);
+        assert_eq!(fields, &vec![arms[0].bindings[0].clone()]);
     }
     // Missing IDs, mismatched carriers, and duplicate field names cannot
     // authorize an ambiguous payload substitution.
@@ -447,7 +447,7 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
             key,
             crate::kernel::execution_value::storage_keys::ProgramStorageKey::native(&written)
         );
-        let Some(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) =
+        let Some(MachineOperandView::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms })) =
             program_value_bitvector_input(&written)
         else {
             panic!("written scalar match")
@@ -456,7 +456,9 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
         assert_eq!(arms[0].variant, "None");
         assert_eq!(arms[1].variant, "Some");
         for (arm, value) in arms.iter().zip(&bodies) {
-            assert_eq!(Some(&arm.body), program_value_bitvector_input(value));
+            assert!(program_value_bitvector_input(value).is_some_and(|word| {
+                word.same_predicate_operand(MachineOperandView::Old(&arm.body))
+            }));
         }
         if let Some(float) = path.value.float() {
             assert!(float.syntax_equal(FloatOperandView::from_value(&written).unwrap()));
@@ -851,7 +853,7 @@ fn algebraic_result_match_on_symbolic_value_remains_one_term() {
 }
 
 #[test]
-fn match_on_known_constructor_reduces_to_selected_arm() {
+fn match_on_known_constructor_keeps_the_written_match() {
     let algebraic_type = maybe_type();
     let expression = value_or_match(SpecAlgebraicExpression {
         algebraic_type: algebraic_type.clone(),
@@ -867,10 +869,25 @@ fn match_on_known_constructor_reduces_to_selected_arm() {
         &PureFactContext::new(),
         &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
     )
-    .expect("a match on a checked constructor should reduce");
+    .expect("a match on a checked constructor should evaluate");
 
+    // Checking selects the arm (`equality_graph/terms/constructor_matches.rs`);
+    // evaluation keeps the match with its constructor scrutinee.
     assert_eq!(paths.len(), 1);
-    assert_eq!(paths[0].value.clone().into_native(), int32(7));
+    let value = paths[0].value.clone().into_native();
+    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) = &value else {
+        panic!("a known constructor keeps its match: {value:?}");
+    };
+    let AlgebraicTermNode::Constructor { variant, fields } = &scrutinee.node else {
+        panic!("the scrutinee stays the constructor: {scrutinee:?}");
+    };
+    assert_eq!(variant, "Some");
+    assert_eq!(
+        fields,
+        &vec![AlgebraicValue::Program(ProgramValue::Int32(
+            OldMachineTerm::constant(7)
+        ))]
+    );
 }
 
 #[test]
@@ -1400,7 +1417,18 @@ fn algebraic_handoffs_keep_constructor_fields_and_binding_roots() {
         &mut SpecEvaluation::logical(&mut budget),
     )
     .unwrap();
-    assert_eq!(paths[0].value, AlgebraicResult::Shared(root.clone()));
+    // The match is kept; its constructor scrutinee keeps the binding's root.
+    let AlgebraicResult::Shared(matched) = &paths[0].value else {
+        panic!("a shared result: {:?}", paths[0].value);
+    };
+    let crate::kernel::KernelTermNode::Match(matched) = matched.node() else {
+        panic!("a known constructor keeps its match");
+    };
+    let crate::kernel::KernelTermNode::Constructor(constructor) = matched.arguments[0].node()
+    else {
+        panic!("the scrutinee stays the constructor");
+    };
+    assert_eq!(constructor.fields, vec![root.clone()]);
     assert_eq!(KernelTermExport::algebraic_export_count(), exports);
     assert!(paths[0].facts.is_empty());
     assert!(paths[0].obligations.is_empty());

@@ -107,7 +107,7 @@ pub(in crate::kernel) fn checked_value(
     };
     let mut obligations = Vec::new();
     let value = if let Some((format, mask, reversed)) = mask {
-        let mask = format.value_from_term(mask);
+        let mask = format.value_from_term(mask)?;
         let (left, right) = if reversed {
             (mask, value)
         } else {
@@ -180,7 +180,7 @@ mod tests {
                     right,
                 );
                 let cast = Pointer::from_read_at(
-                    Address::from_integer_address(bits),
+                    Address::from_integer_address(bits).expect("written numeric pointer address"),
                     ProgramType::UInt64Pointer,
                     &point,
                     &cell,
@@ -203,7 +203,8 @@ mod tests {
             }
             let declared =
                 crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, kind, 8);
-            let address = Address::from_integer_address(OldMachineTerm::var(declared));
+            let address = Address::from_integer_address(OldMachineTerm::var(declared))
+                .expect("raw declared address spelling");
             let cast =
                 Pointer::from_read_at(address.clone(), ProgramType::UInt64Pointer, &point, &cell);
             let root = cast
@@ -241,7 +242,8 @@ mod tests {
             .with_bounds(Some(SubobjectBounds::constant(target, 24)));
         assert_ne!(pointer.address(), pointer.provenance());
         let bits = OldMachineTerm::integer_address(pointer.address().clone());
-        let word = ProgramValue::UInt64(bits.clone());
+        let word =
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()));
         let complete = ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(word.clone()),
             pointer: Box::new(pointer.clone()),
@@ -252,7 +254,7 @@ mod tests {
             let word_kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
             let bits = OldMachineTerm::read_named(point.clone(), selected.clone(), word_kind);
             let cast = Pointer::from_read_at(
-                Address::from_integer_address(bits),
+                Address::from_integer_address(bits).expect("written numeric pointer address"),
                 pointee,
                 &point,
                 &selected,

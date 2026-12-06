@@ -2444,20 +2444,15 @@ pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     if left == right {
         return true;
     }
+    if let (Some((left_format, left)), Some((right_format, right))) = (
+        left.written_integer_operand(),
+        right.written_integer_operand(),
+    ) {
+        return left_format == right_format
+            && machine_values_equal_for_memory_resolution(left_format, left, right, assumptions);
+    }
     match (left, right) {
         (ProgramValue::Void, ProgramValue::Void) => true,
-        (crate::kernel::integer_c_value!(a), crate::kernel::integer_c_value!(b))
-            if left.program_type() == right.program_type() =>
-        {
-            let format = crate::kernel::MachineIntegerType::from_program_type(left.program_type())
-                .expect("integer carrier");
-            machine_values_equal_for_memory_resolution(
-                format,
-                crate::kernel::MachineOperandView::Old(a),
-                crate::kernel::MachineOperandView::Old(b),
-                assumptions,
-            )
-        }
         (ProgramValue::Float32(left), ProgramValue::Float32(right))
         | (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
             bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
@@ -5195,6 +5190,13 @@ impl StoreByteInterval {
 fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Option<SharedMemory> {
     let bits = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
+        ProgramValue::UInt64(word) => {
+            let (point, pointer, kind) =
+                crate::kernel::MachineOperandView::Shared(word.operand_root())
+                    .written_read_point()?;
+            return (pointer == *cell_pointer && kind.reads_value(value))
+                .then(|| point.seen_memory());
+        }
         ProgramValue::Int8(bits)
         | ProgramValue::Bool(bits)
         | ProgramValue::Int16(bits)
@@ -5202,7 +5204,6 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt8(bits)
         | ProgramValue::Int64(bits)
-        | ProgramValue::UInt64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)

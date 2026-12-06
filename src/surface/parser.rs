@@ -1071,6 +1071,16 @@ fn reduce_contract_binary_expression(
 /// descriptor whatever its bounds: a base spelled at a point (`at`, `old`)
 /// or a recorded pointer source. A current base reads back only with
 /// current bounds.
+/// Whether a written cast of `operand` reads a value at another point: an
+/// `old(...)` anywhere in it, or an `at(...)` other than of a recorded call
+/// result or allocation. The parser refuses such an operand under a pointer
+/// cast, so raising never spells one there.
+pub(in crate::surface) fn cast_operand_reads_another_point(operand: &SyntaxTerm) -> bool {
+    crate::surface::validation::contains_old_expression(operand)
+        || (!Parser::is_recorded_pointer_source(operand)
+            && crate::surface::validation::contains_at_expression(operand))
+}
+
 pub(in crate::surface) fn saved_memory_base_reads_back(base: &SyntaxTerm) -> bool {
     matches!(base, SyntaxTerm::At { .. } | SyntaxTerm::Old(_))
         || Parser::is_recorded_pointer_source(base)
@@ -16317,9 +16327,7 @@ impl Parser {
         operand: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
         let recorded_pointer_source = Self::is_recorded_pointer_source(&operand);
-        let historical = crate::surface::validation::contains_old_expression(&operand)
-            || (!recorded_pointer_source
-                && crate::surface::validation::contains_at_expression(&operand));
+        let historical = cast_operand_reads_another_point(&operand);
         // Numeric casts consume the value observed by their operand.
         // Pointer casts retain their current-expression validation.
         let numeric_target = matches!(

@@ -9765,18 +9765,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = body else {
             return Ok(None);
         };
+        fn witness_scalar(value: &ProgramValue) -> Option<crate::kernel::MachineOperandView<'_>> {
+            if let ProgramValue::Bool(word) = value {
+                return Some(crate::kernel::MachineOperandView::Old(word));
+            }
+            let (carrier, word) = value.written_integer_operand()?;
+            (carrier.format().bits() <= 64).then_some(word)
+        }
+        use crate::surface::proof_diagnostics::render::diagnostic_written_variable;
         let is_bound = |field: &AlgebraicValue| match field {
-            AlgebraicValue::Program(
-                ProgramValue::Int32(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int8(term)
-                | ProgramValue::Int16(term)
-                | ProgramValue::UInt8(term)
-                | ProgramValue::UInt16(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term)
-                | ProgramValue::Bool(term),
-            ) => *term == OldMachineTerm::var(var),
+            AlgebraicValue::Program(value) => {
+                witness_scalar(value).and_then(diagnostic_written_variable) == Some(var)
+            }
             _ => false,
         };
         // The written pattern and the value it describes, in either order.
@@ -9814,33 +9814,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         // A constant is written as itself; any other value by the local,
         // parameter or binder that holds it.
-        let constant = matches!(
-            field,
-            ProgramValue::Int32(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int8(term)
-                | ProgramValue::Int16(term)
-                | ProgramValue::UInt8(term)
-                | ProgramValue::UInt16(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term)
-                | ProgramValue::Bool(term)
-                if crate::kernel::MachineOperandView::from(term).is_written_word_literal());
-        let variable = match field {
-            ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int8(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term)
-            | ProgramValue::Bool(term) => match term {
-                OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
-                _ => None,
-            },
-            _ => None,
-        };
+        let word = witness_scalar(field);
+        let constant = word.is_some_and(crate::kernel::MachineOperandView::is_written_word_literal);
+        let variable = word.and_then(diagnostic_written_variable);
         let spelled = if constant {
             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 field.clone(),
@@ -10211,19 +10187,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if values.len() != binder_types.len() {
                 return Ok(None);
             }
-            let value_expressions = values
+            let Some(value_expressions) = values
                 .iter()
                 .zip(&binder_types)
                 .map(|(value, ty)| {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(ty.value_from_term(
-                        if *ty == MachineIntegerType::UInt64 {
-                            OldMachineTerm::uint64_constant(*value as u64)
-                        } else {
-                            OldMachineTerm::constant(*value as u32)
-                        },
+                    let value = if *ty == MachineIntegerType::UInt64 {
+                        ProgramValue::uint64_literal(*value as u64)
+                    } else {
+                        ty.value_from_term(OldMachineTerm::constant(*value as u32))?
+                    };
+                    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        value,
                     )))
                 })
-                .collect::<Vec<_>>();
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Ok(None);
+            };
             let substitutions = binder_names
                 .iter()
                 .cloned()
@@ -11104,6 +11084,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     if source_is_literal {
                         continue;
                     }
+                }
+                // A null-pointer source would not replay (a round-trip gap
+                // on the pointer list); see `rewrite_source_is_null_pointer`.
+                if crate::kernel::proof::equality_rewrite::rewrite_source_is_null_pointer(
+                    &oriented_kernel,
+                ) {
+                    continue;
                 }
                 // Each candidate is one checked rewrite and a direct closer.
                 // Observe the tactic's deadline and work budget between
@@ -12476,13 +12463,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 ProgramValue::Int32(OldMachineTerm::constant(bits)),
                             )))
                         }
-                        word if matches!(
-                            word.written_literal_bits(),
-                            Some((crate::kernel::MachineIntegerType::UInt64, _))
-                        ) =>
+                        word if let Some((MachineIntegerType::UInt64, bits)) =
+                            word.written_literal_bits() =>
                         {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                ProgramValue::UInt64(value.clone()),
+                                ProgramValue::uint64_literal(bits as u64),
                             )))
                         }
                         word if matches!(

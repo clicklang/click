@@ -5122,13 +5122,19 @@ mod recovered_word_cast_tests {
     ) -> (Pointer, Pointer) {
         let cell = Address::symbolic(Variable(994_900));
         let pointee = ProgramType::UInt64Pointer;
-        let stored = Pointer::new(Address::from_integer_address(stored_word.clone()), pointee)
-            .with_provenance(object.clone())
-            .with_bounds_owner(Some(object.clone()));
+        let stored = Pointer::new(
+            Address::from_integer_address(stored_word.clone())
+                .expect("test value reconstructs a numeric address"),
+            pointee,
+        )
+        .with_provenance(object.clone())
+        .with_bounds_owner(Some(object.clone()));
         let complete = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
-                stored.address().clone(),
-            ))),
+            numeric: Box::new(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
+                    stored.address().clone(),
+                )),
+            )),
             pointer: Box::new(stored),
             kind: PointerIntegerKind::Exact,
         });
@@ -5139,11 +5145,19 @@ mod recovered_word_cast_tests {
             cell.clone(),
             LoadKind::of_type(ProgramType::UInt64).unwrap(),
         );
-        let cast =
-            Pointer::from_read_at(Address::from_integer_address(bits), pointee, &point, &cell);
-        let other = Pointer::new(Address::from_integer_address(other.clone()), pointee)
-            .with_provenance(other_object.clone())
-            .with_bounds_owner(Some(other_object.clone()));
+        let cast = Pointer::from_read_at(
+            Address::from_integer_address(bits).expect("test value reconstructs a numeric address"),
+            pointee,
+            &point,
+            &cell,
+        );
+        let other = Pointer::new(
+            Address::from_integer_address(other.clone())
+                .expect("test value reconstructs a numeric address"),
+            pointee,
+        )
+        .with_provenance(other_object.clone())
+        .with_bounds_owner(Some(other_object.clone()));
         (cast, other)
     }
 

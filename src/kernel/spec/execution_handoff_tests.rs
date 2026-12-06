@@ -15,17 +15,21 @@ fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
 fn sum(format: MachineIntegerType) -> SpecExpression {
     SpecExpression::Add(
         Box::new(SpecExpression::value(
-            format.value_from_term(OldMachineTerm::var(Variable(998252))),
+            format
+                .value_from_term(OldMachineTerm::var(Variable(998252)))
+                .expect("written test value"),
         )),
-        Box::new(SpecExpression::value(format.value_from_term(
-            match format {
-                MachineIntegerType::Int32 => OldMachineTerm::constant(1),
-                MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
-                MachineIntegerType::Int64 => OldMachineTerm::int64_constant(1),
-                MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
-                _ => unreachable!(),
-            },
-        ))),
+        Box::new(SpecExpression::value(
+            format
+                .value_from_term(match format {
+                    MachineIntegerType::Int32 => OldMachineTerm::constant(1),
+                    MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
+                    MachineIntegerType::Int64 => OldMachineTerm::int64_constant(1),
+                    MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(1),
+                    _ => unreachable!(),
+                })
+                .expect("written test value"),
+        )),
     )
 }
 
@@ -231,10 +235,14 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
     ] {
         let source = ProgramExpression::Add(
             Box::new(ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::var(Variable(999997))),
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(999997)))
+                    .expect("written test value"),
             )),
             Box::new(ProgramExpression::value(
-                format.value_from_term(OldMachineTerm::var(Variable(999998))),
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(999998)))
+                    .expect("written test value"),
             )),
         );
         let state = ExecutionState::new();
@@ -829,13 +837,18 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let arguments = arguments
             .into_iter()
             .map(|argument| match argument {
-                PureFunctionArgument::SharedMachine(value) => {
-                    PureFunctionArgument::Value(value.ty().value_from_term(value.value().clone()))
-                }
+                PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::Value(
+                    value
+                        .ty()
+                        .value_from_term(value.value().clone())
+                        .expect("test value admits its written operand"),
+                ),
                 argument => argument,
             })
             .collect();
-        format.value_from_term(OldMachineTerm::ClickFunctionApplication { name, arguments })
+        format
+            .value_from_term(OldMachineTerm::ClickFunctionApplication { name, arguments })
+            .expect("test value admits its written operand")
     }
     let _session = crate::kernel::VerificationSession::enter();
     let algebraic_type = AlgebraicType::parameter("T".into());

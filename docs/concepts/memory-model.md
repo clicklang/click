@@ -7,28 +7,13 @@ memory, write footprints, stack memory, and Click array refs.
 The memory model is central to Click. Many proof failures are aliasing or frame
 failures, not arithmetic failures.
 
-## Program points, symbolic states, and version points
+## Version points
 
-These names describe different things:
-
-- A **program point** identifies where an expression is evaluated. It is the
-  first argument of `at(point, expression)`, such as `region(3).exit`.
-  A proof mark names the current point on its proof path. The surface type
-  `ProgramPointSelector` distinguishes code locations from proof marks.
-- A **recorded symbolic state** is the verifier's `ExecutionState` retained
-  for a point on one proof path. It contains symbolic locals, memory,
-  resources, and execution bookkeeping. `RecordedStates` associates point
-  selectors with these states. It is not a table of all concrete values at
-  a source location, and different paths need not supply one common state.
-- A **memory state** is a `SymbolicMemory` value, or its interned `SharedMemory`
-  handle. It records symbolic memory information, which may be incomplete,
-  abstracted by a call or loop, or projected for one selected read. It is
-  not a program point or a complete execution state.
-- A **version point** is the point a read is lowered to for a particular
-  cell or observed block. Choosing it depends on the execution effects
-  that can change the cell and is independent of the available pure facts.
-  The kernel represents points with `ProgramPoint`. A read's address, type,
-  and version point determine its identity.
+A program point names where on a proof path an expression is evaluated; a
+version point is the point a read is lowered to for one cell. The two, and
+recorded symbolic states and memory states, are defined in
+[Program points](../reference/program-points.md#points-and-versions).
+This section describes how execution selects a read's version point.
 
 For an ordinary 8-, 16-, 32-, 64-, or 128-bit integer read at a fixed byte
 offset in an automatic object, a lookup by object, byte offset, and width can
@@ -146,12 +131,6 @@ A pending log of recorded transitions reaches a successor point even when
 its final memory contents equal its predecessor's. Repeatedly requesting that
 successor, or creating an evaluation frame there, retains its point ID. The
 predecessor point and log identity select it; snapshot equality does not.
-
-Evaluating a read at a later program point can select an earlier version
-point when the intervening operations leave that cell unchanged. Two
-program points can therefore name the same read without being the same
-program point. A version point need not have a direct surface name; raising
-uses a program point whose recorded state selects that exact read.
 
 Use these terms in code, comments, diagnostics, and documentation. A model
 field's version is its symbolic value; comparing it uses a borrowed
@@ -585,6 +564,10 @@ base takes: `owns o[0][0..3]` for `uint8 **o` covers three bytes of `*o`
 A loop clause's range, written in the contract or in a proof's `loop { ... }`,
 elaborates in the scope of that loop's head (see
 [`a_proof_loop_byte_range_through_a_pointer_to_pointer_matches_the_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_proof_loop_byte_range_through_a_pointer_to_pointer_matches_the_held_bytes.md)).
+A range in a proof script (`observe`, `release_view`, `unfold`, a branch's
+`ensuring` interface) elaborates where the proof states it, as a `have` goal
+there does (see
+[`a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md)).
 
 Native `uint64` element ranges preserve their full counts.
 A prefix of the suffix at `p + (whole - remaining)` retains read authority

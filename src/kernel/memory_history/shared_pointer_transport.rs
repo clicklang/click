@@ -361,7 +361,8 @@ mod tests {
             ProgramPoint::at(&before),
             Box::new(field),
             LoadKind::Bits64,
-        ));
+        ))
+        .expect("numeric test address");
         for offset in [
             AddressOffset::constant(4),
             AddressOffset::raw_add(AddressOffset::constant(0), AddressOffset::constant(0)),
@@ -402,7 +403,8 @@ mod tests {
                 ProgramPoint::at(&before),
                 Box::new(field.clone()),
                 LoadKind::Bits64,
-            )),
+            ))
+            .expect("test value reconstructs a numeric address"),
             ProgramType::VoidPointer,
         )
         .with_provenance(loaded.clone())

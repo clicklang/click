@@ -496,12 +496,14 @@ pub(super) fn pure_induction_hypothesis(
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, ClickError> {
     use crate::kernel::{KernelTerm, KernelType};
-    let (format, word) = match context.values.get(&setup.parameter) {
-        Some(ProgramValue::Int32(word)) => (MachineIntegerType::Int32, word),
-        Some(ProgramValue::UInt64(word)) => (MachineIntegerType::UInt64, word),
-        _ => return Err(ClickError::new("invalid scalar induction parameter")),
+    let Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt64), word)) = context
+        .values
+        .get(&setup.parameter)
+        .and_then(ProgramValue::written_integer_operand)
+    else {
+        return Err(ClickError::new("invalid scalar induction parameter"));
     };
-    let Some(current_variable) = MachineOperandView::from(word).variable() else {
+    let Some(current_variable) = word.variable() else {
         return Err(ClickError::new("invalid scalar induction parameter"));
     };
     let unsigned = format == MachineIntegerType::UInt64;
@@ -976,7 +978,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     ProgramValue::Int64(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::UInt64(_) => {
-                    ProgramValue::UInt64(OldMachineTerm::var(Variable(index as u64)))
+                    crate::kernel::MachineIntegerType::UInt64.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Float32 => {
                     ProgramValue::Float32(OldMachineTerm::var(Variable(index as u64)))
@@ -2367,7 +2369,10 @@ fn verify_kernel_standard_theorem_axiom(
         {
             Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
             Some(ProgramValue::Int64(value)) => Ok((MachineIntegerType::Int64, value.clone())),
-            Some(ProgramValue::UInt64(value)) => Ok((MachineIntegerType::UInt64, value.clone())),
+            Some(ProgramValue::UInt64(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::UInt64, word))
+                .ok_or_else(|| ClickError::new("elements index has no written uint64 word")),
             _ => Err(ClickError::new(
                 "elements indices must be int32, int64, or uint64",
             )),
@@ -2406,7 +2411,10 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
         {
             Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
-            Some(ProgramValue::UInt64(value)) => Ok((MachineIntegerType::UInt64, value.clone())),
+            Some(ProgramValue::UInt64(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::UInt64, word))
+                .ok_or_else(|| ClickError::new("interval bound has no written uint64 word")),
             _ => Err(ClickError::new(
                 "interval law bounds must be int32 or uint64",
             )),
@@ -2561,7 +2569,12 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt64(value)) => Ok(value.clone()),
+                Some(ProgramValue::UInt64(value)) => value.export_written_word().ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` kernel parameter `{}` has no written uint64 word",
+                        parameter.name()
+                    ))
+                }),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint64",
                     parameter.name()
@@ -4912,7 +4925,9 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
             ProgramValue::Int64(OldMachineTerm::int64_constant(i64::try_from(value).ok()?))
         }
         Some(ConstantType::UInt64) => {
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::try_from(value).ok()?))
+            return Some(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint64_literal(u64::try_from(value).ok()?),
+            ));
         }
     };
     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(

@@ -2445,7 +2445,18 @@ fn allocation_size_value(
                 }
             })
         }
-        ProgramValue::UInt64(term) => Some(uint64_size_value(term, true, assumptions)),
+        ref value @ ProgramValue::UInt64(ref term) => Some(
+            match exact_unsigned_size_value(
+                MachineOperandView::Shared(term.operand_root()),
+                assumptions,
+            ) {
+                Some(bits) => fixed_allocation_size(bits, true),
+                None => RequestedAllocationSize::uint64(
+                    crate::kernel::spec::program_value_bitvector_term(value)?,
+                    true,
+                ),
+            },
+        ),
         ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)
         | ProgramValue::Void
@@ -2599,7 +2610,7 @@ fn uint64_allocation_size_is_exact(
     if element_count {
         return positive(&size.term) && at_most(&size.term, u64::from(element_width.max(1)));
     }
-    uint64_allocation_size_bytes_are_exact(&size.term, assumptions)
+    uint64_allocation_size_bytes_are_exact(MachineOperandView::Old(&size.term), assumptions)
 }
 
 /// Whether `bytes`, a `uint64` byte count, is a 64-bit allocation size: positive
@@ -2610,46 +2621,52 @@ fn uint64_allocation_size_is_exact(
 /// of two symbolic factors is not one. `malloc` and a contract's
 /// `allocation(p, bytes)` admit a 64-bit size only under this decision.
 pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
-    bytes: &OldMachineTerm,
+    bytes: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
     let holds = |condition: StoredConditionTerm| {
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
-    let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(StoredConditionTerm::uint64_less_equal(
-            term.clone(),
-            OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
+    let at_most = |term: MachineOperandView<'_>, width: u64| {
+        let bound = OldMachineTerm::uint64_constant(i64::MAX as u64 / width);
+        holds(StoredConditionTerm::unsigned_word64_order_views(
+            crate::kernel::CompareRelation::LessEqual,
+            term,
+            MachineOperandView::Old(&bound),
         ))
     };
-    let positive = |term: &OldMachineTerm| {
-        holds(StoredConditionTerm::uint64_greater_than(
-            term.clone(),
-            OldMachineTerm::uint64_constant(0),
+    let positive = |term: MachineOperandView<'_>| {
+        let zero = OldMachineTerm::uint64_constant(0);
+        holds(StoredConditionTerm::unsigned_word64_order_views(
+            crate::kernel::CompareRelation::GreaterThan,
+            term,
+            MachineOperandView::Old(&zero),
         ))
     };
     // A symbolic layout's size: an object type's size is at most
     // `PTRDIFF_MAX`, and it is positive when a field takes known bytes.
-    if let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_term(bytes) {
+    if let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_operand(bytes) {
         return layout.size_is_positive();
     }
     // An abstract type's size, `sizeof(T)`: every type's size is at most
     // `isize::MAX`, `PTRDIFF_MAX`, which the term carries; it may be 0, so
     // positivity is the facts' (`design/abstract-types.md`, section 1).
-    if crate::kernel::TypeParameterName::of_size_term(bytes).is_some() {
+    if crate::kernel::TypeParameterName::of_size_operand(bytes).is_some() {
         return positive(bytes);
     }
-    match bytes {
+    match bytes.binary() {
         // `1 <= n <= PTRDIFF_MAX / k` makes `n * k` exact, so it is also
         // positive and at most `PTRDIFF_MAX`.
-        binary_term!(UInt64, Multiply, left, right) => {
-            match (left.uint64_as_const(), right.uint64_as_const()) {
-                (_, Some(width)) if width > 0 => positive(left) && at_most(left, width),
-                (Some(width), _) if width > 0 => positive(right) && at_most(right, width),
-                _ => false,
-            }
-        }
-        bytes => positive(bytes) && at_most(bytes, 1),
+        Some((
+            MachineIntegerType::UInt64,
+            crate::kernel::MachineBinaryOp::Multiply,
+            [left, right],
+        )) => match (left.uint64_constant(), right.uint64_constant()) {
+            (_, Some(width)) if width > 0 => positive(left) && at_most(left, width),
+            (Some(width), _) if width > 0 => positive(right) && at_most(right, width),
+            _ => false,
+        },
+        _ => positive(bytes) && at_most(bytes, 1),
     }
 }
 
@@ -5330,7 +5347,9 @@ fn execute_execution_statement_leaf_paths(
                     let outcome = match path.outcome {
                         ExpressionOutcome::Value(value) => {
                             if value.shared().is_some()
-                                && value.float().is_some()
+                                && (value.float().is_some()
+                                    || (value.program_type() == ProgramType::UInt64
+                                        && !value.is_pointer_integer()))
                                 && value_type.is_none_or(|ty| ty == value.program_type())
                             {
                                 let mut next = state.clone();
@@ -7138,6 +7157,69 @@ pub(in crate::kernel) fn refresh_scalar_local_from_memory(
     refresh_scalar_local_binding(state, name, slot.clone(), program_type, assumptions, true);
 }
 
+#[test]
+fn registered_uint64_call_refresh_keeps_the_call_output_in_the_local() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let name = "registered_output";
+    let cell = SymbolicMemory::local_pointer(name);
+    let ty = ProgramType::UInt64;
+    let kind = LoadKind::Bits64;
+    let start = ExecutionState::new().begin_function_entry_memory();
+    let declared = start
+        .clone()
+        .with_memory(
+            start
+                .memory()
+                .clone()
+                .with_declared_scalar_block(cell.base.clone(), 8, ty),
+        );
+    let mut output = declared.clone().with_memory(
+        declared
+            .memory()
+            .clone()
+            .with_initialized_call_output(&cell, 8),
+    );
+    output.locals.set_uninitialized_with_all_qualifiers(
+        name,
+        ty,
+        cell.clone(),
+        false,
+        false,
+        false,
+        false,
+    );
+    let selected = output
+        .program_point()
+        .call_output_integer_version(&cell, kind)
+        .expect("indexed call output");
+    let exports = KernelTermExport::machine_export_count();
+    refresh_scalar_local_from_memory(&mut output, &cell, &PureFactContext::new());
+    let Some(LocalBinding::Object {
+        value,
+        program_type,
+        ..
+    }) = output.locals.binding(name)
+    else {
+        panic!("initialized local");
+    };
+    assert_eq!(*program_type, ty);
+    let ExecutionValue::Native(ProgramValue::UInt64(word)) = &**value else {
+        panic!("retained local word");
+    };
+    let root = word.operand_root();
+    let (point, address, actual_kind) = word.written_read().unwrap().written_read_parts();
+    assert!(point.written_read_key() == selected.written_read_key());
+    assert_eq!((address, actual_kind), (&cell, kind));
+    assert_eq!(
+        super::memory_loads::read_access_width(point, address, kind),
+        Some(8)
+    );
+    assert!(matches!(root.node().written_word_slot(),
+        Some(crate::kernel::primitives::WrittenWordSlot::Read(_, cached)) if cached.get().is_none()
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 fn refresh_scalar_local_binding(
     state: &mut ExecutionState,
     name: BindingName,
@@ -7188,8 +7270,10 @@ fn refresh_scalar_local_binding(
             .program_point()
             .call_output_integer_version(&slot, kind)
     {
-        let read = scalar_read_for_exact_cell_at(&version, &slot, kind, kind.byte_width());
-        Some(format.value_from_term(read))
+        let read =
+            super::memory_loads::select_exact_scalar_cell(&version, &slot, kind, kind.byte_width())
+                .written_read(kind);
+        crate::kernel::RetainedProgramValue::from_machine_read(format, read).registered_read_value()
     } else {
         crate::kernel::eval::symbolic_load_value(&state.program_point(), &slot, program_type)
     };

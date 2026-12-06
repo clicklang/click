@@ -188,7 +188,11 @@ fn explicit_frame_in_view(
             b.clone(),
         ),
         (ProgramValue::UInt64(a), ProgramValue::UInt64(b)) => {
-            StoredConditionTerm::uint64_equal(a.clone(), b.clone())
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [a, b].map(|word| MachineOperandView::Shared(word.operand_root())),
+            )
         }
         other => panic!("unsupported test observation: {other:?}"),
     };

@@ -119,8 +119,18 @@ fn a_store_into_a_slice_cell_ends_it() {
     let _session = VerificationSession::enter();
     let s = wide(961_020, 961_021);
     for (offset, value) in [
-        (0, ProgramValue::UInt64(count(961_022))),
-        (8, ProgramValue::UInt64(count(961_023))),
+        (
+            0,
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                961_022,
+            ))),
+        ),
+        (
+            8,
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                961_023,
+            ))),
+        ),
         (4, ProgramValue::Int32(count(961_024))),
     ] {
         let memory = store(
@@ -254,8 +264,18 @@ fn a_store_into_a_slice_cell_ends_its_read_over_write() {
     let _session = VerificationSession::enter();
     let s = wide(961_042, 961_043);
     for (offset, value) in [
-        (0, ProgramValue::UInt64(count(961_044))),
-        (8, ProgramValue::UInt64(count(961_045))),
+        (
+            0,
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                961_044,
+            ))),
+        ),
+        (
+            8,
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(count(
+                961_045,
+            ))),
+        ),
     ] {
         let memory = store(
             store(SymbolicMemory::new(), 0, ProgramValue::Pointer(s.clone())),

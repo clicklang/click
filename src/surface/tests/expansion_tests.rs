@@ -680,6 +680,34 @@ fn outcome_if_guard_reads_a_preceding_obtain() {
     assert!(error.contains("could not establish `false`"), "{error}");
 }
 
+/// A `have` whose bare field read names an instance the path retired
+/// expands, keeps the read as written, and the expansion rechecks without
+/// search: the retired value is a lowering of the written term, not a search
+/// result.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.7s in the gate"]
+fn a_bare_read_of_a_retired_instance_expands_and_rechecks() {
+    let (source, sources) =
+        mdtest_sources("mdtests/a_proof_clause_reads_a_field_of_an_instance_it_retired.md");
+    let sources = crate::cli::source_refs(&sources);
+    let selected_claim =
+        crate::surface::claim_labels::claim(&source, &sources, "have b.tag == 1 by { close(); }");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("have b.tag == 1 by"), "{expanded}");
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
@@ -692,8 +720,8 @@ fn explicit_observation_resource_operands_replay() {
         ),
         (
             "mdtests/observe_saved_pointer_memory_range.md",
-            "mark saved;",
-            "observe(at(saved, memory(",
+            "observe(at(statement(2).entry, memory(box->data[0..count])));",
+            "observe(at(statement(2).entry, memory(",
         ),
     ] {
         let (source, program) = mdtest_sources(fixture);
@@ -1531,7 +1559,8 @@ fn ranked_search_applies_point_update_with_a_saved_array() {
     let report = error.report();
     assert!(
         report.contains("theorem `unmarked_point_update` has an unproved obligation")
-            && report.contains("viewable(memory(at(iter, visited)[0..n]))"),
+            && report
+                .contains("viewable(memory(at(statement(1).statement(0).entry, visited)[0..n]))"),
         "{report}"
     );
 }
@@ -1748,13 +1777,17 @@ fn fold_through_a_helper_survives_the_endpoint_store_without_transport() {
     let expanded = expand_c_claim_source_by_label(
         &expanded,
         &sources,
-        &crate::surface::claim_labels::claim(&expanded, &sources, "mark entry;"),
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &sources,
+            "ensures through(v, 0, i) == old(through(v, 0, i));\n} ‸by",
+        ),
     )
     .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(!expanded.contains("transport("), "{expanded}");
     for label in [
         "ensures through(p, lo, hi) == through(q, lo, hi) by {",
-        "mark entry;",
+        "ensures through(v, 0, i) == old(through(v, 0, i));\n} ‸by",
     ] {
         without_implicit_solve_for_claim(
             &crate::surface::claim_labels::claim(&expanded, &sources, label),
@@ -5723,7 +5756,8 @@ fn call_field_requirements_substitute_actual_arguments_in_expansion() {
         ("contract let", &with_let),
         ("nested contract let", &with_nested_let),
     ] {
-        let selected_claim = crate::surface::claim_labels::claim(source, &sources, "mark m;");
+        let selected_claim =
+            crate::surface::claim_labels::claim(source, &sources, "ensures result == 0;\n} ‸by");
         let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{variant}: {}", error.report()));
         without_implicit_solve_for_claim(
@@ -6998,6 +7032,18 @@ theorem fold_match_unfolds(value: Integer) {
     ensures fold_match(FoldInput::Wrapped(value)) ==
         (0..1).fold(0, |acc, k| { acc + value }) by {
         unfold(fold_match(FoldInput::Wrapped(value)));
+        // The match inside the fold step is kept; checking selects its arm
+        // only outside the fold, so the arm equality is rewritten inside it.
+        have (match FoldInput::Wrapped(value) {
+            FoldInput::Empty => 0,
+            FoldInput::Wrapped(inner) => inner,
+            FoldInput::Machine(raw) => to_integer(raw),
+        }) == value;
+        rewrite(match FoldInput::Wrapped(value) {
+            FoldInput::Empty => 0,
+            FoldInput::Wrapped(inner) => inner,
+            FoldInput::Machine(raw) => to_integer(raw),
+        }, value);
         close();
     }
 }
@@ -19752,7 +19798,7 @@ fn indexed_old_postcondition_expands_through_distinct_store_preservation() {
     let (source, sources) =
         mdtest_sources("mdtests/have_whole_fact_keeps_written_parameter_names.md");
     let sources = crate::cli::source_refs(&sources);
-    let claim = "mark entry;";
+    let claim = "ensures a[m] == old(a[m]);\n} ‸by";
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
@@ -21218,7 +21264,7 @@ fn qualified_static_struct_startup_and_expansion() {
                 "state".into(),
             ))
         )),
-        ExpressionOutcome::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)))
+        ExpressionOutcome::Value(ProgramValue::uint64_literal(7))
     );
     let verified_for_expansion = verify_c_sources(source, &sources).unwrap();
     for (_, expanded) in expand_checked_grouped_claims(
@@ -23948,10 +23994,10 @@ fn transported_int32_load_congruence_expands_and_rechecks() {
     assert_ne!(missing_separation, source);
     assert!(verify_c_sources(&missing_separation, &c_sources).is_err());
     let bridge_start = source
-        .find("    have p[i] == at(entry, p[i]) by {")
+        .find("    have p[i] == at(statement(0).entry, p[i]) by {")
         .unwrap();
     let bridge_end = source
-        .find("    have p[j] == at(entry, p[i]) by {")
+        .find("    have p[j] == at(statement(0).entry, p[i]) by {")
         .unwrap();
     let mut no_bridge = source.to_owned();
     no_bridge.replace_range(bridge_start..bridge_end, "");
@@ -26942,7 +26988,7 @@ fn packed_pointer_cast_contracts_survive_expansion_and_retained_verification() {
         ),
         (
             "mdtests/tagged_pointer_from_field_fact.md",
-            "mark before;",
+            "ensures result == next->value;",
             "ensures result == next->value;",
         ),
         (
@@ -27907,7 +27953,9 @@ fn saved_iterated_pointer_base_expands_and_rechecks() {
     )
     .unwrap();
     assert!(
-        expanded.contains("fold(at(before, arena_cells(data, occupied, capacity))[index]);"),
+        expanded.contains(
+            "fold(at(statement(0).entry, arena_cells(data, occupied, capacity))[index]);"
+        ),
         "{expanded}"
     );
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -29953,7 +30001,30 @@ test_batches! {
     ],
     expansion_batch_88: [
         known_step_and_fold_requirements_still_have_explicit_obligation_proofs,
+        a_sum_reading_entry_memory_is_retyped_at_its_base,
     ],
+}
+
+/// A pointer sum whose base is read at entry and whose index is current,
+/// `old(s->p) + i`, raises at its value's type with the cast on the base
+/// inside its point, which the parser reads, not around the whole sum.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_88")]
+fn a_sum_reading_entry_memory_is_retyped_at_its_base() {
+    let (source, sources) =
+        mdtest_sources("mdtests/a_frame_holds_across_a_write_at_a_64_bit_index.md");
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let verified = verify_c_sources(&source, &sources).unwrap();
+    let expanded = expand_checked_grouped_claim(&source, &verified, "set_at").unwrap();
+    assert!(
+        expanded.contains("old((s->p as (int32 *))) + i"),
+        "{expanded}"
+    );
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 }
 
 #[test]
@@ -30187,7 +30258,7 @@ fn saved_array_application_obligation_expands_without_search() {
     verify_c_sources(&source, &sources).unwrap();
     let expanded = expand_function_proof_source(&source, &sources, "keep").unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "mark before;"),
+        &crate::surface::claim_labels::claim(&expanded, &sources, "ensures true;\n} ‸by"),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();
@@ -32413,12 +32484,12 @@ fn returning_iterated_ownership_expands_and_rechecks() {
         (
             "unfold(arena_slots(data, free_slots, capacity));",
             "fold(arena_slots(data, free_slots, capacity)[result]);",
-            "unfold(at(args, arena_slots(data, free_slots, capacity))[result]);",
+            "unfold(at(statement(0).entry, arena_slots(data, free_slots, capacity))[result]);",
         ),
         (
             "ensures result == data;",
             "fold(arena_slots(result, free_slots, capacity)[..]);",
-            "unfold(at(args, arena_slots(data, free_slots, capacity))[..]);",
+            "unfold(at(statement(0).entry, arena_slots(data, free_slots, capacity))[..]);",
         ),
     ] {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);

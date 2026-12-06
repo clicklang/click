@@ -17,7 +17,7 @@ pub struct StoredFloatArithmetic {
 }
 
 impl StoredFloatArithmetic {
-    fn from_root(root: &KernelTerm) -> Self {
+    pub(in crate::kernel::primitives) fn from_root(root: &KernelTerm) -> Self {
         Self {
             key: root.0.key.clone(),
             identity: Default::default(),

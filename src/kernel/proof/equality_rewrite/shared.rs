@@ -929,8 +929,8 @@ pub(super) fn rewrite<'a>(
                     .entry(ty)
                     .or_insert_with(|| source_root(ty, from));
                 match source {
-                    Some(source) => Some(&*source) == values.get(&term.id()),
-                    None => opaque_canonical_sources
+                    Some(source) if Some(&*source) == values.get(&term.id()) => true,
+                    _ => opaque_canonical_sources
                         .as_mut()
                         .expect("canonical matcher")
                         .matches(ty, &values[&term.id()])?,

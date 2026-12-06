@@ -53,9 +53,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             })?;
         let root = outcome_case_region(&pending, Some(split_root), &mut nodes)
             .expect("the new case follows the deferred prefix");
-        // Every path partitions its deferred matches with witnesses past
-        // those of the paths before it.
-        let next_variable = std::cell::Cell::new(driver_proof.state.locals().next_choice_variable);
         let ambient_delta = execution
             .presentation
             .outcome_fact_root
@@ -129,9 +126,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         authority,
                         recorded_states: &retained_states,
                     },
-                    next_variable.get(),
                 )?;
-                next_variable.set(cases.next_variable);
                 Ok(cases)
             };
             let obligation_failed = std::cell::Cell::new(false);
@@ -333,12 +328,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             Vec::new(),
             Vec::new(),
         );
-        let mut state = driver_proof.publish_checked_transition(transition)?;
-        if next_variable.get() > state.locals().next_choice_variable {
-            let mut locals = state.locals().clone();
-            locals.next_choice_variable = next_variable.get();
-            state = state.with_locals(locals);
-        }
+        let state = driver_proof.publish_checked_transition(transition)?;
         Ok(Proof {
             site: driver_proof.site.clone(),
             context: driver_proof.context.clone(),

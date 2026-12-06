@@ -240,7 +240,7 @@ mod tests {
                     kind: crate::kernel::VolatileAccessKind::Write,
                     pointer: Address::symbolic(Variable(986_703)),
                     value_type: crate::kernel::ProgramType::UInt64,
-                    value: ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)).into(),
+                    value: ProgramValue::uint64_literal(1).into(),
                 })),
                 "volatile-write-event#123(",
             ),

@@ -122,7 +122,10 @@ fn same_block_offset_rewrite_work(
     let state = ExecutionState::new()
         .with_local("cursor", ProgramValue::pointer(cursor.clone()))
         .with_local("base", ProgramValue::pointer(base.clone()))
-        .with_local("k", ProgramValue::UInt64(remaining));
+        .with_local(
+            "k",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(remaining)),
+        );
     let mut facts = (0..pointer_history)
         .flat_map(|i| {
             let old = OldMachineTerm::legacy_cast(
@@ -188,7 +191,9 @@ fn same_block_offset_rewrite_work(
     assert_eq!(lowered, bound);
     let entry = state.clone().with_local(
         "k",
-        ProgramValue::UInt64(OldMachineTerm::var(Variable(8_179_098))),
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+            OldMachineTerm::var(Variable(8_179_098)),
+        )),
     );
     if from_cursor {
         let local_native_output_213 = state.locals().get_native("cursor");
@@ -1226,7 +1231,9 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
     let goal_surface = SyntaxProposition::Comparison {
         left: expression("x"),
         operator: ComparisonOperator::LessThan,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(bound))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(bound),
+        ))),
     };
     let mut costs = Vec::new();
     for ambient in [0, 16, 64, 256, 1024] {
@@ -1252,8 +1259,14 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([
-                ("x".into(), ProgramValue::UInt64(x.clone())),
-                ("y".into(), ProgramValue::UInt64(y.clone())),
+                (
+                    "x".into(),
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(x.clone())),
+                ),
+                (
+                    "y".into(),
+                    ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(y.clone())),
+                ),
             ]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -1317,11 +1330,9 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     );
     let obligation = crate::kernel::ProofObligation::new(goal.clone());
     let base = ProgramExpression::Variable("buf".into());
-    let start = ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)));
+    let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
     let end = ProgramExpression::Add(
-        Box::new(ProgramExpression::value(ProgramValue::UInt64(
-            OldMachineTerm::uint64_constant(16),
-        ))),
+        Box::new(ProgramExpression::value(ProgramValue::uint64_literal(16))),
         Box::new(ProgramExpression::Variable("len".into())),
     );
     let surface = SyntaxProposition::Loadable {
@@ -1344,14 +1355,19 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
             pointer.clone(),
             ProgramType::UInt8Pointer,
         )),
-        ProgramExpression::value(ProgramValue::UInt64(original.clone())),
+        ProgramExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(original.clone()),
+        )),
     ];
     let entry = ExecutionState::new()
         .with_local(
             "buf",
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         )
-        .with_local("len", ProgramValue::UInt64(original));
+        .with_local(
+            "len",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(original)),
+        );
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
     let predicates = PredicateEnvironment::new(&[]);
@@ -1359,9 +1375,12 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
     let theorems = TheoremEnvironment::new(&[]);
     let mut work = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut state = entry
-            .clone()
-            .with_local("len", ProgramValue::UInt64(remaining.clone()));
+        let mut state = entry.clone().with_local(
+            "len",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                remaining.clone(),
+            )),
+        );
         for index in 0..size {
             state = state.with_local(format!("unused_{index}"), int32(index));
         }
@@ -1414,17 +1433,25 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("len".into())),
         operator: ComparisonOperator::LessEqual,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(limit))),
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(limit),
+        ))),
     };
-    let entry = ExecutionState::new().with_local("len", ProgramValue::UInt64(entry_len));
+    let entry = ExecutionState::new().with_local(
+        "len",
+        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(entry_len)),
+    );
     let retained_states = RecordedStates::new();
     let mut surfaces = SurfacePropositionMap::default();
     surfaces.record_lowering(&surface, &old_goal).unwrap();
     let mut work = Vec::new();
     for size in [0, 16, 64, 256, 1024] {
-        let mut state = entry
-            .clone()
-            .with_local("len", ProgramValue::UInt64(current_len.clone()));
+        let mut state = entry.clone().with_local(
+            "len",
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                current_len.clone(),
+            )),
+        );
         for index in 0..size {
             state = state.with_local(format!("unused_{index}"), int32(index));
         }

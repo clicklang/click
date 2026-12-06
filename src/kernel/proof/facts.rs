@@ -1343,9 +1343,13 @@ impl PureFactStore {
         let next = match reserved_high.into_iter().chain(body_high).max() {
             Some(highest) => highest.checked_add(1)?,
             None => 0,
-        };
-        (next < crate::kernel::ExecutionBudget::UNIVERSAL_WITNESS_LIMIT)
-            .then_some(Variable::witness(next))
+        }
+        .max(crate::kernel::quantifiers::witness_floor());
+        if next >= crate::kernel::ExecutionBudget::UNIVERSAL_WITNESS_LIMIT {
+            return None;
+        }
+        crate::kernel::quantifiers::note_issued_witness(next);
+        Some(Variable::witness(next))
     }
 
     /// The witness `intro` opens a universal over `binder` with, and the body

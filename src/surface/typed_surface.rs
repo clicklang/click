@@ -473,6 +473,10 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration refused, with the reason; lowering reports it
     /// where it reaches the term.
     Refused { message: String },
+    /// A name nothing in this scope binds: lowering reports it unbound where
+    /// it reaches the term. Another scope, such as the one a stored
+    /// elaboration was made in, may bind it.
+    Unbound { name: String },
 }
 
 /// An arm of a typed `match`: the variant it matches, the names it binds
@@ -1867,7 +1871,7 @@ fn let_value_refines<'a>(
 }
 
 /// Whether the stored term refines the lowering context's at this node:
-/// the context leaves it `Untyped`, or both are the same form with the same
+/// the context leaves it `Untyped` or unbound, or both are the same form with the same
 /// non-term parts. Its subterms are queued on `terms`, and its clauses on
 /// `propositions`.
 fn refines_term<'a, 'c>(
@@ -1881,7 +1885,9 @@ where
     'a: 'c,
 {
     use SurfaceTerm as T;
-    if matches!(context, T::Untyped(_)) || (!renaming.renames && stored == context) {
+    if matches!(context, T::Untyped(_) | T::Unbound { .. })
+        || (!renaming.renames && stored == context)
+    {
         return true;
     }
     let mut pair =

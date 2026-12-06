@@ -2164,29 +2164,36 @@ fn folded_child_loop_fixture() -> crate::cli::MdTest {
     crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 
-/// `c` is folded into `w` before the loop, and the invariant reads
-/// `old(c.model)`: the binder names the value it was bound to after the
-/// proof stops holding it. The neighbouring fixture names the same model
-/// through a match on the held wrapper, over the same C and contract.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
-fn folded_child_loop_reads_the_childs_entry_model_and_its_matched_form() {
+fn folded_child_loop_field_refusal_names_the_fold_and_a_verified_remedy() {
     let fixture = folded_child_loop_fixture();
     let sources = fixture
         .c_sources
         .iter()
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
-    verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
-        .unwrap_or_else(|error| panic!("the folded child's model must read: {error:?}"));
+    let error = verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources).unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("consumed as child `inner` when `w` was folded"),
+        "{error:?}"
+    );
+    assert!(
+        error.message().contains("match it before the loop"),
+        "{error:?}"
+    );
+    assert!(!error.message().contains("unfold(c)"), "{error:?}");
+    assert!(!error.message().contains("let { model:"), "{error:?}");
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/loop_invariant_binds_model_from_a_folded_parent.md");
-    let matched =
+    let repaired =
         crate::cli::parse_mdtest(&path, &std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(fixture.c_sources, matched.c_sources);
-    verify_c_sources(matched.click_source.as_deref().unwrap(), &sources)
-        .unwrap_or_else(|error| panic!("the matched payload binding must verify: {error:?}"));
+    assert_eq!(fixture.c_sources, repaired.c_sources);
+    verify_c_sources(repaired.click_source.as_deref().unwrap(), &sources)
+        .unwrap_or_else(|error| panic!("the suggested payload binding must verify: {error:?}"));
 }
 
 #[test]
@@ -4921,6 +4928,40 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
     let report = verify_c_sources(source, C).unwrap_err().report();
     assert!(report.contains("stream(stdout)"), "{report}");
     assert!(!report.contains("<pointer"), "{report}");
+}
+
+#[test]
+fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
+    for (fixture, expected) in [
+        (
+            "mdtests/a_pointer_cast_of_a_pure_value_is_refused_naming_it.md",
+            "a pointer cast in resource `r` fact checks its operand as a C expression, and `id(n)` has none",
+        ),
+        (
+            "mdtests/a_resource_fact_over_a_pure_value_cast_is_a_type_error.md",
+            "function `id` does not return a C value",
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let program = inputs.program_inputs();
+        let project = crate::surface::ClickProject::new(
+            "proof.click",
+            [crate::surface::ClickModuleSource::new(
+                "proof.click",
+                fixture.click_source.as_deref().unwrap(),
+                [],
+            )],
+        );
+        let error =
+            crate::surface::verify_project_functions(&project, &program, ["same".to_owned()])
+                .expect_err("the resource fact is refused");
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+        assert!(report.contains(expected), "{report}");
+        assert!(!report.contains("did not classify"), "{report}");
+    }
 }
 
 #[test]

@@ -14,7 +14,8 @@ pub(in crate::kernel) mod required_constructions;
 mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
     ShiftOperands, bitwise_not, bitwise_tag_equation, execution_machine_cast,
-    execution_narrow_binary, execution_narrow_not, execution_rust_shift, promoted_machine_operands,
+    execution_narrow_binary, execution_narrow_not, execution_rust_shift,
+    execution_rust_shift_with_uint64_count, promoted_machine_operands,
 };
 mod operation_defined;
 mod pointer_index;
@@ -624,11 +625,12 @@ pub(crate) fn capture_spec_algebraic_value(
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
 ) -> Result<AlgebraicTerm, String> {
+    let mut budget = ExecutionBudget::beside_live_state();
     let paths = evaluate_spec_algebraic_at_state_with_bindings_in(
         SpecScope::unbound(state, entry_state),
         expression,
         assumptions,
-        &mut SpecEvaluation::logical(&mut ExecutionBudget::beside_live_state()),
+        &mut SpecEvaluation::logical(&mut budget),
     )
     .map_err(|limit| {
         format!(
@@ -637,6 +639,14 @@ pub(crate) fn capture_spec_algebraic_value(
         )
     })?;
     let [path] = paths.as_slice() else {
+        if paths.is_empty()
+            && let Some(class) = budget.dropped_object_pointer_class()
+        {
+            return Err(format!(
+                "algebraic initializer passes a pointer argument not shown to satisfy `is_a<{}>`",
+                crate::kernel::object_types::object_class_spelling(class)
+            ));
+        }
         return Err("algebraic initializer must denote one symbolic value".into());
     };
     let unproved = path
@@ -1592,18 +1602,8 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             operator,
             right,
         } => {
-            let retain_match = !budget.conditional_guard
-                || matches!(
-                    operator,
-                    IntegerComparisonOperator::Equal | IntegerComparisonOperator::NotEqual
-                );
-            let left_paths = evaluate_spec_integer_comparison_operand_in(
-                scope,
-                left,
-                assumptions,
-                budget,
-                retain_match,
-            )?;
+            let left_paths =
+                evaluate_spec_integer_comparison_operand_in(scope, left, assumptions, budget)?;
             let mut result = Vec::new();
             for left_path in left_paths {
                 let path_assumptions = assumptions_with_path_context(
@@ -1616,7 +1616,6 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                     right,
                     &path_assumptions,
                     budget,
-                    retain_match,
                 )? {
                     let Some((facts, obligations)) =
                         merge_execution_pure_facts_and_obligations_under(
@@ -2414,7 +2413,6 @@ fn evaluate_spec_integer_expression_paths_in(
                 arms,
                 assumptions,
                 budget,
-                false,
             )
         }
         SpecIntegerExpression::If {
@@ -2984,6 +2982,10 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
         ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
+        value @ ProgramValue::UInt64(_) => {
+            let (_, word) = value.written_integer_operand().expect("UInt64 word");
+            integer_carrier_in_machine_operand(word, variable)
+        }
         ProgramValue::Bool(term)
         | ProgramValue::Int16(term)
         | ProgramValue::Int32(term)
@@ -2991,7 +2993,6 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
@@ -3336,18 +3337,7 @@ fn evaluate_spec_integer_comparison_operand_in(
     expression: &SpecIntegerExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
-    retain_match: bool,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
-    if retain_match && let SpecIntegerExpression::AlgebraicMatch { scrutinee, arms } = expression {
-        return evaluate_spec_integer_algebraic_match_paths_in(
-            scope,
-            scrutinee,
-            arms,
-            assumptions,
-            budget,
-            true,
-        );
-    }
     if !budget.checked_reads
         && !budget.machine_result_production_disabled
         && let SpecIntegerExpression::If {
@@ -3376,23 +3366,6 @@ fn evaluate_spec_integer_comparison_operand_in(
 // The retained-root test is shared with rewriting. Also check the written arm
 // here: a condition simplified during evaluation could otherwise qualify as
 // a literal depending on the facts in scope.
-fn spec_integer_match_arm_is_simple(arm: &SpecIntegerMatchArm) -> bool {
-    let atom = |expression: &SpecIntegerExpression| match expression {
-        SpecIntegerExpression::Term(_) => true,
-        SpecIntegerExpression::FromMachine(machine) => matches!(
-            machine.as_ref(),
-            SpecExpression::Value(_)
-                | SpecExpression::ProgramExpression(ProgramExpression::Variable(_))
-        ),
-        _ => false,
-    };
-    match arm.body.as_ref() {
-        SpecIntegerExpression::Add(left, right) | SpecIntegerExpression::Subtract(left, right) => {
-            atom(left) && atom(right)
-        }
-        body => atom(body),
-    }
-}
 
 fn evaluate_spec_integer_algebraic_match_paths_in(
     scope: SpecScope<'_>,
@@ -3400,17 +3373,7 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
     arms: &[SpecIntegerMatchArm],
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
-    retain_match: bool,
 ) -> ExecutionResult<Vec<SpecIntegerPath>> {
-    let retain_match = retain_match
-        && !budget.checked_reads
-        && matches!(
-            scrutinee.node,
-            SpecAlgebraicExpressionNode::Constructor { .. }
-        )
-        && super::functions::spec_algebraic_expression_is_state_independent(scrutinee)
-        && super::functions::spec_algebraic_expression_is_obligation_free(scrutinee)
-        && arms.iter().all(spec_integer_match_arm_is_simple);
     let scrutinee_paths =
         evaluate_spec_algebraic_at_state_with_bindings_in(scope, scrutinee, assumptions, budget)?;
     let mut result = Vec::new();
@@ -3514,43 +3477,15 @@ fn evaluate_spec_integer_algebraic_match_paths_in(
             ));
         }
         budget.restore_match_binder_level(binder_level);
-        let integer_fields = arms.iter().all(|arm| {
-            arm.binding_types
-                .iter()
-                .all(|ty| *ty == AlgebraicValueType::Integer)
-        });
+        // A constructor scrutinee keeps the match as written; checking
+        // selects its arm.
         let matched = KernelMatch::new(
             KernelType::Integer,
             scrutinee_path.value.clone().into_kernel(),
             lowered_arms,
         )
         .map_err(|_| ExecutionLimit::Paths)?;
-        let constructor =
-            if integer_fields || (retain_match && matched.retains_known_integer_comparison()) {
-                None
-            } else {
-                scrutinee_path.value.native_constructor()
-            };
-        let value = match constructor.map(|value| &value.node) {
-            Some(AlgebraicTermNode::Constructor { variant, fields }) => matched
-                .arms
-                .iter()
-                .zip(&matched.arguments[1..])
-                .find(|(arm, _)| arm.variant == *variant)
-                .and_then(|(arm, body)| {
-                    if arm.bindings.len() != fields.len() {
-                        return None;
-                    }
-                    // Other field carriers still use the native substitution
-                    // path. Integer-only matches reduce during checking.
-                    let bindings = arm.export_bindings(&mut KernelTermExport::default()).ok()?;
-                    let body = KernelTermExport::default().integer(body).ok()?;
-                    rewrite_integer_match_typed_fields(body.as_ref().clone(), &bindings, fields)
-                        .map(IntegerResult::from)
-                })
-                .ok_or(ExecutionLimit::Paths)?,
-            _ => IntegerResult::from_kernel(matched.into_term()),
-        };
+        let value = IntegerResult::from_kernel(matched.into_term());
         result.push(SpecIntegerPath {
             value,
             facts: std::mem::take(&mut facts),
@@ -3611,124 +3546,6 @@ fn rewrite_integer_match_typed_body(
         return None;
     };
     Some(value.into_native_compat())
-}
-
-/// Eliminates an arm's binders by substituting the selected constructor's
-/// fields into the arm body.
-///
-/// The body is the arm body alone, lifted out of the `Match` that bound it,
-/// so nothing in the term itself distinguishes a bound occurrence of a binder
-/// from a free variable that happens to carry the same identity. The check
-/// that makes the substitution capture-correct is therefore on the binders:
-/// every one has to be a match-binder identity
-/// ([`ExecutionBudget::is_match_binder_variable`]), an origin no execution,
-/// quantifier, fold, load or pointer producer mints. Given that, an
-/// occurrence of a binder's identity in the arm body is a bound occurrence of
-/// that binder -- or of a nested match's binder that shadows it, which the
-/// rewrite walker stops at. A binder from any other range is a live free
-/// identity and substituting it would be a capture, so the rewrite refuses
-/// instead of performing it.
-fn rewrite_integer_match_typed_fields(
-    body: IntegerTerm,
-    bindings: &[AlgebraicValue],
-    fields: &[AlgebraicValue],
-) -> Option<IntegerTerm> {
-    if bindings.len() != fields.len() {
-        return None;
-    }
-    let mut program_replacements = BTreeMap::new();
-    let mut integer_replacements = BTreeMap::new();
-    let mut algebraic_replacements = BTreeMap::new();
-    for (binding, field) in bindings.iter().zip(fields) {
-        match (binding, field) {
-            (AlgebraicValue::Integer(IntegerTerm::Variable(from)), AlgebraicValue::Integer(to)) => {
-                if !ExecutionBudget::is_match_binder_variable(*from) {
-                    return None;
-                }
-                if integer_replacements.insert(*from, to.clone()).is_some() {
-                    return None;
-                }
-            }
-            (AlgebraicValue::Program(from), AlgebraicValue::Program(to)) => match (from, to) {
-                (ProgramValue::Void, ProgramValue::Void) => {}
-                (from, to) if let Some(word) = program_value_bitvector_input(from) => {
-                    if from.program_type() != to.program_type() {
-                        return None;
-                    }
-                    let from = *word.written_variable()?;
-                    if !ExecutionBudget::is_match_binder_variable(from) {
-                        return None;
-                    }
-                    let to = program_value_bitvector_term(to)?;
-                    if program_replacements
-                        .insert(
-                            from,
-                            crate::kernel::proof::term_rewrite::TypedProgramValueReplacement::Bitvector(to),
-                        )
-                        .is_some()
-                    {
-                        return None;
-                    }
-                }
-                (ProgramValue::Pointer(from), ProgramValue::Pointer(to)) => {
-                    let (AddressBase::Symbolic(from) | AddressBase::FunctionSymbolic(from)) =
-                        &from.base
-                    else {
-                        return None;
-                    };
-                    if !ExecutionBudget::is_match_binder_variable(*from) {
-                        return None;
-                    }
-                    if program_replacements
-                        .insert(
-                            *from,
-                            crate::kernel::proof::term_rewrite::TypedProgramValueReplacement::Pointer(
-                                to.clone(),
-                            ),
-                        )
-                        .is_some()
-                    {
-                        return None;
-                    }
-                }
-                // A value of an abstract type is an algebraic term; its
-                // binder is replaced as an algebraic binder is.
-                (ProgramValue::Parameter(from), ProgramValue::Parameter(to)) => {
-                    let AlgebraicTermNode::Variable(from) = &from.node else {
-                        return None;
-                    };
-                    if !ExecutionBudget::is_match_binder_variable(*from) {
-                        return None;
-                    }
-                    if algebraic_replacements
-                        .insert(*from, to.as_ref().clone())
-                        .is_some()
-                    {
-                        return None;
-                    }
-                }
-                _ => return None,
-            },
-            (AlgebraicValue::Algebraic(from), AlgebraicValue::Algebraic(to)) => {
-                let AlgebraicTermNode::Variable(from) = &from.node else {
-                    return None;
-                };
-                if !ExecutionBudget::is_match_binder_variable(*from) {
-                    return None;
-                }
-                if algebraic_replacements.insert(*from, to.clone()).is_some() {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-    }
-    rewrite_integer_match_typed_body(
-        body,
-        &program_replacements,
-        &integer_replacements,
-        &algebraic_replacements,
-    )
 }
 
 fn evaluate_integer_binary_paths_in(
@@ -4205,10 +4022,9 @@ fn evaluate_spec_algebraic_non_call_in(
                 budget,
             )? {
                 let known_constructor = scrutinee_path.value.is_constructor();
+                // A constructor scrutinee keeps the match as written wherever
+                // its arms have a retained form; checking selects its arm.
                 let retain_known = known_constructor
-                    && budget.retain_known_matches
-                    && !expression.algebraic_type.rigid
-                    && !budget.checked_reads
                     && (budget.in_pure_algebraic_match
                         || *pure_match.get_or_insert_with(|| {
                             super::functions::spec_algebraic_match_can_retain_arms(expression)
@@ -4411,6 +4227,7 @@ fn evaluate_spec_algebraic_non_call_in(
                                     || !matches!(&value, ProgramValue::Pointer(pointer)
                                         if pointer.object_type_evidence().is_none())
                                 {
+                                    budget.record_dropped_object_pointer_class(class);
                                     continue;
                                 }
                                 // A held body asserts the constructor's nominal
@@ -5997,7 +5814,7 @@ fn lower_spec_memory_loadable_at_state_in(
                 if matches!(word.written_input_view().written_leaf(),
                     Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, 0))))
         {
-            ExecutionValue::Native(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)))
+            ExecutionValue::Native(ProgramValue::uint64_literal(0))
         } else {
             start
         };
@@ -7674,10 +7491,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
             )? {
                 let known_constructor = scrutinee_path.value.is_constructor();
+                // A constructor scrutinee keeps the match as written wherever
+                // its arms have a retained form; checking selects its arm.
                 let retain_known = known_constructor
-                    && budget.retain_known_matches
-                    && !budget.checked_reads
-                    && !budget.machine_result_production_disabled
                     && *pure_int32
                         .get_or_insert_with(|| spec_scalar_match_is_pure_int32(scrutinee, arms));
                 if retain_known || !known_constructor {
@@ -9182,6 +8998,14 @@ fn refine_object_pointer_argument_with_null(
                     .representative(pointer);
                 witness != *pointer && names_declared_object(&witness)
             }
+            // A proved `is_a<T>(p)` names its pointer without evidence of its
+            // own, so it is found as that exact fact, in its pointer's class.
+            || assumptions.equality_graph.knows_pointer_predicate(
+                &crate::kernel::object_types::checked_call_type_fact(
+                    &ProgramValue::Pointer(pointer.clone()),
+                    object_class,
+                ),
+            )
             // A pointer the facts prove null meets the requirement too. It
             // keeps its written address rather than being respelled as null.
             || proves_null(assumptions, pointer.address()))
@@ -9447,16 +9271,22 @@ fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<P
 pub(in crate::kernel) fn program_value_bitvector_term(
     value: &ProgramValue,
 ) -> Option<OldMachineTerm> {
-    program_value_bitvector_input(value).cloned()
+    match program_value_bitvector_input(value.numeric_value())? {
+        MachineOperandView::Old(word) => Some(word.clone()),
+        MachineOperandView::Shared(root) => KernelTermExport::condition_machine_operand(root).ok(),
+    }
 }
 
+/// Borrow the scalar's written bitvector, including the legacy Bool and float
+/// bit patterns. A caller must explicitly project a complete pointer word.
 pub(in crate::kernel) fn program_value_bitvector_input(
     value: &ProgramValue,
-) -> Option<&OldMachineTerm> {
-    match value.numeric_value() {
-        crate::kernel::arithmetic_c_value!(term) => Some(term),
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
+) -> Option<MachineOperandView<'_>> {
+    match value {
+        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
+            Some(MachineOperandView::Old(word))
+        }
+        _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
 
@@ -9935,6 +9765,34 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
             paths.push(path);
             continue;
         }
+        if let Some(target) = retained_type
+            && target.is_pointer()
+            && !target.is_slice_pointer()
+            && !matches!(target, ProgramType::FunctionPointer(_))
+            && path.value.shared().is_some()
+            && !path.value.is_pointer_integer()
+            && let Some((MachineIntegerType::Int64 | MachineIntegerType::UInt64, word)) =
+                path.value.machine()
+        {
+            let outcome = crate::kernel::eval::cast_plain_lp64_operand_to_pointer(
+                word,
+                target,
+                &mut path.obligations,
+                assumptions,
+                None,
+            )
+            .map(ExpressionOutcome::Value)
+            .unwrap_or_else(ExpressionOutcome::RuntimeError);
+            paths.extend(spec_value_paths_in(
+                vec![ExpressionPath {
+                    outcome,
+                    facts: path.facts,
+                    obligations: path.obligations,
+                }],
+                budget,
+            ));
+            continue;
+        }
         // An explicit pointer cast can change bounds metadata even when its
         // type is unchanged. Let the existing cast producer select that payload,
         // then retain its producer and unchanged address children.
@@ -10069,7 +9927,9 @@ pub(in crate::kernel) fn slice_from_raw_parts_outcome(
         (ProgramValue::Pointer(data), ProgramValue::UInt64(count))
             if SliceElement::of_thin_pointer_type(data.program_type()).is_some() =>
         {
-            ExpressionOutcome::Value(ProgramValue::Pointer(data.with_element_count(count)))
+            ExpressionOutcome::Value(ProgramValue::Pointer(
+                data.with_retained_element_count(count),
+            ))
         }
         _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
     }
@@ -11330,10 +11190,7 @@ pub(super) fn conditional_spec_value(
     };
     let integer_arm = |value: ProgramValue| {
         let format = MachineIntegerType::from_program_type(value.program_type())?;
-        let crate::kernel::integer_c_value!(term) = value else {
-            return None;
-        };
-        Some((format, term))
+        Some((format, program_value_bitvector_term(&value)?))
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
@@ -11345,10 +11202,10 @@ pub(super) fn conditional_spec_value(
             let format = conditional_machine_format(left_format, right_format)?;
             let (condition, expected) = guard()?;
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            Some(crate::kernel::wrap_exact_machine_value(
+            crate::kernel::wrap_exact_machine_value(
                 format,
                 OldMachineTerm::if_then_else_stored(condition, yes, no),
-            ))
+            )
         }
     }
 }
@@ -12017,7 +11874,7 @@ fn program_value_int64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
 fn program_value_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::UInt64(value) => Some(value.clone()),
+        ProgramValue::UInt64(_) => program_value_bitvector_term(value),
         ProgramValue::Int64(value) => Some(OldMachineTerm::uint64_from_int64(value.clone())),
         ProgramValue::Int32(value) => Some(OldMachineTerm::uint64_from_int32(value.clone())),
         ProgramValue::UInt32(value) => Some(OldMachineTerm::uint64_from_32(value.clone())),
@@ -12310,7 +12167,13 @@ mod shared_fold_operand_tests {
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let tagged = ProgramValue::UInt64(OldMachineTerm::var(dependent_name)).complete_word(plain);
+        let tagged = ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_numeric_address_word(OldMachineTerm::var(
+                dependent_name,
+            ))
+            .expect("written numeric address name"),
+        )
+        .complete_word(plain);
         assert!(proposition_mentions_integer_variable(
             &goal(tagged.into()),
             accumulator

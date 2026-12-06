@@ -71,6 +71,11 @@ fn allocate_quantifier_variable(
     Ok(variable)
 }
 
+/// The `AlgebraicBinder` variable a Surface binder index names. Written
+/// binders use their list position, below
+/// [`crate::kernel::proof::CaseBinderAllocator::FIRST_BINDER`]; case binders a
+/// proof `match` issued lie at or above it and round-trip through here too, so
+/// the two ranges never meet.
 pub(in crate::surface) fn algebraic_binder_variable(
     binder_index: usize,
 ) -> Result<Variable, String> {
@@ -695,39 +700,6 @@ fn contract_expression_is_sequence(expression: &SyntaxTerm) -> bool {
         _ => false,
     }
 }
-fn constructor_arm_environment(
-    scrutinee: &SpecAlgebraicExpression,
-    arms: &[crate::surface::AlgebraicMatchArm],
-    environment: &SpecElaborationContext,
-) -> Option<(usize, SpecElaborationContext)> {
-    constructor_arm_scope(
-        scrutinee,
-        arms.iter()
-            .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice())),
-        environment,
-    )
-}
-
-/// The arm, of arms given by variant and bindings, a constructor scrutinee
-/// selects, and its bindings bound to the constructor's fields.
-fn constructor_arm_scope<'a>(
-    scrutinee: &SpecAlgebraicExpression,
-    mut arms: impl Iterator<Item = (&'a str, &'a [SurfaceBinder])>,
-    environment: &SpecElaborationContext,
-) -> Option<(usize, SpecElaborationContext)> {
-    let SpecAlgebraicExpressionNode::Constructor { variant, fields } = &scrutinee.node else {
-        return None;
-    };
-    let (index, (_, bindings)) = arms
-        .by_ref()
-        .enumerate()
-        .find(|(_, (arm_variant, _))| *arm_variant == variant.as_str())?;
-    Some((
-        index,
-        constructor_match_scope(environment, bindings, fields),
-    ))
-}
-
 /// A match binding shadows same-named values in the other carriers.
 fn bind_match_value(
     environment: &mut SpecElaborationContext,
@@ -751,18 +723,6 @@ fn bind_match_value(
             environment.integer_values.insert(binding.clone(), value);
         }
     }
-}
-
-fn constructor_match_scope(
-    environment: &SpecElaborationContext,
-    bindings: &[SurfaceBinder],
-    fields: &[SpecAlgebraicValue],
-) -> SpecElaborationContext {
-    let mut scope = environment.clone();
-    for (binding, field) in bindings.iter().zip(fields) {
-        bind_match_value(&mut scope, binding, field.clone());
-    }
-    scope
 }
 
 fn match_binding_variables(
@@ -924,7 +884,14 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
             parameter_pointer_structs: Default::default(),
-            click_parameter_types: Default::default(),
+            // The body names the parameters at the types the definition
+            // declares.
+            click_parameter_types: definition
+                .parameters()
+                .iter()
+                .map(|parameter| (parameter.name().to_string(), parameter.click_type().clone()))
+                .collect::<BTreeMap<_, _>>()
+                .into(),
             result_pointer_struct: None,
             local_type_state: None,
             global_declarations: None,
@@ -957,6 +924,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             branch_join_target: None,
             retained_states: None,
             loop_records: None,
+            reads_retired_instances: false,
         };
         let Some(body) = definition.body() else {
             continue;
@@ -1137,6 +1105,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     let all_predicates = spec_definitions
         .predicates
@@ -1175,6 +1144,12 @@ pub(in crate::surface) fn lower_composite_resource_body(
         &BTreeMap::new(),
         struct_layouts,
     )
+}
+
+/// A resource fact the specification lowering refuses is a type error in the
+/// written fact, as a refused child argument is.
+fn resource_fact_type_error(message: String) -> ClickError {
+    ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
 }
 
 pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
@@ -1236,6 +1211,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     let all_predicates = spec_definitions
         .predicates
@@ -1281,14 +1257,14 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
             facts.push(
                 lowerer
                     .click_proposition_to_spec_proposition(fact, &environment)
-                    .map_err(ClickError::new)?,
+                    .map_err(resource_fact_type_error)?,
             );
             fact_source_indices.push(source_index);
         }
         facts.push(
             lowerer
                 .click_proposition_to_spec_proposition(&unfolded, &environment)
-                .map_err(ClickError::new)?,
+                .map_err(resource_fact_type_error)?,
         );
         fact_source_indices.push(source_index);
     }
@@ -1772,6 +1748,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2325,6 +2302,7 @@ fn annotate_function(
         branch_join_target: None,
         retained_states: None,
         loop_records: record_loops.then(Vec::new),
+        reads_retired_instances: false,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2673,6 +2651,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         branch_join_target: Some(branch_join_target),
         retained_states: Some(retained_states),
         loop_records: None,
+        reads_retired_instances: false,
     };
     // The fact was elaborated where it is written, at the branch, so its C
     // locals are typed from the names in scope there.
@@ -2743,6 +2722,7 @@ fn fixed_state_elaboration<'a>(
         inherits_resource_derived_frame: false,
         retained_states: Some(retained_states),
         loop_records: None,
+        reads_retired_instances: true,
     };
     // The proof's current locals are fixed values in every context: a name a
     // state or the entry does not bind keeps its current value, as the
@@ -3289,6 +3269,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     // The requirement is elaborated once, binder bodies included, before
     // it is lowered, from the function's declarations alone, as its
@@ -3453,6 +3434,49 @@ pub(in crate::surface) fn elaborate_structural_clause_range_types(
             elaborate_range_type(&elaborator, segment, &typing)
         });
     }
+}
+
+/// Elaborate the plain ranges of a proof script's resource clause at its
+/// position in `function`, as `elaborate_proof_clause` elaborates a proof
+/// proposition there: the C names in scope are `scope`, and locals take
+/// their types from `current_state` where the proof has one.
+pub(in crate::surface) fn elaborate_proof_resource_range_types(
+    resource: &mut ResourceClause,
+    function: &crate::languages::interface::ImportedFunction,
+    scope: Option<&syntax::CSourceBindings>,
+    result_in_scope: bool,
+    retained_states: Option<&RecordedStates>,
+    current_state: Option<&ExecutionState>,
+    definitions: SpecDefinitions<'_>,
+) {
+    let mut declarations = Declarations::of_function(function);
+    declarations.source_bindings = scope.cloned();
+    declarations.statement_declarations = None;
+    let integer_values = PersistentBinderMap::default();
+    let algebraic_values = PersistentBinderMap::default();
+    let values = PersistentBinderMap::default();
+    let declared = declared_scope::DeclaredScope {
+        declarations: &declarations,
+        integer_values: &integer_values,
+        algebraic_values: &algebraic_values,
+        values: &values,
+        contract_result_in_scope: result_in_scope,
+        contract_exception_type: None,
+        retained_states,
+        point: None,
+        current_state,
+    };
+    let elaborator = Elaborator {
+        declarations: declarations.clone(),
+        definitions,
+        retained_states,
+        capture_referenced_names: None,
+        type_inference_failure: Default::default(),
+    };
+    let typing = TypingEnvironment::in_scope(&declared);
+    for_each_clause_segment(resource, &mut |segment| {
+        elaborate_range_type(&elaborator, segment, &typing)
+    });
 }
 
 /// Elaborate the plain ranges of each theorem's clauses and each resource
@@ -3736,6 +3760,7 @@ fn function_contract_summary_with_source(
         branch_join_target: None,
         retained_states: None,
         loop_records: None,
+        reads_retired_instances: false,
     };
     // Each clause is elaborated once, from the function's declarations,
     // before it is lowered.
@@ -3860,8 +3885,12 @@ fn function_contract_summary_with_source(
             Ok(proposition) => {
                 if let Ok(Some(predicate)) = opaque_predicate {
                     predicate_unfoldings.push(
-                        PredicateUnfolding::new(predicate, proposition.clone())
-                            .with_requirement_source(source_index),
+                        PredicateUnfolding::new(
+                            predicate,
+                            proposition.clone(),
+                            crate::kernel::PredicateClause::Requirement(requires.len()),
+                        )
+                        .with_requirement_source(source_index),
                     );
                 }
                 requires.push(proposition);
@@ -3936,8 +3965,11 @@ fn function_contract_summary_with_source(
         ) {
             Ok(proposition) => {
                 if let Ok(Some(predicate)) = opaque_predicate {
-                    predicate_unfoldings
-                        .push(PredicateUnfolding::new(predicate, proposition.clone()));
+                    predicate_unfoldings.push(PredicateUnfolding::new(
+                        predicate,
+                        proposition.clone(),
+                        crate::kernel::PredicateClause::Ensure(ensures.len()),
+                    ));
                 }
                 ensures.push(proposition)
             }
@@ -4335,11 +4367,22 @@ fn loop_resource_declarations(
                 resource,
             } = resource
             {
+                // The guard names the C locals in scope at the loop head, as
+                // the loop's invariants do.
+                let context = SpecElaborationContext::for_loop_invariant(*loop_index);
+                let elaborated = elaborate_proof_clause(
+                    condition,
+                    parsed_function,
+                    bindings,
+                    &context.integer_values,
+                    &Default::default(),
+                    false,
+                    None,
+                    None,
+                    lowerer.spec_definitions,
+                );
                 let guard = lowerer
-                    .click_proposition_to_spec_proposition(
-                        condition,
-                        &SpecElaborationContext::for_loop_invariant(*loop_index),
-                    )
+                    .lower_elaborated_proof_clause(&elaborated, &context)
                     .map_err(ClickError::new)?;
                 let start = declaration.specs.len();
                 append_entry_resource_specs_with_pointer_types(
@@ -4486,6 +4529,13 @@ struct AnnotationLowerer<'a> {
     /// The states a proof recorded at program points and marks, when the
     /// proposition is stated inside a proof.
     retained_states: Option<&'a RecordedStates>,
+    /// Whether a bare `X.f` that the current state no longer holds reads the
+    /// value `X` last held before this path retired it. Only fixed-state
+    /// proof clauses (`elaborate_fixed_state_*`) set it: a proof term names
+    /// a value regardless of fold, unfold or consumption. Contracts, loop
+    /// invariants and branch interface facts keep held-only reads, so a
+    /// callee can't certify a field of an instance it gave away.
+    reads_retired_instances: bool,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -6338,7 +6388,7 @@ impl AnnotationLowerer<'_> {
             self.quantifier_producer,
         )?;
         let item_carrier = if wide {
-            ProgramValue::UInt64(OldMachineTerm::var(variable))
+            crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
         } else {
             ProgramValue::Int32(OldMachineTerm::var(variable))
         };
@@ -7058,7 +7108,47 @@ impl AnnotationLowerer<'_> {
                 )
             });
         }
-        Ok(None)
+        Ok(self.retired_bare_resource_field(identity, access, environment))
+    }
+
+    /// The value a bare `X.f` in a fixed-state proof clause reads when the
+    /// current state no longer holds `X` but this path retired it: the value
+    /// `X` last held. Otherwise `None`, and the read stays the held-only
+    /// projection. One held lookup and one retired lookup; the term depends
+    /// only on which instances the state holds or retired, never on facts.
+    fn retired_bare_resource_field(
+        &self,
+        identity: crate::kernel::InstanceRef,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Option<AlgebraicValue> {
+        if !self.reads_retired_instances
+            || environment.at_function_entry
+            || access.point_scope != crate::surface::PointScope::Lexical
+            || !access.children.is_empty()
+            || access.field_index == crate::kernel::ResourceFieldProjection::WITNESS
+        {
+            return None;
+        }
+        let current = self.local_type_state?;
+        let projected_name = access.projected_name();
+        if current
+            .projected_resource_field(
+                identity,
+                &access.children,
+                access.field_index,
+                projected_name.as_deref(),
+            )
+            .is_some()
+        {
+            return None;
+        }
+        let instance = current.retired_resource_instance(identity)?;
+        crate::kernel::record_transport_field(instance, access.field_index);
+        instance
+            .fields()
+            .get(access.field_index)
+            .map(crate::kernel::ResourceFieldValue::into_native)
     }
 
     /// The instance and field index `at(point, name.field)` reads in the
@@ -7568,7 +7658,7 @@ impl AnnotationLowerer<'_> {
                 body_environment.values.insert(
                     item.clone(),
                     SpecExpression::value(if unsigned64 {
-                        ProgramValue::UInt64(item_term)
+                        crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
                         ProgramValue::Int32(item_term)
                     }),
@@ -7991,7 +8081,7 @@ impl AnnotationLowerer<'_> {
                 } else if value <= i64::MAX as u64 {
                     ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
                 } else {
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
+                    return Ok(SpecExpression::uint64_literal(value));
                 };
                 Ok(SpecExpression::value(value))
             }
@@ -8007,23 +8097,6 @@ impl AnnotationLowerer<'_> {
             ),
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 let scrutinee = self.lower_contract_algebraic_to_spec(scrutinee, environment)?;
-                if arms.iter().any(|arm| {
-                    arm.body.generated_binder().is_none()
-                        && !matches!(
-                            &arm.body,
-                            SyntaxTerm::IntegerLiteral(_)
-                                | SyntaxTerm::Binding(_)
-                                | SyntaxTerm::ProgramBinding(_)
-                                | SyntaxTerm::ProgramExpression(
-                                    ProgramExpression::Variable(_) | ProgramExpression::Value(_)
-                                )
-                        )
-                }) && let Some((selected, environment)) =
-                    constructor_arm_environment(&scrutinee, arms, environment)
-                {
-                    return self
-                        .lower_contract_expression_to_spec(&arms[selected].body, &environment);
-                }
                 let lowered_arms = arms
                     .iter()
                     .map(|arm| {
@@ -8048,13 +8121,6 @@ impl AnnotationLowerer<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                if !crate::kernel::scalar_match_has_pure_int32_arms(&lowered_arms)
-                    && let Some((selected, environment)) =
-                        constructor_arm_environment(&scrutinee, arms, environment)
-                {
-                    return self
-                        .lower_contract_expression_to_spec(&arms[selected].body, &environment);
-                }
                 Ok(SpecExpression::AlgebraicMatch {
                     scrutinee: Box::new(scrutinee),
                     arms: lowered_arms,
@@ -8784,13 +8850,6 @@ impl AnnotationLowerer<'_> {
                         ),
                         body: Box::new(body),
                     });
-                }
-                if result_type.as_ref().is_some_and(|ty| ty.rigid)
-                    && let Some((selected, environment)) =
-                        constructor_arm_environment(&scrutinee, arms, environment)
-                {
-                    return self
-                        .lower_contract_algebraic_to_spec(&arms[selected].body, &environment);
                 }
                 Ok(SpecAlgebraicExpression {
                     algebraic_type: result_type
@@ -10122,9 +10181,14 @@ impl AnnotationLowerer<'_> {
             ProgramPointSelector::ProgramPoint(program_point) => {
                 self.resolve_program_point_ref(program_point, environment)
             }
-            ProgramPointSelector::Mark(name) if self.retained_states.is_some() => Err(format!(
-                "unknown proof mark `{name}`; add `mark {name};` after the proof reaches that frontier"
-            )),
+            ProgramPointSelector::Mark(name) if self.retained_states.is_some() => Err(self
+                .retained_states
+                .and_then(|retained_states| retained_states.unavailable_point_refusal(selector))
+                .unwrap_or_else(|| {
+                    format!(
+                        "unknown proof mark `{name}`; add `mark {name};` after the proof reaches that frontier"
+                    )
+                })),
             ProgramPointSelector::Mark(name) => Err(format!(
                 "proof-local mark `{name}` is available only in an execution proof"
             )),
@@ -10183,7 +10247,7 @@ impl AnnotationLowerer<'_> {
                 if self.retained_states.is_some() =>
             {
                 if let Some(refusal) = self.retained_states.and_then(|retained_states| {
-                    retained_states.ambiguous_exit_refusal(&ProgramPointSelector::ProgramPoint(
+                    retained_states.unavailable_point_refusal(&ProgramPointSelector::ProgramPoint(
                         program_point.clone(),
                     ))
                 }) {
@@ -12011,8 +12075,9 @@ mod integer_source_quantifier_tests {
             crate::kernel::Variable::produced(crate::kernel::Producer::ProofQuantifier, 0),
             crate::kernel::Variable::produced(crate::kernel::Producer::ProofQuantifier, 17),
         ] {
-            let captured =
-                ProgramValue::UInt64(crate::kernel::OldMachineTerm::var(captured_variable));
+            let captured = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                crate::kernel::OldMachineTerm::var(captured_variable),
+            ));
             for embedded in [false, true] {
                 let mut proposition = proposition.clone();
                 if embedded {
@@ -12043,7 +12108,16 @@ mod integer_source_quantifier_tests {
                     ),
                     BTreeSet::new(),
                     BTreeMap::new(),
-                    Default::default(),
+                    // The theorem declares `x`, as its application does.
+                    FixedStateDeclarations {
+                        click_parameter_types: BTreeMap::from([(
+                            "x".to_string(),
+                            ClickType::Program(crate::languages::interface::InterfaceType::UInt64(
+                                crate::languages::c::target::LongRank::Long,
+                            )),
+                        )]),
+                        ..Default::default()
+                    },
                     None,
                 )
                 .unwrap();
@@ -12058,7 +12132,9 @@ mod integer_source_quantifier_tests {
                 assert_eq!(
                     right,
                     SpecExpression::value(ProgramValue::UInt64(
-                        crate::kernel::OldMachineTerm::var(variable)
+                        crate::kernel::RetainedUInt64::from_test_word(
+                            crate::kernel::OldMachineTerm::var(variable)
+                        )
                     ))
                 );
             }

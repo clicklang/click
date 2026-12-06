@@ -265,14 +265,13 @@ fn constructor_partition_checks_complete_coverage_and_exact_scopes() {
     for width in [1, 2, 4, 16] {
         let (core, value) = constructor_partition_fixture(width);
         let root = PureFactStore::default();
-        let (partition, fields, _) = core
+        let (partition, fields) = core
             .algebraic_case_partition(
                 &root,
                 &value,
-                &crate::kernel::ExecutionEnvironment::new(),
                 &[],
                 None,
-                0,
+                &CaseBinderAllocator::for_proof_session(),
             )
             .unwrap();
         assert_eq!(fields.len(), width);
@@ -309,14 +308,13 @@ fn constructor_partition_checks_complete_coverage_and_exact_scopes() {
         assert!(!wrong.record_proof_case_arm(partition.clone(), 0, facts));
         // It can issue its own, though: a proof `match` runs at any
         // frontier the proof has reached, not only at an unchanged entry.
-        let (moved, _, _) = wrong
+        let (moved, _) = wrong
             .algebraic_case_partition(
                 &root,
                 &value,
-                &crate::kernel::ExecutionEnvironment::new(),
                 &[],
                 None,
-                0,
+                &CaseBinderAllocator::for_proof_session(),
             )
             .expect("a frontier that has moved still issues its partition");
         let moved_facts = root.with_fact(moved.case_fact(0).unwrap().clone());
@@ -332,14 +330,13 @@ fn constructor_partition_exclusion_requires_false_in_that_arm() {
         fields: vec![crate::kernel::AlgebraicValue::Program(int32(11))],
     };
     let root = PureFactStore::default();
-    let (partition, _, _) = core
+    let (partition, _) = core
         .algebraic_case_partition(
             &root,
             &value,
-            &crate::kernel::ExecutionEnvironment::new(),
             &[],
             None,
-            0,
+            &CaseBinderAllocator::for_proof_session(),
         )
         .unwrap();
     let live = partition.facts_for_case(0).unwrap();
@@ -374,74 +371,80 @@ fn algebraic_binder(index: u64) -> Variable {
     Variable::produced(crate::kernel::Producer::AlgebraicBinder, index)
 }
 
-fn binder_index(variable: &Variable) -> u64 {
-    variable
-        .algebraic_binder_index()
-        .expect("a case witness is an algebraic binder")
+fn issued_binders(fields: &[Vec<(Variable, crate::kernel::Sort)>]) -> Vec<Variable> {
+    fields
+        .iter()
+        .flatten()
+        .map(|(variable, _)| *variable)
+        .collect()
 }
 
+/// Two `match`es of one proof session never share a binder, even when the
+/// second runs in another region -- the code after a loop -- on a state that
+/// carries a binder the first issued inside the loop body. That region's
+/// entry state and facts never saw the first match, so freshness cannot be
+/// checked against them; it holds because the session's allocator never
+/// issues a binder twice.
 #[test]
-fn constructor_partition_witnesses_avoid_source_facts_and_previous_matches() {
-    let (core, value) = constructor_partition_fixture(2);
-    let occupied = algebraic_binder(1);
+fn case_binders_are_never_reissued_across_regions_of_a_session() {
+    let (body, value) = constructor_partition_fixture(2);
+    let binders = CaseBinderAllocator::for_proof_session();
+    let root = PureFactStore::default();
+    let (_, in_body) = body
+        .algebraic_case_partition(&root, &value, &[], None, &binders)
+        .unwrap();
+    let escaped = issued_binders(&in_body)[0];
+    let exit_state = ExecutionState::new()
+        .with_local("model", ProgramValue::Int32(OldMachineTerm::var(escaped)));
+    let after_loop = ExecutionProofCore::at_entry(exit_state, ExecutionFrontier::default());
+    let (_, after) = after_loop
+        .algebraic_case_partition(&root, &value, &[], None, &binders)
+        .unwrap();
+    let after = issued_binders(&after);
+    assert!(!after.contains(&escaped));
+    assert!(
+        issued_binders(&in_body)
+            .iter()
+            .all(|binder| !after.contains(binder))
+    );
+    assert_eq!(binders.issued(), 4);
+}
+
+/// Case binders are numbered above every written algebraic binder index, so
+/// a scrutinee or fact naming a written binder never meets an issued one.
+#[test]
+fn case_binders_stay_above_every_written_binder_index() {
+    let (core, mut value) = constructor_partition_fixture(2);
+    value.node = crate::kernel::AlgebraicTermNode::Variable(algebraic_binder(1));
     let root = PureFactStore::from_ordered(&[Proposition::Equal(
         crate::kernel::Term::ProgramValue(
-            ProgramValue::Int32(OldMachineTerm::var(occupied)).into(),
+            ProgramValue::Int32(OldMachineTerm::var(algebraic_binder(0))).into(),
         ),
         crate::kernel::Term::ProgramValue(int32(0).into()),
     )]);
-    let env = crate::kernel::ExecutionEnvironment::new();
-    let (partition, fields, next) = core
-        .algebraic_case_partition(&root, &value, &env, &[], None, 0)
+    let (_, fields) = core
+        .algebraic_case_partition(
+            &root,
+            &value,
+            &[],
+            None,
+            &CaseBinderAllocator::for_proof_session(),
+        )
         .unwrap();
-    assert!(fields.iter().flatten().all(|(var, _)| *var != occupied));
-    let facts = root.with_fact(partition.case_fact(0).unwrap().clone());
-    let (_, later, _) = core
-        .algebraic_case_partition(&facts, &value, &env, &[], None, next)
-        .unwrap();
-    assert!(
-        later
-            .iter()
-            .flatten()
-            .all(|(var, _)| binder_index(var) >= next)
-    );
-    assert!(
-        core.algebraic_case_partition(&root, &value, &env, &[], None, u64::MAX)
-            .is_none()
-    );
+    assert!(issued_binders(&fields).iter().all(|binder| {
+        binder.algebraic_binder_index().unwrap() >= CaseBinderAllocator::FIRST_BINDER
+    }));
 }
 
-/// A frontier that is not a function entry reserves the region's own entry
-/// state, so a witness cannot name a value the region started with. Witnesses
-/// are algebraic binders, which no execution issues, so how many identities
-/// the execution has issued since does not constrain them.
+/// An allocator that has run out of numbers issues no partition rather than
+/// wrapping around to a binder it already issued.
 #[test]
-fn constructor_partition_witnesses_avoid_the_region_state_and_issued_variables() {
-    let (_, value) = constructor_partition_fixture(2);
-    let occupied = algebraic_binder(0);
-    let state = ExecutionState::new()
-        .with_local("cursor", ProgramValue::Int32(OldMachineTerm::var(occupied)));
-    let core = ExecutionProofCore::at_entry(state, ExecutionFrontier::default());
-    let root = PureFactStore::default();
-    let env = crate::kernel::ExecutionEnvironment::new();
-    let (_, fields, _) = core
-        .algebraic_case_partition(&root, &value, &env, &[], None, 0)
-        .expect("a loop-body frontier issues its partition");
-    assert!(fields.iter().flatten().all(|(var, _)| *var != occupied));
-
-    let mut issued = core.clone();
-    issued
-        .advance_kernel_variable_mark(200_000)
-        .expect("the counter moves forward");
-    assert_eq!(issued.issued_kernel_variable_bound(), 1_200_000);
-    let (_, fields, _) = issued
-        .algebraic_case_partition(&root, &value, &env, &[], None, 1)
-        .expect("issued identities do not constrain algebraic binders");
+fn an_exhausted_case_binder_allocator_issues_no_partition() {
+    let (core, value) = constructor_partition_fixture(2);
+    let binders = CaseBinderAllocator::starting_at(u64::MAX - 1);
     assert!(
-        fields
-            .iter()
-            .flatten()
-            .any(|(var, _)| *var == algebraic_binder(1))
+        core.algebraic_case_partition(&PureFactStore::default(), &value, &[], None, &binders)
+            .is_none()
     );
 }
 
@@ -469,79 +472,6 @@ fn an_execution_counter_cannot_be_rewound() {
         core.issued_kernel_variable_bound(),
         ExecutionBudget::KERNEL_VARIABLE_BASE + 30
     );
-}
-
-#[test]
-fn constructor_partition_reserves_algebraic_variables_in_opaque_environment_terms() {
-    use crate::kernel::{AlgebraicTermNode, ExecutionEnvironment, PureFunctionArgument};
-    let (core, mut value) = constructor_partition_fixture(2);
-    value.node = AlgebraicTermNode::Variable(algebraic_binder(1));
-    let function = program_function(
-        ProgramType::Int32,
-        "opaque_environment",
-        vec![],
-        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Int32(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "opaque".into(),
-                arguments: vec![PureFunctionArgument::algebraic(value.clone())],
-            },
-        ))),
-    );
-    let environment = ExecutionEnvironment::new().with_function(function);
-    value.node = AlgebraicTermNode::Variable(Variable(8));
-    let (_, fields, _) = core
-        .algebraic_case_partition(
-            &PureFactStore::default(),
-            &value,
-            &environment,
-            &[],
-            None,
-            0,
-        )
-        .unwrap();
-    assert!(
-        fields
-            .iter()
-            .flatten()
-            .all(|(var, _)| binder_index(var) > 1)
-    );
-}
-
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 1.4s in the parallel gate"]
-fn constructor_partition_freshness_is_indexed_and_output_linear() {
-    for size in [16, 64, 256] {
-        let (core, value) = constructor_partition_fixture(2);
-        let mut facts = PureFactStore::from_ordered(
-            &(0..size)
-                .map(|index| Proposition::Predicate {
-                    name: format!("ambient{index}"),
-                    arguments: vec![],
-                })
-                .collect::<Vec<_>>(),
-        );
-        let environment = crate::kernel::ExecutionEnvironment::new();
-        let builds = MATCH_SCOPE_INDEX_BUILDS.with(std::cell::Cell::get);
-        let probes = MATCH_FRESHNESS_PROBES.with(std::cell::Cell::get);
-        let mut next = 0;
-        for _ in 0..size {
-            let (partition, fields, successor) = core
-                .algebraic_case_partition(&facts, &value, &environment, &[], None, next)
-                .unwrap();
-            assert_eq!(fields.iter().map(Vec::len).sum::<usize>(), 2);
-            facts = facts.with_fact(partition.case_fact(0).unwrap().clone());
-            next = successor;
-        }
-        assert_eq!(
-            MATCH_SCOPE_INDEX_BUILDS.with(std::cell::Cell::get) - builds,
-            1
-        );
-        assert_eq!(
-            MATCH_FRESHNESS_PROBES.with(std::cell::Cell::get) - probes,
-            2 * size + 1
-        );
-    }
 }
 
 #[test]

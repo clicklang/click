@@ -1433,15 +1433,8 @@ pub(crate) fn program_function_contract_entry_with_refusal(
 ) -> Result<ContractEntry, ContractEntryRefusal> {
     let (assumptions, facts, resources) =
         program_function_contract_entry_facts(caller_state, function, arguments)?;
-    let predicate_bodies = function
-        .contract_requires()
-        .iter()
-        .map(|requirement| {
-            function
-                .predicate_unfoldings()
-                .iter()
-                .any(|unfolding| unfolding.body() == requirement)
-        })
+    let predicate_bodies = (0..function.contract_requires().len())
+        .map(|index| function.requirement_unfolding(index).is_some())
         .collect::<Vec<_>>();
     let facts = facts
         .into_iter()

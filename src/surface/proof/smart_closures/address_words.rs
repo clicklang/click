@@ -5,9 +5,9 @@ use super::*;
 use SyntaxTerm as E;
 
 fn number(n: u64) -> E {
-    E::ProgramExpression(ProgramExpression::value(crate::kernel::uint64(
-        OldMachineTerm::uint64_constant(n),
-    )))
+    E::ProgramExpression(ProgramExpression::value(
+        crate::kernel::ProgramValue::uint64_literal(n),
+    ))
 }
 fn eq(a: E, b: E) -> SyntaxProposition {
     SyntaxProposition::Comparison {

@@ -357,7 +357,9 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
-                PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(variable)),
+                )),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),

@@ -6,9 +6,8 @@ fn quantifier_capture_selection_visits_only_the_explicit_proposition() {
     for count in [16usize, 64, 256] {
         let mut proposition = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-                crate::kernel::OldMachineTerm::var(Variable::produced(
-                    crate::kernel::Producer::ProofQuantifier,
-                    0,
+                crate::kernel::RetainedUInt64::from_test_word(crate::kernel::OldMachineTerm::var(
+                    Variable::produced(crate::kernel::Producer::ProofQuantifier, 0),
                 )),
             ))),
             operator: ComparisonOperator::Equal,

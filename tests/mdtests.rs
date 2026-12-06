@@ -1849,8 +1849,10 @@ fn sidecar_fixtures_propagate_verification_errors() {
     );
 }
 
-/// Each fixture's proof names a value elaboration once left untyped, and now
-/// types from where it is read, or refuses with lowering's reason. A proof's
+/// Each fixture names a value elaboration once left untyped, and now types
+/// from where it is read, or refuses with lowering's reason. Every clause
+/// counts: written in a proof, a contract or a definition, or raised from a
+/// fact. A proof's
 /// binder is cited only in its scope. A local is typed from the frontier's
 /// state: `&result` inside its own initializer, `&saved`, and a C++
 /// reference whose carrier only that state holds. A call's by-value
@@ -1858,9 +1860,18 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// field read through it. A `let` of a pure call's pointer steps by that
 /// pointer's pointee. An invalid `count` pattern and saved memory over a
 /// non-pointer base are refused. An authority's anchor is typed where it is
-/// read.
+/// read. A C string literal passed for a `uint8[]` parameter is an array of
+/// its plain `char`, viewed as the parameter's element. `to_nat(z)` is a
+/// natural number, so `to_integer(to_nat(z))` is its Integer. A
+/// constructor literal its field cannot hold, a generic constructor nothing
+/// fixes the type of, a cast of an Integer function's application,
+/// `to_integer` of a rigid type parameter's value and an Integer binder
+/// passed for a C parameter are refused as lowering refuses them. A C name
+/// nothing binds is unbound in an Integer position as in a native one, and a
+/// `match` over an arm binding outside its arm is refused with its
+/// scrutinee.
 #[test]
-fn fixed_proof_clauses_elaborate_without_untyped_parts() {
+fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for name in [
         "loop_otherwise_proof_steps.md",
@@ -1876,10 +1887,20 @@ fn fixed_proof_clauses_elaborate_without_untyped_parts() {
         "modeled_pthread_counted_pending_wildcard.md",
         "saved_memory_nonpointer_base_is_refused.md",
         "authority_proof_subject.md",
+        "printf_states_the_characters_of_a_conversion.md",
+        "printf_writes_integer_conversions.md",
+        "an_integer_parameter_reaches_an_algebraic_theorem_argument.md",
+        "a_literal_constructor_field_must_fit_the_field_type.md",
+        "a_proof_constructor_whose_type_nothing_fixes_is_refused.md",
+        "a_resource_fact_over_a_pure_value_cast_is_a_type_error.md",
+        "algebraic_generic_theorem_rejects_type_specific_operation.md",
+        "unfold_function_integer_rejects_machine_argument.md",
+        "an_unfolded_match_names_its_arm_bindings.md",
+        "unfold_function_integer_unbound.md",
+        "loop_decreases_model_function_must_decrease.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
-        let (outcome, untyped) =
-            instrumentation::collect_untyped_proof_clauses(|| run_mdtest(&path));
+        let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
         outcome.unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(untyped.is_empty(), "{name}: {untyped:#?}");
     }

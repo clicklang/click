@@ -2572,7 +2572,14 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
             ),
         },
         other => {
-            let (ty, term) = match other.numeric_value() {
+            let other = other.numeric_value();
+            if let Some((format, operand)) = other.written_integer_operand() {
+                return Some(AlphaProgramValueKey::Scalar(
+                    format.program_type(),
+                    alpha_machine_key::<ALLOW_LOADS>(operand, bindings, next_binder)?,
+                ));
+            }
+            let (ty, term) = match other {
                 ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
                 ProgramValue::Int128(term) => (ProgramType::Int128, term),
                 ProgramValue::UInt128(term) => (ProgramType::UInt128, term),
@@ -2585,7 +2592,7 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 ProgramValue::UInt16(term) => (ProgramType::UInt16, term),
                 ProgramValue::UInt32(term) => (ProgramType::UInt32, term),
                 ProgramValue::Int64(term) => (ProgramType::Int64, term),
-                ProgramValue::UInt64(term) => (ProgramType::UInt64, term),
+                ProgramValue::UInt64(_) => unreachable!("written UInt64 operand"),
                 ProgramValue::Float32(term) => (ProgramType::Float32, term),
                 ProgramValue::Float64(term) => (ProgramType::Float64, term),
                 ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {

@@ -7,10 +7,13 @@ fn retained_bitwise_masks_scale_without_exporting_prefixes() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
-        let mut root: SpecValue =
-            ProgramValue::UInt64(OldMachineTerm::var(Variable(993470))).into();
-        let mask: SpecValue = ProgramValue::UInt64(OldMachineTerm::uint64_constant(!3)).into();
-        let tag: SpecValue = ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)).into();
+        let mut root: SpecValue = ProgramValue::UInt64(
+            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(993470))),
+        )
+        .into();
+        let mask: SpecValue =
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(!3)).into();
+        let tag: SpecValue = ProgramValue::uint64_literal(1).into();
         let exports = KernelTermExport::machine_export_count();
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
