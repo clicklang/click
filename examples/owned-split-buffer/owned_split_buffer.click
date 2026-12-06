@@ -81,7 +81,6 @@ int32 owned_split_buffer_set_left(
     ensures owner->len == old(owner->len);
     ensures owner->data == old(owner->data);
 } by {
-    mark before_store;
     have index < owner->len by { close(); }
     have contains(memory(owner->data[0..owner->len]), memory(owner->data[index])) by {
         apply(separation::contains_element(owner->data, 0, owner->len, index));
@@ -111,20 +110,20 @@ int32 owned_split_buffer_set_left(
     step();
     have separate(statement(0).footprint, memory(owner->data)) by {
         deduce(
-            at(before_store, separate(memory(owner->data), memory(owner->data[index])))
+            at(statement(0).entry, separate(memory(owner->data), memory(owner->data[index])))
         );
     }
-    have owner->data == at(before_store, owner->data) by {
+    have owner->data == at(statement(0).entry, owner->data) by {
         preserve(memory(owner->data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->split)) by {
-        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->split))));
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->split))));
     }
     have owner->split == old(owner->split) by {
         preserve(memory(owner->split), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->len)) by {
-        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->len))));
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->len))));
     }
     have owner->len == old(owner->len) by {
         preserve(memory(owner->len), statement(0));
@@ -155,7 +154,6 @@ int32 owned_split_buffer_set_right(
     ensures owner->data == old(owner->data);
 } by {
     have 0 <= index;
-    mark before_store;
     have index < owner->len by { close(); }
     have contains(memory(owner->data[0..owner->len]), memory(owner->data[index])) by {
         apply(separation::contains_element(owner->data, 0, owner->len, index));
@@ -185,20 +183,20 @@ int32 owned_split_buffer_set_right(
     step();
     have separate(statement(0).footprint, memory(owner->data)) by {
         deduce(
-            at(before_store, separate(memory(owner->data), memory(owner->data[index])))
+            at(statement(0).entry, separate(memory(owner->data), memory(owner->data[index])))
         );
     }
-    have owner->data == at(before_store, owner->data) by {
+    have owner->data == at(statement(0).entry, owner->data) by {
         preserve(memory(owner->data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->split)) by {
-        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->split))));
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->split))));
     }
     have owner->split == old(owner->split) by {
         preserve(memory(owner->split), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->len)) by {
-        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->len))));
+        deduce(at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->len))));
     }
     have owner->len == old(owner->len) by {
         preserve(memory(owner->len), statement(0));

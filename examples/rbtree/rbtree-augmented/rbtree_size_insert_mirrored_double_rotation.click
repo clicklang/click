@@ -118,18 +118,17 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 rewrite(p, g->rb_right);
                 close();
             }
-            mark initial_words;
-            let initial_parent = fold(mirrored_parent_word(p, g), { bits: at(initial_words, p->__rb_parent_color) });
-            let initial_grandparent = fold(mirrored_parent_word(g, 0), { bits: at(initial_words, g->__rb_parent_color) });
+            let initial_parent = fold(mirrored_parent_word(p, g), { bits: at(statement(0).entry, p->__rb_parent_color) });
+            let initial_grandparent = fold(mirrored_parent_word(g, 0), { bits: at(statement(0).entry, g->__rb_parent_color) });
             step(); step(); step(); step();
             unfold(initial_grandparent);
             unfold(initial_parent);
             have p->__rb_parent_color == address(g) + (p->__rb_parent_color & 1) by {
-                rewrite(p->__rb_parent_color, at(initial_words, p->__rb_parent_color));
+                rewrite(p->__rb_parent_color, at(statement(0).entry, p->__rb_parent_color));
                 close();
             }
             have (p->__rb_parent_color & 1) == color_bit(Color::Red) by {
-                rewrite(p->__rb_parent_color, at(initial_words, p->__rb_parent_color));
+                rewrite(p->__rb_parent_color, at(statement(0).entry, p->__rb_parent_color));
                 close();
             }
             unfold(n_right); unfold(n_left);
@@ -185,7 +184,6 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let kept_grandparent_left = fold(mirrored_link(&g->rb_left), { child: g->rb_left });
                     have p->rb_right == 0 by close();
                     let kept_parent_right = fold(mirrored_link(&p->rb_right), { child: p->rb_right });
-                    mark before_inner_rotation;
                     let { metadata: n_size, right: n_right, left: n_left } = unfold(focus);
                     have p->rb_left == old(node) by close();
                     have p->rb_left == node by {
@@ -218,7 +216,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(parent, p);
                         close();
                     }
-                    mark before_parent_child_read;
+                    let before_parent_child_read = statement(1).statement(4).statement(11).entry;
                     step(); // Assign the left child of the parent to tmp.
                     have tmp == at(before_parent_child_read, parent->rb_left) by close();
                     have tmp == node by deduce(
@@ -238,23 +236,20 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have separate(memory(node->__rb_parent_color), memory(parent->__rb_parent_color));
                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
                     have node->rb_right == 0 by close();
-                    mark before_tmp_read;
+                    let before_tmp_read = statement(1).statement(4).statement(12).statement(0).entry;
                     step();
                     have tmp == at(before_tmp_read, node->rb_right) by close();
                     have tmp == 0 by deduce(tmp == at(before_tmp_read, node->rb_right), at(before_tmp_read, node->rb_right) == 0);
                     have *((&node->__rb_parent_color) as (int32 **)) == at(before_tmp_read, *((&node->__rb_parent_color) as (int32 **))) by close();
                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
-                    mark before_inner_stores;
                     let saved_parent = fold(mirrored_parent_word(node, p), { bits: node->__rb_parent_color });
                     let kept_node_left = fold(mirrored_link(&node->rb_left), { child: node->rb_left });
                     step();
                     have parent->rb_left == 0 by close();
                     let kept_parent_left = fold(mirrored_link(&parent->rb_left), { child: parent->rb_left });
-                    mark after_inner_child_store;
                     step();
                     have node->rb_right == parent by { close(); }
                     have separate(memory(node->rb_right), memory(parent->__rb_parent_color));
-                    mark after_inner_right_write;
                     step(); step(); step();
                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == node by {
                         close();
@@ -262,7 +257,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let written_parent = fold(mirrored_parent_word(parent, node), { bits: parent->__rb_parent_color });
                     unfold(saved_parent);
                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
-                    have at(after_inner_child_store, parent) == p by { close(); }
+                    have at(statement(1).statement(4).statement(12).statement(2).entry, parent) == p by { close(); }
                     have p->rb_left == parent->rb_left by { close(); }
                     unfold(kept_parent_left);
                     have parent->rb_left == 0 by close();
@@ -271,7 +266,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have p->rb_right == 0 by close();
                     let p_right = fold(sized_at(p->rb_right), { model: SizedTree::Empty });
                     let p_left = fold(sized_at(0), { model: SizedTree::Empty });
-                    have at(before_inner_rotation, old(root->rb_node)->rb_right) == parent by { close(); }
+                    have at(statement(1).statement(0).entry, old(root->rb_node)->rb_right) == parent by { close(); }
                     unfold(written_parent);
                     have parent->__rb_parent_color == address(node) by {
                         have parent == p by close();
@@ -312,7 +307,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(sized_value(SizedTree::Empty), 0); close();
                     }
                     have node->rb_right == p by { close(); }
-                    have node->__rb_parent_color == at(before_inner_stores, node->__rb_parent_color) by { close(); }
+                    have node->__rb_parent_color == at(statement(1).statement(4).statement(12).statement(1).entry, node->__rb_parent_color) by { close(); }
                     let rotated = fold(sized_rotation_right_at(p, node), { model: SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty)), metadata: n_size, demoted: demoted, other: other });
                     unfold(sized_right(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty))));
                     have 0 <= sized_value(sized_right(sized_right(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty))))) by { rewrite(sized_right(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty))), SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty)); rewrite(sized_right(SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty); rewrite(sized_value(SizedTree::Empty), 0); close(); }
@@ -351,10 +346,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     step(); step(); step();
                     have gparent->rb_right == 0 by { close(); }
                     have separate(memory(gparent->rb_right), memory(node->rb_left));
-                    mark after_outer_right_write;
                     step(); step(); step();
                     have separate(statement(1).statement(4).statement(14).footprint, memory(gparent->rb_right)) by { close(); }
-                    have gparent->rb_right == at(after_outer_right_write, gparent->rb_right) by { preserve(memory(gparent->rb_right), statement(1).statement(4).statement(14)); }
+                    have gparent->rb_right == at(statement(1).statement(4).statement(14).entry, gparent->rb_right) by { preserve(memory(gparent->rb_right), statement(1).statement(4).statement(14)); }
                     have gparent->rb_right == 0 by { close(); }
                     unfold(kept_grandparent_word);
                     have g->__rb_parent_color == 1 by close();
@@ -369,7 +363,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have separate(memory(g->__rb_parent_color), memory(node->rb_left)) by { close(); }
                     have separate(memory(g->__rb_parent_color), memory((node as (uint8 *) as (struct sized_node *))->size)) by { close(); }
                     have separate(memory(g->__rb_parent_color), memory(g->rb_right)) by { close(); }
-                    have at(before_inner_rotation, old(root->rb_node)->__rb_parent_color == 1) by { close(); }
+                    have at(statement(1).statement(0).entry, old(root->rb_node)->__rb_parent_color == 1) by { close(); }
                     have old(root->rb_node)->__rb_parent_color == 1 by {
                         rewrite(old(root->rb_node), g);
                         close();
@@ -387,7 +381,6 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have aligned(parent, 8) by {
                         rewrite(parent, node); close();
                     }
-                    mark before_outer_parent_helper;
                     step();
                     have gparent == g by close();
                     have g->rb_right == 0 by { close(); }
@@ -412,7 +405,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         close();
                     }
                     have parent == node by { close(); }
-                    have parent->__rb_parent_color == at(before_outer_parent_helper, gparent->__rb_parent_color) by { close(); }
+                    have parent->__rb_parent_color == at(statement(1).statement(4).statement(16).entry, gparent->__rb_parent_color) by { close(); }
                     have parent->__rb_parent_color == 1 by { close(); }
                     have node->__rb_parent_color == 1 by {
                         rewrite(node, parent);

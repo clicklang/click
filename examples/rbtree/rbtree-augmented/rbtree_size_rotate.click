@@ -110,7 +110,6 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             }
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
-            mark before_copy;
             step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
@@ -121,11 +120,11 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
                 deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
-            have old->size == at(before_copy, old->size) by {
+            have old->size == at(statement(2).entry, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
             }
             have old->size == old(source.value) by {
-                rewrite(old->size, at(before_copy, old->size)); close();
+                rewrite(old->size, at(statement(2).entry, old->size)); close();
             }
             have contains(memory(old->rb.rb_left), memory(old->rb.rb_left)) by {
                 apply(click::separation::contains_refl(memory(old->rb.rb_left)));
@@ -137,7 +136,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
-            have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
+            have old->rb.rb_left == at(statement(2).entry, old->rb.rb_left) by {
                 preserve(memory(old->rb.rb_left), statement(2));
             }
 
@@ -151,7 +150,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
-            have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
+            have old->rb.rb_right == at(statement(2).entry, old->rb.rb_right) by {
                 preserve(memory(old->rb.rb_right), statement(2));
             }
 
@@ -164,23 +163,22 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory((old as (int32 *))[2..6])) by close();
             have separate(left, memory((old as (int32 *))[2..6])) by close();
             have separate(right, memory((old as (int32 *))[2..6])) by close();
-            mark before_compute;
             step(compute_size, { parent: source, left: left, right: right });
-            have contains(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), statement(3).call(compute_size, 0).footprint) by close();
-            apply(click::separation::separate_star(at(before_compute, source), at(before_compute, left), memory((old as (int32 *))[2..6])));
-            apply(click::separation::separate_star(at(before_compute, source) * at(before_compute, left), at(before_compute, right), memory((old as (int32 *))[2..6])));
+            have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
+            apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory((old as (int32 *))[2..6])));
+            apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory((old as (int32 *))[2..6])));
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 2, 4));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_right == at(before_compute, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_right == at(statement(3).entry, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 4, 6));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_left == at(before_compute, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_left == at(statement(3).entry, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
             step();
             have separate(region(14).footprint, memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right)) by close();
             have defined((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right) by { preserve(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), region(14)); }
@@ -229,7 +227,6 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             }
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
-            mark before_copy;
             step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
@@ -240,11 +237,11 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
                 deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
-            have old->size == at(before_copy, old->size) by {
+            have old->size == at(statement(2).entry, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
             }
             have old->size == old(source.value) by {
-                rewrite(old->size, at(before_copy, old->size)); close();
+                rewrite(old->size, at(statement(2).entry, old->size)); close();
             }
             have contains(memory(old->rb.rb_left), memory(old->rb.rb_left)) by {
                 apply(click::separation::contains_refl(memory(old->rb.rb_left)));
@@ -256,7 +253,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
-            have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
+            have old->rb.rb_left == at(statement(2).entry, old->rb.rb_left) by {
                 preserve(memory(old->rb.rb_left), statement(2));
             }
 
@@ -270,7 +267,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
-            have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
+            have old->rb.rb_right == at(statement(2).entry, old->rb.rb_right) by {
                 preserve(memory(old->rb.rb_right), statement(2));
             }
 
@@ -282,23 +279,22 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory((old as (int32 *))[2..6])) by close();
             have separate(left, memory((old as (int32 *))[2..6])) by close();
             have separate(right, memory((old as (int32 *))[2..6])) by close();
-            mark before_compute;
             step(compute_size, { parent: source, left: left, right: right });
-            have contains(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), statement(3).call(compute_size, 0).footprint) by close();
-            apply(click::separation::separate_star(at(before_compute, source), at(before_compute, left), memory((old as (int32 *))[2..6])));
-            apply(click::separation::separate_star(at(before_compute, source) * at(before_compute, left), at(before_compute, right), memory((old as (int32 *))[2..6])));
+            have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
+            apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory((old as (int32 *))[2..6])));
+            apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory((old as (int32 *))[2..6])));
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 2, 4));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_right == at(before_compute, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_right == at(statement(3).entry, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 4, 6));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_left == at(before_compute, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_left == at(statement(3).entry, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
             step();
             have separate(region(14).footprint, memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right)) by close();
             have defined((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right) by { preserve(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), region(14)); }
@@ -349,7 +345,6 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             }
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
-            mark before_copy;
             step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
@@ -360,11 +355,11 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
                 deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
-            have old->size == at(before_copy, old->size) by {
+            have old->size == at(statement(2).entry, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
             }
             have old->size == old(source.value) by {
-                rewrite(old->size, at(before_copy, old->size)); close();
+                rewrite(old->size, at(statement(2).entry, old->size)); close();
             }
             have contains(memory(old->rb.rb_left), memory(old->rb.rb_left)) by {
                 apply(click::separation::contains_refl(memory(old->rb.rb_left)));
@@ -376,7 +371,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
-            have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
+            have old->rb.rb_left == at(statement(2).entry, old->rb.rb_left) by {
                 preserve(memory(old->rb.rb_left), statement(2));
             }
 
@@ -390,7 +385,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
-            have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
+            have old->rb.rb_right == at(statement(2).entry, old->rb.rb_right) by {
                 preserve(memory(old->rb.rb_right), statement(2));
             }
 
@@ -402,23 +397,22 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory((old as (int32 *))[2..6])) by close();
             have separate(left, memory((old as (int32 *))[2..6])) by close();
             have separate(right, memory((old as (int32 *))[2..6])) by close();
-            mark before_compute;
             step(compute_size, { parent: source, left: left, right: right });
-            have contains(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), statement(3).call(compute_size, 0).footprint) by close();
-            apply(click::separation::separate_star(at(before_compute, source), at(before_compute, left), memory((old as (int32 *))[2..6])));
-            apply(click::separation::separate_star(at(before_compute, source) * at(before_compute, left), at(before_compute, right), memory((old as (int32 *))[2..6])));
+            have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
+            apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory((old as (int32 *))[2..6])));
+            apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory((old as (int32 *))[2..6])));
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 2, 4));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_right == at(before_compute, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_right == at(statement(3).entry, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 4, 6));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_left == at(before_compute, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_left == at(statement(3).entry, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
             step();
             have separate(region(14).footprint, memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right)) by close();
             have defined((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right) by { preserve(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), region(14)); }
@@ -441,7 +435,6 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             }
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
-            mark before_copy;
             step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
@@ -452,11 +445,11 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
                 deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
-            have old->size == at(before_copy, old->size) by {
+            have old->size == at(statement(2).entry, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
             }
             have old->size == old(source.value) by {
-                rewrite(old->size, at(before_copy, old->size)); close();
+                rewrite(old->size, at(statement(2).entry, old->size)); close();
             }
             have contains(memory(old->rb.rb_left), memory(old->rb.rb_left)) by {
                 apply(click::separation::contains_refl(memory(old->rb.rb_left)));
@@ -468,7 +461,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
-            have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
+            have old->rb.rb_left == at(statement(2).entry, old->rb.rb_left) by {
                 preserve(memory(old->rb.rb_left), statement(2));
             }
 
@@ -482,7 +475,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
-            have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
+            have old->rb.rb_right == at(statement(2).entry, old->rb.rb_right) by {
                 preserve(memory(old->rb.rb_right), statement(2));
             }
 
@@ -493,23 +486,22 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have separate(source, memory((old as (int32 *))[2..6])) by close();
             have separate(left, memory((old as (int32 *))[2..6])) by close();
             have separate(right, memory((old as (int32 *))[2..6])) by close();
-            mark before_compute;
             step(compute_size, { parent: source, left: left, right: right });
-            have contains(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), statement(3).call(compute_size, 0).footprint) by close();
-            apply(click::separation::separate_star(at(before_compute, source), at(before_compute, left), memory((old as (int32 *))[2..6])));
-            apply(click::separation::separate_star(at(before_compute, source) * at(before_compute, left), at(before_compute, right), memory((old as (int32 *))[2..6])));
+            have contains(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), statement(3).call(compute_size, 0).footprint) by close();
+            apply(click::separation::separate_star(at(statement(3).entry, source), at(statement(3).entry, left), memory((old as (int32 *))[2..6])));
+            apply(click::separation::separate_star(at(statement(3).entry, source) * at(statement(3).entry, left), at(statement(3).entry, right), memory((old as (int32 *))[2..6])));
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 2, 4));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_right)));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_right == at(before_compute, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_right == at(statement(3).entry, old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(3).call(compute_size, 0)); }
             apply(click::separation::contains_subrange(old as (int32 *), 2, 6, 4, 6));
             have separate(statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)) by {
-                apply(click::separation::separate_restrict(at(before_compute, source) * at(before_compute, left) * at(before_compute, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
+                apply(click::separation::separate_restrict(at(statement(3).entry, source) * at(statement(3).entry, left) * at(statement(3).entry, right), memory((old as (int32 *))[2..6]), statement(3).call(compute_size, 0).footprint, memory(old->rb.rb_left)));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
-            have old->rb.rb_left == at(before_compute, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
+            have old->rb.rb_left == at(statement(3).entry, old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(3).call(compute_size, 0)); }
             step();
             have separate(region(14).footprint, memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right)) by close();
             have defined((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right) by { preserve(memory((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right), region(14)); }

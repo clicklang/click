@@ -179,18 +179,17 @@ int32 owned_string_set(
     have separate(memory(owner->data[index]), memory(owner->data[owner->len])) by {
         apply(click::separation::separate_elements(owner->data, index, owner->len));
     }
-    mark before_write;
     step();
     have separate(statement(0).footprint, memory(owner->data[owner->len])) by {
         deduce(
-            at(before_write, separate(memory(owner->data[index]), memory(owner->data[owner->len])))
+            at(statement(0).entry, separate(memory(owner->data[index]), memory(owner->data[owner->len])))
         );
     }
-    have owner->data[owner->len] == at(before_write, owner->data[owner->len]) by {
+    have owner->data[owner->len] == at(statement(0).entry, owner->data[owner->len]) by {
         preserve(memory(owner->data[owner->len]), statement(0));
     }
     have owner->data[owner->len] == 0 by {
-        rewrite(owner->data[owner->len], at(before_write, owner->data[owner->len]));
+        rewrite(owner->data[owner->len], at(statement(0).entry, owner->data[owner->len]));
         close();
     }
     have separate(
@@ -224,19 +223,17 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
     step();
     step();
     have owner->data[index] == value by { close(); }
-    mark stored_value;
     step();
     have separate(memory(owner->len), memory(owner->data[index])) by { close(); }
     have separate(statement(3).footprint, memory(owner->data[index])) by {
         deduce(separate(memory(owner->len), memory(owner->data[index])));
     }
-    have owner->data[index] == at(stored_value, owner->data[index]) by {
+    have owner->data[index] == at(statement(3).entry, owner->data[index]) by {
         preserve(memory(owner->data[index]), statement(3));
     }
     have owner->data[index] == value by { close(); }
     have 0 <= to_integer(index + 1);
     have to_integer(index + 1) < to_integer(owner->cap);
-    mark stored_length;
     step();
     have owner->len == at(region(4).entry, (index + 1));
     have separate(memory(owner->data[index + 1]), memory(owner->data[index])) by {
@@ -245,7 +242,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
     have separate(statement(4).footprint, memory(owner->data[index])) by {
         deduce(separate(memory(owner->data[index + 1]), memory(owner->data[index])));
     }
-    have owner->data[index] == at(stored_length, owner->data[index]) by {
+    have owner->data[index] == at(statement(4).entry, owner->data[index]) by {
         preserve(memory(owner->data[index]), statement(4));
     }
     have owner->data[index] == value by { close(); }

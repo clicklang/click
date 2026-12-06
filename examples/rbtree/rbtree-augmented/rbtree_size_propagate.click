@@ -61,7 +61,6 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                 deduce(address(rb) != address(stop));
             }
             // Expose the child links and keep the packed parent word folded across compute_size.
-            mark leaf;
             let { parent: parent_word } = unfold(links);
             step_until(loop(0).statement(1).entry);
             have address(&node->rb) == address(old(rb)) by {
@@ -93,7 +92,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
             have old(rb)->rb_right == 0 by close();
             if status != 0 {
                 let links = fold(leaf_links(old(rb), stop), {
-                    word: at(leaf, links.word), parent: parent_word
+                    word: at(statement(0).statement(0).entry, links.word), parent: parent_word
                 });
                 step();
                 step();
@@ -109,7 +108,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                 step_until(loop.back_edge);
                 have rb == stop by { close(); }
                 let links = fold(leaf_links(old(rb), stop), {
-                    word: at(leaf, links.word), parent: parent_word
+                    word: at(statement(0).statement(0).entry, links.word), parent: parent_word
                 });
                 have propagate_remaining(rb, stop) == 0 by {
                     unfold(propagate_remaining(rb, stop));
