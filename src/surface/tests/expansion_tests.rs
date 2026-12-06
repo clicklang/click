@@ -22818,6 +22818,74 @@ int spin(int n) {
 }
 "#;
 
+/// A `close()` whose path is already refuted checks the refutation, so on
+/// its own it expands to that refutation, spelled `close()`, as it does in
+/// a whole-claim expansion. Neither a loop `maintain` match arm refuted by
+/// the loop condition nor a proof `if` arm refuted by a requirement
+/// recorded its expansion, so expanding the `close()` alone reported `has no
+/// source tactic` for a proof `click verify` accepted.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.64-0.75s in isolation"]
+fn a_closer_in_a_refuted_loop_match_arm_expands_on_its_own() {
+    expand_refuted_closer(
+        "mdtests/a_closer_in_a_refuted_loop_match_arm_expands_alone.md",
+        "CellList::Nil => { close(); }",
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.53-0.62s in isolation"]
+fn a_closer_in_a_refuted_proof_if_arm_expands_on_its_own() {
+    expand_refuted_closer(
+        "mdtests/a_closer_in_a_refuted_proof_if_arm_expands_alone.md",
+        "if p == 0 {\n        close();",
+    );
+}
+
+/// Expands the `close` of the arm `written` and expects the source unchanged:
+/// the refuted arm records its closer, so it expands to itself.
+#[cfg(not(feature = "fast-gate"))]
+fn expand_refuted_closer(fixture: &str, written: &str) {
+    let (source, sources) = mdtest_sources(fixture);
+    let sources = crate::cli::source_refs(&sources);
+    let offset =
+        source.find(written).expect("the proof contains the arm") + written.find("close").unwrap();
+    let position = expansion::position_at_offset(&source, offset);
+    let expanded = expand_c_tactic_source_at(&source, &sources, position.line, position.column)
+        .unwrap_or_else(|error| panic!("`{fixture}`'s refuted closer should expand: {error:?}"));
+    assert_eq!(expanded, source, "{fixture}");
+}
+
+/// A contract that states no claim owes body safety, selected anywhere in the
+/// declaration, from the function's name on. With a grouped `by`, checking
+/// proves it under that proof's label, so selecting the name must name the
+/// same claim; it named the function instead, and `--claim` at the name failed
+/// with "cold checking did not visit selected proof".
+#[test]
+fn a_body_safety_claim_with_a_grouped_proof_is_named_by_that_proof() {
+    let fixture = "mdtests/a_closer_in_a_refuted_loop_match_arm_expands_alone.md";
+    let (source, sources) = mdtest_sources(fixture);
+    let sources = crate::cli::source_refs(&sources);
+    let inputs = ProgramInputs::Bundle(sources.clone());
+    let at = |text: &str| {
+        claim_at(
+            None,
+            &source,
+            &inputs,
+            line_containing(&source, text),
+            None,
+            ClaimLocationScope::ProofUnit,
+        )
+        .unwrap()
+        .label
+    };
+    let grouped = at("} by {");
+    assert_eq!(at("void walk(struct cell* p) {"), grouped);
+    assert_eq!(at("consumes l: list_at(p);"), grouped);
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expansion and recheck took 3.96s in isolation"]
