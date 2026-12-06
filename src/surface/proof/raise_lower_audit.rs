@@ -57,6 +57,19 @@ pub(crate) fn note_reason(reason: impl FnOnce() -> String) {
     });
 }
 
+/// The reason an `unlowered` record gives: every line of the lowering error,
+/// joined into one field. The first line names the step and the part of the
+/// raised form that does not lower; later lines carry the rest of the cause,
+/// such as the condition a stated proposition's premises did not establish.
+pub(crate) fn lowering_reason(message: &str) -> String {
+    let lines = message
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    format!("lowering: {}", lines.join(" / "))
+}
+
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
@@ -228,12 +241,10 @@ pub(super) fn record(
         return;
     }
     crate::instrumentation::RAISE_LOWER_RECORDS.count_checked();
-    let field = |text: &str| -> String {
-        text.chars()
-            .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
-            .take(300)
-            .collect()
-    };
+    // A rendered term is capped; the reasons are kept whole, since a cause
+    // cut short no longer says what failed.
+    let flatten = |text: &str| text.replace(['\n', '\t'], " ");
+    let field = |text: &str| -> String { flatten(text).chars().take(300).collect() };
     let origin = if crate::instrumentation::smart_tactic_active() {
         "smart"
     } else {
@@ -249,7 +260,7 @@ pub(super) fn record(
         field(raised),
         field(lowered),
         std::thread::current().name().unwrap_or(""),
-        field(reasons),
+        flatten(reasons),
         field(claim.printed()),
     );
     #[cfg(test)]
@@ -334,6 +345,42 @@ mod tests {
         assert_eq!(fields.get(10), Some(&reasons.as_str()));
         // The last field is the claim as messages print it.
         assert_eq!(fields.get(11), Some(&"4:1"));
+    }
+
+    /// A lowering error's later lines and a long cause reach the record
+    /// whole, while a rendered term stays capped.
+    #[test]
+    fn a_long_lowering_reason_is_recorded_whole() {
+        let cause = format!(
+            "the proposition `{}`: it denotes a value",
+            "x + ".repeat(100)
+        );
+        let reason = lowering_reason(&format!(
+            "`4:1 (in f)` proof step 0: {cause}\n  not established: defined(x + x)\n"
+        ));
+        assert_eq!(
+            reason,
+            format!(
+                "lowering: `4:1 (in f)` proof step 0: {cause} / not established: defined(x + x)"
+            )
+        );
+        let long_fact = "y".repeat(400);
+        let lines = capture(|| {
+            record(
+                RoundTrip::Unlowered,
+                "fact",
+                "condition",
+                &crate::surface::ClaimId::test("4:1"),
+                "step",
+                &long_fact,
+                "",
+                "",
+                &reason,
+            );
+        });
+        let fields = lines[0].trim_end().split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.get(6).map(|fact| fact.len()), Some(300));
+        assert_eq!(fields.get(10), Some(&reason.as_str()));
     }
 
     #[test]
