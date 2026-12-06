@@ -3343,34 +3343,163 @@ pub(in crate::surface) fn elaborate_contract_range_types(
                 &external
             }
         };
-        let elaborator = Elaborator::of_function(function, definitions);
-        let mut context = SpecElaborationContext::for_function_contract();
-        let declared = |context: &SpecElaborationContext, segment: &mut ContractSegment| {
-            let scope =
-                declared_scope::DeclaredScope::of_context(&elaborator.declarations, context, None);
-            elaborate_range_type(&elaborator, segment, &TypingEnvironment::in_scope(&scope));
+        elaborate_clause_range_types(
+            function,
+            definitions,
+            &mut block.requires,
+            block.constructs.iter_mut().chain(
+                block
+                    .ensures
+                    .iter_mut()
+                    .chain(&mut block.exceptional_ensures)
+                    .filter_map(|ensure| match &mut ensure.ensure {
+                        Ensure::Resource(clause) => Some(clause),
+                        Ensure::Proposition(_) => None,
+                    }),
+            ),
+        );
+    }
+}
+
+/// Elaborate the plain ranges of each theorem's clauses and each resource
+/// body, from the parameters they declare, as `elaborate_contract_range_types`
+/// does for a function contract. These name no C declaration, so this runs
+/// when the file is parsed.
+pub(in crate::surface) fn elaborate_definition_range_types(file: &mut ClickFile) {
+    let predicates = PredicateEnvironment::new(&[]);
+    let click_functions = ClickFunctionEnvironment::new(&[]);
+    let struct_sizes = file.struct_sizes.clone();
+    let definitions = SpecDefinitions::of_file(&predicates, &click_functions, &struct_sizes);
+    // A theorem's clauses name its parameters, at their declared types.
+    for theorem in &mut file.theorem_definitions {
+        let function = declared_parameters_function(
+            &theorem.name,
+            theorem.parameters.iter().filter_map(declared_parameter),
+        );
+        elaborate_clause_range_types(
+            &function,
+            definitions,
+            &mut theorem.requires,
+            theorem
+                .ensures
+                .iter_mut()
+                .filter_map(|ensure| match &mut ensure.ensure {
+                    Ensure::Resource(clause) => Some(clause),
+                    Ensure::Proposition(_) => None,
+                }),
+        );
+    }
+    // A resource body names the resource's parameters and the witnesses it
+    // asserts, at their declared types.
+    for resource in &mut file.resource_definitions {
+        let Some(body) = &mut resource.composite_body else {
+            continue;
         };
-        for requirement in &mut block.requires {
-            match requirement {
-                Requirement::LoadableSegment { segment } => declared(&context, &mut *segment),
-                Requirement::Resource(clause) => {
-                    for_each_clause_segment(clause, &mut |segment| declared(&context, segment))
-                }
-                Requirement::Proposition(_) => {}
+        let function = declared_parameters_function(
+            &resource.name,
+            resource
+                .parameters
+                .iter()
+                .filter_map(declared_parameter)
+                .chain(body_witnesses(body)),
+        );
+        let mut clauses = Vec::new();
+        resource_body_clauses(body, &mut clauses);
+        elaborate_clause_range_types(&function, definitions, &mut [], clauses.into_iter());
+    }
+}
+
+/// Elaborate the plain ranges of a contract's requirements, read at entry,
+/// and of the clauses `produced`, read where `result` is in scope, from
+/// `function`'s declarations.
+fn elaborate_clause_range_types<'c>(
+    function: &crate::languages::interface::ImportedFunction,
+    definitions: SpecDefinitions<'_>,
+    requires: &mut [Requirement],
+    produced: impl Iterator<Item = &'c mut ResourceClause>,
+) {
+    let elaborator = Elaborator::of_function(function, definitions);
+    let mut context = SpecElaborationContext::for_function_contract();
+    let declared = |context: &SpecElaborationContext, segment: &mut ContractSegment| {
+        let scope =
+            declared_scope::DeclaredScope::of_context(&elaborator.declarations, context, None);
+        elaborate_range_type(&elaborator, segment, &TypingEnvironment::in_scope(&scope));
+    };
+    for requirement in requires {
+        match requirement {
+            Requirement::LoadableSegment { segment } => declared(&context, segment),
+            Requirement::Resource(clause) => {
+                for_each_clause_segment(clause, &mut |segment| declared(&context, segment))
             }
+            Requirement::Proposition(_) => {}
         }
-        context.contract_result_in_scope = true;
-        for clause in &mut block.constructs {
-            for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
+    }
+    context.contract_result_in_scope = true;
+    for clause in produced {
+        for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
+    }
+}
+
+/// A declaration with parameters of these types and names, for the clauses
+/// of a definition that is no C function: a theorem or a resource body.
+fn declared_parameters_function(
+    name: &str,
+    parameters: impl Iterator<Item = crate::languages::interface::ImportedParameter>,
+) -> crate::languages::interface::ImportedFunction {
+    crate::languages::interface::ImportedFunction::external(
+        InterfaceType::Void,
+        name.to_string(),
+        parameters.collect(),
+    )
+}
+
+/// A parameter of a program type, as a declaration's parameter. A Click
+/// value (an `Integer`, an algebraic value, a resource) names no memory.
+fn declared_parameter(
+    parameter: &FunctionParameter,
+) -> Option<crate::languages::interface::ImportedParameter> {
+    let interface_type = parameter.click_type().interface_type()?;
+    Some(
+        crate::languages::interface::ImportedParameter::from_binding(
+            interface_type,
+            parameter.binding_name(),
+            parameter.struct_name().map(str::to_string),
+        ),
+    )
+}
+
+/// The pointers a resource body asserts to exist, in every match arm.
+fn body_witnesses(
+    body: &CompositeResourceBody,
+) -> Vec<crate::languages::interface::ImportedParameter> {
+    let mut witnesses = body
+        .witnesses
+        .iter()
+        .map(|witness| {
+            crate::languages::interface::ImportedParameter::from_binding(
+                witness.interface_type,
+                witness.name.as_str(),
+                None,
+            )
+        })
+        .collect::<Vec<_>>();
+    if let Some(matched) = &body.matched {
+        for arm in &matched.arms {
+            witnesses.extend(body_witnesses(&arm.body));
         }
-        for ensure in block
-            .ensures
-            .iter_mut()
-            .chain(&mut block.exceptional_ensures)
-        {
-            if let Ensure::Resource(clause) = &mut ensure.ensure {
-                for_each_clause_segment(clause, &mut |segment| declared(&context, segment));
-            }
+    }
+    witnesses
+}
+
+/// Every resource clause a resource body holds, in every match arm.
+fn resource_body_clauses<'b>(
+    body: &'b mut CompositeResourceBody,
+    clauses: &mut Vec<&'b mut ResourceClause>,
+) {
+    clauses.extend(body.contains.iter_mut());
+    if let Some(matched) = &mut body.matched {
+        for arm in &mut matched.arms {
+            resource_body_clauses(&mut arm.body, clauses);
         }
     }
 }
