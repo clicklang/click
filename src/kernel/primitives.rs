@@ -211,7 +211,9 @@ impl KernelProposition {
 mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
-pub(crate) use contracts::{InterfaceDifference, InterfacePart, PopulationEnsureMarks};
+pub(crate) use contracts::{
+    InterfaceDifference, InterfacePart, MarkedEnsure, PopulationEnsureMarks,
+};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName, layout_term_spelling,
@@ -7154,6 +7156,8 @@ pub struct FunctionContractInterface {
     /// Contract-local definitions for opaque Click predicate requirements.
     /// Both sides are instantiated at the exact function entry state.
     pub(crate) predicate_unfoldings: Vec<PredicateUnfolding>,
+    /// Which unfolding each clause was lowered from, by clause position.
+    pub(crate) predicate_unfolding_clauses: PredicateUnfoldingClauses,
     /// The function's declared `decreases` measure, when it is a pure
     /// expression rather than one int32 parameter or a structural resource.
     ///
@@ -7364,11 +7368,79 @@ impl Ord for PredicateRequirementSource {
     }
 }
 
+/// The contract clause a registered predicate unfolding was lowered from:
+/// its position in `contract_requires` or `contract_ensures`. A clause's
+/// predicate identity is this recorded provenance; a written clause whose
+/// lowered term merely equals some registered body does not take it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum PredicateClause {
+    Requirement(usize),
+    Ensure(usize),
+}
+
+/// A registered unfolding's clause, kept as lookup provenance only: like
+/// [`PredicateRequirementSource`], it does not alter the unfolding's semantic
+/// identity, so contracts that say the same thing compare equal whatever
+/// positions their clauses hold.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PredicateClauseSource(pub(super) PredicateClause);
+impl PartialEq for PredicateClauseSource {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for PredicateClauseSource {}
+impl std::hash::Hash for PredicateClauseSource {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl PartialOrd for PredicateClauseSource {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PredicateClauseSource {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct PredicateUnfolding {
     pub(super) predicate: SpecProposition,
     pub(super) body: SpecProposition,
+    pub(super) clause: PredicateClauseSource,
     pub(super) requirement_source: PredicateRequirementSource,
+}
+
+/// For each requirement and normal postcondition position, the index in
+/// `predicate_unfoldings` of the unfolding lowered from that clause. Built
+/// whenever the unfoldings are set, so selecting a clause's identity is one
+/// lookup rather than a comparison against every registered body.
+/// Like the clause it indexes, it is lookup provenance and takes no part in
+/// an interface's equality.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PredicateUnfoldingClauses {
+    requirements: Vec<Option<u32>>,
+    ensures: Vec<Option<u32>>,
+}
+impl PartialEq for PredicateUnfoldingClauses {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for PredicateUnfoldingClauses {}
+impl std::hash::Hash for PredicateUnfoldingClauses {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+impl PartialOrd for PredicateUnfoldingClauses {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PredicateUnfoldingClauses {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]

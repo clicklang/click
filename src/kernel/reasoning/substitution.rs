@@ -906,6 +906,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
         .iter()
         .map(|unfolding| PredicateUnfolding {
             requirement_source: unfolding.requirement_source.clone(),
+            clause: unfolding.clause,
             predicate: s.spec_proposition(&unfolding.predicate),
             body: s.spec_proposition(&unfolding.body),
         })
