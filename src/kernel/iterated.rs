@@ -656,10 +656,10 @@ impl IteratedStorePlan {
 /// known false; a store that makes the guard true therefore leaves `j` a hole
 /// until indexed `fold` restores the element. A store at an index whose element the
 /// fact may still hold is refused: it would silently change the fact.
-pub(crate) fn plan_iterated_guard_store(
+pub(in crate::kernel) fn plan_iterated_guard_store(
     state: &ExecutionState,
     pointer: &Address,
-    value: &ProgramValue,
+    value: &CertifiedStoreValue,
     assumptions: &PureFactContext,
 ) -> Result<IteratedStorePlan, String> {
     let resources = state.resources();
@@ -706,7 +706,7 @@ pub(crate) fn plan_iterated_guard_store(
         if value.byte_width() != iterated.guard().cell_width {
             return Err(refusal("the store does not write one whole guard cell"));
         }
-        let ProgramValue::Int32(stored) = value else {
+        let CertifiedStoreValue::Native(ProgramValue::Int32(stored)) = value else {
             return Err(refusal("the stored value is not an `int32`"));
         };
         let out_of_range = index_out_of_range(assumptions, iterated, &index);

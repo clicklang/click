@@ -104,7 +104,12 @@ fn store_guard(state: &ExecutionState, index: u32, value: u32) -> Result<Executi
     let pointer = cell(OCCUPIED, index);
     let value = int32(value);
     let assumptions = PureFactContext::new();
-    let plan = crate::kernel::plan_iterated_guard_store(state, &pointer, &value, &assumptions)?;
+    let plan = crate::kernel::plan_iterated_guard_store(
+        state,
+        &pointer,
+        &value.clone().into(),
+        &assumptions,
+    )?;
     let mut next = state
         .clone()
         .with_resource_context(plan.before_store(state.resources().clone())?);
