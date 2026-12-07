@@ -939,7 +939,6 @@ mod tests {
     fn machine_match_order_leaves_later_arm_declarations_unread() {
         use crate::kernel::{
             AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, KernelTermExport,
-            ProgramValue,
         };
 
         let work = [2u64, 256].map(|arity| {

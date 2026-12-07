@@ -220,6 +220,9 @@ pub(in crate::kernel) fn transported_scaled_index(
     wide: Option<bool>,
 ) -> AddressOffset {
     let view = value.operand_view();
+    if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
+        return offset;
+    }
     if let Some(native) = view
         .literal()
         .map(std::borrow::Cow::Owned)

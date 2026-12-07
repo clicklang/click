@@ -6189,6 +6189,7 @@ impl PureFactContext {
     /// also match the same pointer in a state whose differing cells are
     /// structurally irrelevant to that pointer; this is an assumption-free
     /// state check, not contextual frame reconstruction.
+    #[cfg(test)]
     pub(in crate::kernel) fn recorded_uint64_equals<'a>(
         &self,
         term: impl Into<MachineOperandView<'a>>,
@@ -15209,18 +15210,6 @@ impl OrderFactsByLower {
             ))
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-    }
-
-    /// The `int32` order facts whose lower end is a constant at least
-    /// `constant`.
-    pub(crate) fn constant_at_least(
-        &self,
-        constant: i64,
-    ) -> impl Iterator<Item = &StoredConditionTerm> {
-        self.constant
-            .range(constant..)
-            .flat_map(|(_, filed)| filed.iter())
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 

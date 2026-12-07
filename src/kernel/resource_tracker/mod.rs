@@ -62,7 +62,9 @@ pub(in crate::kernel) mod step_effect;
 
 use crate::kernel::memory_history::with_extended_dag_bridging;
 pub(crate) use crate::kernel::primitives::ProgramPoint;
-use crate::kernel::primitives::program_point::{ExactPointKey, PathLink, ProgramPointId};
+#[cfg(test)]
+use crate::kernel::primitives::program_point::ProgramPointId;
+use crate::kernel::primitives::program_point::{ExactPointKey, PathLink};
 use crate::kernel::primitives::*;
 use crate::kernel::{MachineCastSpelling, cast_term};
 

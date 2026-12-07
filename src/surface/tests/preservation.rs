@@ -2207,7 +2207,7 @@ fn branching_graph_preservation_expands_and_replays() {
     without_implicit_solve_for_claim(
         &crate::surface::claim_in_project(
             &project.with_entry_source(&expanded),
-            &crate::surface::ProgramInputs::Bundle((&sources).to_vec()),
+            &crate::surface::ProgramInputs::Bundle(sources.to_vec()),
             "ensures unmarked(visited, 0, n) <= old(unmarked(visited, 0, n))",
         ),
         || {

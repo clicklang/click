@@ -788,7 +788,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_connected_equality_chain_closure");
-        use crate::kernel::proof::equality_rewrite::{equality_rewrite_applies, reverse_equality};
         let Some(goal) = search_input.goal() else {
             return Ok(None);
         };

@@ -715,6 +715,7 @@ fn memories_equal_by_derivation(
         })
 }
 
+#[cfg(test)]
 fn store_values_proven_equal(
     left: &CertifiedStoreValue,
     right: &CertifiedStoreValue,

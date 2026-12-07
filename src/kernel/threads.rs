@@ -753,6 +753,7 @@ impl ThreadHandle {
             .or_else(|| assumptions.equality_graph.thread_handle_for_word(word))
     }
 
+    #[cfg(test)]
     pub(super) fn from_program_value(value: &ProgramValue) -> Option<Self> {
         let (crate::kernel::MachineIntegerType::UInt64, word) =
             value.numeric_value().written_integer_operand()?

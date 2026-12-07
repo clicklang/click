@@ -2550,9 +2550,7 @@ fn enclosing_fn(source: &str, text: &str) -> String {
         .filter_map(|line| line.trim_start().strip_prefix("fn "))
         .last()
         .unwrap_or_else(|| panic!("`{text}` is in no `fn` declaration"));
-    let end = declaration
-        .find(|c: char| c == '(' || c == '<')
-        .unwrap_or(declaration.len());
+    let end = declaration.find(['(', '<']).unwrap_or(declaration.len());
     declaration[..end].to_string()
 }
 

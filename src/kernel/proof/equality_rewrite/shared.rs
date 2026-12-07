@@ -1122,7 +1122,7 @@ mod tests {
 
     #[test]
     fn common_call_exact_rewriting_preserves_common_results_and_noops() {
-        use crate::kernel::{ProgramValue, PureFunctionArgument, SharedPureApplication};
+        use crate::kernel::{PureFunctionArgument, SharedPureApplication};
         let _session = VerificationSession::enter();
         let from = OldMachineTerm::var(Variable(995880));
         let to = OldMachineTerm::var(Variable(995881));

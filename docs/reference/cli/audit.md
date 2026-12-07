@@ -51,14 +51,15 @@ to another term (`differs`) or the other polarity of the same comparison
 and lowers in its own context; a program proof's fact at no fixed program
 state cannot be raised there and is reported as not checkable. The fact-stability headline counts lowerings
 whose term facts changed (`differs`) or among whose paths facts chose
-(`paths`), and C program reads whose outcomes facts changed, which are
+(`paths`), and C program reads whose outcomes facts changed beyond refusing
+some of the cases the read forms without them, which are
 `differs` lines at site `program read: <cause>`; `refused` lowerings are
 tracked. A lowering refused without facts whose term under facts took a
 route where facts chose part of it (a rewrite through a recorded equality,
 say) is not merely refused: it is a `differs` line at site
 `fact-chosen (<routes>): <site>`, counted as `refused but fact-chosen`. It
 then counts the failing program reads by cause: `prune` (facts
-chose among the read's cases), `definedness` (facts decided that it is
+formed a case the fact-free read does not), `definedness` (facts decided that it is
 defined), `version-alias` (facts selected the cell or version it reads),
 `value-fold` (facts replaced it by another value) and `id-only` (equal but for
 shared-term allocation ids; a shared term prints its content fingerprint). The causes are defined in

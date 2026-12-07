@@ -14595,7 +14595,7 @@ fn c_long_double_prototypes_are_unusable_and_keep_type_positions() {
 // updates as statements, including full-width unsigned wrap.
 #[test]
 fn c_scalar_updates_preserve_old_new_values_and_loop_exit_updates() {
-    use crate::kernel::{ExecutionState, FunctionOutcome, OldMachineTerm, Proposition};
+    use crate::kernel::{ExecutionState, FunctionOutcome, Proposition};
     for (source, expected) in [
         (
             "int32 run() { int32 n = 5; return n++; }",

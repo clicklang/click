@@ -2735,7 +2735,7 @@ fn scaling_assertion_rejects_a_quadratic_curve() {
 #[test]
 fn writing_region_index_upkeep_is_constant_per_region() {
     use crate::instrumentation::measure_deterministic_work;
-    use crate::kernel::{Address, OldMachineTerm, ProgramValue, SymbolicMemory, Variable};
+    use crate::kernel::{Address, OldMachineTerm, SymbolicMemory, Variable};
     let point = |index, kind| {
         ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -7876,8 +7876,8 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
 #[test]
 fn atomic_load_dependencies_ignore_other_state_cells() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, ProgramValue, Proposition, PureFactContext,
-        SymbolicMemory, Variable,
+        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, SymbolicMemory,
+        Variable,
     };
 
     let index_cell = Address::new("selected-index".into(), AddressOffset::constant(0));
@@ -12881,7 +12881,6 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
 
 #[test]
 fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow() {
-    use crate::kernel::Variable;
     use crate::kernel::model_fields::MintId;
     for size in [16usize, 64, 256, 1024] {
         let mut recorded_states = RecordedStates::new();

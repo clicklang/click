@@ -5,7 +5,7 @@ use super::borrows::{
     CompositeProjectionEvidence, StableViewTransferPlan, append_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence, plan_stable_view_transfer_with_protocol_effect,
 };
-use super::model_fields::{ModelFieldOrigin, ModelMint, algebraic_value_variable};
+use super::model_fields::{ModelMint, algebraic_value_variable};
 use super::population_authority::storage_creation::CreationEvents;
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, spec_tree_all};
@@ -3070,6 +3070,56 @@ fn selected_call_binder_application(
     ResourceCallApplication::bind(parameters, bindings, caller_state).map(Some)
 }
 
+/// The held instances a reference binding's transition moves.
+enum ReferenceBindingHolds {
+    /// An acquisition's held binders, each with the caller instance it
+    /// consumes.
+    Acquired(std::sync::Arc<[(std::sync::Arc<str>, InstanceId)]>),
+    /// What the acquisition retained on the view instance a release
+    /// consumes.
+    Released(std::sync::Arc<[(std::sync::Arc<str>, InstanceId)]>),
+}
+
+/// What a reference binding's transition retains about the caller's held
+/// instances: an acquisition names each instance bound to one of its named
+/// instance binders; a release reads what its acquisition retained on the
+/// instances it consumes. One binding lookup per binder the contract
+/// declares, and one instance lookup per consumed binder.
+fn reference_binding_holds(
+    binding: &ReferenceBindingContract,
+    interface: &FunctionContractInterface,
+    bindings: Option<&ResourceBindings>,
+    caller_state: &ExecutionState,
+) -> Option<ReferenceBindingHolds> {
+    let bindings = bindings?;
+    let consumed = interface.resource_requires().iter().filter_map(|required| {
+        crate::instrumentation::record_deterministic_work(1);
+        Some((required, bindings.instance(required.instance_identity()?)?))
+    });
+    if binding.kind().is_release() {
+        return consumed.into_iter().find_map(|(_, instance)| {
+            match caller_state
+                .resources()
+                .owned_instance(instance)?
+                .introduction()?
+                .binding
+                .as_ref()?
+            {
+                BindingProvenance::Holds(holds) => {
+                    Some(ReferenceBindingHolds::Released(holds.clone()))
+                }
+                BindingProvenance::Continues(_) => None,
+            }
+        });
+    }
+    let holds = consumed
+        .filter_map(|(required, instance)| {
+            Some((std::sync::Arc::from(required.binding_name()?), instance))
+        })
+        .collect::<Vec<_>>();
+    (!holds.is_empty()).then(|| ReferenceBindingHolds::Acquired(holds.into()))
+}
+
 /// The name a call's produced instance takes when the call continues one
 /// instance of the caller's: the callee consumes exactly one instance binder
 /// of the produced binder's shape (family and arity) and produces exactly
@@ -4360,6 +4410,14 @@ fn execute_verified_function_applications_with_suspension(
         // and are computed once. Entry arguments use entry_contract_state.
         let mut produced_argument_state: Option<ExecutionState> = None;
         let mut prepared_outputs = Vec::new();
+        let binding_holds = reference_binding.and_then(|binding| {
+            reference_binding_holds(
+                binding,
+                interface,
+                selected_bindings.as_deref(),
+                caller_state,
+            )
+        });
         for resource in interface.resource_ensures() {
             let Some(identity) = resource.instance_identity() else {
                 continue;
@@ -4474,7 +4532,25 @@ fn execute_verified_function_applications_with_suspension(
             };
             let (fields, origins) =
                 fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
-            let introduction = site.introduction();
+            let introduction = match &binding_holds {
+                Some(ReferenceBindingHolds::Acquired(holds)) => site
+                    .introduction()
+                    .with_binding(BindingProvenance::Holds(holds.clone())),
+                Some(ReferenceBindingHolds::Released(holds)) => {
+                    match resource.binding_name().and_then(|name| {
+                        holds
+                            .iter()
+                            .find(|(held, _)| held.as_ref() == name)
+                            .map(|(_, owner)| *owner)
+                    }) {
+                        Some(owner) => site
+                            .introduction()
+                            .with_binding(BindingProvenance::Continues(owner)),
+                        None => site.introduction(),
+                    }
+                }
+                None => site.introduction(),
+            };
             post_state.record_mint(Some(site.mint_id), origins);
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
@@ -23962,6 +24038,8 @@ mod population_creation_frame_tests;
 
 #[cfg(test)]
 mod provisional_ensure_obligation_tests;
+#[cfg(test)]
+mod reference_binding_holds_tests;
 
 mod call_initialization;
 #[cfg(test)]

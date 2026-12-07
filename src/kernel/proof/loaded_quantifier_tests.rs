@@ -1,8 +1,6 @@
 use super::*;
 use crate::kernel::proof::PureFactStore;
-use crate::kernel::{
-    Address, AddressOffset, LoadKind, ProgramValue, SymbolicMemory, intern_memory,
-};
+use crate::kernel::{Address, AddressOffset, LoadKind, SymbolicMemory, intern_memory};
 
 fn loaded_fact(memory: &SharedMemory, binder: Variable, shared: bool) -> Proposition {
     loaded_fact_of_format(memory, binder, shared, MachineIntegerType::Int32)
