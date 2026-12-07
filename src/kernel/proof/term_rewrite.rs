@@ -74,7 +74,7 @@ fn collect_machine_operand_carriers(
             return;
         }
     };
-    if variables.pointer_terms.is_none() && !variables.shared_machine_operands.insert(root.id()) {
+    if !variables.shared_machine_operands.insert(root.id()) {
         return;
     }
     if let Some(leaves) = shared_machine_conversion_leaves(root, || variables.visit()) {
@@ -1446,10 +1446,17 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => {
-            let (_, operand) = value
-                .written_integer_operand()
-                .expect("wide integer operand");
-            collect_machine_operand_carriers(operand, variables);
+            let (_, operand) = value.written_integer_operand().expect("integer operand");
+            if variables.pointer_terms.is_some()
+                && matches!(value, ProgramValue::Int32(_) | ProgramValue::UInt32(_))
+                && let MachineOperandView::Shared(root) = operand
+            {
+                // Each explicitly boxed value contributes its own written
+                // occurrences even if its producer is shared with another.
+                collect_numeric_carriers(std::slice::from_ref(root), variables);
+            } else {
+                collect_machine_operand_carriers(operand, variables);
+            }
         }
         ProgramValue::Pointer(pointer) => {
             for component in pointer.pointers() {

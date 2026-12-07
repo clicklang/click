@@ -3544,12 +3544,19 @@ impl CellStore {
                     let mut rest = run.clone();
                     rest.holes.insert(index);
                     if run_unchanged_by_uniform_map(&rest, &mut map) {
-                        let (pointer, value) = map(&run.slot_pointer(index), &run.value(index));
-                        rewritten.push((
-                            pointer,
-                            StoredMemoryValue::from(value).with_observed(run.is_observed()),
-                        ));
-                        result.set_run(key, Some(rest));
+                        let pointer = run.slot_pointer(index);
+                        let value = run.value(index);
+                        let (mapped_pointer, mapped_value) = map(&pointer, &value);
+                        if mapped_pointer == pointer && mapped_value == value {
+                            result.set_run(key, Some(run.clone()));
+                        } else {
+                            rewritten.push((
+                                mapped_pointer,
+                                StoredMemoryValue::from(mapped_value)
+                                    .with_observed(run.is_observed()),
+                            ));
+                            result.set_run(key, Some(rest));
+                        }
                         continue;
                     }
                 }

@@ -352,6 +352,20 @@ impl ExecutionValue {
         match (self, other) {
             (Self::Native(left), Self::Native(right)) => left == right,
             (Self::Shared(left), Self::Shared(right)) if left == right => true,
+            (Self::Shared(root), Self::Native(native))
+            | (Self::Native(native), Self::Shared(root))
+                if let Some(written) = ProgramValue::from_word32_root(root) =>
+            {
+                written == *native
+            }
+            (Self::Shared(left), Self::Shared(right))
+                if let (Some(left), Some(right)) = (
+                    ProgramValue::from_word32_root(left),
+                    ProgramValue::from_word32_root(right),
+                ) =>
+            {
+                left == right
+            }
             _ => ProgramStorageKey::for_value(self) == ProgramStorageKey::for_value(other),
         }
     }

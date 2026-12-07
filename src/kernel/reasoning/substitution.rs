@@ -84,6 +84,12 @@ trait VariableSubstitution {
                         )
                         .into();
                     }
+                    MachineIntegerType::UInt32
+                        if matches!(literal.written_bits(), (MachineIntegerType::Int32, _)) =>
+                    {
+                        return KernelTerm::written_machine_literal(format, u128::from(bits))
+                            .into();
+                    }
                     MachineIntegerType::UInt16 if u16::try_from(bits).is_ok() => {
                         return KernelTerm::written_machine_literal(format, u128::from(bits))
                             .into();
@@ -7848,6 +7854,24 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
             else {
                 unreachable!("retained wide integer")
             };
+            if matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            ) && let Some((_, _, kind)) = MachineOperandView::Shared(root).written_read_parts()
+                && LoadKind::of_type(format.program_type()) == Some(kind)
+            {
+                // A registered variable that names the read is not a written
+                // variable occurrence. Substitute only through its address.
+                if let Some(RewrittenScalarRead::Cell(cell, kind)) = substitute_read(
+                    MachineOperandView::Shared(root),
+                    from,
+                    substitution.operand(),
+                ) {
+                    return ProgramValue::from_word32_read(cell.written_read(kind))
+                        .expect("registered word32 substitution read");
+                }
+                return value.clone();
+            }
             let stored = StoredMachineTerm::from_root(root.clone()).expect("retained integer");
             let rewritten = substitution.stored_word(&stored);
             rewritten
@@ -7864,6 +7888,16 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
                     | MachineIntegerType::UInt8
                     | MachineIntegerType::Int16
                     | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&rewritten),
+                    MachineIntegerType::UInt32
+                        if let Some((MachineIntegerType::Int32, bits)) =
+                            MachineOperandView::Shared(&rewritten).written_literal_bits() =>
+                    {
+                        Some(ProgramValue::UInt32(
+                            crate::kernel::RetainedUInt32::literal(u128::from(
+                                crate::kernel::constant_u32(bits),
+                            )),
+                        ))
+                    }
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
                         ProgramValue::from_word32_root(&rewritten)
                     }
