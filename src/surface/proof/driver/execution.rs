@@ -241,17 +241,29 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
         .then_some(steps)
 }
 
-fn preservation_join_prefix(mut body: &InternalProofNode) -> bool {
+fn preservation_join_prefix(body: &InternalProofNode) -> bool {
+    if let Some(tactics) = linear_execution_tactics(body) {
+        return tactics.iter().all(|step| {
+            SourceContext::ExecutionFrontier.admits(&step.tactic)
+                && !matches!(step.tactic, ProofTactic::Loop(_) | ProofTactic::Finish)
+        });
+    }
+    preservation_fact_join_prefix(body)
+}
+
+/// A nested logical proof can rejoin without crossing a loop edge when all
+/// its tactics stay at the current frontier. Nested bodies that run C use
+/// the preservation driver, which retains individual break and continue leaves.
+fn preservation_fact_join_prefix(mut body: &InternalProofNode) -> bool {
     loop {
         body = match body {
             InternalProofNode::Done => return true,
             InternalProofNode::Linear {
                 tactics,
                 continuation,
-            } if tactics.iter().all(|step| {
-                SourceContext::ExecutionFrontier.admits(&step.tactic)
-                    && !matches!(step.tactic, ProofTactic::Loop(_) | ProofTactic::Finish)
-            }) =>
+            } if tactics
+                .iter()
+                .all(|step| bridges_without_executing(&step.tactic)) =>
             {
                 continuation
             }
@@ -266,12 +278,14 @@ fn preservation_join_prefix(mut body: &InternalProofNode) -> bool {
                 else_branch,
                 continuation,
                 ..
-            } if preservation_join_prefix(then_branch) && preservation_join_prefix(else_branch) => {
+            } if preservation_fact_join_prefix(then_branch)
+                && preservation_fact_join_prefix(else_branch) =>
+            {
                 continuation
             }
             InternalProofNode::Match {
                 arms, continuation, ..
-            } if arms.iter().all(preservation_join_prefix) => continuation,
+            } if arms.iter().all(preservation_fact_join_prefix) => continuation,
             _ => return false,
         };
     }
