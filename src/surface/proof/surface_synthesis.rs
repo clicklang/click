@@ -10969,9 +10969,10 @@ fn typed_load_expression(pointer: ProgramExpression, value_type: ProgramType) ->
     }
 }
 
-/// Recover source syntax for an opaque pointer value read from an owned
-/// aggregate field. Offset-based synthesis cannot name its distinct block.
-/// This is a candidate spelling; callers must re-lower it to the exact fact.
+/// The field of an aggregate local that `address` reads, spelled
+/// `local.field`. Offset-based synthesis cannot name the local's distinct
+/// block: its owner is the block's retained binding and its field the one the
+/// local's declared layout places at that offset.
 fn synthesize_owned_field_at_address(
     address: &Address,
     value_type: ProgramType,
@@ -10979,7 +10980,9 @@ fn synthesize_owned_field_at_address(
 ) -> Option<SyntaxTerm> {
     let name: crate::kernel::BindingName = match &address.base {
         AddressBase::AutomaticLocal { binding, .. } => binding.clone().into(),
-        AddressBase::Concrete(block) => block.strip_prefix("local:")?.rsplit(':').next()?.into(),
+        block @ AddressBase::Concrete(_) => {
+            crate::kernel::SymbolicMemory::named_local_binding(block)?
+        }
         _ => return None,
     };
     let slot = state.locals().aggregate_object_pointer(&name)?;
@@ -11046,7 +11049,9 @@ fn synthesize_owned_pointer_field(pointer: &Address, state: &ExecutionState) -> 
     let address = pointer_read_address_in_state(pointer, state)?;
     let name: crate::kernel::BindingName = match &address.base {
         AddressBase::AutomaticLocal { binding, .. } => binding.clone().into(),
-        AddressBase::Concrete(block) => block.strip_prefix("local:")?.rsplit(':').next()?.into(),
+        block @ AddressBase::Concrete(_) => {
+            crate::kernel::SymbolicMemory::named_local_binding(block)?
+        }
         _ => return None,
     };
     let slot = state.locals().aggregate_object_pointer(&name)?;
