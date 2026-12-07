@@ -1382,6 +1382,19 @@ impl SharedMachineIntegerTerm {
         Self::with_exact_word(identity, value)
     }
 
+    /// Use the same structural index key as a native arithmetic import
+    /// without reconstructing the written word at the boundary.
+    pub(in crate::kernel) fn plain_arithmetic_index(
+        ty: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        let term = KernelTermImport::default().plain_index_operator(ty, root)?;
+        Self::from_shared(ty, term)
+    }
+
     fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),

@@ -2578,6 +2578,11 @@ fn bounded_uint64_indices<'a>(
             if let Some(variable) = lower.variable() {
                 return Some(BoundedIndexKey::Variable(*variable));
             }
+            if let Some(index) =
+                SharedMachineIntegerTerm::plain_arithmetic_index(MachineIntegerType::Int64, lower)
+            {
+                return Some(BoundedIndexKey::Term(index));
+            }
             let lower = lower.written_predicate_operand();
             Some(if let Some(variable) = lower.written_variable() {
                 BoundedIndexKey::Variable(*variable)
@@ -9588,6 +9593,42 @@ mod tests {
                 assert!(keys.contains(&expected));
             }
         }
+    }
+
+    #[test]
+    fn bounded_uint64_index_keeps_plain_compound_key_cold() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(989_103),
+        );
+        let add = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [variable, KernelTerm::machine_word(format, 6)],
+        );
+        let index = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, add);
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [index, KernelTerm::machine_word(format, 7)],
+        );
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let keys = bounded_uint64_indices(std::iter::once((&bound, &true)));
+        let mut keys = keys.iter();
+        let Some(BoundedIndexKey::Term(key)) = keys.next() else {
+            panic!("compound bound key");
+        };
+        assert!(keys.next().is_none());
+        assert!(key.retained_written_operand().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
+
+        let (_, _, [lower, _]) = bound.written_comparison_operands().unwrap();
+        let expected = SharedMachineIntegerTerm::index(MachineIntegerType::Int64, lower.clone());
+        assert_eq!(key, &expected);
     }
 
     #[test]
