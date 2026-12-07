@@ -1767,6 +1767,10 @@ id = "cli.audit.--max-sites"
 path = "reference/cli/audit.md#options-and-defaults"
 
 [[item]]
+id = "cli.audit.--jobs"
+path = "reference/cli/audit.md#options-and-defaults"
+
+[[item]]
 id = "cli.audit.--help"
 path = "reference/cli/audit.md#options-and-defaults"
 

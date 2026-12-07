@@ -2118,6 +2118,17 @@ and a claim named by label once a second file holds it or the run ends. The
 resulting certified function environment stays alive while the audit handles
 that file, and `CLAIM [i/N]` counts the claims selected in it.
 
+With `--keep-going` and no `--max-sites`, sources are audited in parallel:
+one job per core, as long as the memory available at the start holds about
+3 GiB per job, or `--jobs N`. Each source's rows are printed together when it
+finishes, followed by `DONE [c/M] FILE (elapsed)`. Verdicts and deterministic
+work units do not depend on the job count, since each source's session,
+expansions, and replays run on their own threads with their own kernel
+tables. When the run bound stops a parallel run, it resumes at the earliest
+source that did not finish, so later sources that did finish are audited
+again. A run without `--keep-going`, or with `--max-sites`, audits one source
+at a time, so it stops at the first failure or cap in path order.
+
 Each selected claim is audited as a batch:
 
 1. **Expansion** captures the whole claim when all sites are selected, or
