@@ -6367,7 +6367,6 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             spec_definitions,
             parsed_function.global_declarations(),
         )
-        .map_err(ClickError::new)
     };
     for (index, requirement) in function_block.requires().iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
