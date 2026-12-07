@@ -1677,11 +1677,7 @@ mod tests {
             panic!("symbolic writer must wrap the retained UInt64 directly");
         };
         assert_eq!(payload, &retained);
-        let (format, operand) = value.into_written_integer().ok().unwrap();
-        assert_eq!(format, MachineIntegerType::UInt64);
-        let crate::kernel::execution_value::OwnedIntegerOperand::Retained(stored) = operand else {
-            panic!("the writer must hand the descriptor through extraction");
-        };
+        let stored = value.into_written_integer().ok().unwrap();
         assert_eq!(stored.format(), MachineIntegerType::UInt64);
         assert!(!stored.has_written_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -5135,8 +5131,6 @@ mod checked_uint64_constructor_tests {
 
     #[test]
     fn checked_owned_rewrap_preserves_the_registered_selection_and_refuses_cold_reads() {
-        use crate::kernel::execution_value::OwnedIntegerOperand;
-
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let point = ExecutionState::new()
@@ -5151,10 +5145,7 @@ mod checked_uint64_constructor_tests {
         let root = legacy.operand_root().clone();
         let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
         let exports = KernelTermExport::machine_export_count();
-        let admitted = OwnedIntegerOperand::from(stored)
-            .into_checked_uint64(format)
-            .ok()
-            .unwrap();
+        let admitted = RetainedUInt64::from_stored(&stored).unwrap();
         assert_eq!(root, *admitted.operand_root());
         assert_eq!(legacy, admitted);
         assert_eq!(legacy.cmp(&admitted), std::cmp::Ordering::Equal);
@@ -5172,14 +5163,10 @@ mod checked_uint64_constructor_tests {
 
         let cold = KernelTerm::scalar_read_descriptor(format, &point, &address, kind).unwrap();
         let cold_input = StoredMachineTerm::from_root(cold.clone()).unwrap();
-        for carrier in [format, MachineIntegerType::Int64] {
-            let Err(OwnedIntegerOperand::Retained(returned)) =
-                OwnedIntegerOperand::from(cold_input.clone()).into_checked_uint64(carrier)
-            else {
-                panic!("a cold descriptor lacks an existing registered word")
-            };
-            assert_eq!(returned.root(), Some(&cold));
-        }
+        assert!(RetainedUInt64::from_stored(&cold_input).is_none());
+        assert_eq!(cold_input.root(), Some(&cold));
+        let signed = StoredMachineTerm::from_written_read(MachineIntegerType::Int64, read);
+        assert!(RetainedUInt64::from_stored(&signed).is_none());
         assert!(!cold.has_cached_native_argument());
         assert!(
             matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(_, output)) if output.get().is_none())

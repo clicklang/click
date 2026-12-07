@@ -366,9 +366,7 @@ pub(super) fn fixed_memory_bound(expression: &ProgramExpression) -> Option<Progr
     };
     let (format, word) = value.value().written_machine()?;
     if format == MachineIntegerType::UInt64 {
-        use crate::kernel::{
-            MachineOperandView, StoredMachineTerm, execution_value::OwnedIntegerOperand,
-        };
+        use crate::kernel::{MachineOperandView, RetainedUInt64, StoredMachineTerm};
 
         if !matches!(
             word.written_literal_bits()?,
@@ -376,15 +374,13 @@ pub(super) fn fixed_memory_bound(expression: &ProgramExpression) -> Option<Progr
         ) {
             return None;
         }
-        let owned = match word {
-            MachineOperandView::Old(word) => OwnedIntegerOperand::from(word.clone()),
+        let retained = match word {
+            MachineOperandView::Old(word) => RetainedUInt64::from_exact_word(word.clone()),
             MachineOperandView::Shared(root) => {
-                OwnedIntegerOperand::from(StoredMachineTerm::from_root(root.clone())?)
+                RetainedUInt64::from_stored(&StoredMachineTerm::from_root(root.clone())?)
             }
         };
-        return Some(ProgramValue::UInt64(
-            owned.into_checked_uint64(format).ok()?,
-        ));
+        return retained.map(ProgramValue::UInt64);
     }
     let word = word.written_input_view();
     let (written, _) = word.written_literal_bits()?;
