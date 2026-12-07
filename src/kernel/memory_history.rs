@@ -4,7 +4,7 @@ use super::resource_tracker::cell_source::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{ExecutionFactSource, ExecutionValue, StoredMemoryValue};
+use crate::kernel::{ExecutionFactSource, ExecutionValue, RetainedProgramValue, StoredMemoryValue};
 
 use std::collections::BTreeSet;
 use std::hash::Hash;
@@ -6031,6 +6031,27 @@ fn transport_framed_atomic_pointer(
             _ => return None,
         }
     } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
+        && let Some((MachineIntegerType::UInt64, read)) = application
+            .integer_address_operand()
+            .and_then(RetainedProgramValue::written_machine_read)
+    {
+        let (point, source, kind) = read.written_read_parts();
+        let (target, unchanged) =
+            framed_atomic_read_target(point, source, kind, after, assumptions, |target| {
+                checked_atomic_load_equality(
+                    &read.clone().into_word(),
+                    &target.written_scalar(kind),
+                )
+            })?;
+        let read = if unchanged {
+            target.written_read(kind)
+        } else {
+            read.clone()
+        };
+        Address::from_registered_word_address(RetainedUInt64::from_read(read).ok()?)
+            .base
+            .clone()
+    } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
         && let Some(bits) = application.integer_address_bits()
     {
         // Numeric pointer reconstruction is a pure function of its complete
@@ -6094,6 +6115,53 @@ use shared_index_transport::{
     normalize_exact_index, transport_framed_index, transported_scaled_index,
 };
 
+fn framed_atomic_read_target(
+    memory: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+    after: &ProgramPoint,
+    assumptions: Option<(&PureFactContext, bool)>,
+    checked_equality: impl FnOnce(&crate::kernel::KernelMemoryRead) -> bool,
+) -> Option<(crate::kernel::KernelMemoryRead, bool)> {
+    if crate::kernel::assumptions::reasoning_interrupted() {
+        return None;
+    }
+    let target = pointer.with_offset(transport_framed_atomic_pointer_offset(
+        &pointer.offset,
+        after,
+        assumptions,
+    )?);
+    let cell = crate::kernel::KernelMemoryRead::at(
+        after
+            .point_for_read(&target, kind)
+            .unwrap_or_else(|| after.clone().for_exact_read()),
+        &target,
+    );
+    let unchanged = memories_match_for_pointer_load(
+        memory.seen_memory().memory(),
+        after.seen_memory().memory(),
+        pointer,
+    ) || memory_materializes_atomic_load(
+        after.seen_memory().memory(),
+        memory.seen_memory().memory(),
+        pointer,
+        kind,
+    ) || assumptions.is_some_and(|(facts, direct)| {
+        if direct {
+            memory_load_is_directly_unchanged(
+                memory.seen_memory().memory(),
+                after.seen_memory().memory(),
+                pointer,
+                crate::kernel::load_term_access_width_at(memory, pointer, kind),
+                facts,
+            )
+        } else {
+            checked_equality(&cell)
+        }
+    });
+    Some((cell, unchanged))
+}
+
 fn transport_framed_atomic_bitvector(
     term: &OldMachineTerm,
     after: &ProgramPoint,
@@ -6104,39 +6172,10 @@ fn transport_framed_atomic_bitvector(
     }
     if let Some((memory, pointer, kind)) = crate::kernel::MachineOperandView::Old(term).read_point()
     {
-        let target = pointer.with_offset(transport_framed_atomic_pointer_offset(
-            &pointer.offset,
-            after,
-            assumptions,
-        )?);
-        let cell = crate::kernel::KernelMemoryRead::at(
-            after
-                .point_for_read(&target, kind)
-                .unwrap_or_else(|| after.clone().for_exact_read()),
-            &target,
-        );
-        let unchanged = memories_match_for_pointer_load(
-            memory.seen_memory().memory(),
-            after.seen_memory().memory(),
-            pointer,
-        ) || memory_materializes_atomic_load(
-            after.seen_memory().memory(),
-            memory.seen_memory().memory(),
-            pointer,
-            kind,
-        ) || assumptions.is_some_and(|(facts, direct)| {
-            if direct {
-                memory_load_is_directly_unchanged(
-                    memory.seen_memory().memory(),
-                    after.seen_memory().memory(),
-                    pointer,
-                    crate::kernel::load_term_access_width_at(memory, pointer, kind),
-                    facts,
-                )
-            } else {
-                checked_atomic_load_equality(term, &cell.written_scalar(kind))
-            }
-        });
+        let (cell, unchanged) =
+            framed_atomic_read_target(memory, pointer, kind, after, assumptions, |target| {
+                checked_atomic_load_equality(term, &target.written_scalar(kind))
+            })?;
         return Some(if unchanged {
             cell.written_scalar(kind)
         } else {
@@ -6845,17 +6884,40 @@ mod opaque_pointer_frame_tests {
         let unregistered = capture_load_variable_registry();
         let kind = LoadKind::Bits64;
         let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell).written_read(kind);
-        let address = Address::from_integer_address(read.clone().into_word())
-            .expect("a registered load is an address word");
+        let address = Address::from_registered_word_address(
+            RetainedUInt64::from_read(read.clone()).expect("a registered load is an address word"),
+        );
+        let AddressBase::PureFunctionApplication(source) = &address.base else {
+            panic!("expected reconstructed address");
+        };
+        let source = source
+            .integer_address_operand()
+            .expect("reconstructed word");
+        assert!(!source.has_written_machine_output());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
         let transported = transport_framed_atomic_pointer(&address, &point, None)
             .expect("the observed cell is unchanged");
-        let bits = transported
-            .integer_address_bits()
-            .expect("reconstructed word");
-        let (_, selected_cell, selected_kind) = MachineOperandView::Old(bits)
-            .written_read_parts()
+        let AddressBase::PureFunctionApplication(operand) = &transported.base else {
+            panic!("expected reconstructed address");
+        };
+        let operand = operand.integer_address_operand().expect("transported word");
+        let (format, selected) = operand
+            .written_machine_read()
             .expect("transport preserves the read");
+        let (selected_point, selected_cell, selected_kind) = selected.written_read_parts();
+        assert_eq!(format, MachineIntegerType::UInt64);
+        let expected_point = point
+            .point_for_read(&cell, kind)
+            .unwrap_or_else(|| point.clone());
+        assert!(selected_point.written_read_key() == expected_point.written_read_key());
         assert_eq!((selected_cell, selected_kind), (&cell, kind));
+        assert_eq!(selected.identity(), read.identity());
+        assert!(!source.has_written_machine_output());
+        assert!(!operand.has_written_machine_output());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
 
         let changed = state.clone().with_memory(
             state
