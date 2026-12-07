@@ -5082,14 +5082,28 @@ fn rewritten_constructor_payload_expands_to_known() {
     }
 }
 
+/// Swaps each case's result in its `== result by` claim. The expanded proof
+/// reduces the match on its constructor scrutinee without a `rewrite`, so
+/// the swapped result is refused at `close()`.
 fn assert_constructor_matches_expand_to_known(fixture: &str, cases: &[(&str, &str, &str)]) {
-    assert_constructor_case_expansions(fixture, cases, |result| format!("== {result} by"));
+    assert_constructor_case_expansions(
+        fixture,
+        cases,
+        |result| format!("== {result} by"),
+        "could not establish",
+    );
 }
+
+/// A swapped scrutinee constructor is refused at the expansion's
+/// `rewrite` of the scrutinee to that constructor.
+const SCRUTINEE_REWRITE_REFUSAL: &str =
+    "`rewrite` requires its equality to be an exact available fact";
 
 fn assert_constructor_case_expansions(
     fixture: &str,
     cases: &[(&str, &str, &str)],
     replacement: impl Fn(&str) -> String,
+    refusal: &str,
 ) {
     let (source, _) = mdtest_sources(fixture);
     for &(clause, result, wrong_result) in cases {
@@ -5115,12 +5129,7 @@ fn assert_constructor_case_expansions(
         let mut wrong = expanded.clone();
         wrong.replace_range(start..end, &wrong_proof);
         let error = verify_c_sources(&wrong, &[]).unwrap_err().report();
-        // The expansion rewrites the scrutinee to its constructor before
-        // closing, so the swapped value is refused at that `rewrite`.
-        assert!(
-            error.contains("`rewrite` requires its equality to be an exact available fact"),
-            "{error}"
-        );
+        assert!(error.contains(refusal), "{error}");
     }
 }
 
@@ -5382,6 +5391,7 @@ fn two_constructor_match_results_expand_to_known() {
             ),
         ],
         str::to_owned,
+        SCRUTINEE_REWRITE_REFUSAL,
     );
 }
 
@@ -5444,6 +5454,7 @@ fn constructor_matches_with_bound_guards_expand_to_known() {
             ),
         ],
         str::to_owned,
+        SCRUTINEE_REWRITE_REFUSAL,
     );
 }
 
@@ -32086,7 +32097,10 @@ fn row_pointer_declaration_keeps_later_local_ordinals() {
 #[ignore = "nightly: saved-memory and member-address expansion with cold replay"]
 fn specification_member_addresses_expand_and_recheck() {
     for (fixture, claim) in [
-        ("saved_memory_field_address_keeps_state", "mark before;"),
+        (
+            "saved_memory_field_address_keeps_state",
+            "requires separate(memory(r->ptr->value), memory(q->value));\n} ‸by",
+        ),
         ("struct_field_address", "ensures result == 7;"),
         (
             "struct_scalar_array_element_address",

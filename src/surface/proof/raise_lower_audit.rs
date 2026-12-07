@@ -1369,10 +1369,8 @@ int32 short_sum(int32 seed) {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
         let lines = round_trip_reasons(
-            "byte_representation_partial_memset_fresh_cell_uninitialized.md",
-            include_str!(
-                "../../../mdtests/byte_representation_partial_memset_fresh_cell_uninitialized.md"
-            ),
+            "memcpy_const_char_source.md",
+            include_str!("../../../mdtests/memcpy_const_char_source.md"),
         );
         let unlowered = lines
             .iter()
@@ -1390,16 +1388,17 @@ int32 short_sum(int32 seed) {
         );
     }
 
-    /// A fact the raiser produces no Surface form for, and no route noted a
-    /// reason for, records the innermost term it failed on: here a machine
-    /// variable that execution minted and no source construct names.
+    /// Every unraised fact records a reason. One that no route noted a
+    /// reason for records the innermost term it failed on: here an
+    /// algebraic value from an earlier loop pass that no source construct
+    /// names.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
         let lines = round_trip_reasons(
-            "an_empty_population_counts_no_member.md",
-            include_str!("../../../mdtests/an_empty_population_counts_no_member.md"),
+            "do_while_returns_rebound_resources.md",
+            include_str!("../../../mdtests/do_while_returns_rebound_resources.md"),
         );
         let unraised = lines
             .iter()
@@ -1407,9 +1406,13 @@ int32 short_sum(int32 seed) {
             .collect::<Vec<_>>();
         assert!(!unraised.is_empty(), "{lines:#?}");
         assert!(
-            unraised.iter().all(|(_, _, reasons)| reasons
+            unraised.iter().all(|(_, _, reasons)| !reasons.is_empty()),
+            "{unraised:#?}"
+        );
+        assert!(
+            unraised.iter().any(|(_, _, reasons)| reasons
                 .split("; ")
-                .any(|reason| reason == "unspelled: machine Variable")),
+                .any(|reason| reason == "unspelled: algebraic AlgebraicTerm")),
             "{unraised:#?}"
         );
     }
@@ -1979,8 +1982,7 @@ int32 keep(int32* p) {
 
     /// A C++ class template's member sits at its layout's symbolic offset,
     /// `this + offsetof(L, second)`, which has no number. It raises as the
-    /// member's address, `&this->second`, which the parser lowers back to
-    /// that offset.
+    /// member, `this->second`, which the parser lowers back to that offset.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
@@ -2006,8 +2008,7 @@ int32 keep(int32* p) {
         assert!(
             lines
                 .iter()
-                .any(|(outcome, raised)| outcome == "same"
-                    && raised.contains("load<T>(&this->second)")),
+                .any(|(outcome, raised)| outcome == "same" && raised.contains("this->second")),
             "{lines:#?}"
         );
         assert!(
@@ -3068,7 +3069,7 @@ pass
 
     /// A resource fact over a declared composite raises as the composite's
     /// name applied to its arguments, a local's storage as `&pool`:
-    /// `contains(slot(&pool, p), p[0])`.
+    /// `contains(slot(&pool, p), memory(p[0]))`.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -3077,7 +3078,7 @@ pass
             "authority_wildcard_create_private_body.md",
             include_str!("../../../mdtests/authority_wildcard_create_private_body.md"),
         );
-        let fact = "contains(slot(&pool, p), p[0])";
+        let fact = "contains(slot(&pool, p), memory(p[0]))";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
@@ -3114,10 +3115,14 @@ pass
             })
         };
         // The unfolded viewability round-trips, and so does the hidden
-        // record's value: it is the contract's entry model, so both the
-        // diagnostic and the raiser spell it `old(pair(p).first.v)`.
+        // record's value. Both are the contract's entry state: the
+        // diagnostic spells them `at(function.entry, viewable(..))` and
+        // `old(pair(p).first.v)`.
         assert!(
-            unfold("same", "viewable((p as (uint8 *))[0..8])"),
+            unfold(
+                "same",
+                "at(function.entry, viewable((p as (uint8 *))[0..8]))"
+            ),
             "{lines:#?}"
         );
         assert!(unfold("same", "old(pair(p).first.v) >= 0"), "{lines:#?}");
