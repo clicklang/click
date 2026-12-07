@@ -201,10 +201,21 @@ impl TypeScope for DeclaredScope<'_> {
         let resolved = self.program_name(name)?;
         // As a C name is read: declared where the clause is written, or a
         // local of the recorded state an enclosing `at` reads.
-        let declared = self
+        let Some(declared) = self
             .declarations
             .c_variable_type(resolved.clone())
-            .or_else(|| self.point_local_type(resolved.named()?))?;
+            .or_else(|| self.point_local_type(resolved.named()?))
+        else {
+            // A Click binder with no C declaration, such as the index of a
+            // range fold lowered from its Syntax form, has the type its
+            // value carries, as a generated binder does.
+            return match resolved.named() {
+                Some(spelling) if !self.declarations.declares_c_object(spelling) => {
+                    self.values.get(name).and_then(spec_expression_click_type)
+                }
+                _ => None,
+            };
+        };
         let struct_name = self.declared_struct_of(name, resolved.clone());
         if declared.is_pointer() {
             let interface_type = generics::interface_type_from_program_type(declared);
