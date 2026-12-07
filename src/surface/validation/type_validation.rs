@@ -3251,6 +3251,7 @@ fn validate_resource_subject_expression_types(
             validate_resource_subject_expression_types(right, variables, click_functions, context)
         }
         ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => Ok(()),
@@ -5791,6 +5792,7 @@ fn validate_resource_subject_calls(
             validate_resource_subject_calls(right, click_functions, context)
         }
         ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => Ok(()),

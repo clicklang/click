@@ -9838,6 +9838,9 @@ impl AnnotationLowerer<'_> {
                 self.lower_resource_instance(name, *identity, at.as_ref(), environment)
             }
             ResourceSubject::Footprint(region) => self.lower_resource_footprint(region),
+            ResourceSubject::ParameterObject { region, name } => {
+                self.lower_region_parameter_memory(region, name, environment)
+            }
             ResourceSubject::Parameter { index, .. } => Ok(SpecResource::Value(
                 crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
             )),
@@ -10038,6 +10041,37 @@ impl AnnotationLowerer<'_> {
             &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(object)),
             environment,
         )
+    }
+
+    /// `memory(R.parameter(name))`: the object's whole storage, one element
+    /// of the object's size at its address, as the call's allocation of it
+    /// holds it.
+    pub(super) fn lower_region_parameter_memory(
+        &mut self,
+        region: &CodeRegionRef,
+        name: &str,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecResource, String> {
+        let retained_states = self.retained_states.ok_or_else(|| {
+            format!(
+                "`memory({}.parameter({name}))` names a call of a function body being executed",
+                diagnostics::describe_code_region_ref(region)
+            )
+        })?;
+        let (_, layout) = retained_states.region_parameter(region, name)?;
+        let crate::kernel::LayoutSize::Bytes(element_width) = layout.size() else {
+            return Err(format!(
+                "`{}.parameter({name})` has a symbolic size, so its memory has no constant extent",
+                diagnostics::describe_code_region_ref(region)
+            ));
+        };
+        let base = self.lower_region_parameter_object(region, name, environment)?;
+        Ok(saved_memory_resource(
+            base,
+            SpecExpression::int32_literal(0),
+            Some(SpecExpression::int32_literal(1)),
+            element_width,
+        ))
     }
 
     /// `R.parameter(name).field[i]`: a field (and element) of the object the

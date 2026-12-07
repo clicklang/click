@@ -597,6 +597,11 @@ pub(crate) enum SurfaceResource {
         at: Option<super::ProgramPointSelector>,
     },
     Footprint(super::CodeRegionRef),
+    /// The whole by-value parameter object `name` of the call at `region`.
+    ParameterObject {
+        region: super::CodeRegionRef,
+        name: String,
+    },
     Parameter {
         name: String,
         index: usize,

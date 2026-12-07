@@ -2380,6 +2380,12 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
         ResourceSubject::Footprint(region) => {
             format!("{}.footprint", describe_code_region_ref(region))
         }
+        ResourceSubject::ParameterObject { region, name } => {
+            format!(
+                "memory({}.parameter({name}))",
+                describe_code_region_ref(region)
+            )
+        }
         ResourceSubject::Instance {
             name,
             at: Some(selector),

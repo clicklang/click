@@ -2542,6 +2542,13 @@ pub enum ResourceSubject {
         at: Option<ProgramPointSelector>,
     },
     Footprint(CodeRegionRef),
+    /// `memory(R.parameter(name))`: the whole object the call at `R`
+    /// receives as its by-value aggregate parameter `name`, from its
+    /// allocation until the call returns.
+    ParameterObject {
+        region: CodeRegionRef,
+        name: String,
+    },
     Parameter {
         name: String,
         index: usize,
@@ -3300,7 +3307,7 @@ fn collect_current_resource_subject_variables(
             collect_current_resource_subject_variables(left, names);
             collect_current_resource_subject_variables(right, names);
         }
-        ResourceSubject::Footprint(_) => {}
+        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {}
         ResourceSubject::Parameter { name, .. } | ResourceSubject::Instance { name, .. } => {
             names.insert(name.clone());
         }
