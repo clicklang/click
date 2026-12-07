@@ -12,6 +12,7 @@ impl KernelFloatType {
 
     /// Evaluate closed scalar inputs at their written width and otherwise retain
     /// the exact operand producers in a Boolean root.
+    #[cfg(test)]
     pub(crate) fn comparison(
         self,
         left: OldMachineTerm,
@@ -19,7 +20,7 @@ impl KernelFloatType {
         operator: ComparisonOperator,
     ) -> StoredConditionTerm {
         let root = FloatOperandView::Native(self, &left)
-            .evaluated_comparison(operator, FloatOperandView::Native(self, &right))
+            .program_comparison(operator, FloatOperandView::Native(self, &right))
             .expect("both comparison operands have the selected format");
         StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
     }
@@ -283,12 +284,30 @@ impl FloatOperandView<'_> {
         operator: ComparisonOperator,
         right: Self,
     ) -> Option<KernelTerm> {
+        self.comparison_with_bits(operator, right, Self::evaluated_bits)
+    }
+
+    /// Executable comparisons can read the selected arm of a closed conditional.
+    pub(in crate::kernel) fn program_comparison(
+        self,
+        operator: ComparisonOperator,
+        right: Self,
+    ) -> Option<KernelTerm> {
+        self.comparison_with_bits(operator, right, Self::constant_bits)
+    }
+
+    fn comparison_with_bits(
+        self,
+        operator: ComparisonOperator,
+        right: Self,
+        bits: impl Fn(Self) -> Option<u64>,
+    ) -> Option<KernelTerm> {
         let format = self.format();
         if right.format() != format {
             return None;
         }
-        if let Some(left) = self.evaluated_bits()
-            && let Some(right) = right.evaluated_bits()
+        if let Some(left) = bits(self)
+            && let Some(right) = bits(right)
         {
             return Some(KernelTerm::boolean_literal(
                 format.compare_bits(left, right, operator),
