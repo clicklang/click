@@ -374,36 +374,32 @@ mod tests {
             AddressBase::Concrete("cold-framed-index".into()),
             AddressOffset::constant(0),
         );
+        let word = |bits| crate::kernel::int32(OldMachineTerm::constant(bits));
         let before = SymbolicMemory::new()
             .with_block("cold-framed-index", 16)
-            .store(pointer.clone(), ProgramValue::int32_literal(7));
-        let disjoint = before
-            .clone()
-            .store(pointer.offset_by_bytes(8), ProgramValue::int32_literal(9));
-        let changed = before
-            .clone()
-            .store(pointer.clone(), ProgramValue::int32_literal(9));
-        let point = ProgramPoint::of_memory(&before).for_exact_read();
+            .store(pointer.clone(), word(7));
+        let disjoint = before.clone().store(pointer.offset_by_bytes(8), word(9));
+        let changed = before.clone().store(pointer.clone(), word(9));
+        let point = ProgramPoint::starting_at(&before).for_exact_read();
         let kind = LoadKind::Int32;
         let format = MachineIntegerType::Int32;
         let root = KernelTerm::scalar_read_descriptor(format, &point, &pointer, kind).unwrap();
         let input = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
         let exports = KernelTermExport::machine_export_count();
-        let outcomes = [&disjoint, &changed].map(|after| {
-            transport_framed_index(&input, &ProgramPoint::of_memory(after), None).unwrap()
-        });
+        let targets = [&disjoint, &changed].map(ProgramPoint::starting_at);
+        let outcomes = targets
+            .each_ref()
+            .map(|after| transport_framed_index(&input, after, None).unwrap());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(outcomes[1], input);
-        for (output, after) in outcomes.into_iter().zip([&disjoint, &changed]) {
+        for (output, after) in outcomes.into_iter().zip(targets) {
             let mapped = output.shared_operand().unwrap();
             assert!(!mapped.has_cached_machine_leaf());
             let (actual_point, actual_address, actual_kind) =
                 output.operand_view().written_read_parts().unwrap();
             let native = KernelMemoryRead::at(point.clone(), &pointer).written_scalar(kind);
-            let expected =
-                transport_framed_atomic_bitvector(&native, &ProgramPoint::of_memory(after), None)
-                    .unwrap();
+            let expected = transport_framed_atomic_bitvector(&native, &after, None).unwrap();
             let (expected_point, expected_address, expected_kind) =
                 MachineOperandView::Old(&expected)
                     .written_read_parts()
