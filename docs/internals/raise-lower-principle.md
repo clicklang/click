@@ -632,6 +632,9 @@ Lowering never folds a comparison of two literals.
   states (`design/pointer-subobject-bounds.md`, Phase B). A `AddressEqual`
   between two pointer values of different provenance has no Surface form yet:
   `p == q` lowers to `PointerEqual` for them, and the round trip refuses.
+- An Integer comparison that lowering spells as a native comparison
+  (`to_integer(u) > 126` at `uint8`) keeps its written orientation: it lowers
+  to `u > 126`, the term `u > 126` lowers to, not to `126 < u`.
 - A comparison of two `bool` literals, `true == false`, retains a
   `BoolEqual` of the two constants.
 - A comparison of same-width floating-point literals retains its operator,
