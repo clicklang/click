@@ -1302,6 +1302,18 @@ impl StoredMachineTerm {
     pub(crate) fn new(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         Self(RetainedProgramValue::from_machine_word(ty, value))
     }
+    pub(super) fn from_retained_value(value: &RetainedProgramValue) -> Option<Self> {
+        MachineIntegerType::from_program_type(value.program_type())?;
+        if value.is_pointer_integer()
+            || value
+                .root()
+                .is_some_and(|root| ExecutionValue::Shared(root.clone()).is_pointer_integer())
+        {
+            return None;
+        }
+        Some(Self(value.clone()))
+    }
+
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
             ExecutionValue::Shared(root) => Self::from_root(root),
@@ -4963,10 +4975,9 @@ mod checked_uint64_constructor_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let resource = ResourceFact::own_heap_allocation(base.clone(), &size);
-        let (actual_base, actual_word) = resource.allocation().expect("wide allocation");
-        assert_eq!(actual_base, &base);
-        assert_eq!(actual_word.as_ref(), &word);
-        let (_, round_trip) = resource.allocation_size().unwrap();
+        let (actual_base, round_trip) = resource.allocation_size().expect("wide allocation");
+        assert_eq!(actual_base.address(), &base);
+        assert_eq!(round_trip, size);
         assert_eq!(round_trip.token_value(), Some(ProgramValue::UInt64(token)));
     }
 

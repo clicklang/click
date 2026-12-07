@@ -419,7 +419,7 @@ impl FreshAllocationReturn {
         let base = fact
             .memory_own_range()
             .map(MemoryRange::base)
-            .or_else(|| fact.allocation().map(|(base, _)| base))?;
+            .or_else(|| fact.allocation_size().map(|(base, _)| base.address()))?;
         let AddressBase::Heap(allocation) = base.base else {
             return None;
         };

@@ -1257,7 +1257,7 @@ fn free_requires_allocation_authority_not_just_write_access() {
         .resources
         .facts()
         .iter()
-        .find(|fact| fact.allocation().is_some())
+        .find(|fact| fact.allocation_size().is_some())
         .cloned()
         .expect("successful allocation state includes allocation authority");
     success.resources = success
@@ -1280,7 +1280,7 @@ fn free_requires_allocation_authority_not_just_write_access() {
                 resource
             }),
             ..
-        }] if resource.allocation().is_some()
+        }] if resource.allocation_size().is_some()
     ));
 }
 
@@ -1603,8 +1603,8 @@ fn realloc_keeps_old_resources_until_result_and_transfers_them_on_success() {
             .contains(&ResourceFact::own_allocation(resized.address().clone(), 8,))
     );
     assert!(!success.resources().facts().iter().any(|fact| {
-        fact.allocation()
-            .is_some_and(|(base, _)| base == old_pointer.address())
+        fact.allocation_size()
+            .is_some_and(|(base, _)| base.address() == old_pointer.address())
     }));
 
     let failure_assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(

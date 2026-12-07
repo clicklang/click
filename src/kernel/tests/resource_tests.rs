@@ -5632,7 +5632,8 @@ fn distinct_heap_allocations_never_merge_under_contradictory_assumptions() {
         .normalized(&poisoned);
     let mut quantities = std::collections::BTreeMap::new();
     for fact in normalized.facts() {
-        if let Some((base, _)) = fact.allocation() {
+        if let Some((base, _)) = fact.allocation_size() {
+            let base = base.address();
             *quantities.entry(format!("{base:?}")).or_insert(0u32) +=
                 fact.owned_quantity().unwrap_or(0);
         }
