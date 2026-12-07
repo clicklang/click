@@ -148,7 +148,7 @@ impl<'a> FloatOperandView<'a> {
                     | KernelTermNode::Variable(_)
             )
         {
-            return Self::from_value(root.float_native_value()?)?.written_input();
+            return root.float_written_atom();
         }
         self.written_input()
     }
@@ -331,6 +331,44 @@ mod scaling_tests {
 }
 
 impl KernelTerm {
+    fn float_written_atom(&self) -> Option<&OldMachineTerm> {
+        let format = FloatOperandView::from_shared(self)?.format();
+        match self.node() {
+            KernelTermNode::FloatLiteral { carrier, bits } => Some(
+                self.0
+                    .machine_leaf
+                    .get_or_init(|| OldMachineTerm::literal_word(*carrier, *bits)),
+            ),
+            KernelTermNode::ImportedScalar(input) => Some(input.value()),
+            KernelTermNode::Variable(variable) => Some(
+                self.0
+                    .machine_leaf
+                    .get_or_init(|| OldMachineTerm::var(*variable)),
+            ),
+            KernelTermNode::FloatRead(read) => Some(
+                self.0
+                    .machine_leaf
+                    .get_or_init(|| read.written_scalar(format.load_kind())),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Explicit legacy spelling for consumers still operating on machine words.
+    fn float_written_word(&self) -> Option<&OldMachineTerm> {
+        FloatOperandView::from_shared(self)?;
+        if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
+            return FloatOperandView::from_value(value)?.written_input();
+        }
+        self.float_written_atom().or_else(|| {
+            Some(
+                self.0.machine_leaf.get_or_init(|| {
+                    KernelTermExport::float_machine(self).expect("float word output")
+                }),
+            )
+        })
+    }
+
     /// Selected compatibility reading for native value keys and APIs. Ordinary
     /// execution handoffs retain the root without requesting this view.
     pub(crate) fn float_native_value(&self) -> Option<&ProgramValue> {
@@ -342,25 +380,9 @@ impl KernelTerm {
             .0
             .argument_leaf
             .get_or_init(|| {
-                // Build native leaves directly. The compound exporter reads
-                // its child leaves through this same slot.
-                let value = match self.node() {
-                    KernelTermNode::FloatLiteral { carrier, bits } => {
-                        format.value(OldMachineTerm::literal_word(*carrier, *bits))
-                    }
-                    KernelTermNode::ImportedScalar(input) => format.value(input.value().clone()),
-                    KernelTermNode::Variable(variable) => {
-                        format.value(OldMachineTerm::var(*variable))
-                    }
-                    KernelTermNode::FloatRead(read) => {
-                        let (point, address) = read.parts();
-                        format.value(crate::kernel::OldMachineTerm::read_named(
-                            point.clone(),
-                            address.export().expect("float read address"),
-                            format.load_kind(),
-                        ))
-                    }
-                    _ => KernelTermExport::float(self).expect("float value output"),
+                let value = match self.float_written_atom() {
+                    Some(word) => format.value(word.clone()),
+                    None => KernelTermExport::float(self).expect("float value output"),
                 };
                 Box::new(PureFunctionArgument::Value(value))
             })

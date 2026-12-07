@@ -467,7 +467,7 @@ impl<'a> FloatOperandView<'a> {
             let Self::Shared(root) = self else {
                 return None;
             };
-            Self::from_value(root.float_native_value()?)?.old_form()
+            root.float_written_word()
         })
     }
 
