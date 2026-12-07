@@ -653,16 +653,60 @@ fn rewriting_integer_address_zero_keeps_canonical_null_and_displacement() {
                 let AddressBase::PureFunctionApplication(application) = output.base.clone() else {
                     panic!("a nonzero integer must retain its opaque address")
                 };
+                let word = application.integer_address_operand().unwrap();
                 assert_eq!(
-                    application
-                        .integer_address_bits()
-                        .unwrap()
-                        .uint64_as_const(),
-                    Some(value & !3)
+                    word.written_machine_leaf(),
+                    Some(WrittenMachineLeaf::Literal(
+                        MachineIntegerType::UInt64,
+                        u128::from(value & !3),
+                    )),
                 );
+                assert!(!word.has_written_machine_output());
             }
         }
     }
+}
+
+#[test]
+fn reconstructed_pointer_substitution_keeps_its_selected_read_cold() {
+    use crate::kernel::eval::{capture_load_variable_registry, restore_load_variable_registry};
+
+    let _session = VerificationSession::enter();
+    let unregistered = capture_load_variable_registry();
+    let memory = SymbolicMemory::new();
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let source = Address::symbolic(Variable(916_264));
+    let target = Address::symbolic(Variable(916_265));
+    let read = KernelMemoryRead::at(point.clone(), &source).written_read(LoadKind::Bits64);
+    let address = Address::from_registered_word_address(
+        RetainedUInt64::from_read(read.clone()).expect("registered word"),
+    )
+    .offset_by_bytes(8);
+    let exports = KernelTermExport::machine_export_count();
+    let mut rewrite = TermRewrite::for_pointer_exact(&source, &target);
+    let output = rewrite.pointer(&address);
+    assert_eq!(rewrite.refusal(), None);
+    assert_eq!(output.offset, address.offset);
+
+    let AddressBase::PureFunctionApplication(application) = &output.base else {
+        panic!("expected reconstructed address");
+    };
+    let word = application.integer_address_operand().unwrap();
+    let (format, selected) = word.written_machine_read().expect("rewritten read");
+    let (selected_point, selected_cell, kind) = selected.written_read_parts();
+    assert_eq!(format, MachineIntegerType::UInt64);
+    assert_eq!(kind, LoadKind::Bits64);
+    assert_eq!(selected_cell, &target);
+    assert!(selected_point.written_read_key() == point.written_read_key());
+    assert!(!word.has_written_machine_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    restore_load_variable_registry(&unregistered);
+    assert!(!selected.is_registered());
+    let mut rewrite = TermRewrite::for_pointer_exact(&source, &target);
+    assert_eq!(rewrite.pointer(&output), output);
+    assert!(rewrite.refusal().is_some());
+    assert!(!word.has_written_machine_output());
 }
 
 #[test]

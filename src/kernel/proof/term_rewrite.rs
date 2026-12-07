@@ -7048,8 +7048,29 @@ impl<'a> TermRewrite<'a> {
                     let Some(rewritten) = self.rewrite_application(application) else {
                         return exhausted_pointer();
                     };
-                    // A checked substitution can clear every address bit.
-                    if let Some(bits) = rewritten.integer_address_bits() {
+                    let word = rewritten.integer_address_operand();
+                    if let Some((MachineIntegerType::UInt64, read)) =
+                        word.and_then(RetainedProgramValue::written_machine_read)
+                    {
+                        let Ok(bits) = RetainedUInt64::from_read(read.clone()) else {
+                            self.unsupported_integer_scope = true;
+                            return p.clone();
+                        };
+                        Address::from_registered_word_address(bits).base.clone()
+                    } else if let Some(WrittenMachineLeaf::Literal(
+                        MachineIntegerType::UInt64,
+                        bits,
+                    )) = word.and_then(RetainedProgramValue::written_machine_leaf)
+                    {
+                        // A checked substitution can clear every address bit.
+                        if bits as u64 == 0 {
+                            Address::null().base.clone()
+                        } else {
+                            AddressBase::PureFunctionApplication(rewritten)
+                        }
+                    } else if let Some(bits) =
+                        word.and_then(RetainedProgramValue::legacy_retained_word)
+                    {
                         let Some(address) = Address::from_integer_address(bits.clone()) else {
                             self.unsupported_integer_scope = true;
                             return p.clone();
