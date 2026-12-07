@@ -6760,19 +6760,19 @@ pub(super) fn describe_program_value(
             let (_, word) = value.written_integer_operand().expect("UInt64 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u64")
         }
-        value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
-            if exact_float_literal_spelling(value).is_some() =>
-        {
-            exact_float_literal_spelling(value).unwrap()
+        value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)) => {
+            let operand = crate::kernel::FloatOperandView::from_value(value).expect("float value");
+            exact_float_operand_spelling(operand).unwrap_or_else(|| {
+                let suffix = match operand.format() {
+                    crate::kernel::KernelFloatType::Float32 => "f32",
+                    crate::kernel::KernelFloatType::Float64 => "f64",
+                };
+                typed_literal_spelling(
+                    describe_float_diagnostic_operand(operand, parameter_binding),
+                    suffix,
+                )
+            })
         }
-        ProgramValue::Float32(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "f32",
-        ),
-        ProgramValue::Float64(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "f64",
-        ),
         ProgramValue::Pointer(pointer)
             if matches!(
                 pointer.address().base,

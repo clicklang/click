@@ -160,18 +160,17 @@ impl ExactMixedCallKey {
             ));
         }
         if let Some(view) = FloatOperandView::from_shared(root) {
-            let value = match root.node() {
-                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
-                    view.format().value(OldMachineTerm::FloatArithmetic(
-                        StoredFloatArithmetic::from_root(root),
-                    ))
-                }
-                KernelTermNode::FloatLiteral { .. }
+            match root.node() {
+                KernelTermNode::FloatBinary { .. }
+                | KernelTermNode::FloatNegate { .. }
+                | KernelTermNode::FloatLiteral { .. }
                 | KernelTermNode::Variable(_)
-                | KernelTermNode::ImportedScalar(_) => root.float_native_value()?.clone(),
+                | KernelTermNode::ImportedScalar(_) => {}
                 _ => return None,
-            };
-            return Some(PureFunctionArgument::Value(value));
+            }
+            return Some(PureFunctionArgument::Value(
+                view.format().retain(root.clone()),
+            ));
         }
         if let KernelType::Program(ty) = root.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)

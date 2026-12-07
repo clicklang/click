@@ -12,6 +12,7 @@ impl KernelFloatType {
 
     /// Evaluate closed scalar inputs at their written width and otherwise retain
     /// the exact operand producers in a Boolean root.
+    #[cfg(test)]
     pub(crate) fn comparison(
         self,
         left: OldMachineTerm,
@@ -19,7 +20,7 @@ impl KernelFloatType {
         operator: ComparisonOperator,
     ) -> StoredConditionTerm {
         let root = FloatOperandView::Native(self, &left)
-            .evaluated_comparison(operator, FloatOperandView::Native(self, &right))
+            .program_comparison(operator, FloatOperandView::Native(self, &right))
             .expect("both comparison operands have the selected format");
         StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
     }
@@ -235,8 +236,8 @@ impl StoredConditionTerm {
     pub(crate) fn export_float_predicate(&self) -> Self {
         let root = self.root().expect("stored float predicate");
         for operand in root.children() {
-            operand
-                .float_native_value()
+            FloatOperandView::Shared(operand)
+                .written_operand()
                 .expect("exported float operand");
         }
         KernelTermExport::stored_condition(root).expect("stored float predicate")
@@ -262,7 +263,14 @@ impl FloatOperandView<'_> {
 
     /// Executable truth tests also read a selected native If carried by a shared input.
     pub(crate) fn program_zero_test(self) -> KernelTerm {
-        self.classification_with_bits(FloatClassification::Zero, self.constant_bits())
+        self.program_classification(FloatClassification::Zero)
+    }
+
+    pub(in crate::kernel) fn program_classification(
+        self,
+        classification: FloatClassification,
+    ) -> KernelTerm {
+        self.classification_with_bits(classification, self.constant_bits())
     }
 
     fn classification_with_bits(
@@ -283,12 +291,30 @@ impl FloatOperandView<'_> {
         operator: ComparisonOperator,
         right: Self,
     ) -> Option<KernelTerm> {
+        self.comparison_with_bits(operator, right, Self::evaluated_bits)
+    }
+
+    /// Executable comparisons can read the selected arm of a closed conditional.
+    pub(in crate::kernel) fn program_comparison(
+        self,
+        operator: ComparisonOperator,
+        right: Self,
+    ) -> Option<KernelTerm> {
+        self.comparison_with_bits(operator, right, Self::constant_bits)
+    }
+
+    fn comparison_with_bits(
+        self,
+        operator: ComparisonOperator,
+        right: Self,
+        bits: impl Fn(Self) -> Option<u64>,
+    ) -> Option<KernelTerm> {
         let format = self.format();
         if right.format() != format {
             return None;
         }
-        if let Some(left) = self.evaluated_bits()
-            && let Some(right) = right.evaluated_bits()
+        if let Some(left) = bits(self)
+            && let Some(right) = bits(right)
         {
             return Some(KernelTerm::boolean_literal(
                 format.compare_bits(left, right, operator),
@@ -448,7 +474,7 @@ impl<'a> FloatOperandView<'a> {
             let Self::Shared(root) = self else {
                 return None;
             };
-            Self::from_value(root.float_native_value()?)?.old_form()
+            root.float_written_word()
         })
     }
 

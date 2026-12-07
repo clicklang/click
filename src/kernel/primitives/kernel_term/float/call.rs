@@ -81,10 +81,10 @@ mod tests {
                             OldMachineTerm::ClickFunctionApplication {
                                 name: "float_seed".into(),
                                 arguments: vec![
-                                    PureFunctionArgument::Value(ProgramValue::Float32(
+                                    PureFunctionArgument::Value(crate::kernel::float32(
                                         OldMachineTerm::uint32_constant(0x7fc00123),
                                     )),
-                                    PureFunctionArgument::Value(ProgramValue::Float64(
+                                    PureFunctionArgument::Value(crate::kernel::float64(
                                         OldMachineTerm::uint64_constant(0x8000000000000000),
                                     )),
                                 ],

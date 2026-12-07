@@ -151,7 +151,7 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
         assert!(!root.has_cached_native_argument());
     }
     // A supplied word can carry a different load kind than its program envelope.
-    let supplied = ExecutionValue::Native(ProgramValue::Float64(OldMachineTerm::read_named(
+    let supplied = ExecutionValue::Native(crate::kernel::float64(OldMachineTerm::read_named(
         points[0].clone(),
         Box::new(address),
         LoadKind::Int32,

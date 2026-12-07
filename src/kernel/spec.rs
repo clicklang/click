@@ -2996,9 +2996,9 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
                 .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            integer_carrier_in_bitvector(term, variable)
-        }
+        ProgramValue::Bool(term) => integer_carrier_in_bitvector(term, variable),
+        ProgramValue::Float32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
+        ProgramValue::Float64(term) => integer_carrier_in_bitvector(term.old_form(), variable),
     }
 }
 
@@ -5447,10 +5447,8 @@ fn lower_spec_float_classification_proposition_at_state_in(
     )?
     .into_iter()
     .filter_map(|path| {
-        let operand = path.value.float()?;
-        let condition =
-            StoredConditionTerm::from_root(operand.evaluated_classification(classification))
-                .expect("logical float classification");
+        let condition = StoredConditionTerm::from_root(path.value.classify_float(classification)?)
+            .expect("logical float classification");
         Some(SpecPropositionPath {
             conjuncts: None,
             introductions: Vec::new(),
@@ -9285,9 +9283,9 @@ pub(in crate::kernel) fn program_value_bitvector_input(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
     match value {
-        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-            Some(MachineOperandView::Old(word))
-        }
+        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
+        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }

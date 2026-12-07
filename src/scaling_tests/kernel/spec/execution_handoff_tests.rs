@@ -197,7 +197,7 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
             );
         }
         let expression = SpecExpression::Cast(
-            Box::new(SpecExpression::value(ProgramValue::Float32(value))),
+            Box::new(SpecExpression::value(crate::kernel::float32(value))),
             ProgramType::Float64,
         );
         let exports = KernelTermExport::float_export_count();
@@ -240,7 +240,7 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
             let expression = SpecExpression::PureFunctionApplication {
                 name: "mixed_float_prefix".into(),
                 arguments: vec![
-                    SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Float32(
+                    SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
                         value,
                     ))),
                     SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),

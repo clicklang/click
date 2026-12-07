@@ -864,7 +864,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
-        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Float32(
+        SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
             crate::kernel::KernelFloatType::Float32.written_binary(
                 FloatBinaryOperator::Add,
                 [

@@ -465,10 +465,7 @@ impl KernelTermImport {
                     if let PureFunctionArgument::Value(value) = argument
                         && let Some(view) = FloatOperandView::from_value(value)
                     {
-                        pending.push(Task::Enter(
-                            view.format().program_type(),
-                            view.old_form().expect("native float argument"),
-                        ));
+                        values.push(view.retained_operand());
                     } else {
                         values.push(self.argument(argument));
                     }

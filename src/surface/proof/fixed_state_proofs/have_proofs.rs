@@ -1894,7 +1894,7 @@ mod retained_capture_tests {
                 OldMachineTerm::var(Variable(997001)),
             )),
             ProgramValue::Bool(OldMachineTerm::constant(1)),
-            ProgramValue::Float64(OldMachineTerm::var(Variable(997002))),
+            crate::kernel::float64(OldMachineTerm::var(Variable(997002))),
             ProgramValue::Pointer(crate::kernel::Pointer::new(
                 crate::kernel::Address::symbolic(Variable(997003)),
                 ProgramType::Int32Pointer,

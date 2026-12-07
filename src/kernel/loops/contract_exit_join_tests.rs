@@ -243,7 +243,7 @@ fn numeric_float_equality_does_not_materialize_positive_zero_bits() {
         AddressOffset::constant(0),
     );
     let memory = SymbolicMemory::new().with_block("shared", 4);
-    let zero = ProgramValue::Float32(OldMachineTerm::constant(0));
+    let zero = crate::kernel::float32(OldMachineTerm::constant(0));
     let mut states = vec![
         ExecutionState::new().with_memory(memory.clone().store(pointer.clone(), zero.clone())),
         ExecutionState::new().with_memory(memory),

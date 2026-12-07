@@ -2599,8 +2599,8 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 | ProgramValue::UInt128(_) => {
                     unreachable!("written integer operand")
                 }
-                ProgramValue::Float32(term) => (ProgramType::Float32, term),
-                ProgramValue::Float64(term) => (ProgramType::Float64, term),
+                ProgramValue::Float32(term) => (ProgramType::Float32, term.old_form()),
+                ProgramValue::Float64(term) => (ProgramType::Float64, term.old_form()),
                 ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {
                     unreachable!()
                 }

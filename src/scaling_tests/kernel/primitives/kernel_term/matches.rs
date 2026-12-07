@@ -147,7 +147,7 @@ fn nested_boolean_and_float_match_outputs_move_completed_arms_once() {
         let source = import.algebraic(&KernelMatch::test_scrutinee(Vec::new()));
         for leaf in [
             ProgramValue::bool_constant(true),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
         ] {
             let ty = KernelType::Program(leaf.program_type());
             let mut root = import.argument(&PureFunctionArgument::Value(leaf));

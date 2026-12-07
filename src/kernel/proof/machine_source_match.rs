@@ -545,7 +545,7 @@ mod tests {
             KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
         let source_application = SharedPureApplication::intern(
             "written_float_argument".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Float32(
+            vec![PureFunctionArgument::Value(crate::kernel::float32(
                 float.clone(),
             ))],
         );
@@ -577,7 +577,7 @@ mod tests {
                     to,
                     value: StoredConditionTerm::from_written_call(&guard),
                 })),
-                PureFunctionArgument::Value(ProgramValue::Float32(float.clone())),
+                PureFunctionArgument::Value(crate::kernel::float32(float.clone())),
                 PureFunctionArgument::Integer(number.clone()),
             ],
         };

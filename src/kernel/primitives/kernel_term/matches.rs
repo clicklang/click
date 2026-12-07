@@ -503,11 +503,13 @@ impl KernelMatch {
         let export_body = match ty {
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64 => {
                 |body: &KernelTerm| match KernelTermExport::default().argument(body)? {
-                    PureFunctionArgument::Value(
-                        ProgramValue::Bool(word)
-                        | ProgramValue::Float32(word)
-                        | ProgramValue::Float64(word),
-                    ) => Ok(word),
+                    PureFunctionArgument::Value(ProgramValue::Bool(word)) => Ok(word),
+                    PureFunctionArgument::Value(ProgramValue::Float32(word)) => {
+                        Ok(word.old_form().clone())
+                    }
+                    PureFunctionArgument::Value(ProgramValue::Float64(word)) => {
+                        Ok(word.old_form().clone())
+                    }
                     _ => Err("expected scalar match arm"),
                 }
             }

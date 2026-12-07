@@ -37,8 +37,8 @@ fn integer_to_float_value(value: ProgramValue, target_type: ProgramType) -> Opti
     };
     let term = OldMachineTerm::opaque_conversion(format!("c_{source_name}_to_{target_name}"), term);
     Some(match target_type {
-        ProgramType::Float32 => ProgramValue::Float32(term),
-        ProgramType::Float64 => ProgramValue::Float64(term),
+        ProgramType::Float32 => crate::kernel::float32(term),
+        ProgramType::Float64 => crate::kernel::float64(term),
         _ => unreachable!(),
     })
 }
@@ -624,21 +624,36 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         ) => convert_program_integer(value, target, conversion, obligations, assumptions),
         (ProgramType::Float32, ProgramValue::Float32(value)) => Some(ProgramValue::Float32(value)),
         (ProgramType::Float32, ProgramValue::Float64(value)) => {
-            let operand = value
-                .float64_as_const()
-                .map(OldMachineTerm::uint64_constant)
-                .unwrap_or(value);
-            let converted = OldMachineTerm::opaque_conversion("c_float64_to_float32", operand);
-            Some(ProgramValue::Float32(converted))
+            let format = crate::kernel::KernelFloatType::Float32;
+            if let Some(bits) =
+                crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
+            {
+                use crate::kernel::primitives::float_conversion::float64_to_float32_bits;
+                return Some(
+                    format
+                        .retain(format.literal_from_bits(u64::from(float64_to_float32_bits(bits)))),
+                );
+            }
+            let converted =
+                KernelTerm::float_convert(format, ProgramType::Float64, value.root().clone())
+                    .ok()?;
+            Some(format.retain(converted))
         }
         (ProgramType::Float64, ProgramValue::Float64(value)) => Some(ProgramValue::Float64(value)),
         (ProgramType::Float64, ProgramValue::Float32(value)) => {
-            let operand = value
-                .float32_as_const()
-                .map(OldMachineTerm::constant)
-                .unwrap_or(value);
-            let converted = OldMachineTerm::opaque_conversion("c_float32_to_float64", operand);
-            Some(ProgramValue::Float64(converted))
+            let format = crate::kernel::KernelFloatType::Float64;
+            if let Some(bits) =
+                crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
+            {
+                use crate::kernel::primitives::float_conversion::float32_to_float64_bits;
+                return Some(
+                    format.retain(format.literal_from_bits(float32_to_float64_bits(bits as u32))),
+                );
+            }
+            let converted =
+                KernelTerm::float_convert(format, ProgramType::Float32, value.root().clone())
+                    .ok()?;
+            Some(format.retain(converted))
         }
         (
             target @ (ProgramType::Float32 | ProgramType::Float64),
@@ -655,11 +670,13 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             | ProgramType::UInt64),
             ProgramValue::Float32(value),
         ) => {
-            if let Some(bits) = value.float32_as_const() {
-                float32_to_integer_value(bits, target)
+            if let Some(bits) =
+                crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
+            {
+                float32_to_integer_value(bits as u32, target)
             } else {
                 float_to_integer_conversion_value(
-                    value,
+                    value.old_form().clone(),
                     ProgramType::Float32,
                     target,
                     obligations,
@@ -678,11 +695,13 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             | ProgramType::UInt64),
             ProgramValue::Float64(value),
         ) => {
-            if let Some(bits) = value.float64_as_const() {
+            if let Some(bits) =
+                crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
+            {
                 float64_to_integer_value(bits, target)
             } else {
                 float_to_integer_conversion_value(
-                    value,
+                    value.old_form().clone(),
                     ProgramType::Float64,
                     target,
                     obligations,
@@ -2519,11 +2538,11 @@ fn evaluate_program_float_classification_paths(
     let mut paths = Vec::new();
     for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
         match path.outcome {
-            ExpressionOutcome::Value(ref value) if let Some(operand) = value.float() => {
-                let condition = StoredConditionTerm::from_root(
-                    operand.evaluated_classification(classification),
-                )
-                .expect("float classification is Boolean");
+            ExpressionOutcome::Value(ref value)
+                if let Some(classified) = value.classify_float(classification) =>
+            {
+                let condition = StoredConditionTerm::from_root(classified)
+                    .expect("float classification is Boolean");
                 paths.extend(condition_as_program_int32_paths(
                     condition,
                     path.facts,
@@ -4956,13 +4975,19 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Float32(bits) => truthiness_from_zero(
-            crate::kernel::KernelFloatType::Float32.classification(bits, FloatClassification::Zero),
+            StoredConditionTerm::from_root(
+                crate::kernel::FloatOperandView::Shared(bits.root()).program_zero_test(),
+            )
+            .expect("float zero test"),
             facts,
             obligations,
             assumptions,
         ),
         ProgramValue::Float64(bits) => truthiness_from_zero(
-            crate::kernel::KernelFloatType::Float64.classification(bits, FloatClassification::Zero),
+            StoredConditionTerm::from_root(
+                crate::kernel::FloatOperandView::Shared(bits.root()).program_zero_test(),
+            )
+            .expect("float zero test"),
             facts,
             obligations,
             assumptions,

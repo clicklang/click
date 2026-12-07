@@ -3290,9 +3290,9 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            Some(MachineOperandView::Old(term))
-        }
+        ProgramValue::Bool(term) => Some(MachineOperandView::Old(term)),
+        ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
         ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
     }
 }
@@ -4173,8 +4173,8 @@ fn fresh_loop_local_value(
         ProgramType::UInt64 => MachineIntegerType::UInt64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
+        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }
