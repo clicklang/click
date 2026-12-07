@@ -228,12 +228,10 @@ impl super::StoredConditionTerm {
             ProgramValue::UInt64(_) => {
                 StoredConditionTerm::pointer_word_is_zero(value.written_integer_operand()?.1)
             }
-            value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
-                let source = MachineIntegerType::from_program_type(value.program_type())?;
-                crate::kernel::IntegerComparisonOperator::Equal.condition(
-                    IntegerTerm::from_machine(source, word.clone())?,
-                    IntegerTerm::constant_i64(0),
-                )
+            value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
+                let (source, word) = value.written_integer_operand()?;
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(word.observe(source)?, IntegerTerm::constant_i64(0))
             }
             ProgramValue::Pointer(pointer) => {
                 crate::kernel::eval::pointer_is_null_condition(pointer.address().clone())
@@ -283,12 +281,13 @@ impl crate::kernel::ProgramValue {
             ProgramType::UInt8 => crate::kernel::uint8(term),
             ProgramType::UInt16 => crate::kernel::uint16(term),
             ProgramType::UInt32 => crate::kernel::uint32(term),
-            ProgramType::Int64 | ProgramType::UInt64 => {
+            ProgramType::Int64
+            | ProgramType::UInt64
+            | ProgramType::Int128
+            | ProgramType::UInt128 => {
                 let format = super::MachineIntegerType::from_program_type(program_type)?;
                 return super::kernel_term::wrap_exact_machine_value(format, term);
             }
-            ProgramType::Int128 => Self::Int128(term),
-            ProgramType::UInt128 => Self::UInt128(term),
             ProgramType::Float32 => Self::Float32(term),
             ProgramType::Float64 => Self::Float64(term),
             _ => return None,

@@ -199,7 +199,8 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                                 SpecDivision::Total
                             },
                             &a.value_from_term(left.clone()).expect("written test value"),
-                            &b.value_from_term(right.clone()).expect("written test value"),
+                            &b.value_from_term(right.clone())
+                                .expect("written test value"),
                             &ExecutionFacts::default(),
                             &[],
                         );
@@ -231,9 +232,12 @@ fn supported_wide_arithmetic_matches_native_values_and_domains() {
                                     let format =
                                         MachineIntegerType::from_program_type(value.program_type())
                                             .unwrap();
-                                    let term = crate::kernel::spec::program_value_bitvector_term(value)
-                                        .expect("written arithmetic result");
-                                    format.value_from_term(native_term(&term)).expect("written test value")
+                                    let term =
+                                        crate::kernel::spec::program_value_bitvector_term(value)
+                                            .expect("written arithmetic result");
+                                    format
+                                        .value_from_term(native_term(&term))
+                                        .expect("written test value")
                                 };
                                 assert_eq!(
                                     normalize(&actual_value),
@@ -309,9 +313,9 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
 fn nested_wide_evaluation_retains_results_and_inherited_debts() {
     let _session = VerificationSession::enter();
     let leaf = |id| {
-        Box::new(SpecExpression::value(ProgramValue::Int128(
-            OldMachineTerm::var(Variable(id)),
-        )))
+        Box::new(SpecExpression::value(
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(id)),
+        ))
     };
     let expression = SpecExpression::Remainder(
         Box::new(SpecExpression::Multiply(leaf(995715), leaf(995716))),

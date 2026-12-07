@@ -178,11 +178,7 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             ),
         ] {
             assert!(IntegerTerm::from_machine(ty, term.clone()).is_none());
-            let value = if ty == MachineIntegerType::Int128 {
-                ProgramValue::Int128(term)
-            } else {
-                ProgramValue::UInt128(term)
-            };
+            let value = ty.value_from_term(term).expect("written wrong-format word");
             assert_mismatch(ProgramExpression::value(value));
         }
     }
@@ -461,7 +457,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
     let mut none = Vec::new();
     assert!(
         crate::kernel::eval::coerce_program_value_to_type(
-            ProgramValue::Int128(OldMachineTerm::var(Variable(149_005))),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(149_005)),
             ProgramType::Int64,
             &mut none,
             &PureFactContext::new(),
@@ -480,7 +476,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
                 assumptions,
             )
         };
-    let value = ProgramValue::Int128(OldMachineTerm::var(Variable(149_005)));
+    let value = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(149_005));
     let mut obligations = Vec::new();
     let result = coerce_program_value_to_type(
         value,
@@ -514,7 +510,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
         }
         let mut remaining = Vec::new();
         let result = coerce_program_value_to_type(
-            ProgramValue::Int128(OldMachineTerm::var(Variable(149_005))),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(149_005)),
             ProgramType::Int64,
             &mut remaining,
             &assumptions,
@@ -523,7 +519,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
         assert_eq!(result.program_type(), ProgramType::Int64);
         assert_eq!(remaining.len(), 2 - provided);
     }
-    let value = ProgramValue::Int128(OldMachineTerm::var(Variable(149_005)));
+    let value = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(149_005));
     assert!(
         crate::kernel::machine_integer::conversion::convert_value(value, MachineIntegerType::Int64)
             .is_some()
@@ -595,7 +591,14 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
     ] {
         assert!(!MachineIntegerType::Int128.accepts_wide_term(&term));
         assert_eq!(
-            evaluated(ProgramExpression::value(ProgramValue::Int128(term))),
+            evaluated(ProgramExpression::value(
+                crate::kernel::ExecutionValue::Shared(
+                    crate::kernel::KernelTerm::owned_written_machine_operand(
+                        MachineIntegerType::Int128,
+                        term
+                    ),
+                )
+            )),
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         );
     }

@@ -33,8 +33,10 @@ fn wide_quotient_chains_retain_integer_sources_with_linear_work() {
             &OldMachineTerm::var(Variable(995721)),
         )
         .into();
-        let divisor: SpecValue =
-            ProgramValue::Int128(word(MachineIntegerType::Int128, 3.into())).into();
+        let divisor: SpecValue = MachineIntegerType::Int128
+            .value_from_term(word(MachineIntegerType::Int128, 3.into()))
+            .unwrap()
+            .into();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
         let exports = KernelTermExport::machine_export_count();

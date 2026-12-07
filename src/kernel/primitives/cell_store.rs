@@ -942,9 +942,13 @@ pub(crate) fn checked_cell_run_value(
         ProgramType::Int64 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::Int64, load);
         }
-        ProgramType::Int128 => ProgramValue::Int128(load),
+        ProgramType::Int128 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::Int128, load);
+        }
         ProgramType::UInt64 => return checked_uint64_cell_run_value(load),
-        ProgramType::UInt128 => ProgramValue::UInt128(load),
+        ProgramType::UInt128 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt128, load);
+        }
         ProgramType::Float32 => ProgramValue::Float32(load),
         ProgramType::Float64 => ProgramValue::Float64(load),
         program_type if program_type.is_pointer() => {

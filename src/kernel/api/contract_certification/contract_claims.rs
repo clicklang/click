@@ -2810,7 +2810,10 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
     let numeric = value.numeric_value();
     let (format, bits) = match numeric {
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
+        ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_) => {
             let (_, word) = numeric.written_integer_operand()?;
             if matches!(word, crate::kernel::MachineOperandView::Old(term)
                 if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
@@ -2828,8 +2831,6 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         | ProgramValue::UInt8(term)
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => {
             let OldMachineTerm::RetainedLiteral(_) = term else {

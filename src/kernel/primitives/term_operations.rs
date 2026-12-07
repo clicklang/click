@@ -3796,12 +3796,10 @@ impl ProgramType {
 
     pub(crate) fn accepts(self, value: &ProgramValue) -> bool {
         match (self, value.numeric_value()) {
-            (Self::Int128, ProgramValue::Int128(term)) => {
-                MachineIntegerType::Int128.accepts_wide_term(term)
-            }
-            (Self::UInt128, ProgramValue::UInt128(term)) => {
-                MachineIntegerType::UInt128.accepts_wide_term(term)
-            }
+            (Self::Int128, ProgramValue::Int128(term)) => MachineIntegerType::Int128
+                .accepts_wide_operand(MachineOperandView::Shared(term.operand_root())),
+            (Self::UInt128, ProgramValue::UInt128(term)) => MachineIntegerType::UInt128
+                .accepts_wide_operand(MachineOperandView::Shared(term.operand_root())),
             (Self::Int8, ProgramValue::Int8(_)) => true,
             (Self::Parameter(name), ProgramValue::Parameter(term)) => {
                 term.algebraic_type == name.algebraic_type()
@@ -4037,14 +4035,24 @@ impl ProgramValue {
                     MachineOperandView::Shared(word.operand_root()),
                 ));
             }
+            Self::Int128(word) => {
+                return Some((
+                    MachineIntegerType::Int128,
+                    MachineOperandView::Shared(word.operand_root()),
+                ));
+            }
+            Self::UInt128(word) => {
+                return Some((
+                    MachineIntegerType::UInt128,
+                    MachineOperandView::Shared(word.operand_root()),
+                ));
+            }
             Self::Int8(word)
             | Self::Int16(word)
             | Self::Int32(word)
-            | Self::Int128(word)
             | Self::UInt8(word)
             | Self::UInt16(word)
-            | Self::UInt32(word)
-            | Self::UInt128(word) => word,
+            | Self::UInt32(word) => word,
             _ => return None,
         };
         Some((
@@ -4354,7 +4362,7 @@ impl SharedPureApplication {
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.integer_address_operand()?.legacy_word64()
+        self.integer_address_operand()?.legacy_retained_word()
     }
 }
 

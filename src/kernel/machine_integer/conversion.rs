@@ -366,6 +366,25 @@ fn convert_written_value(
     if wide && !source.accepts_cast_operand(&word) {
         return None;
     }
+    if source != destination
+        && let MachineOperandView::Shared(root) = operand
+        && root.ty() == &crate::kernel::KernelType::Program(source.program_type())
+        && source.constant_from_term(&word).is_none()
+    {
+        match destination {
+            MachineIntegerType::Int128 => {
+                return Some(ProgramValue::Int128(
+                    crate::kernel::RetainedInt128::from_checked_cast(source, root),
+                ));
+            }
+            MachineIntegerType::UInt128 => {
+                return Some(ProgramValue::UInt128(
+                    crate::kernel::RetainedUInt128::from_checked_cast(source, root),
+                ));
+            }
+            _ => {}
+        }
+    }
     let result = convert_term(source, destination, word);
     destination.value_from_term(result)
 }

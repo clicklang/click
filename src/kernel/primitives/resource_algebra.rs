@@ -14392,7 +14392,7 @@ impl ResourceFact {
         if let Some(slot) = arguments.retained_program_slot(1)
             && slot.program_type() == ProgramType::UInt64
         {
-            return Some((base, Cow::Borrowed(slot.legacy_word64()?)));
+            return Some((base, Cow::Borrowed(slot.legacy_retained_word()?)));
         }
         let ResourceFieldValue::Program(bytes) = arguments.get(1)? else {
             return None;

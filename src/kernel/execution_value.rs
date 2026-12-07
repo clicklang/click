@@ -79,6 +79,18 @@ impl PartialEq for ExecutionValue {
 }
 
 impl ProgramValue {
+    pub(in crate::kernel) fn from_wide_root(root: &KernelTerm) -> Option<Self> {
+        match root.ty() {
+            KernelType::Program(ProgramType::Int128) => {
+                crate::kernel::RetainedInt128::from_exact_root(root).map(Self::Int128)
+            }
+            KernelType::Program(ProgramType::UInt128) => {
+                crate::kernel::RetainedUInt128::from_exact_root(root).map(Self::UInt128)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn int64_literal(value: i64) -> Self {
         Self::Int64(RetainedInt64::literal(value as u64))
     }
@@ -112,14 +124,18 @@ impl ProgramValue {
             Self::Int64(value) => {
                 return Ok((MachineIntegerType::Int64, value.into_stored().into()));
             }
+            Self::Int128(word) => {
+                return Ok((MachineIntegerType::Int128, word.into_stored().into()));
+            }
+            Self::UInt128(word) => {
+                return Ok((MachineIntegerType::UInt128, word.into_stored().into()));
+            }
             Self::Int8(word)
             | Self::Int16(word)
             | Self::Int32(word)
-            | Self::Int128(word)
             | Self::UInt8(word)
             | Self::UInt16(word)
-            | Self::UInt32(word)
-            | Self::UInt128(word) => word,
+            | Self::UInt32(word) => word,
             value => return Err(value),
         };
         Ok((
@@ -2171,6 +2187,14 @@ impl WrittenMachineProducer {
                     .ok()
                     .map(ProgramValue::UInt64);
             }
+            MachineIntegerType::Int128 => {
+                return crate::kernel::RetainedInt128::from_read(read.clone())
+                    .map(ProgramValue::Int128);
+            }
+            MachineIntegerType::UInt128 => {
+                return crate::kernel::RetainedUInt128::from_read(read.clone())
+                    .map(ProgramValue::UInt128);
+            }
             _ => {}
         }
         if !read.is_registered_at_format(carrier) {
@@ -2197,18 +2221,21 @@ impl WrittenMachineProducer {
     }
 
     fn output(&self, carrier: MachineIntegerType) -> ExecutionValue {
-        let retained_64 = matches!(
+        let retained_wide = matches!(
             carrier,
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            MachineIntegerType::Int64
+                | MachineIntegerType::UInt64
+                | MachineIntegerType::Int128
+                | MachineIntegerType::UInt128
         );
-        if retained_64 && let Self::Read { read, .. } = self {
+        if retained_wide && let Self::Read { read, .. } = self {
             return Self::registered_output(carrier, read).map_or_else(
                 || KernelTerm::from_owned_machine_read(carrier, read.clone()).into(),
                 ExecutionValue::Native,
             );
         }
         let word = self.legacy_word();
-        if retained_64 {
+        if retained_wide {
             return wrap_exact_machine_value(carrier, word.clone()).map_or_else(
                 || KernelTerm::owned_written_machine_operand(carrier, word).into(),
                 ExecutionValue::Native,
@@ -2254,11 +2281,13 @@ impl StoredProgramPayload {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
                 return Self::from_retained_word64(scalar);
             }
+            ProgramValue::Int128(word) => return Self::from_retained_word128(word),
+            ProgramValue::UInt128(word) => return Self::from_retained_word128(word),
             value => value,
         };
         let (carrier, word) = match value.into_written_integer() {
             Ok((carrier, OwnedIntegerOperand::Written(word))) => (carrier, word),
-            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained UInt64"),
+            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained integers"),
             Err(value) => return Self::Value(value.into()),
         };
         Self::Machine {
@@ -2325,14 +2354,32 @@ impl StoredProgramPayload {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
                 return Self::from_retained_word64(scalar);
             }
+            ProgramValue::Int128(word) => {
+                return Self::from_retained_word128(word);
+            }
+            ProgramValue::UInt128(word) => {
+                return Self::from_retained_word128(word);
+            }
             other => other,
         };
         match native.into_written_integer() {
             Ok((carrier, OwnedIntegerOperand::Written(word))) => {
                 Self::from_machine_word(carrier, word)
             }
-            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained UInt64"),
+            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained integers"),
             Err(native) => Self::Value(native.into()),
+        }
+    }
+
+    fn from_retained_word128<const SIGNED: bool>(
+        word: crate::kernel::primitives::RetainedWord128<SIGNED>,
+    ) -> Self {
+        match word.written_read() {
+            Some(read) => Self::from_written_read(
+                crate::kernel::primitives::RetainedWord128::<SIGNED>::FORMAT,
+                read.clone(),
+            ),
+            None => Self::Value(ExecutionValue::Shared(word.operand_root().clone())),
         }
     }
 
@@ -2852,12 +2899,12 @@ impl RetainedProgramValue {
         }
     }
 
-    /// Explicit compatibility output from a selected 64-bit integer descriptor.
+    /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
-    pub(in crate::kernel) fn legacy_word64(&self) -> Option<&OldMachineTerm> {
+    pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
         matches!(
             self.program_type(),
-            ProgramType::Int64 | ProgramType::UInt64
+            ProgramType::Int64 | ProgramType::UInt64 | ProgramType::Int128 | ProgramType::UInt128
         )
         .then_some(())?;
         self.0
@@ -2869,6 +2916,12 @@ impl RetainedProgramValue {
                         word,
                     ))) => word.export_written_word(),
                     StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int128(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt128(
                         word,
                     ))) => word.export_written_word(),
                     StoredProgramPayload::Value(ExecutionValue::Shared(root))

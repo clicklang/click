@@ -2119,7 +2119,10 @@ mod tests {
         ));
         let full = OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1u128 << 100);
         assert!(is_constructor_payload_literal(
-            &ProgramValue::UInt128(full.clone()).into()
+            &ProgramValue::UInt128(crate::kernel::RetainedUInt128::from_written_word(
+                full.clone()
+            ))
+            .into()
         ));
         assert!(crate::kernel::RetainedUInt64::from_exact_word(full).is_none());
     }

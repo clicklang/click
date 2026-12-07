@@ -5190,7 +5190,10 @@ impl StoreByteInterval {
 fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Option<SharedMemory> {
     let bits = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        numeric @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        numeric @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (point, pointer, kind) =
                 numeric.written_integer_operand()?.1.written_read_point()?;
             return (pointer == *cell_pointer && kind.reads_value(value))
@@ -5202,8 +5205,6 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         | ProgramValue::UInt16(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt8(bits)
-        | ProgramValue::Int128(bits)
-        | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => bits,
         // A pointer cell is a materialization when it holds the pointer a

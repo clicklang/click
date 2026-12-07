@@ -66,8 +66,12 @@ fn complement(operator: ComparisonOperator) -> ComparisonOperator {
 fn symbolic(operator: ComparisonOperator, ty: MachineIntegerType) -> ProgramExpression {
     let value = |variable| {
         ProgramExpression::value(match ty {
-            MachineIntegerType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(OldMachineTerm::var(variable)),
+            MachineIntegerType::Int128 => {
+                crate::kernel::MachineIntegerType::Int128.symbolic_value(variable)
+            }
+            MachineIntegerType::UInt128 => {
+                crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable)
+            }
             _ => unreachable!(),
         })
     };

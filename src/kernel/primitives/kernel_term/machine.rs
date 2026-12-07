@@ -1154,8 +1154,12 @@ pub(in crate::kernel) fn wrap_exact(
         MachineIntegerType::UInt64 => {
             ProgramValue::UInt64(super::super::RetainedUInt64::from_exact_word(term)?)
         }
-        MachineIntegerType::Int128 => ProgramValue::Int128(term),
-        MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
+        MachineIntegerType::Int128 => {
+            ProgramValue::Int128(super::super::RetainedInt128::from_written_word(term))
+        }
+        MachineIntegerType::UInt128 => {
+            ProgramValue::UInt128(super::super::RetainedUInt128::from_written_word(term))
+        }
     })
 }
 

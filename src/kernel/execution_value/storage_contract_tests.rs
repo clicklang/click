@@ -236,7 +236,7 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
             )
         );
         assert!(stored.0.word_output.get().is_none());
-        assert_eq!(stored.legacy_word64(), Some(&word));
+        assert_eq!(stored.legacy_retained_word(), Some(&word));
         assert!(crate::kernel::RetainedUInt64::from_exact_word(word).is_none());
         stored
     });

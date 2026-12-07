@@ -9,12 +9,12 @@ fn identity_match_check_scales_with_its_constructor_fields() {
                 let variable = Variable(992_000 + i as u64);
                 match i % 3 {
                     0 => AlgebraicValue::Integer(IntegerTerm::var(variable)),
-                    1 => {
-                        AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(variable)))
-                    }
-                    _ => AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(
-                        variable,
-                    ))),
+                    1 => AlgebraicValue::Program(
+                        crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
+                    ),
+                    _ => AlgebraicValue::Program(
+                        crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable),
+                    ),
                 }
             })
             .collect::<Vec<_>>();

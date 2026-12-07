@@ -17,6 +17,195 @@ pub(in crate::kernel::primitives) use retained_match_word::RetainedMatchWord;
 #[derive(Clone)]
 pub struct StoredMachineTerm(RetainedProgramValue);
 
+/// A typed 128-bit producer with its exact written storage identity.
+#[derive(Clone, Debug)]
+pub struct RetainedWord128<const SIGNED: bool> {
+    root: KernelTerm,
+    written: std::sync::OnceLock<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
+}
+
+pub type RetainedInt128 = RetainedWord128<true>;
+pub type RetainedUInt128 = RetainedWord128<false>;
+
+impl<const SIGNED: bool> RetainedWord128<SIGNED> {
+    pub(in crate::kernel) const FORMAT: MachineIntegerType = if SIGNED {
+        MachineIntegerType::Int128
+    } else {
+        MachineIntegerType::UInt128
+    };
+
+    fn from_admitted_root(root: KernelTerm) -> Self {
+        Self {
+            root,
+            written: Default::default(),
+        }
+    }
+
+    /// Box exact syntax from a compatibility caller. Numeric consumers check
+    /// the wide observation profile separately from this written envelope.
+    pub(in crate::kernel) fn from_written_word(word: OldMachineTerm) -> Self {
+        let root = match word {
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                KernelMatch::from_written_machine_arms(Self::FORMAT, &scrutinee, arms).into_term()
+            }
+            word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
+                KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
+            }
+            word => KernelTerm::owned_written_machine_operand(Self::FORMAT, word),
+        };
+        Self::from_admitted_root(root)
+    }
+
+    /// The conversion table already checked this nonliteral operand.
+    pub(in crate::kernel) fn from_checked_cast(
+        source: MachineIntegerType,
+        operand: &KernelTerm,
+    ) -> Self {
+        debug_assert_eq!(operand.ty(), &KernelType::Program(source.program_type()));
+        Self::from_admitted_root(KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            source,
+            Self::FORMAT,
+            operand.clone(),
+        ))
+    }
+
+    fn written_key(&self) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
+        self.written.get_or_init(|| self.root.scalar_storage_key())
+    }
+
+    pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+        (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
+            && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                || root.selected_read_load().is_some())
+            && Self::FORMAT.accepts_wide_operand(MachineOperandView::Shared(root)))
+        .then(|| Self::from_admitted_root(root.clone()))
+    }
+
+    pub(in crate::kernel) fn variable(variable: Variable) -> Self {
+        Self::from_admitted_root(KernelTerm::variable(
+            KernelType::Program(Self::FORMAT.program_type()),
+            variable,
+        ))
+    }
+
+    pub(in crate::kernel) fn literal(bits: u128) -> Self {
+        Self::from_admitted_root(KernelTerm::written_machine_literal(Self::FORMAT, bits))
+    }
+
+    pub(in crate::kernel) fn operand_root(&self) -> &KernelTerm {
+        &self.root
+    }
+
+    pub(in crate::kernel) fn export_written_word(&self) -> Option<OldMachineTerm> {
+        KernelTermExport::condition_machine_operand(&self.root).ok()
+    }
+
+    pub(in crate::kernel) fn written_read(&self) -> Option<&WrittenMachineRead> {
+        match self.root.node() {
+            KernelTermNode::ImportedScalar(input) => {
+                let (format, read) = input.exact_machine_read()?;
+                (format == Self::FORMAT).then_some(read)
+            }
+            node => match node.written_word_slot()? {
+                WrittenWordSlot::Read(read, _) => Some(read),
+                _ => None,
+            },
+        }
+    }
+
+    pub(in crate::kernel) fn from_read(read: WrittenMachineRead) -> Option<Self> {
+        read.is_registered_at_format(Self::FORMAT).then(|| {
+            Self::from_admitted_root(KernelTerm::from_owned_machine_read(Self::FORMAT, read))
+        })
+    }
+
+    pub(in crate::kernel) fn into_stored(self) -> StoredMachineTerm {
+        if let Some(read) = self.written_read() {
+            return StoredMachineTerm::from_written_read(Self::FORMAT, read.clone());
+        }
+        StoredMachineTerm::from_root(self.root).expect("wide machine producer")
+    }
+}
+
+impl<const SIGNED: bool> PartialEq for RetainedWord128<SIGNED> {
+    fn eq(&self, other: &Self) -> bool {
+        self.written_key() == other.written_key()
+    }
+}
+
+impl<const SIGNED: bool> Eq for RetainedWord128<SIGNED> {}
+
+impl<const SIGNED: bool> PartialOrd for RetainedWord128<SIGNED> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<const SIGNED: bool> Ord for RetainedWord128<SIGNED> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.written_key().cmp(other.written_key())
+    }
+}
+
+impl<const SIGNED: bool> std::hash::Hash for RetainedWord128<SIGNED> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.written_key().hash_word_operand(state);
+    }
+}
+
+#[test]
+fn retained_128_bit_fields_keep_exact_written_order_without_export() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    fn check<const SIGNED: bool>() {
+        let format = RetainedWord128::<SIGNED>::FORMAT;
+        let literal = format
+            .constant_term(MachineIntegerConstant::from_term_bits(
+                format.format(),
+                1 << 127,
+            ))
+            .unwrap();
+        let variable = OldMachineTerm::var(Variable(801_128));
+        let integer = KernelTerm::variable(KernelType::Integer, Variable(801_129));
+        let conversion = OldMachineTerm::IntegerToMachine {
+            value: SharedIntegerTerm::from_root(integer),
+            destination: format,
+        };
+        let cast = OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
+            value: Box::new(OldMachineTerm::var(Variable(801_130))),
+            from: MachineIntegerType::Int32,
+            to: format,
+        };
+        let written = [literal, variable, conversion, cast];
+        let exports = KernelTermExport::machine_export_count();
+        let retained = written
+            .each_ref()
+            .map(|word| RetainedWord128::<SIGNED>::from_written_word(word.clone()));
+        let hash = |value: &RetainedWord128<SIGNED>| {
+            let mut hasher = DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        };
+        for (i, value) in retained.iter().enumerate() {
+            assert!(!value.operand_root().has_cached_native_argument());
+            let matching =
+                RetainedWord128::<SIGNED>::from_exact_root(value.operand_root()).unwrap();
+            assert_eq!(value, &matching);
+            assert_eq!(hash(value), hash(&matching));
+            for (j, other) in retained.iter().enumerate() {
+                assert_eq!(value.cmp(other), written[i].cmp(&written[j]));
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    let _session = crate::kernel::VerificationSession::enter();
+    check::<true>();
+    check::<false>();
+}
+
 /// The admitted written UInt64 field owns its selected producer. Equality
 /// uses the written spelling, including the load identity and kind for reads.
 /// The producer's selected point is carried through independently.
@@ -977,14 +1166,14 @@ impl StoredMachineTerm {
                 let word = match &value {
                     ProgramValue::Int64(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::UInt64(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::Int128(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::UInt128(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::Int8(word)
                     | ProgramValue::UInt8(word)
                     | ProgramValue::Int16(word)
                     | ProgramValue::UInt16(word)
                     | ProgramValue::Int32(word)
-                    | ProgramValue::UInt32(word)
-                    | ProgramValue::Int128(word)
-                    | ProgramValue::UInt128(word) => word,
+                    | ProgramValue::UInt32(word) => word,
                     _ => return None,
                 };
                 let format = MachineIntegerType::from_program_type(value.program_type())?;
@@ -1095,12 +1284,15 @@ impl StoredMachineTerm {
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         if matches!(
             self.format(),
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            MachineIntegerType::Int64
+                | MachineIntegerType::UInt64
+                | MachineIntegerType::Int128
+                | MachineIntegerType::UInt128
         ) {
             return self
                 .0
-                .legacy_word64()
-                .expect("written 64-bit machine descriptor");
+                .legacy_retained_word()
+                .expect("written retained machine descriptor");
         }
         match self.0.old_form() {
             ProgramValue::Bool(v)
@@ -1109,9 +1301,7 @@ impl StoredMachineTerm {
             | ProgramValue::Int16(v)
             | ProgramValue::UInt16(v)
             | ProgramValue::Int32(v)
-            | ProgramValue::UInt32(v)
-            | ProgramValue::Int128(v)
-            | ProgramValue::UInt128(v) => v,
+            | ProgramValue::UInt32(v) => v,
             _ => unreachable!("machine descriptor operand"),
         }
     }

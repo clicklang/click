@@ -267,7 +267,7 @@ mod tests {
         };
         let mut values = vec![
             ProgramValue::Int32(word.clone()),
-            ProgramValue::Int128(word.clone()),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
             ProgramValue::Float32(word.clone()),
             ProgramValue::Bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
@@ -363,7 +363,9 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),
-                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(
+                    crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable),
+                ),
             ),
             (
                 AlgebraicValueType::Integer,

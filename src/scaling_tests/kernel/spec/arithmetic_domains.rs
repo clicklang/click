@@ -273,7 +273,7 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
     let lower = |context: &PureFactContext| {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::Multiply,
-            ProgramValue::Int128(OldMachineTerm::var(Variable(698_001))),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(698_001)),
             ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
                 operand.clone(),
             )),

@@ -914,10 +914,10 @@ fn pure_theorem_parameter_values_with_generic_pointers(
             let interface_type = parameter.click_type().interface_type()?;
             let value = match interface_type {
                 InterfaceType::Int128 => {
-                    ProgramValue::Int128(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int128.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt128 => {
-                    ProgramValue::UInt128(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt128.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Parameter(name) => crate::kernel::symbolic_call_result(
                     ProgramType::Parameter(name),

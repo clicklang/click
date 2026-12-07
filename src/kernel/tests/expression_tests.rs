@@ -4762,8 +4762,8 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
             OldMachineTerm::var(Variable(983_104)),
         )),
-        ProgramValue::Int128(OldMachineTerm::var(Variable(983_105))),
-        ProgramValue::UInt128(OldMachineTerm::var(Variable(983_106))),
+        crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(983_105)),
+        crate::kernel::MachineIntegerType::UInt128.symbolic_value(Variable(983_106)),
     ]
     .into_iter()
     .enumerate()

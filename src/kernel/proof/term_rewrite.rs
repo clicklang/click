@@ -359,13 +359,14 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
         | ProgramValue::UInt16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => {
             Some(TypedProgramValueReplacement::Bitvector(term.clone()))
         }
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
+        ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_) => {
             unreachable!("retained integer handled above")
         }
         ProgramValue::Pointer(pointer) => {
@@ -548,13 +549,7 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                     crate::kernel::wrap_exact_machine_value(format, OldMachineTerm::var(variable))
                         .expect("written declaration")
                 }
-                MachineOperandView::Shared(_) => {
-                    let root =
-                        KernelTerm::variable(KernelType::Program(format.program_type()), variable);
-                    ProgramValue::UInt64(
-                        RetainedUInt64::from_operator_result(root).expect("retained declaration"),
-                    )
-                }
+                MachineOperandView::Shared(_) => format.symbolic_value(variable),
             };
         }
         return;
@@ -1447,11 +1442,12 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         | ProgramValue::UInt16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => collect_bitvector_carriers(term, variables),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -5428,7 +5424,10 @@ impl<'a> TermRewrite<'a> {
             ProgramValue::UInt8(v) => ProgramValue::UInt8(self.bits(v)),
             ProgramValue::Int32(v) => ProgramValue::Int32(self.bits(v)),
             ProgramValue::UInt32(v) => ProgramValue::UInt32(self.bits(v)),
-            value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+            value @ (ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)
+            | ProgramValue::Int128(_)
+            | ProgramValue::UInt128(_)) => {
                 let (format, MachineOperandView::Shared(root)) = value
                     .written_integer_operand()
                     .expect("wide integer operand")
@@ -5445,7 +5444,7 @@ impl<'a> TermRewrite<'a> {
                     MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
                         .ok()
                         .map(ProgramValue::UInt64),
-                    _ => unreachable!("wide integer format"),
+                    _ => ProgramValue::from_wide_root(&root),
                 }) {
                     result
                 } else {
@@ -5463,8 +5462,6 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
             }
-            ProgramValue::Int128(v) => ProgramValue::Int128(self.bits(v)),
-            ProgramValue::UInt128(v) => ProgramValue::UInt128(self.bits(v)),
             ProgramValue::Float32(v) => ProgramValue::Float32(self.bits(v)),
             ProgramValue::Float64(v) => ProgramValue::Float64(self.bits(v)),
             ProgramValue::Pointer(v) => {

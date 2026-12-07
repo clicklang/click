@@ -648,8 +648,8 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::var(variable)),
         ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
         ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),
-        ProgramType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
-        ProgramType::UInt128 => ProgramValue::UInt128(OldMachineTerm::var(variable)),
+        ProgramType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
+        ProgramType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
         ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
         ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
         ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {

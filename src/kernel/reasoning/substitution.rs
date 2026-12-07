@@ -3366,11 +3366,12 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
         | ProgramValue::UInt8(bits)
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits)
-        | ProgramValue::Int128(bits)
-        | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => collect_bitvector_bound_variables(bits, variables),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -7809,7 +7810,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         ProgramValue::UInt8(bits) => uint8(substitution.bitvector(bits)),
         ProgramValue::UInt16(bits) => uint16(substitution.bitvector(bits)),
         ProgramValue::UInt32(bits) => uint32(substitution.bitvector(bits)),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (format, MachineOperandView::Shared(root)) = value
                 .written_integer_operand()
                 .expect("wide integer operand")
@@ -7828,12 +7832,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
                     MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(rewritten)
                         .ok()
                         .map(ProgramValue::UInt64),
-                    _ => unreachable!("wide integer format"),
+                    _ => ProgramValue::from_wide_root(&rewritten),
                 })
                 .unwrap_or_else(|| value.clone())
         }
-        ProgramValue::Int128(bits) => ProgramValue::Int128(substitution.bitvector(bits)),
-        ProgramValue::UInt128(bits) => ProgramValue::UInt128(substitution.bitvector(bits)),
         ProgramValue::Float32(bits) => ProgramValue::Float32(substitution.bitvector(bits)),
         ProgramValue::Float64(bits) => ProgramValue::Float64(substitution.bitvector(bits)),
         ProgramValue::Pointer(pointer) => {

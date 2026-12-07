@@ -1509,20 +1509,16 @@ fn apply_program_int128_division_like(
     assumptions: &PureFactContext,
     remainder: bool,
 ) -> Vec<ExpressionPath> {
-    let (destination, left, right) = match (left, right) {
-        (ProgramValue::Int128(a), ProgramValue::Int128(b)) => (MachineIntegerType::Int128, a, b),
-        (ProgramValue::UInt128(a), ProgramValue::UInt128(b)) => (MachineIntegerType::UInt128, a, b),
-        _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
-    };
-    let (Some(left), Some(right)) = (
-        IntegerTerm::from_machine(destination, left),
-        IntegerTerm::from_machine(destination, right),
-    ) else {
+    let Some((destination, operands)) = left
+        .written_integer_operand()
+        .zip(right.written_integer_operand())
+        .and_then(|(left, right)| matching_wide_integer_operands(left, right))
+    else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     wide_division_paths(
         destination,
-        [left, right],
+        operands,
         facts,
         obligations,
         assumptions,
@@ -1535,25 +1531,9 @@ fn native_checked_wide_result(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> (ProgramValue, IntegerTerm) {
-    let term = if let Some(constant) = result.as_const() {
-        destination
-            .constant_term(
-                MachineIntegerConstant::from_integer(destination.format(), constant)
-                    .expect("guarded native wide result fits its format"),
-            )
-            .expect("exact wide format")
-    } else {
-        OldMachineTerm::IntegerToMachine {
-            value: result.clone().into(),
-            destination,
-        }
-    };
-    let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-    let value = match destination {
-        MachineIntegerType::Int128 => ProgramValue::Int128(term),
-        MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-        _ => unreachable!(),
-    };
+    let (value, observed) = retained_checked_wide_result(destination, result);
+    let value = ProgramValue::from_wide_root(value.shared().expect("typed wide result"))
+        .expect("admitted wide result");
     (value, observed)
 }
 
@@ -1580,15 +1560,7 @@ fn retained_checked_wide_result(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> (ExecutionValue, IntegerTerm) {
-    let root = if let Some(constant) = result.as_const() {
-        let bits = MachineIntegerConstant::from_integer(destination.format(), constant)
-            .expect("guarded retained wide result fits its format")
-            .bits();
-        KernelTerm::machine_word(destination, bits)
-    } else {
-        let integer = crate::kernel::KernelTermImport::default().integer(&result.clone().into());
-        KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
-    };
+    let root = crate::kernel::machine_integer::wide_spec::result_root(destination, result);
     let observed = MachineOperandView::Shared(&root)
         .observe(destination)
         .expect("typed wide result");

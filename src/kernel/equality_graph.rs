@@ -1896,9 +1896,15 @@ impl EqualityGraph {
                     | ProgramValue::Int16(t)
                     | ProgramValue::UInt16(t)
                     | ProgramValue::Int32(t)
-                    | ProgramValue::UInt32(t)
-                    | ProgramValue::Int128(t)
-                    | ProgramValue::UInt128(t) => pending.push(Work::Machine(t)),
+                    | ProgramValue::UInt32(t) => pending.push(Work::Machine(t)),
+                    value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
+                        let (_, MachineOperandView::Shared(root)) =
+                            value.written_integer_operand().expect("wide integer")
+                        else {
+                            unreachable!("retained wide integer");
+                        };
+                        pending.push(Work::SharedMachine(root));
+                    }
                     ProgramValue::Int64(word) => {
                         pending.push(Work::SharedMachine(word.operand_root()))
                     }

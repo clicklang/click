@@ -37,6 +37,25 @@ fn rewrite_retained_word64<const SIGNED: bool>(
     RetainedWord64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
 }
 
+fn rewrite_retained_word128<const SIGNED: bool>(
+    word: &crate::kernel::primitives::RetainedWord128<SIGNED>,
+    rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
+) -> crate::kernel::primitives::RetainedWord128<SIGNED> {
+    use crate::kernel::primitives::RetainedWord128;
+    let Some(operand) = SharedMachineIntegerTerm::from_shared(
+        RetainedWord128::<SIGNED>::FORMAT,
+        word.operand_root().clone(),
+    ) else {
+        return word.clone();
+    };
+    let rewritten = rewrite(&operand);
+    rewritten
+        .shared_operand()
+        .filter(|root| *root != word.operand_root())
+        .and_then(RetainedWord128::from_exact_root)
+        .unwrap_or_else(|| word.clone())
+}
+
 fn rewrite_pointer_index<'a>(
     value: &SharedMachineIntegerTerm,
     from: impl Into<MachineOperandView<'a>>,
@@ -1734,8 +1753,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::UInt64(term) => {
                 ProgramValue::UInt64(rewrite_retained_word64(term, rewrite_shared))
             }
-            ProgramValue::Int128(term) => ProgramValue::Int128(rewrite_term(term)),
-            ProgramValue::UInt128(term) => ProgramValue::UInt128(rewrite_term(term)),
+            ProgramValue::Int128(term) => {
+                ProgramValue::Int128(rewrite_retained_word128(term, rewrite_shared))
+            }
+            ProgramValue::UInt128(term) => {
+                ProgramValue::UInt128(rewrite_retained_word128(term, rewrite_shared))
+            }
             ProgramValue::Float32(term) => ProgramValue::Float32(rewrite_term(term)),
             ProgramValue::Float64(term) => ProgramValue::Float64(rewrite_term(term)),
             ProgramValue::Pointer(pointer) => {

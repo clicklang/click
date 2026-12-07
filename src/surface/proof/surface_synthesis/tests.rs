@@ -8114,7 +8114,11 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
             name: "inner".into(),
             arguments: vec![
                 crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int128(argument)),
+                crate::kernel::PureFunctionArgument::Value(
+                    MachineIntegerType::Int128
+                        .value_from_term(argument)
+                        .unwrap(),
+                ),
             ],
         }],
     };
@@ -8237,7 +8241,7 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
         ),
         (
             "int128",
-            ProgramValue::Int128(OldMachineTerm::var(Variable(999943))),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(999943)),
         ),
         (
             "int32",
