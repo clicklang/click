@@ -2513,10 +2513,9 @@ impl KernelTermImport {
                     {
                         condition.clone()
                     } else if let MachineOperandView::Shared(root) = word.operand_view()
-                        && let Some(term @ OldMachineTerm::AlgebraicMatch { .. }) =
-                            root.retained_machine_input()
+                        && matches!(root.node(), KernelTermNode::Match(_))
                     {
-                        self.boolean_word_match(term)
+                        root.clone()
                     } else {
                         // Raw C words preserve their own width and syntax.
                         return None;
@@ -3463,12 +3462,8 @@ impl KernelTermExport {
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported imported scalar argument");
         }
-        if term.ty() == &KernelType::Program(ProgramType::Bool)
-            && let KernelTermNode::Match(matched) = term.node()
-        {
-            return Ok(PureFunctionArgument::Value(
-                ProgramValue::from_written_bool(matched.export_machine(self)?),
-            ));
+        if let Some(word) = RetainedBool::from_match(term) {
+            return Ok(PureFunctionArgument::Value(ProgramValue::Bool(word)));
         }
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::Value);

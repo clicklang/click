@@ -3,7 +3,7 @@ use super::*;
 
 /// A C Boolean retains the written word and its carrier. A cast's logical
 /// condition is a child of the written word, and a raw byte keeps its bits.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RetainedBool {
     root: KernelTerm,
     compatibility_word: OnceLock<Arc<OldMachineTerm>>,
@@ -22,6 +22,9 @@ impl RetainedBool {
             OldMachineTerm::BoolCast { to, value } => {
                 KernelTerm::bool_cast(to, value.kernel_operand()).expect("written Boolean cast")
             }
+            word @ OldMachineTerm::AlgebraicMatch { .. } => {
+                KernelTermImport::for_exact_field_inputs().boolean_word_match(&word)
+            }
             word @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
                 MachineIntegerType::UInt8,
                 WrittenMachineRead::from_word(word).expect("written Boolean read"),
@@ -29,6 +32,12 @@ impl RetainedBool {
             word => KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, word),
         };
         Self::from_root(root)
+    }
+
+    pub(in crate::kernel) fn from_match(root: &KernelTerm) -> Option<Self> {
+        (root.ty() == &KernelType::Program(ProgramType::Bool)
+            && matches!(root.node(), KernelTermNode::Match(_)))
+        .then(|| Self::from_root(root.clone()))
     }
 
     pub(in crate::kernel) fn literal(value: bool) -> Self {
@@ -118,6 +127,12 @@ impl RetainedBool {
         &self,
     ) -> crate::kernel::execution_value::storage_keys::BooleanStorageKey {
         crate::kernel::execution_value::storage_keys::BooleanStorageKey::written(&self.root)
+    }
+}
+
+impl std::fmt::Debug for RetainedBool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.old_form().fmt(f)
     }
 }
 

@@ -447,18 +447,19 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
             key,
             crate::kernel::execution_value::storage_keys::ProgramStorageKey::native(&written)
         );
-        let Some(MachineOperandView::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms })) =
-            program_value_bitvector_input(&written)
-        else {
-            panic!("written scalar match")
-        };
-        assert_eq!(scrutinee.node, AlgebraicTermNode::Variable(Variable(7030)));
-        assert_eq!(arms[0].variant, "None");
-        assert_eq!(arms[1].variant, "Some");
-        for (arm, value) in arms.iter().zip(&bodies) {
-            assert!(program_value_bitvector_input(value).is_some_and(|word| {
-                word.same_predicate_operand(MachineOperandView::Old(&arm.body))
-            }));
+        let matched = program_value_bitvector_input(&written)
+            .and_then(MachineOperandView::matched)
+            .expect("written scalar match");
+        assert_eq!(
+            matched.scrutinee.node,
+            AlgebraicTermNode::Variable(Variable(7030))
+        );
+        assert!(matched.arms().map(|arm| arm.variant).eq(["None", "Some"]));
+        for (arm, value) in matched.arms().zip(&bodies) {
+            assert!(
+                program_value_bitvector_input(value)
+                    .is_some_and(|word| word.same_predicate_operand(arm.body))
+            );
         }
         if let Some(float) = path.value.float() {
             assert!(float.syntax_equal(FloatOperandView::from_value(&written).unwrap()));
