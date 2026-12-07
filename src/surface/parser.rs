@@ -8554,6 +8554,18 @@ impl Parser {
         if self.peek_ident() == Some("memory") && self.peek_next() == Some(&Token::LParen) {
             self.position += 1;
             self.expect(Token::LParen)?;
+            // `memory(R.parameter(name))`: the call's whole parameter object.
+            if self.looks_like_region_result() {
+                let saved = self.position;
+                if let Ok(SyntaxTerm::RegionParameter { region, name }) =
+                    self.parse_contract_primary()
+                    && self.peek() == Some(&Token::RParen)
+                {
+                    self.position += 1;
+                    return Ok(ResourceSubject::ParameterObject { region, name });
+                }
+                self.position = saved;
+            }
             if matches!(self.peek_ident(), Some("at" | "old"))
                 && self.peek_next() == Some(&Token::LParen)
             {

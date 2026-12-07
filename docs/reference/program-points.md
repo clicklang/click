@@ -247,6 +247,14 @@ of that step can state a field of it; after the call, read it as
 `at(R.entry, R.parameter(name).a)`. A name the callee does not take as a
 by-value aggregate is refused
 (`mdtests/a_call_parameter_names_only_a_by_value_struct_parameter.md`).
+The object's whole storage is `memory(R.parameter(name))`: one object of the
+parameter's type at its address, the allocation the call made for the copy,
+so it is separate from the argument it was copied from.
+
+<!-- verified-example: mdtests/a_call_parameter_object_names_its_whole_memory.md -->
+```click
+have separate(memory(statement(3).call(first, 0).parameter(p)), memory(q)) by close();
+```
 
 <!-- verified-example: mdtests/a_by_value_struct_argument_is_spelled_by_its_call_parameter.md -->
 ```click

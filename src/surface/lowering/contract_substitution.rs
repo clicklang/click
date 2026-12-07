@@ -1060,6 +1060,7 @@ fn rewrite_resource_subject_exact(
         }
         ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Captured { .. } => (subject.clone(), false),
         ResourceSubject::Memory(segment) => (ResourceSubject::Memory(segment.clone()), false),
@@ -1768,7 +1769,9 @@ fn substitute_resource_subject(
             Box::new(substitute_resource_subject(left, substitutions)?),
             Box::new(substitute_resource_subject(right, substitutions)?),
         )),
-        ResourceSubject::Instance { .. } | ResourceSubject::Footprint(_) => Ok(resource.clone()),
+        ResourceSubject::Instance { .. }
+        | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. } => Ok(resource.clone()),
         ResourceSubject::Parameter { name, .. } => match substitutions.values.get(name) {
             Some(SyntaxTerm::Resource(subject)) => Ok(subject.as_ref().clone()),
             Some(_) => Err(format!(
@@ -1981,6 +1984,7 @@ fn apply_contract_lets_to_resource_subject(
         )),
         ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Captured { .. } => Ok(resource),
         ResourceSubject::Memory(segment) => Ok(ResourceSubject::Memory(
@@ -2874,6 +2878,7 @@ fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
         }
         ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Captured { .. } => {}
         ResourceSubject::SavedMemory { base, start, end } => {
             for argument in [base, start].into_iter().chain(end.iter()) {

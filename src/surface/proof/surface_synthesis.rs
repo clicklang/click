@@ -7730,6 +7730,9 @@ pub(super) fn synthesize_surface_resource_subject(
     {
         return Some(subject);
     }
+    if let Some(subject) = prepared_parameter_memory(range) {
+        return Some(subject);
+    }
     let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
@@ -13471,6 +13474,28 @@ fn prepared_parameter_place(pointer: &Address) -> Option<SyntaxTerm> {
         return Some(object);
     }
     synthesize_byte_offset(object, u32::try_from(bytes).ok()?)
+}
+
+/// A call's whole prepared parameter object, `memory(R.parameter(name))`:
+/// the one element of the object's size at its address that the call's
+/// allocation of it holds, which that spelling lowers to.
+fn prepared_parameter_memory(range: &crate::kernel::MemoryRange) -> Option<ResourceSubject> {
+    let (start, end) = range.bound_terms();
+    if range.wide_bounds().is_some() || start.as_const() != Some(0) || end.as_const() != Some(1) {
+        return None;
+    }
+    let SyntaxTerm::RegionParameter { region, name } = prepared_parameter_object(range.base())?
+    else {
+        return None;
+    };
+    let binding = range.base().base.prepared_argument_binding()?;
+    let binding = crate::kernel::BindingName::from(binding.clone());
+    let size = SYNTHESIS_RECORDED_POINTS.with(|points| {
+        let (_, _, layout) = points.borrow().as_ref()?.prepared_parameter(&binding)?;
+        Some(layout.size())
+    })?;
+    (size == crate::kernel::LayoutSize::Bytes(range.element_width()))
+        .then_some(ResourceSubject::ParameterObject { region, name })
 }
 
 /// A call's prepared parameter object, by its address: the call's

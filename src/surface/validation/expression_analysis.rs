@@ -619,6 +619,7 @@ fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool 
                 || resource_subject_contains_old_expression(right)
         }
         ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
@@ -797,7 +798,7 @@ fn resource_subject_contains_at_expression(resource: &ResourceSubject) -> bool {
             resource_subject_contains_at_expression(left)
                 || resource_subject_contains_at_expression(right)
         }
-        ResourceSubject::Footprint(_) => true,
+        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => true,
         ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
@@ -1040,6 +1041,7 @@ fn collect_click_function_calls_in_resource_subject(
             collect_click_function_calls_in_resource_subject(right, calls);
         }
         ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => {}
@@ -1814,6 +1816,7 @@ fn validate_recursive_calls_in_resource_subject(
             )
         }
         ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => Ok(()),

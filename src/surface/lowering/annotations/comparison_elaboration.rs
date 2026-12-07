@@ -2227,6 +2227,9 @@ impl AnnotationLowerer<'_> {
                 self.lower_resource_instance(name, *identity, at.as_ref(), environment)
             }
             R::Footprint(region) => self.lower_resource_footprint(region),
+            R::ParameterObject { region, name } => {
+                self.lower_region_parameter_memory(region, name, environment)
+            }
             R::Parameter { index, .. } => Ok(SpecResource::Value(
                 crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
             )),
@@ -4839,6 +4842,10 @@ impl Elaborator<'_> {
                 at: at.clone(),
             },
             ResourceSubject::Footprint(region) => R::Footprint(region.clone()),
+            ResourceSubject::ParameterObject { region, name } => R::ParameterObject {
+                region: region.clone(),
+                name: name.clone(),
+            },
             ResourceSubject::Parameter { name, index } => R::Parameter {
                 name: name.clone(),
                 index: *index,
