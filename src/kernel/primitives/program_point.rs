@@ -1002,6 +1002,34 @@ impl PathLink {
         }
     }
 
+    /// The points before this one on its path, newest first, back to the
+    /// first for which `named` holds, which is left out; a branch join ends
+    /// the walk after it, as does the path's start. Costs the points walked.
+    pub(crate) fn points_back_to_named(
+        &self,
+        named: impl Fn(ProgramPointId) -> bool,
+    ) -> Vec<ProgramPointId> {
+        let mut points = Vec::new();
+        let mut link = self.clone();
+        loop {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(node) = link.node() else {
+                return points;
+            };
+            let [predecessor] = &*node.predecessors else {
+                return points;
+            };
+            let Some(id) = predecessor.id() else {
+                return points;
+            };
+            if named(id) {
+                return points;
+            }
+            points.push(id);
+            link = predecessor.clone();
+        }
+    }
+
     /// Visits every recorded step on every path from `from` to this point,
     /// each point once: the memory history of a region whose paths may
     /// branch and join. Each step is visited with the point it reached, and

@@ -12949,3 +12949,171 @@ void pool_chain(struct pool* pool) {
         "work per call grows with the chain: {samples:?}"
     );
 }
+
+/// The points a statement's path passes on its way to its exit, such as the
+/// writes a call makes inside its atomic region, are named by the statement's
+/// exit: recording a region walks back only to the last point its path named,
+/// so the work stays constant as unrelated regions grow and linear in the
+/// region's length, and a read's version is found by one lookup. A contract
+/// call's effect point, recorded before its exit, keeps the points before it,
+/// and a resolved thread create's replayed points are named by the statement
+/// that resolves it.
+#[test]
+fn a_region_names_its_inner_points_in_work_linear_in_its_own_length() {
+    let cell = |index: usize| {
+        Address::new(
+            crate::kernel::AddressBase::Concrete("cells".into()),
+            AddressOffset::constant(4 * index as i64),
+        )
+    };
+    let write = |state: &mut ExecutionState, index: usize| {
+        let memory = state
+            .memory()
+            .clone()
+            .store(cell(index), crate::kernel::api::int32(index as u32));
+        state.set_memory(memory);
+    };
+    let at = |index: usize, kind: ProgramPointKind| {
+        ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind,
+        })
+    };
+    // A region whose path takes `length` points after its entry; the last
+    // is its exit. Returns the inner points' ids and the recording work.
+    let record_region = |recorded_states: &mut RecordedStates,
+                         state: &mut ExecutionState,
+                         index: usize,
+                         length: usize| {
+        recorded_states.insert(at(index, ProgramPointKind::Entry), state.clone());
+        let mut inner = Vec::new();
+        for step in 0..length {
+            write(state, 1_000 + step);
+            inner.push(state.program_point_id().expect("a path point"));
+        }
+        inner.pop();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states.insert(at(index, ProgramPointKind::Exit), state.clone());
+        });
+        (inner, work)
+    };
+
+    // Many unrelated regions: recording one more costs the same.
+    let mut samples = Vec::new();
+    for size in [16usize, 64, 256] {
+        let mut recorded_states = RecordedStates::new();
+        let mut state = ExecutionState::new();
+        write(&mut state, 0);
+        for index in 0..size {
+            record_region(&mut recorded_states, &mut state, index, 4);
+        }
+        let (inner, work) = record_region(&mut recorded_states, &mut state, size, 4);
+        let exit = at(size, ProgramPointKind::Exit);
+        for id in inner {
+            let (found, lookup) = crate::instrumentation::measure_deterministic_work(|| {
+                recorded_states.point_name(id).cloned()
+            });
+            assert_eq!(found.as_ref(), Some(&exit), "{size} regions");
+            assert!(lookup <= 1, "{size} regions: lookup {lookup}");
+        }
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] == pair[0]),
+        "recording a region grew with unrelated regions: {samples:?}"
+    );
+
+    // One long region: the work is linear in its length.
+    let mut samples = Vec::new();
+    for length in [16usize, 64, 256] {
+        let mut recorded_states = RecordedStates::new();
+        let mut state = ExecutionState::new();
+        write(&mut state, 0);
+        let (inner, work) = record_region(&mut recorded_states, &mut state, 0, length);
+        assert_eq!(inner.len(), length - 1);
+        let exit = at(0, ProgramPointKind::Exit);
+        let first = inner[0];
+        assert_eq!(recorded_states.point_name(first), Some(&exit));
+        assert!(work <= 5 * length + 16, "length {length}: {work}");
+        samples.push((length, work));
+    }
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1].1 <= pair[0].1 * 5,
+            "recording grew faster than the region: {samples:?}"
+        );
+    }
+
+    // A contract call: the points before its effect are named there, the
+    // points between its effect and its exit by its exit.
+    let mut recorded_states = RecordedStates::new();
+    let mut state = ExecutionState::new();
+    write(&mut state, 0);
+    recorded_states.insert(at(0, ProgramPointKind::Entry), state.clone());
+    write(&mut state, 1);
+    let before_effect = state.program_point_id().unwrap();
+    write(&mut state, 2);
+    let effect_state = state.clone();
+    recorded_states.insert(at(0, ProgramPointKind::Effect), effect_state);
+    write(&mut state, 3);
+    let after_effect = state.program_point_id().unwrap();
+    write(&mut state, 4);
+    recorded_states.insert(at(0, ProgramPointKind::Exit), state.clone());
+    assert_eq!(
+        recorded_states.point_name(before_effect),
+        Some(&at(0, ProgramPointKind::Effect))
+    );
+    assert_eq!(
+        recorded_states.point_name(after_effect),
+        Some(&at(0, ProgramPointKind::Exit))
+    );
+
+    // A resolved thread create continues from the create's own point, not
+    // from the entry recorded after it: the statement's exit names the
+    // points back to the create's entry, the last point this path named,
+    // and that entry keeps its name.
+    let mut recorded_states = RecordedStates::new();
+    let mut created = ExecutionState::new();
+    write(&mut created, 0);
+    let create_entry = created.program_point_id().unwrap();
+    recorded_states.insert(at(0, ProgramPointKind::Entry), created.clone());
+    let mut failed = created.clone();
+    write(&mut failed, 1);
+    recorded_states.insert(at(0, ProgramPointKind::Exit), failed.clone());
+    recorded_states.insert(at(1, ProgramPointKind::Entry), failed);
+    let mut resolved = created;
+    let mut replayed = Vec::new();
+    for step in 0..3 {
+        write(&mut resolved, 2 + step);
+        replayed.push(resolved.program_point_id().unwrap());
+    }
+    write(&mut resolved, 5);
+    recorded_states.insert(at(1, ProgramPointKind::Exit), resolved);
+    for id in replayed {
+        assert_eq!(
+            recorded_states.point_name(id),
+            Some(&at(1, ProgramPointKind::Exit))
+        );
+    }
+    assert_eq!(
+        recorded_states.point_name(create_entry),
+        Some(&at(0, ProgramPointKind::Entry))
+    );
+
+    // A later pass that records the region again names its own points; the
+    // earlier pass's points are no longer named by it.
+    let mut recorded_states = RecordedStates::new();
+    let mut state = ExecutionState::new();
+    write(&mut state, 0);
+    let (first, _) = record_region(&mut recorded_states, &mut state, 0, 4);
+    let (second, _) = record_region(&mut recorded_states, &mut state, 0, 4);
+    for id in first {
+        assert_eq!(recorded_states.point_name(id), None);
+    }
+    for id in second {
+        assert_eq!(
+            recorded_states.point_name(id),
+            Some(&at(0, ProgramPointKind::Exit))
+        );
+    }
+}

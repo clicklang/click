@@ -4058,6 +4058,14 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// The points each region exit or effect named on its way back to the
+    /// last named point ([`Self::name_region_points`]), so that recording
+    /// the selector again, or removing it, stops naming them: each point is
+    /// forgotten once, as it was named once.
+    region_points: imbl::HashMap<
+        ProgramPointSelector,
+        std::sync::Arc<[crate::kernel::program_point::ProgramPointId]>,
+    >,
     /// The name each mint is spelled at: the narrowest recorded transition
     /// that made it. A region's exit or a loop's head or exit is recorded
     /// with the state its entry was, and the mints the path logged between
@@ -4270,6 +4278,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
+            region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             writing_regions: imbl::HashMap::new(),
@@ -5780,6 +5789,61 @@ impl RecordedStates {
         );
     }
 
+    /// Names the points a statement's path passed on its way to the point
+    /// recorded at `selector`, its effect or its exit, since the last point
+    /// this path named: a read whose version is one of them, such as a write
+    /// a call made inside its atomic region, is spelled at that transition
+    /// when its state there selects that version. The walk ends at a named
+    /// point, not at the statement's entry, since a resolved thread create
+    /// continues from the create's own point rather than from the entry the
+    /// path recorded after it. Each point is named once, by the first
+    /// transition recorded after it: a contract call's effect before its
+    /// exit, a nested statement before the one holding it. Runs before the
+    /// recorded point itself is named. Costs the points named.
+    fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+        }) = selector
+        else {
+            return;
+        };
+        // A point already named, such as the statement's entry when the
+        // statement made no new point, ends at a transition recorded before.
+        if state
+            .program_point_id()
+            .is_none_or(|id| self.point_names.contains_key(&id))
+        {
+            return;
+        }
+        let points = state
+            .path_link()
+            .points_back_to_named(|id| self.point_names.contains_key(&id));
+        if points.is_empty() {
+            return;
+        }
+        for &id in &points {
+            crate::instrumentation::record_deterministic_work(1);
+            self.point_names.insert(id, selector.clone());
+        }
+        self.region_points.insert(selector.clone(), points.into());
+    }
+
+    /// Stops naming the points an earlier recording of `selector` named on
+    /// its way back ([`Self::name_region_points`]), where no other recording
+    /// has named them since. Costs the points it named.
+    fn forget_region_points(&mut self, selector: &ProgramPointSelector) {
+        let Some(points) = self.region_points.remove(selector) else {
+            return;
+        };
+        for id in points.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.point_names.get(id) == Some(selector) {
+                self.point_names.remove(id);
+            }
+        }
+    }
+
     /// A loop's head is recorded before its entry, so that names the entry
     /// shares with it stay the entry's. Recording the entry names the mints
     /// the head and exit already recorded on this path made since it.
@@ -6237,6 +6301,8 @@ impl RecordedStates {
         {
             self.point_names.remove(&id);
         }
+        self.forget_region_points(&selector);
+        self.name_region_points(&selector, &state);
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
         }
@@ -6345,6 +6411,7 @@ impl RecordedStates {
         {
             self.point_names.remove(&id);
         }
+        self.forget_region_points(&selector);
         if let Some(memory) = prior
             .as_ref()
             .and_then(|state| crate::kernel::interned_storage_of(state.memory()))
