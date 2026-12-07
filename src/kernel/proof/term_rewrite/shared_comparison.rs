@@ -495,6 +495,14 @@ impl TermRewrite<'_> {
                     {
                         // The comparison may read an unsigned operation as a signed word.
                         folded.checking_machine_cast(*operation_format, format)
+                    } else if let Some(folded) = KernelTerm::literal_machine_binary(
+                        *operation_format,
+                        *operator,
+                        &left,
+                        &right,
+                    ) {
+                        // Lowering folds an operation on two written literals.
+                        folded
                     } else {
                         // The native 32-bit operators restyle only 32-bit literals.
                         // A differently sized shift count keeps its original producer.
