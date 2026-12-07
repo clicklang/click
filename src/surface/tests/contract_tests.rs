@@ -3543,6 +3543,7 @@ fn an_existential_range_guard_is_owed_once_when_lowered_again() {
 /// `is_a<struct rb_node>(parent->rb_right)` round-trip. The raiser used to
 /// take the class from the pointer's own evidence, which these pointers lack.
 #[test]
+#[ignore = "nightly: 0.5s in the parallel gate"]
 fn an_is_a_fact_raises_from_the_class_its_predicate_names() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
         "mdtests/a_pointer_equality_rewrites_the_argument_of_is_a.md",
