@@ -3487,7 +3487,13 @@ fn collect_program_value_integer_variables(
             }
         }
         ProgramValue::Bool(value) => {
-            collect_bitvector_integer_variables_seen(value.old_form(), variables, seen)
+            if let Some((_, condition)) = value.operand_view().boolean_conversion() {
+                if !checked_collection_checkpoint() {
+                    collect_stored_condition_integer_variables(&condition, variables);
+                }
+            } else {
+                collect_bitvector_integer_variables_seen(value.old_form(), variables, seen);
+            }
         }
         ProgramValue::Float32(value) => {
             collect_bitvector_integer_variables_seen(value.old_form(), variables, seen)
@@ -4492,7 +4498,17 @@ fn collect_capture_variables_in_program_value(
             collect_machine_capture_variables_seen(operand, variables, integer_seen)
         }
         ProgramValue::Bool(bits) => {
-            collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen)
+            if let Some((_, condition)) = bits.operand_view().boolean_conversion() {
+                if !checked_collection_checkpoint() {
+                    collect_condition_capture_variables(
+                        condition.variable_collection_view(),
+                        variables,
+                        integer_seen,
+                    );
+                }
+            } else {
+                collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen);
+            }
         }
         ProgramValue::Float32(bits) => {
             collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen)
@@ -5563,7 +5579,17 @@ fn collect_program_value_scope_summary(
                 .expect("retained integer operand");
             collect_machine_operand_scope_summary(operand, summaries)
         }
-        ProgramValue::Bool(term) => collect_bitvector_scope_summary(term.old_form(), summaries),
+        ProgramValue::Bool(term) => {
+            if let Some((_, condition)) = term.operand_view().boolean_conversion() {
+                if checked_collection_checkpoint() {
+                    IntegerScopeSummary::default()
+                } else {
+                    collect_condition_scope_summary(condition.variable_collection_view(), summaries)
+                }
+            } else {
+                collect_bitvector_scope_summary(term.old_form(), summaries)
+            }
+        }
         ProgramValue::Float32(term) => collect_bitvector_scope_summary(term.old_form(), summaries),
         ProgramValue::Float64(term) => collect_bitvector_scope_summary(term.old_form(), summaries),
         ProgramValue::Pointer(pointer) => {
@@ -6343,12 +6369,25 @@ fn collect_binder_variables_in_program_value(
                 integer_seen,
             )
         }
-        ProgramValue::Bool(bits) => collect_bitvector_binder_variables_seen(
-            bits.old_form(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
+        ProgramValue::Bool(bits) => {
+            if let Some((_, condition)) = bits.operand_view().boolean_conversion() {
+                if !checked_collection_checkpoint() {
+                    collect_condition_binder_variables(
+                        condition.variable_collection_view(),
+                        integer_variables,
+                        bitvector_variables,
+                        integer_seen,
+                    );
+                }
+            } else {
+                collect_bitvector_binder_variables_seen(
+                    bits.old_form(),
+                    integer_variables,
+                    bitvector_variables,
+                    integer_seen,
+                );
+            }
+        }
         ProgramValue::Float32(bits) => collect_bitvector_binder_variables_seen(
             bits.old_form(),
             integer_variables,
@@ -7864,6 +7903,47 @@ pub(crate) fn collect_program_value_bitvector_variables(
 #[cfg(test)]
 mod integer_expression_tests {
     use super::*;
+
+    #[test]
+    fn boolean_cast_scope_collectors_keep_the_written_guard_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(994_129);
+        let left: SharedIntegerTerm = IntegerTerm::Variable(variable).into();
+        let right: SharedIntegerTerm = IntegerTerm::Constant(0.into()).into();
+        let condition = IntegerComparisonOperator::LessEqual.written_lookup(&left, &right);
+        let value = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: condition.clone(),
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let mut integer = BTreeSet::new();
+        collect_program_value_integer_variables(&value, &mut integer, &mut Default::default());
+        assert_eq!(integer, BTreeSet::from([variable]));
+
+        let mut captures = BTreeSet::new();
+        let mut expected = BTreeSet::new();
+        collect_condition_capture_variables(
+            condition.variable_collection_view(),
+            &mut expected,
+            &mut Default::default(),
+        );
+        collect_capture_variables_in_program_value(&value, &mut captures, &mut Default::default());
+        assert_eq!(captures, expected);
+        let scope = collect_program_value_scope_summary(&value, &mut Default::default());
+        assert_eq!(scope.max, variable.0);
+
+        let mut integer_binders = BTreeSet::new();
+        let mut machine_binders = BTreeSet::new();
+        collect_binder_variables_in_program_value(
+            &value,
+            &mut integer_binders,
+            &mut machine_binders,
+            &mut Default::default(),
+        );
+        assert!(integer_binders.is_empty());
+        assert!(machine_binders.is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn written_algebraic_read_preserves_free_variable_collection_work() {
