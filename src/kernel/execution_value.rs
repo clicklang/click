@@ -5,44 +5,6 @@ use super::primitives::RetainedInt64;
 pub(in crate::kernel) mod storage_keys;
 use storage_keys::ProgramStorageKey;
 
-/// An extracted scalar keeps its producer until a native-only caller asks
-/// for a word. Pointer provenance stays on the original program value.
-pub(in crate::kernel) enum OwnedIntegerOperand {
-    Written(OldMachineTerm),
-    Retained(StoredMachineTerm),
-}
-
-impl OwnedIntegerOperand {
-    /// Rewrap an integer already established to have a UInt64 result carrier.
-    /// The caller keeps the original operand on refusal and can diagnose the
-    /// missing written producer at its own boundary.
-    pub(in crate::kernel) fn into_checked_uint64(
-        self,
-        carrier: MachineIntegerType,
-    ) -> Result<RetainedUInt64, Self> {
-        if carrier != MachineIntegerType::UInt64 {
-            return Err(self);
-        }
-        let admitted = match &self {
-            Self::Written(word) => RetainedUInt64::from_exact_word(word.clone()),
-            Self::Retained(producer) => RetainedUInt64::from_stored(producer),
-        };
-        admitted.ok_or(self)
-    }
-}
-
-impl From<OldMachineTerm> for OwnedIntegerOperand {
-    fn from(word: OldMachineTerm) -> Self {
-        Self::Written(word)
-    }
-}
-
-impl From<StoredMachineTerm> for OwnedIntegerOperand {
-    fn from(producer: StoredMachineTerm) -> Self {
-        Self::Retained(producer)
-    }
-}
-
 #[derive(Clone, Debug, Eq)]
 pub enum ExecutionValue {
     Native(ProgramValue),
@@ -137,24 +99,22 @@ impl ProgramValue {
         Self::UInt64(RetainedUInt64::literal(bits))
     }
 
-    /// Move the exact integer word and its declared carrier. Non-integers,
+    /// Move the exact integer producer and its carrier. Non-integers,
     /// including complete pointer records, are returned intact.
-    pub(in crate::kernel) fn into_written_integer(
-        self,
-    ) -> Result<(MachineIntegerType, OwnedIntegerOperand), Self> {
-        match self {
-            Self::UInt64(value) => Ok((MachineIntegerType::UInt64, value.into_stored().into())),
-            Self::Int64(value) => Ok((MachineIntegerType::Int64, value.into_stored().into())),
-            Self::Int128(word) => Ok((MachineIntegerType::Int128, word.into_stored().into())),
-            Self::UInt128(word) => Ok((MachineIntegerType::UInt128, word.into_stored().into())),
-            Self::Int16(word) => Ok((MachineIntegerType::Int16, word.into_stored().into())),
-            Self::UInt16(word) => Ok((MachineIntegerType::UInt16, word.into_stored().into())),
-            Self::Int8(word) => Ok((MachineIntegerType::Int8, word.into_stored().into())),
-            Self::UInt8(word) => Ok((MachineIntegerType::UInt8, word.into_stored().into())),
-            Self::Int32(word) => Ok((MachineIntegerType::Int32, word.into_stored().into())),
-            Self::UInt32(word) => Ok((MachineIntegerType::UInt32, word.into_stored().into())),
-            value => Err(value),
-        }
+    pub(in crate::kernel) fn into_written_integer(self) -> Result<StoredMachineTerm, Self> {
+        Ok(match self {
+            Self::UInt64(value) => value.into_stored(),
+            Self::Int64(value) => value.into_stored(),
+            Self::Int128(word) => word.into_stored(),
+            Self::UInt128(word) => word.into_stored(),
+            Self::Int16(word) => word.into_stored(),
+            Self::UInt16(word) => word.into_stored(),
+            Self::Int8(word) => word.into_stored(),
+            Self::UInt8(word) => word.into_stored(),
+            Self::Int32(word) => word.into_stored(),
+            Self::UInt32(word) => word.into_stored(),
+            value => return Err(value),
+        })
     }
 }
 
@@ -658,9 +618,7 @@ impl ExecutionValue {
         }
     }
     /// Transfer a scalar into a consumer that can keep its selected producer.
-    pub(in crate::kernel) fn into_written_integer(
-        self,
-    ) -> Result<(MachineIntegerType, OwnedIntegerOperand), Self> {
+    pub(in crate::kernel) fn into_written_integer(self) -> Result<StoredMachineTerm, Self> {
         match self {
             Self::Native(value) => value.into_written_integer().map_err(Self::Native),
             value @ Self::Shared(_) if value.is_pointer_integer() => Err(value),
@@ -668,11 +626,10 @@ impl ExecutionValue {
                 let KernelType::Program(program_type) = root.ty() else {
                     return Err(Self::Shared(root));
                 };
-                let Some(format) = MachineIntegerType::from_program_type(*program_type) else {
+                if MachineIntegerType::from_program_type(*program_type).is_none() {
                     return Err(Self::Shared(root));
-                };
-                let producer = StoredMachineTerm::from_root(root).expect("integer producer");
-                Ok((format, producer.into()))
+                }
+                Ok(StoredMachineTerm::from_root(root).expect("integer producer"))
             }
         }
     }
@@ -2367,32 +2324,18 @@ impl StoredProgramPayload {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             value => value,
         };
-        let value = match value {
+        match value {
             scalar @ (ProgramValue::Int32(_)
             | ProgramValue::UInt32(_)
             | ProgramValue::Int64(_)
-            | ProgramValue::UInt64(_)) => {
-                return Self::from_retained_word(scalar);
-            }
-            ProgramValue::Int8(word) => return Self::from_retained_integer(word),
-            ProgramValue::UInt8(word) => return Self::from_retained_integer(word),
-            ProgramValue::Int16(word) => return Self::from_retained_integer(word),
-            ProgramValue::UInt16(word) => return Self::from_retained_integer(word),
-            ProgramValue::Int128(word) => return Self::from_retained_integer(word),
-            ProgramValue::UInt128(word) => return Self::from_retained_integer(word),
-            value => value,
-        };
-        let (carrier, word) = match value.into_written_integer() {
-            Ok((carrier, OwnedIntegerOperand::Written(word))) => (carrier, word),
-            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained integers"),
-            Err(value) => return Self::Value(value.into()),
-        };
-        Self::Machine {
-            carrier,
-            written: WrittenOperandLeaf::from_word(&word)
-                .map(WrittenMachineProducer::Leaf)
-                .unwrap_or_else(|| WrittenMachineProducer::Word(Box::new(word.into()))),
-            output: Default::default(),
+            | ProgramValue::UInt64(_)) => Self::from_retained_word(scalar),
+            ProgramValue::Int8(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt8(word) => Self::from_retained_integer(word),
+            ProgramValue::Int16(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt16(word) => Self::from_retained_integer(word),
+            ProgramValue::Int128(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt128(word) => Self::from_retained_integer(word),
+            value => Self::Value(value.into()),
         }
     }
 
@@ -3172,13 +3115,10 @@ mod owned_integer_tests {
         ] {
             let read = KernelMemoryRead::at(selected.clone(), &cell);
             let root = read.scalar_operand(format, kind);
-            let (carrier, owned) = ExecutionValue::Shared(root.clone())
+            let producer = ExecutionValue::Shared(root.clone())
                 .into_written_integer()
                 .unwrap();
-            assert_eq!(carrier, format);
-            let OwnedIntegerOperand::Retained(producer) = owned else {
-                panic!("owned typed producer");
-            };
+            assert_eq!(producer.format(), format);
             assert!(!producer.has_written_output());
             let ExecutionValue::Shared(rebuilt) = producer.into_value() else {
                 panic!("retained execution producer");
@@ -3217,29 +3157,13 @@ mod owned_integer_tests {
         ] {
             let word = OldMachineTerm::var(Variable(1_047_042));
             let raw = wrap_exact_machine_value(format, word.clone()).expect("written test value");
-            let (carrier, owned) = raw.into_written_integer().unwrap();
-            assert_eq!(carrier, format);
-            match (format, owned) {
-                (
-                    Format::Int8
-                    | Format::UInt8
-                    | Format::Int16
-                    | Format::UInt16
-                    | Format::Int32
-                    | Format::UInt32
-                    | Format::Int64
-                    | Format::UInt64,
-                    OwnedIntegerOperand::Retained(producer),
-                ) => {
-                    assert!(!producer.has_written_output());
-                    assert_eq!(
-                        producer.operand_view().variable(),
-                        Some(&Variable(1_047_042))
-                    );
-                }
-                (_, OwnedIntegerOperand::Written(written)) => assert_eq!(written, word),
-                _ => panic!("incorrect owned operand carrier"),
-            }
+            let producer = raw.into_written_integer().unwrap();
+            assert_eq!(producer.format(), format);
+            assert!(!producer.has_written_output());
+            assert_eq!(
+                producer.operand_view().variable(),
+                Some(&Variable(1_047_042))
+            );
         }
     }
 }

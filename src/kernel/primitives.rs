@@ -9931,13 +9931,7 @@ impl std::fmt::Debug for AllocationSize {
 
 impl AllocationSize {
     pub(crate) fn from_value(value: crate::kernel::ExecutionValue) -> Option<Self> {
-        use crate::kernel::execution_value::OwnedIntegerOperand;
-        let (carrier, operand) = value.into_written_integer().ok()?;
-        let bytes = match operand {
-            OwnedIntegerOperand::Written(word) => StoredMachineTerm::new(carrier, word),
-            OwnedIntegerOperand::Retained(producer) => producer,
-        };
-        Self::from_stored(bytes)
+        Self::from_stored(value.into_written_integer().ok()?)
     }
 
     fn from_stored(bytes: StoredMachineTerm) -> Option<Self> {
