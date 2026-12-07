@@ -27,7 +27,7 @@ mod written_unary;
 pub use written_unary::StoredMachineUnary;
 mod written_word;
 pub(crate) use float::FloatOperandView;
-pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
+pub use float::{KernelFloatCall, KernelFloatType, RetainedFloat, StoredFloatArithmetic};
 pub(in crate::kernel::primitives) use written_word::ExactWrittenKey;
 pub(in crate::kernel) use written_word::PredicateWord;
 use written_word::WrittenWordInput;
@@ -2500,8 +2500,8 @@ impl KernelTermImport {
                     MachineIntegerType::from_program_type(value.program_type())?,
                     value.legacy_numeric_scalar_word()?,
                 ),
-                ProgramValue::Float32(bits) => self.float(KernelFloatType::Float32, bits),
-                ProgramValue::Float64(bits) => self.float(KernelFloatType::Float64, bits),
+                ProgramValue::Float32(bits) => bits.root().clone(),
+                ProgramValue::Float64(bits) => bits.root().clone(),
                 ProgramValue::Bool(word) => match word {
                     OldMachineTerm::AlgebraicMatch { .. } => self.boolean_word_match(word),
                     word if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) =

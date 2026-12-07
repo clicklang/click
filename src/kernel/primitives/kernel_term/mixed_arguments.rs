@@ -43,10 +43,10 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             ))
             .unwrap(),
         ))),
-        PureFunctionArgument::Value(ProgramValue::Float64(
+        PureFunctionArgument::Value(crate::kernel::float64(
             OldMachineTerm::ClickFunctionApplication {
                 name: "mixed_float".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Float32(
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
                     OldMachineTerm::uint32_constant(0x7fc00123),
                 ))],
             },
@@ -117,7 +117,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         format!("{:?}", KernelTermExport::float(&float).unwrap()),
         format!(
             "{:?}",
-            ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
                 name: "mixed_result".into(),
                 arguments
             })

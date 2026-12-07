@@ -355,11 +355,11 @@ pub fn uint64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachin
 }
 
 pub fn float32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Float32(bits.into())
+    crate::kernel::KernelFloatType::Float32.value(bits.into())
 }
 
 pub fn float64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Float64(bits.into())
+    crate::kernel::KernelFloatType::Float64.value(bits.into())
 }
 
 /// True when `pointer` addresses within a live heap allocation of `memory`,
@@ -2133,10 +2133,10 @@ fn abstract_execution_state_for_join_across_with_policy(
                     )?)),
                     ProgramType::UInt64 => MachineIntegerType::UInt64
                         .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                    ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(
+                    ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(
                         join_variable(&mut variables, &mut budget)?,
                     )),
-                    ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(
+                    ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(
                         join_variable(&mut variables, &mut budget)?,
                     )),
                     ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(

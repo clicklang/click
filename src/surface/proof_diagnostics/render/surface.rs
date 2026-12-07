@@ -1614,9 +1614,9 @@ impl Printer<'_> {
             return elided;
         }
         let value = if single {
-            crate::kernel::ProgramValue::Float32(value.clone())
+            crate::kernel::float32(value.clone())
         } else {
-            crate::kernel::ProgramValue::Float64(value.clone())
+            crate::kernel::float64(value.clone())
         };
         crate::surface::diagnostics::exact_float_literal_spelling(&value).map(atom)
     }
@@ -3195,9 +3195,8 @@ impl Printer<'_> {
                     crate::surface::diagnostics::exact_float_literal_spelling(value).unwrap(),
                 ))
             }
-            ProgramValue::Float32(value) | ProgramValue::Float64(value) => {
-                self.bitvector(value, None, depth)
-            }
+            ProgramValue::Float32(value) => self.bitvector(value.old_form(), None, depth),
+            ProgramValue::Float64(value) => self.bitvector(value.old_form(), None, depth),
             ProgramValue::Pointer(pointer) if pointer.is_wide() => self.slice(pointer, depth),
             // A pointer converted from an integer word is the written
             // conversion, `(word as (struct node *))`, as the raiser spells it.
@@ -4064,10 +4063,10 @@ mod tests {
             ),
         ];
         let arguments = [
-            crate::kernel::ProgramExpression::value(ProgramValue::Float64(OldMachineTerm::var(
+            crate::kernel::ProgramExpression::value(crate::kernel::float64(OldMachineTerm::var(
                 Variable(7),
             ))),
-            crate::kernel::ProgramExpression::value(ProgramValue::Float32(OldMachineTerm::var(
+            crate::kernel::ProgramExpression::value(crate::kernel::float32(OldMachineTerm::var(
                 Variable(8),
             ))),
         ];

@@ -2991,8 +2991,8 @@ fn finish_unresolved_load(
                     ))
                     .expect("zero at its wide integer format")
             }
-            ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::constant(0)),
-            ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+            ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
+            ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
             _ if value_type.is_pointer() => {
                 ProgramValue::typed_pointer(Address::null(), value_type)
             }

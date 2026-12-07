@@ -26,7 +26,7 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 point.clone().for_indexed_cell_read()
             };
             let arguments = vec![
-                PureFunctionArgument::Value(ProgramValue::Float64(
+                PureFunctionArgument::Value(crate::kernel::float64(
                     OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0021),
                 )),
                 PureFunctionArgument::ArrayRef {
@@ -98,8 +98,8 @@ fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
         let root = selected.root();
         for word in [operation, literal, OldMachineTerm::var(Variable(997550))] {
             let original = match format {
-                KernelFloatType::Float32 => ProgramValue::Float32(word),
-                KernelFloatType::Float64 => ProgramValue::Float64(word),
+                KernelFloatType::Float32 => crate::kernel::float32(word),
+                KernelFloatType::Float64 => crate::kernel::float64(word),
             };
             let stored = RetainedProgramValue::from(original.clone());
             let recorded = stored.root().expect("typed float producer");
@@ -176,14 +176,11 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
                     .memory()
                     .indexed_stored_value(&target)
                     .expect("stored conditional");
-                let Some(FloatOperandView::Native(
-                    _,
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    },
-                )) = FloatOperandView::from_value(stored)
+                let Some(OldMachineTerm::If {
+                    condition,
+                    then_term,
+                    else_term,
+                }) = FloatOperandView::from_value(stored).and_then(FloatOperandView::written_input)
                 else {
                     panic!("the written floating conditional");
                 };
@@ -1710,10 +1707,14 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
         values.push(ProgramValue::Bool(word));
     }
     for bits in [0, 0x80000000, 0x7fc00001, 0x7fc00002] {
-        values.push(ProgramValue::Float32(OldMachineTerm::uint32_constant(bits)));
+        values.push(crate::kernel::float32(OldMachineTerm::uint32_constant(
+            bits,
+        )));
     }
     for bits in [0, 0x8000000000000000, 0x7ff8000000000001] {
-        values.push(ProgramValue::Float64(OldMachineTerm::uint64_constant(bits)));
+        values.push(crate::kernel::float64(OldMachineTerm::uint64_constant(
+            bits,
+        )));
     }
     values.push(ProgramValue::Pointer(Pointer::new(
         Address::symbolic(Variable(998603)),
@@ -1763,7 +1764,7 @@ fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
         )),
     ];
     let values = arguments.map(|argument| {
-        ProgramValue::Float32(OldMachineTerm::ClickFunctionApplication {
+        crate::kernel::float32(OldMachineTerm::ClickFunctionApplication {
             name: "storage_contract".into(),
             arguments: vec![argument],
         })
@@ -1802,9 +1803,9 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
                 point.clone().for_indexed_cell_read()
             };
             let word = OldMachineTerm::read_named(point, address.clone(), LoadKind::Float64);
-            ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
                 name: "stored_float_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Float64(word))],
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::float64(word))],
             })
         });
         let exports = KernelTermExport::float_export_count();
@@ -1839,22 +1840,23 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
         for (branch, expected) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();
-            let Some(ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
-                arguments,
-                ..
-            })) = seen_memory.memory().indexed_stored_value(&location)
+            let Some(ProgramValue::Float64(value)) =
+                seen_memory.memory().indexed_stored_value(&location)
             else {
                 panic!("stored Float64 call");
             };
-            let [
-                PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::MemoryLoad(
-                    read,
-                    cell,
-                    LoadKind::Float64,
-                ))),
-            ] = arguments.as_slice()
+            let OldMachineTerm::ClickFunctionApplication { arguments, .. } = value.old_form()
+            else {
+                panic!("stored Float64 call");
+            };
+            let [PureFunctionArgument::Value(ProgramValue::Float64(argument))] =
+                arguments.as_slice()
             else {
                 panic!("stored call's float argument");
+            };
+            let OldMachineTerm::MemoryLoad(read, cell, LoadKind::Float64) = argument.old_form()
+            else {
+                panic!("stored call's float read");
             };
             assert_eq!(read.is_exact_read(), expected);
             assert_eq!(cell.address(), &address);
@@ -1877,7 +1879,7 @@ fn stored_float_conversions_keep_their_selected_operand_read_point() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
+            crate::kernel::float64(OldMachineTerm::PureFunctionApplication {
                 name: "c_float32_to_float64".into(),
                 arguments: vec![OldMachineTerm::read_named(
                     point,
@@ -1903,10 +1905,12 @@ fn stored_float_conversions_keep_their_selected_operand_read_point() {
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();
-            let Some(ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
-                name,
-                arguments,
-            })) = seen_memory.memory().indexed_stored_value(&target)
+            let Some(ProgramValue::Float64(value)) =
+                seen_memory.memory().indexed_stored_value(&target)
+            else {
+                panic!("stored conversion");
+            };
+            let OldMachineTerm::PureFunctionApplication { name, arguments } = value.old_form()
             else {
                 panic!("stored conversion");
             };
@@ -2591,7 +2595,7 @@ fn memory_hash_collisions_still_compare_values() {
         0x7ff8000000000001,
         0x7ff8000000000002,
     ]
-    .map(|bits| ProgramValue::Float64(OldMachineTerm::uint64_constant(bits)));
+    .map(|bits| crate::kernel::float64(OldMachineTerm::uint64_constant(bits)));
     let mut map = std::collections::HashMap::<
         StoredMemoryValue,
         usize,

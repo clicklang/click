@@ -2076,6 +2076,29 @@ int32 keep(int32* p) {
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.84s in the parallel gate"]
+    fn a_match_rewritten_onto_a_constructor_round_trips() {
+        // A rewrite keeps a match on a constructor as written. Its arms
+        // re-use C payload binders as constructor fields, which lowering
+        // casts to their own types, so lowering's evaluation found no
+        // retained form and selected the arm.
+        let lines = round_trips(
+            "normalize_algebraic_match_after_rewrite.md",
+            include_str!("../../../mdtests/normalize_algebraic_match_after_rewrite.md"),
+        );
+        let matches = lines
+            .iter()
+            .filter(|(_, original)| original.starts_with("match Payload::At("))
+            .collect::<Vec<_>>();
+        assert!(!matches.is_empty(), "{lines:#?}");
+        assert!(
+            matches.iter().all(|(outcome, _)| outcome == "same"),
+            "{matches:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.57s in the parallel gate"]
     fn an_algebraic_parameter_shadowed_by_an_intro_round_trips() {
         // Under `intro(n)`, a fact about the algebraic parameter `n` raised

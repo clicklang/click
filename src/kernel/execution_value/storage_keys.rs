@@ -287,8 +287,11 @@ impl ProgramStorageKey {
         }
         match value {
             crate::kernel::integer_c_value!(_) => unreachable!("handled machine integer"),
-            ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-                Self::Scalar(value.program_type(), ScalarStorageKey::native(word))
+            ProgramValue::Float32(word) => {
+                Self::Scalar(value.program_type(), word.root().scalar_storage_key())
+            }
+            ProgramValue::Float64(word) => {
+                Self::Scalar(value.program_type(), word.root().scalar_storage_key())
             }
             ProgramValue::Bool(word) => Self::Boolean(BooleanStorageKey::native(word)),
             ProgramValue::Pointer(pointer) => Self::Pointer(PointerStorageKey::native(pointer)),

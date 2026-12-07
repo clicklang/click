@@ -2455,9 +2455,19 @@ pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     }
     match (left, right) {
         (ProgramValue::Void, ProgramValue::Void) => true,
-        (ProgramValue::Float32(left), ProgramValue::Float32(right))
-        | (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
+        (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
+            bitvector_terms_proven_equal_for_memory_resolution(
+                left.old_form(),
+                right.old_form(),
+                assumptions,
+            )
+        }
+        (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
+            bitvector_terms_proven_equal_for_memory_resolution(
+                left.old_form(),
+                right.old_form(),
+                assumptions,
+            )
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
             assumptions.pointer_provenance_match(left, right)
@@ -5221,9 +5231,9 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             return (pointer == cell_pointer && kind.reads_value(value))
                 .then(|| point.seen_memory());
         }
-        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-            bits
-        }
+        ProgramValue::Bool(bits) => bits,
+        ProgramValue::Float32(bits) => bits.old_form(),
+        ProgramValue::Float64(bits) => bits.old_form(),
         // A pointer cell is a materialization when it holds the pointer a
         // typed load of this same cell produces (`symbolic_pointer_load`):
         // that read's own name, which records the complete value and

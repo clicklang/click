@@ -141,7 +141,8 @@ impl ProgramValue {
     /// its own producer, and a complete pointer record needs projection.
     pub(in crate::kernel) fn legacy_numeric_scalar_word(&self) -> Option<&OldMachineTerm> {
         match self {
-            Self::Float32(word) | Self::Float64(word) => Some(word),
+            Self::Float32(word) => Some(word.old_form()),
+            Self::Float64(word) => Some(word.old_form()),
             _ => match self.written_integer_operand()?.1 {
                 MachineOperandView::Old(word) => Some(word),
                 MachineOperandView::Shared(_) => None,
@@ -233,7 +234,11 @@ impl ExecutionValue {
                 if matches!(
                     root.ty(),
                     KernelType::Program(
-                        ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+                        ProgramType::Int32
+                            | ProgramType::UInt32
+                            | ProgramType::UInt64
+                            | ProgramType::Float32
+                            | ProgramType::Float64
                     )
                 ) || root.is_machine_variable()
                     || matches!(
@@ -405,9 +410,7 @@ impl ExecutionValue {
     /// at their execution boundary, preserving exact payload syntax.
     pub(in crate::kernel) fn retain_native(value: ProgramValue) -> Self {
         if let Some(view) = FloatOperandView::from_value(&value) {
-            return KernelTermImport::default()
-                .float(view.format(), view.old_form().expect("native float"))
-                .into();
+            return view.retained_operand().into();
         }
         if let ProgramValue::Parameter(term) = &value {
             return KernelTermImport::default().algebraic(term).into();
@@ -555,6 +558,19 @@ impl ExecutionValue {
             Self::Shared(root) => FloatOperandView::from_shared(root),
             Self::Native(value) => FloatOperandView::from_value(value),
         }
+    }
+
+    /// Classify an evaluated float. Boxed program values can select a written
+    /// conditional arm, while logical producers only fold closed arithmetic.
+    pub(in crate::kernel) fn classify_float(
+        &self,
+        classification: crate::kernel::FloatClassification,
+    ) -> Option<KernelTerm> {
+        let operand = self.float()?;
+        Some(match self {
+            Self::Native(_) => operand.program_classification(classification),
+            Self::Shared(_) => operand.evaluated_classification(classification),
+        })
     }
 
     /// Retain only the argument importer's exact logical Boolean carriers.
@@ -1338,12 +1354,11 @@ impl StoredExecutionValue {
     }
 
     pub fn native_payload(&self) -> Option<&ProgramValue> {
-        if self
-            .0
-            .value
-            .root()
-            .is_some_and(KernelTerm::requires_stored_boolean)
-        {
+        if self.0.value.root().is_some_and(|root| {
+            root.requires_stored_boolean()
+                || (matches!(root.node(), KernelTermNode::ImportedScalar(_))
+                    && FloatOperandView::from_shared(root).is_some())
+        }) {
             return Some(self.0.value.value().stored_native(&self.0.word_output));
         }
         self.0.value.value().native_payload()
@@ -2001,7 +2016,7 @@ mod float_cell_key_tests {
                 for other in [
                     ProgramValue::Void,
                     native.clone(),
-                    ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
                 ] {
                     let expected = native.cmp(&other);
                     let other = StoredMemoryValue::from(other);
@@ -2410,37 +2425,8 @@ impl StoredProgramPayload {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             native => native,
         };
-        if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
-        {
-            let root = match word {
-                OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
-                    operation.root()
-                }
-                OldMachineTerm::MemoryLoad(_, _, kind) if *kind == format.load_kind() => {
-                    KernelTermImport::default().float(format, word)
-                }
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-                    KernelTermImport::default().float(format, word)
-                }
-                OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::AlgebraicMatch { .. } => {
-                    KernelTermImport::for_exact_field_inputs().float(format, word)
-                }
-                OldMachineTerm::PureFunctionApplication { .. }
-                    if FloatOperandView::Native(format, word)
-                        .conversion()
-                        .is_some() =>
-                {
-                    KernelTermImport::for_exact_field_inputs().float(format, word)
-                }
-                _ => match native {
-                    ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-                        KernelTerm::owned_imported_scalar(format.program_type(), word)
-                    }
-                    _ => unreachable!("float program value"),
-                },
-            };
-            return Self::Value(root.into());
+        if let Some(float) = FloatOperandView::from_value(&native) {
+            return Self::Value(float.retained_operand().into());
         }
         match native {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {

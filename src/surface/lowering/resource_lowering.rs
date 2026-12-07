@@ -452,12 +452,12 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::value(ProgramValue::Float32(
+                arguments.push(ProgramExpression::value(crate::kernel::float32(
                     OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::value(ProgramValue::Float64(
+                arguments.push(ProgramExpression::value(crate::kernel::float64(
                     OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
@@ -4391,17 +4391,17 @@ mod entry_cell_tests {
                 memory_with_symbolic_loadable_cells(entry.memory().clone(), &source, &ranges);
             let cell = base.offset_by_bytes(4 * width);
             let value = match memory.load(&cell) {
-                ExpressionOutcome::Value(
-                    ProgramValue::Float32(value) | ProgramValue::Float64(value),
-                ) => value,
+                ExpressionOutcome::Value(value) => value,
                 other => panic!("expected a seeded {ty:?} cell, got {other:?}"),
             };
-            let OldMachineTerm::MemoryLoad(point, address, kind) = value else {
+            let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
+            let Some(OldMachineTerm::MemoryLoad(point, address, kind)) = operand.written_operand()
+            else {
                 panic!("expected a symbolic float read");
             };
             assert_eq!(point.read_version_id(), source.id());
-            assert_eq!(*address, cell);
-            assert_eq!(kind, crate::kernel::LoadKind::of_type(ty).unwrap());
+            assert_eq!(**address, cell);
+            assert_eq!(*kind, crate::kernel::LoadKind::of_type(ty).unwrap());
         }
     }
 

@@ -614,7 +614,7 @@ fn character_loads_read_a_one_byte_cell_of_the_other_signedness_as_its_bits() {
         (ProgramType::Int8, ProgramValue::bool_constant(true)),
         (
             ProgramType::UInt8,
-            ProgramValue::Float32(OldMachineTerm::constant(0)),
+            crate::kernel::float32(OldMachineTerm::constant(0)),
         ),
         (ProgramType::Int16, crate::kernel::uint8(1)),
         (ProgramType::Int32, crate::kernel::int16(1)),

@@ -219,7 +219,7 @@ mod storage_tests {
                     OldMachineTerm::uint32_constant(1),
                 ),
             )),
-            ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
                 name: "outer_float_field".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
                     crate::kernel::RetainedUInt32::from_written_word(call.clone()),
