@@ -9400,12 +9400,37 @@ impl PureFactContext {
     /// (`docs/internals/verification-efficiency.md`) and whose charge would
     /// fail a scaling regression until its representation changes. Every
     /// caller names the violation it carries.
+    /// A range conjunction that states an `int32` product `x * K` is
+    /// defined ([`ordinary_arithmetic_guard_view`](crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view)),
+    /// whatever produced it, lets the equality graph relate the byte offset
+    /// `x * K` to element `x` at stride `K`. One shape match on the
+    /// conjunction's two bounds; no fact is read.
+    fn admit_defined_byte_product(&mut self, proposition: &Proposition) {
+        let Some(query) =
+            crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(
+                proposition,
+            )
+        else {
+            return;
+        };
+        if query.format != MachineIntegerType::Int32
+            || query.operation_kind() != OverflowOperation::Multiply
+        {
+            return;
+        }
+        self.equality_graph
+            .add_defined_byte_product(query.operand_views());
+    }
+
     pub(crate) fn assume_proposition_uncharged(mut self, proposition: Proposition) -> Self {
         // An algebraic equation or disequality is also its condition, filed
         // in the truth index, which carries it through aliases. The
         // proposition itself is filed below as written.
         if let Some((condition, value)) = algebraic_equation_condition(&proposition) {
             self = self.assume_stated_condition(condition, value, None, true);
+        }
+        if matches!(proposition, Proposition::And(..)) {
+            self.admit_defined_byte_product(&proposition);
         }
         match proposition {
             Proposition::ConditionIs(condition, value) => {
@@ -15520,6 +15545,12 @@ mod context_restriction_scaling_tests {
 
 #[cfg(test)]
 mod root_bounds_tests;
+
+#[cfg(test)]
+mod byte_product_range_scaling_tests {
+    use super::*;
+    include!("../scaling_tests/kernel/assumptions/byte_product_ranges.rs");
+}
 
 #[cfg(test)]
 mod view_alias_scaling_tests {

@@ -127,10 +127,10 @@ impl OverflowQueryView {
         ordinary_bounds(self.format, self.exact.clone())
     }
 
-    fn stored_condition(&self) -> StoredConditionTerm {
-        use crate::kernel::MachineOperandView;
-
-        let operands = self.operands.each_ref().map(|operand| {
+    /// The operation's operands as the machine predicates over them read
+    /// them: a retained shared root, or the written word.
+    pub(crate) fn operand_views(&self) -> [MachineOperandView<'_>; 2] {
+        self.operands.each_ref().map(|operand| {
             if let ComparisonOperand::Observation(machine) = operand
                 && machine.retained_written_operand().is_none()
                 && let Some(root) = machine.shared_operand()
@@ -138,8 +138,15 @@ impl OverflowQueryView {
                 return MachineOperandView::Shared(root);
             }
             MachineOperandView::Old(operand.boxed_value())
-        });
-        StoredConditionTerm::written_overflow(self.format, self.operation_kind(), operands)
+        })
+    }
+
+    fn stored_condition(&self) -> StoredConditionTerm {
+        StoredConditionTerm::written_overflow(
+            self.format,
+            self.operation_kind(),
+            self.operand_views(),
+        )
     }
 }
 

@@ -2390,6 +2390,24 @@ impl EqualityGraph {
         state.close(Vec::new());
     }
 
+    /// Relates the byte offset `x * K` to element `x` at stride `K` once the
+    /// `int32` product of these operands is defined
+    /// ([`byte_product_offsets`]); `false` for operands of another shape.
+    pub(in crate::kernel) fn add_defined_byte_product(
+        &mut self,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> bool {
+        let Some((product, index, stride)) = byte_product_offsets(operands) else {
+            return false;
+        };
+        let state = self.state.get_mut().expect("equality graph");
+        state
+            .terms
+            .admit_defined_byte_product(&product, index, stride);
+        state.close(Vec::new());
+        true
+    }
+
     pub(in crate::kernel) fn add_condition(
         &mut self,
         condition: &StoredConditionTerm,
@@ -2453,15 +2471,7 @@ impl EqualityGraph {
                 if value {
                     return false;
                 }
-                let Some((product, index, stride)) = byte_product_offsets(operands) else {
-                    return false;
-                };
-                let state = self.state.get_mut().expect("equality graph");
-                state
-                    .terms
-                    .admit_defined_byte_product(&product, index, stride);
-                state.close(Vec::new());
-                return true;
+                return self.add_defined_byte_product(operands);
             }
             BitvectorComparisonOp::Overflows(MachineIntegerType::Int32, OverflowOperation::Add) => {
             }
