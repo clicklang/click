@@ -9230,7 +9230,7 @@ impl ProgramPoint {
     /// A `kind` read of `pointer` made at this point: named at the version
     /// the touch index selects, else exactly at this point.
     #[cfg_attr(test, track_caller)]
-    fn symbolic_scalar_read_descriptor(
+    pub(in crate::kernel) fn symbolic_scalar_read_descriptor(
         &self,
         pointer: &Address,
         kind: LoadKind,

@@ -262,9 +262,8 @@ pub(super) fn produced(read: &ScalarReadComparisonIdentity, source: ScalarReadDe
     });
 }
 
-pub(super) fn latest(read: &OldMachineTerm) -> Option<OldMachineTerm> {
-    let (memory, pointer, kind) =
-        crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
+pub(super) fn latest(read: &WrittenMachineRead) -> Option<WrittenMachineRead> {
+    let (memory, pointer, kind) = read.written_read_parts();
     let id = existing_at(memory, pointer, kind)?;
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     STATE.with(|state| {
@@ -274,7 +273,7 @@ pub(super) fn latest(read: &OldMachineTerm) -> Option<OldMachineTerm> {
             .get(&(epoch, id))
             .map(|(memory, pointer)| {
                 crate::kernel::KernelMemoryRead::new(memory.clone(), pointer.shared().clone())
-                    .written_scalar(kind)
+                    .written_read(kind)
             })
     })
 }
@@ -754,7 +753,14 @@ mod tests {
             &ScalarReadComparisonIdentity::new(first, &pointer, kind),
             ScalarReadDescriptor::from_term(&second_read).unwrap(),
         );
-        assert_eq!(latest(&first_read), Some(second_read.clone()));
+        let first_read = WrittenMachineRead::from_word(first_read).unwrap();
+        let second_read = WrittenMachineRead::from_word(second_read).unwrap();
+        let latest_read = latest(&first_read).unwrap();
+        assert_eq!(
+            latest_read.written_read_parts(),
+            second_read.written_read_parts()
+        );
+        assert_eq!(latest_read, second_read);
         assert_eq!(latest(&second_read), None);
     }
 

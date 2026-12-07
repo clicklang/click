@@ -206,12 +206,12 @@ impl PureFactContext {
         let checked_load_equality = |left: &OldMachineTerm, right: &OldMachineTerm| {
             let atomic = || {
                 let (Some(left), Some(right)) = (
-                    crate::kernel::eval::viewed_as_memory_load(left),
-                    crate::kernel::eval::viewed_as_memory_load(right),
+                    crate::kernel::eval::viewed_as_written_read(left),
+                    crate::kernel::eval::viewed_as_written_read(right),
                 ) else {
                     return false;
                 };
-                crate::kernel::memory_history::checked_recorded_atomic_load_equality(&left, &right)
+                crate::kernel::memory_history::checked_recorded_atomic_load_equality(left, right)
             };
             crate::kernel::memory_history::checked_origin_load_equality(left, right, self)
                 || atomic()
