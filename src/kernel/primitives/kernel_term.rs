@@ -2473,6 +2473,7 @@ impl KernelTermImport {
                 .shared_operand()
                 .cloned()
                 .unwrap_or_else(|| self.machine(value.ty(), value.value())),
+            PureFunctionArgument::Value(ProgramValue::Int64(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt64(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(value) => match value {
                 integer_c_value!(_) => self.machine(
@@ -2971,7 +2972,9 @@ mod tests {
             assert!(key.matches_native(&old_call));
             let wrong_carrier = OldMachineTerm::ClickFunctionApplication {
                 name: "read_argument".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(legacy))],
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(
+                    crate::kernel::RetainedInt64::from_test_word(legacy),
+                ))],
             };
             assert!(!key.matches_native(&wrong_carrier));
             keys.push(key);
@@ -3351,6 +3354,29 @@ thread_local! {
 }
 
 impl KernelTermExport {
+    fn retained_wide_output<const SIGNED: bool>(
+        term: &KernelTerm,
+    ) -> Result<Option<RetainedWord64<SIGNED>>, &'static str> {
+        let format = RetainedWord64::<SIGNED>::FORMAT;
+        if let KernelTermNode::MemoryLoad {
+            point,
+            address,
+            kind,
+            ..
+        } = term.node()
+            && Some(*kind) == LoadKind::of_type(format.program_type())
+            && point.is_entry_read()
+            && point.read_version_id().is_some()
+        {
+            // Exposing an entry value has always named this read.
+            // Indexed reads receive their Load from checked execution.
+            let pointer = address.export()?;
+            let read = KernelMemoryRead::at(point.clone(), &pointer).written_read(*kind);
+            return Ok(RetainedWord64::from_read(read).ok());
+        }
+        Ok(RetainedWord64::from_exact_root(term))
+    }
+
     pub(crate) fn argument(
         &mut self,
         term: &KernelTerm,
@@ -3366,27 +3392,15 @@ impl KernelTermExport {
             {
                 return Ok(descriptor.0.as_ref().clone());
             }
-            let value = if let KernelTermNode::MemoryLoad {
-                point,
-                address,
-                kind,
-                ..
-            } = term.node()
-                && Some(*kind) == LoadKind::of_type(ProgramType::UInt64)
-                && point.is_entry_read()
-                && point.read_version_id().is_some()
-            {
-                // Exposing an entry value has always named this read.
-                // Indexed reads receive their Load from checked execution.
-                let pointer = address.export()?;
-                let read = KernelMemoryRead::at(point.clone(), &pointer).written_read(*kind);
-                RetainedUInt64::from_read(read).ok()
-            } else {
-                RetainedUInt64::from_exact_root(term)
-            };
-            return value
-                .map(|value| PureFunctionArgument::Value(ProgramValue::UInt64(value)))
+            return Self::retained_wide_output::<false>(term)?
+                .map(ProgramValue::UInt64)
+                .map(PureFunctionArgument::Value)
                 .ok_or("unsupported written UInt64 argument");
+        }
+        if term.ty() == &KernelType::Program(ProgramType::Int64)
+            && let Some(value) = Self::retained_wide_output::<true>(term)?
+        {
+            return Ok(PureFunctionArgument::Value(ProgramValue::Int64(value)));
         }
         if let KernelTermNode::WrittenMachine(input) = term.node() {
             return machine::wrap_exact(input.format(), input.value().clone())

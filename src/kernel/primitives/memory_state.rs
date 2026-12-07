@@ -1188,10 +1188,9 @@ mod forget_cached_values_tests {
         assert!(!narrow.is_zeroed_heap_address(&at(0), 8, &facts));
         assert!(narrow.is_zeroed_heap_address(&at(8), 4, &facts));
         // Eight bytes at 0 contain the four at 4, and miss the four at 8.
-        let wide = memory.clone().store(
-            at(0),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(1 << 40)),
-        );
+        let wide = memory
+            .clone()
+            .store(at(0), ProgramValue::int64_literal(1 << 40));
         assert!(!wide.is_zeroed_heap_address(&at(4), 4, &facts));
         assert!(wide.is_zeroed_heap_address(&at(8), 4, &facts));
         // A symbolic offset into a block that holds a cell is not separated
@@ -2127,6 +2126,15 @@ impl LocalEnvironment {
             self.binding(&name),
             Some(LocalBinding::AggregateObject { .. })
         )
+    }
+
+    /// The storage address of a global object binding.
+    pub(crate) fn global_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
+        let name = self.resolve_binding(&name.into());
+        match self.binding(&name) {
+            Some(LocalBinding::GlobalObject { slot, .. }) => Some(slot),
+            _ => None,
+        }
     }
 
     pub(crate) fn aggregate_object_pointer(
@@ -7726,8 +7734,12 @@ impl SymbolicMemory {
                             | KernelTermNode::IntegerAddress { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::Fold(_)
-                    ) || (value.program_type() == ProgramType::UInt64
-                        && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
+                    ) || (matches!(
+                        value.program_type(),
+                        ProgramType::Int64 | ProgramType::UInt64
+                    ) && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
+                        || (value.program_type() == ProgramType::Int64
+                            && matches!(producer.node(), KernelTermNode::MachineCast { .. }))
                     {
                         if let Some(fingerprint) = held_kernel_term_fingerprint(producer) {
                             return Some(fingerprint);
@@ -9242,7 +9254,9 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int64_load(&self, pointer: &Address) -> ProgramValue {
-        ProgramValue::Int64(self.symbolic_scalar_read(pointer, LoadKind::Bits64))
+        let kind = LoadKind::of_type(ProgramType::Int64).expect("Int64 load kind");
+        let read = self.symbolic_scalar_read_descriptor(pointer, kind);
+        ProgramValue::Int64(RetainedInt64::from_read(read).expect("versioned Int64 read"))
     }
 
     /// The value of algebraic type `parameter` this memory holds at

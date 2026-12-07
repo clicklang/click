@@ -24,6 +24,7 @@
 
 use super::{Proposition, PureFunctionArgument, StoredConditionTerm};
 use crate::kernel::SharedPureApplication;
+use crate::kernel::{KernelTerm, MachineOperandView};
 
 impl SharedPureApplication {
     pub(in crate::kernel) fn map_arguments(
@@ -216,7 +217,13 @@ impl super::StoredConditionTerm {
                 StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0))
             }
             ProgramValue::Int64(word) => {
-                StoredConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
+                let format = MachineIntegerType::Int64;
+                let zero = KernelTerm::machine_word(format, 0);
+                StoredConditionTerm::machine_compare_views(
+                    format,
+                    crate::kernel::CompareRelation::Equal,
+                    [word.operand_root(), &zero].map(MachineOperandView::Shared),
+                )
             }
             ProgramValue::UInt64(_) => {
                 StoredConditionTerm::pointer_word_is_zero(value.written_integer_operand()?.1)
@@ -276,12 +283,9 @@ impl crate::kernel::ProgramValue {
             ProgramType::UInt8 => crate::kernel::uint8(term),
             ProgramType::UInt16 => crate::kernel::uint16(term),
             ProgramType::UInt32 => crate::kernel::uint32(term),
-            ProgramType::Int64 => Self::Int64(term),
-            ProgramType::UInt64 => {
-                return super::kernel_term::wrap_exact_machine_value(
-                    super::MachineIntegerType::UInt64,
-                    term,
-                );
+            ProgramType::Int64 | ProgramType::UInt64 => {
+                let format = super::MachineIntegerType::from_program_type(program_type)?;
+                return super::kernel_term::wrap_exact_machine_value(format, term);
             }
             ProgramType::Int128 => Self::Int128(term),
             ProgramType::UInt128 => Self::UInt128(term),

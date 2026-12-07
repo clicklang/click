@@ -8083,7 +8083,7 @@ impl AnnotationLowerer<'_> {
                 let value = if value <= i32::MAX as u64 {
                     ProgramValue::Int32(OldMachineTerm::constant(value as u32))
                 } else if value <= i64::MAX as u64 {
-                    ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
+                    ProgramValue::int64_literal(value as i64)
                 } else {
                     return Ok(SpecExpression::uint64_literal(value));
                 };
@@ -10490,18 +10490,22 @@ impl AnnotationLowerer<'_> {
                     ProgramType::UInt8Pointer,
                 )))
             }
-            None if self.entry_state.global_object_type(&name).is_some() => {
+            None if let Some(value_type) = self.entry_state.global_object_type(&name) => {
+                // A `bool` object has no C pointer type, so its cell is read
+                // through its storage's byte address, as a static's is; the
+                // load names its `Bool` type. Others read through `&g`.
+                let pointer = match self.entry_state.locals().global_object_pointer(&name) {
+                    Some(slot) if value_type.pointer_to().is_none() => SpecExpression::value(
+                        ProgramValue::typed_pointer(slot.clone(), ProgramType::UInt8Pointer),
+                    ),
+                    _ => SpecExpression::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+                        ProgramExpression::Variable(name.clone()),
+                    ))),
+                };
                 Ok(SpecExpression::MemoryLoad {
                     point: environment.current_point.clone(),
-                    pointer: Box::new(SpecExpression::ProgramExpression(
-                        ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
-                            name.clone(),
-                        ))),
-                    )),
-                    value_type: self
-                        .entry_state
-                        .global_object_type(&name)
-                        .expect("checked global object type"),
+                    pointer: Box::new(pointer),
+                    value_type,
                     exact: false,
                 })
             }
@@ -12100,37 +12104,43 @@ mod integer_source_quantifier_tests {
                     *left =
                         SyntaxTerm::ProgramExpression(ProgramExpression::value(captured.clone()));
                 }
-                let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-                    &proposition,
-                    BTreeMap::new(),
-                    BTreeMap::new(),
-                    &state,
-                    &state,
-                    ProgramValueBindings::new(),
-                    [("x".to_string(), captured.clone())].into_iter().collect(),
-                    Default::default(),
-                    &PersistentBinderMap::default(),
-                    None,
-                    &RecordedStates::new(),
-                    SpecDefinitions::new(
-                        &PredicateEnvironment::new(&[]),
-                        &ClickFunctionEnvironment::new(&[]),
-                    ),
-                    BTreeSet::new(),
-                    BTreeMap::new(),
-                    // The theorem declares `x`, as its application does.
-                    FixedStateDeclarations {
-                        click_parameter_types: BTreeMap::from([(
-                            "x".to_string(),
-                            ClickType::Program(crate::languages::interface::InterfaceType::UInt64(
-                                crate::languages::c::target::LongRank::Long,
-                            )),
-                        )]),
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .unwrap();
+                // The theorem's parameter `x` is typed where it is read.
+                let (lowered, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+                    elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
+                        &proposition,
+                        BTreeMap::new(),
+                        BTreeMap::new(),
+                        &state,
+                        &state,
+                        ProgramValueBindings::new(),
+                        [("x".to_string(), captured.clone())].into_iter().collect(),
+                        Default::default(),
+                        &PersistentBinderMap::default(),
+                        None,
+                        &RecordedStates::new(),
+                        SpecDefinitions::new(
+                            &PredicateEnvironment::new(&[]),
+                            &ClickFunctionEnvironment::new(&[]),
+                        ),
+                        BTreeSet::new(),
+                        BTreeMap::new(),
+                        // The theorem declares `x`, as its application does.
+                        FixedStateDeclarations {
+                            click_parameter_types: BTreeMap::from([(
+                                "x".to_string(),
+                                ClickType::Program(
+                                    crate::languages::interface::InterfaceType::UInt64(
+                                        crate::languages::c::target::LongRank::Long,
+                                    ),
+                                ),
+                            )]),
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                });
+                let lowered = lowered.unwrap();
+                assert!(untyped.is_empty(), "{untyped:#?}");
                 let SpecProposition::ForAllMachineInteger { variable, body, .. } = lowered else {
                     panic!("expected machine forall")
                 };

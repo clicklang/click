@@ -193,17 +193,17 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
                 ProgramValue::Int32(word) => {
                     Term::ProgramValue(ProgramValue::Int32(normalize_bitvector(word)).into())
                 }
-                ProgramValue::Int64(word) => {
-                    Term::ProgramValue(ProgramValue::Int64(normalize_bitvector(word)).into())
-                }
-                scalar @ ProgramValue::UInt64(_) => {
-                    match scalar.written_integer_operand().expect("UInt64 word").1 {
+                scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+                    let (_, operand) = scalar
+                        .written_integer_operand()
+                        .expect("wide integer operand");
+                    match operand {
                         crate::kernel::MachineOperandView::Shared(root) => {
                             machine::normalize(root).map(|root| ExecutionValue::Shared(root).into())
                         }
                         crate::kernel::MachineOperandView::Old(word) => {
                             ProgramValue::from_bitvector_term(
-                                ProgramType::UInt64,
+                                scalar.program_type(),
                                 normalize_bitvector(word),
                             )
                             .map(Into::into)

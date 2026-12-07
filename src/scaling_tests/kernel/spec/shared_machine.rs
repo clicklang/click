@@ -79,9 +79,11 @@ fn signed_available_operand_production_is_linear_beside_unrelated_terms() {
                 );
             }
             let expression = SpecExpression::Add(
-                Box::new(SpecExpression::value(ProgramValue::Int64(operand))),
                 Box::new(SpecExpression::value(ProgramValue::Int64(
-                    OldMachineTerm::int64_constant(1),
+                    crate::kernel::RetainedInt64::from_test_word(operand),
+                ))),
+                Box::new(SpecExpression::value(ProgramValue::Int64(
+                    crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(1)),
                 ))),
             );
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -170,13 +172,16 @@ fn partial_division_production_retains_prefixes_and_debts() {
         let mut costs = Vec::new();
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut expression =
-                SpecExpression::value(ProgramValue::Int64(OldMachineTerm::var(Variable(991910))));
+            let mut expression = SpecExpression::value(ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(991910))),
+            ));
             for _ in 0..size {
                 expression = SpecExpression::Divide(
                     Box::new(expression),
                     Box::new(SpecExpression::value(ProgramValue::Int64(
-                        OldMachineTerm::var(Variable(991911)),
+                        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(
+                            Variable(991911),
+                        )),
                     ))),
                 );
             }
@@ -203,15 +208,16 @@ fn signed_shift_production_retains_prefixes_and_debts() {
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut expression =
-            SpecExpression::value(ProgramValue::Int64(OldMachineTerm::var(Variable(991920))));
-        for _ in 0..size {
-            expression = SpecExpression::ShiftLeft(
-                Box::new(expression),
-                Box::new(SpecExpression::value(ProgramValue::Int64(
-                    OldMachineTerm::var(Variable(991921)),
+        let signed = |variable| {
+            SpecExpression::value(ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(Variable(
+                    variable,
                 ))),
-            );
+            ))
+        };
+        let mut expression = signed(991920);
+        for _ in 0..size {
+            expression = SpecExpression::ShiftLeft(Box::new(expression), Box::new(signed(991921)));
         }
         let exports = KernelTermExport::machine_export_count();
         let (prepared, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -443,7 +449,9 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                 SpecExpression::value(match format {
                     MachineIntegerType::Int32 => ProgramValue::Int32(word),
                     MachineIntegerType::UInt32 => ProgramValue::UInt32(word),
-                    MachineIntegerType::Int64 => ProgramValue::Int64(word),
+                    MachineIntegerType::Int64 => {
+                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word))
+                    }
                     MachineIntegerType::UInt64 => {
                         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word))
                     }

@@ -3558,7 +3558,7 @@ fn signed_division_domain_propositions_round_trip_at_both_widths() {
             if format == MachineIntegerType::Int32 {
                 ProgramValue::Int32(word)
             } else {
-                ProgramValue::Int64(word)
+                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word))
             }
         };
         let state = ExecutionState::new()
@@ -3586,7 +3586,9 @@ fn arithmetic_definedness_requirements_round_trip_at_both_machine_widths() {
             let right = OldMachineTerm::var(Variable(2));
             let value = |term| match format {
                 MachineIntegerType::Int32 => ProgramValue::Int32(term),
-                MachineIntegerType::Int64 => ProgramValue::Int64(term),
+                MachineIntegerType::Int64 => {
+                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
+                }
                 _ => unreachable!(),
             };
             let state = ExecutionState::new()
@@ -4218,7 +4220,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
             "int64",
             ProgramType::Int64,
             ProgramType::Int64Pointer,
-            ProgramValue::Int64(OldMachineTerm::int64_constant(8589934592)),
+            ProgramValue::int64_literal(8589934592),
         ),
         (
             "uint64",
@@ -5631,7 +5633,7 @@ fn local_read_test_store(
         )),
         ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(bits)),
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(bits)),
-        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::int64_constant(i64::from(bits))),
+        ProgramType::Int64 => ProgramValue::int64_literal(i64::from(bits)),
         ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(bits)),
         ProgramType::Int128 | ProgramType::UInt128 => {
             let format = MachineIntegerType::from_program_type(value_type).unwrap();
@@ -5655,7 +5657,7 @@ fn local_read_test_store(
 fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
     let limit = match value_type {
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(20)),
-        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::int64_constant(20)),
+        ProgramType::Int64 => ProgramValue::int64_literal(20),
         ProgramType::UInt64 => ProgramValue::uint64_literal(20),
         _ => int32(20),
     };
@@ -7823,7 +7825,7 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
             OldMachineTerm::var(Variable(981004)),
         )),
-        ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
+        ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(1),
     ] {
         let zero = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0)));
@@ -8249,10 +8251,7 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
             "uint32",
             ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX)),
         ),
-        (
-            "int64",
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
-        ),
+        ("int64", ProgramValue::int64_literal(i64::MIN)),
         ("uint64", ProgramValue::uint64_literal(u64::MAX)),
         (
             "float",
@@ -8649,23 +8648,27 @@ fn common_float_predicates_round_trip_existing_spelling() {
                 "function probe(x: {spelling}) -> Bool {{ {text} }}"
             ))
             .unwrap();
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-                parsed.click_function_definitions()[0].body().unwrap(),
-                BTreeMap::new(),
-                &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            // The clause reads `x` in the state it is evaluated in.
+            let (spec, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+                crate::surface::lowering::elaborate_fixed_state_expression(
+                    parsed.click_function_definitions()[0].body().unwrap(),
+                    BTreeMap::new(),
+                    &state,
+                    Some(&state),
+                    ProgramValueBindings::new(),
+                    ProgramValueBindings::new(),
+                    None,
+                    &RecordedStates::new(),
+                    SpecDefinitions::new(
+                        &PredicateEnvironment::new(&[]),
+                        &ClickFunctionEnvironment::new(&[]),
+                    ),
+                    BTreeSet::new(),
+                    BTreeMap::new(),
+                )
+            });
+            let spec = spec.unwrap();
+            assert!(untyped.is_empty(), "{text}: {untyped:#?}");
             let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
                 &state,
                 &spec,
@@ -8791,28 +8794,32 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
     let surface = raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
     let text = diagnostics::describe_contract_expression(&surface);
     let parsed = parser::parse(&format!("function mixed_seed(x: float) -> float {{ x }} function mixed_sink(flag: Bool, x: float) -> double {{ x as double }} function probe(x: float) -> double {{ {text} }}")).unwrap();
-    let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-        parsed
-            .click_function_definitions()
-            .last()
-            .unwrap()
-            .body()
-            .unwrap(),
-        BTreeMap::new(),
-        &state,
-        None,
-        ProgramValueBindings::new(),
-        ProgramValueBindings::new(),
-        None,
-        &RecordedStates::new(),
-        SpecDefinitions::new(
-            &PredicateEnvironment::new(&[]),
-            &ClickFunctionEnvironment::new(parsed.click_function_definitions()),
-        ),
-        BTreeSet::new(),
-        BTreeMap::new(),
-    )
-    .unwrap();
+    // The clause reads `x` in the state it is evaluated in.
+    let (spec, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+        crate::surface::lowering::elaborate_fixed_state_expression(
+            parsed
+                .click_function_definitions()
+                .last()
+                .unwrap()
+                .body()
+                .unwrap(),
+            BTreeMap::new(),
+            &state,
+            Some(&state),
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            &RecordedStates::new(),
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(parsed.click_function_definitions()),
+            ),
+            BTreeSet::new(),
+            BTreeMap::new(),
+        )
+    });
+    let spec = spec.unwrap();
+    assert!(untyped.is_empty(), "{text}: {untyped:#?}");
     let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
         &state,
         &spec,
@@ -9001,7 +9008,7 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
     for value in [
         ProgramValue::Int32(word.clone()),
         ProgramValue::UInt32(word.clone()),
-        ProgramValue::Int64(word.clone()),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word.clone())),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
         ProgramValue::Int8(word.clone()),
         ProgramValue::UInt8(word.clone()),
@@ -9182,8 +9189,12 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         Some(proposition_bool_value(SyntaxProposition::Not(Box::new(defined))).unwrap())
     );
     let literal = OldMachineTerm::int64_constant(23);
-    let state_with_local =
-        ExecutionState::new().with_local("named_literal", ProgramValue::Int64(literal.clone()));
+    let state_with_local = ExecutionState::new().with_local(
+        "named_literal",
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+            literal.clone(),
+        )),
+    );
     let guard = StoredConditionTerm::written_overflow(
         MachineIntegerType::Int64,
         OverflowOperation::Add,
@@ -9196,8 +9207,9 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         &names,
     )
     .expect("written definedness with a wide literal");
-    let expected_literal =
-        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(literal)));
+    let expected_literal = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(literal)),
+    ));
     assert!(
         matches!(&defined, SyntaxProposition::Defined { expression: SyntaxTerm::Add(left, _) } if **left == expected_literal)
     );
@@ -9680,7 +9692,9 @@ fn closed_machine_orders_round_trip_after_checked_rewrite() {
         (
             "int64",
             "i64",
-            ProgramValue::Int64(OldMachineTerm::var(Variable(999701))),
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+                OldMachineTerm::var(Variable(999701)),
+            )),
         ),
         (
             "uint64",
@@ -9947,7 +9961,9 @@ fn machine_arithmetic_round_trips_after_checked_rewrite() {
                 let value = match format {
                     T::Int32 => ProgramValue::Int32(value),
                     T::UInt32 => ProgramValue::UInt32(value),
-                    T::Int64 => ProgramValue::Int64(value),
+                    T::Int64 => {
+                        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
+                    }
                     T::UInt64 => {
                         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
                     }
@@ -10320,7 +10336,9 @@ fn check_int64_literal_comparison_round_trips(values: &[i64]) {
                 let _session = crate::kernel::VerificationSession::enter();
                 let state = ExecutionState::new().with_local(
                     "x",
-                    ProgramValue::Int64(OldMachineTerm::var(Variable(999707))),
+                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+                        OldMachineTerm::var(Variable(999707)),
+                    )),
                 );
                 let parse = |text: &str| {
                     let file = parser::parse(&format!(
@@ -10395,7 +10413,7 @@ fn negative_int64_comparisons_round_trip_under_point_selectors() {
     let state = ExecutionState::new();
     let word = |n| {
         SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
-            OldMachineTerm::int64_constant(n),
+            crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(n)),
         )))
     };
     for left in [

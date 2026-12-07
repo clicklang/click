@@ -236,7 +236,7 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
             )
         );
         assert!(stored.0.word_output.get().is_none());
-        assert_eq!(stored.legacy_uint64_word(), Some(&word));
+        assert_eq!(stored.legacy_word64(), Some(&word));
         assert!(crate::kernel::RetainedUInt64::from_exact_word(word).is_none());
         stored
     });
@@ -1448,7 +1448,9 @@ fn check_wide_union_read_canonicalization(
             ProgramType::UInt64 => ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::from_test_word(source_word.clone()),
             ),
-            ProgramType::Int64 => ProgramValue::Int64(source_word.clone()),
+            ProgramType::Int64 => ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_test_word(source_word.clone()),
+            ),
             _ => unreachable!("64-bit union view"),
         };
         let expected = if index == 1 {
@@ -2358,7 +2360,7 @@ fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
     let word = OldMachineTerm::uint64_constant(17);
     let mut values = vec![ProgramValue::Void];
     for numeric in [
-        ProgramValue::Int64(word.clone()),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word.clone())),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word)),
     ] {
         for kind in [

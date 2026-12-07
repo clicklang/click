@@ -359,14 +359,15 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
         | ProgramValue::UInt16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => {
             Some(TypedProgramValueReplacement::Bitvector(term.clone()))
         }
-        ProgramValue::UInt64(_) => unreachable!("retained integer handled above"),
+        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
+            unreachable!("retained integer handled above")
+        }
         ProgramValue::Pointer(pointer) => {
             Some(TypedProgramValueReplacement::Pointer(pointer.clone()))
         }
@@ -1446,16 +1447,15 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         | ProgramValue::UInt16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => collect_bitvector_carriers(term, variables),
-        ProgramValue::UInt64(term) => {
-            collect_machine_operand_carriers(
-                MachineOperandView::Shared(term.operand_root()),
-                variables,
-            );
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+            let (_, operand) = value
+                .written_integer_operand()
+                .expect("wide integer operand");
+            collect_machine_operand_carriers(operand, variables);
         }
         ProgramValue::Pointer(pointer) => {
             for component in pointer.pointers() {
@@ -2367,7 +2367,7 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
         ProgramValue::UInt16(_) => crate::kernel::uint16(0),
         ProgramValue::Int32(_) => ProgramValue::Int32(OldMachineTerm::constant(0)),
         ProgramValue::UInt32(_) => ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
-        ProgramValue::Int64(_) => ProgramValue::Int64(OldMachineTerm::int64_constant(0)),
+        ProgramValue::Int64(_) => ProgramValue::int64_literal(0),
         ProgramValue::UInt64(_) => ProgramValue::uint64_literal(0),
         ProgramValue::Int128(_) => MachineIntegerType::Int128
             .constant_value(
@@ -5428,25 +5428,34 @@ impl<'a> TermRewrite<'a> {
             ProgramValue::UInt8(v) => ProgramValue::UInt8(self.bits(v)),
             ProgramValue::Int32(v) => ProgramValue::Int32(self.bits(v)),
             ProgramValue::UInt32(v) => ProgramValue::UInt32(self.bits(v)),
-            ProgramValue::Int64(v) => ProgramValue::Int64(self.bits(v)),
-            ProgramValue::UInt64(word) => {
-                let root = word.operand_root();
+            value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+                let (format, MachineOperandView::Shared(root)) = value
+                    .written_integer_operand()
+                    .expect("wide integer operand")
+                else {
+                    unreachable!("retained wide integer")
+                };
                 let rewritten = self.shared_machine_operand(root);
                 if rewritten.as_ref() == Some(root) || self.refusal_status().is_some() {
                     v.clone()
-                } else if let Some(result) =
-                    rewritten.and_then(|root| RetainedUInt64::from_operator_result(root).ok())
-                {
-                    ProgramValue::UInt64(result)
+                } else if let Some(result) = rewritten.and_then(|root| match format {
+                    MachineIntegerType::Int64 => RetainedInt64::from_operator_result(root)
+                        .ok()
+                        .map(ProgramValue::Int64),
+                    MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
+                        .ok()
+                        .map(ProgramValue::UInt64),
+                    _ => unreachable!("wide integer format"),
+                }) {
+                    result
                 } else {
                     let original = MachineOperandView::Shared(root).written_predicate_operand();
                     let rewritten = self.bits(&original);
                     if rewritten == *original || self.refusal_status().is_some() {
                         v.clone()
-                    } else if let Some(result) = crate::kernel::wrap_exact_machine_value(
-                        MachineIntegerType::UInt64,
-                        rewritten,
-                    ) {
+                    } else if let Some(result) =
+                        crate::kernel::wrap_exact_machine_value(format, rewritten)
+                    {
                         result
                     } else {
                         self.unsupported_integer_scope = true;
@@ -10779,7 +10788,9 @@ mod tests {
                 variant: "Wrapped".into(),
                 fields: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(field_integer)),
-                    AlgebraicValue::Program(ProgramValue::Int64(OldMachineTerm::var(field_c))),
+                    AlgebraicValue::Program(ProgramValue::Int64(
+                        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::var(field_c)),
+                    )),
                 ],
             },
         };
@@ -10873,7 +10884,7 @@ mod tests {
             node: AlgebraicTermNode::Constructor {
                 variant: "Wrapped".into(),
                 fields: vec![AlgebraicValue::Program(ProgramValue::Int64(
-                    OldMachineTerm::constant(7),
+                    crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::constant(7)),
                 ))],
             },
         };

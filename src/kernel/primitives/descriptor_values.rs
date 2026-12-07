@@ -21,23 +21,28 @@ pub struct StoredMachineTerm(RetainedProgramValue);
 /// uses the written spelling, including the load identity and kind for reads.
 /// The producer's selected point is carried through independently.
 #[derive(Clone)]
-pub struct RetainedUInt64(UInt64Producer);
+pub struct RetainedWord64<const SIGNED: bool>(WideWordProducer);
 
-impl std::fmt::Debug for RetainedUInt64 {
+pub type RetainedUInt64 = RetainedWord64<false>;
+pub type RetainedInt64 = RetainedWord64<true>;
+
+impl<const SIGNED: bool> std::fmt::Debug for RetainedWord64<SIGNED> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let UInt64Producer::Call(root) = &self.0
+        let name = if SIGNED {
+            "RetainedInt64"
+        } else {
+            "RetainedUInt64"
+        };
+        if let WideWordProducer::Call(root) = &self.0
             && let Some((name, arguments)) = root.node().written_word_slots()
         {
             return formatter
-                .debug_struct("RetainedUInt64")
+                .debug_struct(name)
                 .field("call", &name)
                 .field("argument_count", &arguments.len())
                 .finish();
         }
-        formatter
-            .debug_tuple("RetainedUInt64")
-            .field(&self.0)
-            .finish()
+        formatter.debug_tuple(name).field(&self.0).finish()
     }
 }
 
@@ -114,19 +119,25 @@ fn typed_uint64_declaration_preserves_the_written_name_and_numeric_observation()
 }
 
 #[derive(Clone, Debug)]
-enum UInt64Producer {
+enum WideWordProducer {
     Read(KernelTerm),
     Call(KernelTerm),
     Arithmetic(RetainedArithmeticWord),
     Atom(KernelTerm, ExactWrittenKey<'static>),
 }
 
-impl RetainedUInt64 {
+impl<const SIGNED: bool> RetainedWord64<SIGNED> {
+    pub(in crate::kernel) const FORMAT: MachineIntegerType = if SIGNED {
+        MachineIntegerType::Int64
+    } else {
+        MachineIntegerType::UInt64
+    };
+
     pub(in crate::kernel) fn literal(bits: u64) -> Self {
-        let format = MachineIntegerType::UInt64;
+        let format = Self::FORMAT;
         let root = KernelTerm::written_machine_literal(format, u128::from(bits));
         let leaf = WrittenOperandLeaf::Literal(SharedMachineLeaf(root.clone()));
-        Self(UInt64Producer::Atom(root, ExactWrittenKey::Word(leaf)))
+        Self(WideWordProducer::Atom(root, ExactWrittenKey::Word(leaf)))
     }
 
     /// Admit the written name of a declared scalar without resolving it through
@@ -135,25 +146,26 @@ impl RetainedUInt64 {
         if crate::kernel::is_load_variable(&variable) {
             return None;
         }
-        let root = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
+        let root = KernelTerm::variable(KernelType::Program(Self::FORMAT.program_type()), variable);
         let leaf = WrittenOperandLeaf::Variable(RetainedMachineVariable(root.clone()));
-        Some(Self(UInt64Producer::Atom(
+        Some(Self(WideWordProducer::Atom(
             root,
             ExactWrittenKey::Word(leaf),
         )))
     }
 
     fn accepts_read(point: &ProgramPoint, kind: LoadKind) -> bool {
-        Some(kind) == LoadKind::of_type(ProgramType::UInt64) && point.read_version_id().is_some()
+        Some(kind) == LoadKind::of_type(Self::FORMAT.program_type())
+            && point.read_version_id().is_some()
     }
 
     pub(in crate::kernel) fn written_numeric_leaf_producer(&self) -> Option<&KernelTerm> {
         match &self.0 {
-            UInt64Producer::Atom(
+            WideWordProducer::Atom(
                 _,
                 ExactWrittenKey::Word(WrittenOperandLeaf::Literal(literal)),
             ) => Some(literal.root()),
-            UInt64Producer::Atom(
+            WideWordProducer::Atom(
                 _,
                 ExactWrittenKey::Word(WrittenOperandLeaf::Variable(variable)),
             ) => Some(variable.root()),
@@ -163,87 +175,34 @@ impl RetainedUInt64 {
 
     pub(in crate::kernel) fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match &self.0 {
-            UInt64Producer::Atom(_, ExactWrittenKey::Word(leaf)) => Some(leaf.leaf()),
+            WideWordProducer::Atom(_, ExactWrittenKey::Word(leaf)) => Some(leaf.leaf()),
             _ => None,
         }
     }
 
     pub(crate) fn written_read(&self) -> Option<&WrittenMachineRead> {
         match &self.0 {
-            UInt64Producer::Read(root) => Some(Self::held_read(root)),
+            WideWordProducer::Read(root) => Some(Self::held_read(root)),
             _ => None,
         }
-    }
-
-    fn is_stored_read(value: &RetainedProgramValue) -> bool {
-        value.written_machine_read().is_some_and(|(carrier, read)| {
-            let (point, _, kind) = read.written_read_parts();
-            carrier == MachineIntegerType::UInt64 && Self::accepts_read(point, kind)
-        })
     }
 
     pub(crate) fn from_read(read: WrittenMachineRead) -> Result<Self, WrittenMachineRead> {
         let (point, _, kind) = read.written_read_parts();
         if Self::accepts_read(point, kind) && read.is_registered() {
-            Ok(Self(UInt64Producer::Read(
-                KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read),
+            Ok(Self(WideWordProducer::Read(
+                KernelTerm::from_owned_machine_read(Self::FORMAT, read),
             )))
         } else {
             Err(read)
         }
     }
 
-    /// The slice count is an unsigned result with its own registered load.
-    /// Ordinary word admission still requires the scalar read kind.
-    pub(in crate::kernel) fn from_slice_count_operand(
-        operand: MachineOperandView<'_>,
-    ) -> Option<Self> {
-        let read = match operand {
-            MachineOperandView::Old(word) => {
-                if let Some(result) = Self::from_exact_word(word.clone()) {
-                    return Some(result);
-                }
-                WrittenMachineRead::from_word(word.clone()).ok()?
-            }
-            MachineOperandView::Shared(root) => {
-                if root.ty() != &KernelType::Program(ProgramType::UInt64) {
-                    return None;
-                }
-                if let Some(result) = Self::from_exact_root(root) {
-                    return Some(result);
-                }
-                match root.node() {
-                    KernelTermNode::ImportedScalar(input) => {
-                        let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
-                            return None;
-                        };
-                        read.clone()
-                    }
-                    node => {
-                        let WrittenWordSlot::Read(read, _) = node.written_word_slot()? else {
-                            return None;
-                        };
-                        read.clone()
-                    }
-                }
-            }
-        };
-        let (point, _, kind) = read.written_read_parts();
-        if kind != LoadKind::SliceCount
-            || point.read_version_id().is_none()
-            || !read.is_registered()
-        {
-            return None;
-        }
-        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read);
-        Some(Self(UInt64Producer::Read(root)))
-    }
-
     pub(crate) fn from_written_call(root: KernelTerm) -> Result<Self, KernelTerm> {
-        if root.ty() == &KernelType::Program(ProgramType::UInt64)
+        if root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && root.node().exact_written_call_key().is_some()
         {
-            Ok(Self(UInt64Producer::Call(root)))
+            Ok(Self(WideWordProducer::Call(root)))
         } else {
             Err(root)
         }
@@ -253,22 +212,20 @@ impl RetainedUInt64 {
         root: KernelTerm,
         key: ExactWrittenKey<'static>,
     ) -> Self {
-        debug_assert!(root.ty() == &KernelType::Program(ProgramType::UInt64));
+        debug_assert!(root.ty() == &KernelType::Program(Self::FORMAT.program_type()));
         debug_assert!(matches!(key, ExactWrittenKey::MixedCall(_)));
-        Self(UInt64Producer::Atom(root, key))
+        Self(WideWordProducer::Atom(root, key))
     }
 
     pub(crate) fn from_written_operator(root: KernelTerm) -> Result<Self, KernelTerm> {
-        RetainedArithmeticWord::from_root(root).map(|word| Self(UInt64Producer::Arithmetic(word)))
+        if root.ty() != &KernelType::Program(Self::FORMAT.program_type()) {
+            return Err(root);
+        }
+        RetainedArithmeticWord::from_root(root).map(|word| Self(WideWordProducer::Arithmetic(word)))
     }
 
     pub(crate) fn operand_root(&self) -> &KernelTerm {
-        match &self.0 {
-            UInt64Producer::Read(root)
-            | UInt64Producer::Call(root)
-            | UInt64Producer::Atom(root, _) => root,
-            UInt64Producer::Arithmetic(word) => word.root(),
-        }
+        self.0.operand_root()
     }
 
     /// Return the selected written word for APIs that still take native syntax.
@@ -278,10 +235,10 @@ impl RetainedUInt64 {
 
     pub(crate) fn into_operator_root(self) -> KernelTerm {
         match self.0 {
-            UInt64Producer::Read(root)
-            | UInt64Producer::Call(root)
-            | UInt64Producer::Atom(root, _) => root,
-            UInt64Producer::Arithmetic(word) => word.into_root(),
+            WideWordProducer::Read(root)
+            | WideWordProducer::Call(root)
+            | WideWordProducer::Atom(root, _) => root,
+            WideWordProducer::Arithmetic(word) => word.into_root(),
         }
     }
 
@@ -292,68 +249,10 @@ impl RetainedUInt64 {
         read
     }
 
-    pub(crate) fn operator_binary(
-        self,
-        op: MachineBinaryOp,
-        right: KernelTerm,
-    ) -> Result<Self, KernelTerm> {
-        if !retained_arithmetic_word::has_written_arithmetic_children(&right) {
-            return Err(right);
-        }
-        Self::from_operator_result(retained_arithmetic_word::binary(
-            op,
-            self.into_operator_root(),
-            right,
-        ))
-    }
-
-    pub(crate) fn operator_logical_binary(
-        self,
-        op: MachineBinaryOp,
-        right: KernelTerm,
-    ) -> Result<Self, KernelTerm> {
-        let left = self.into_operator_root();
-        if !retained_arithmetic_word::has_written_arithmetic_children(&right) {
-            return Err(right);
-        }
-        Self::from_operator_result(retained_arithmetic_word::logical_binary(op, left, right))
-    }
-
-    pub(crate) fn operator_complement(self) -> Result<Self, KernelTerm> {
-        let operand = self.into_operator_root();
-        let format = MachineIntegerType::UInt64;
-        let root = if let Some(bits) = retained_arithmetic_word::constant(&operand) {
-            KernelTerm::machine_word(format, (!bits).into())
-        } else {
-            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, operand)
-        };
-        Self::from_operator_result(root)
-    }
-
-    /// Explicit LP64 projection of an already written pointer's address.
-    /// The caller still owns the pointer and its full representation record.
-    pub(in crate::kernel) fn from_pointer_address(pointer: &Pointer) -> Self {
-        let format = MachineIntegerType::UInt64;
-        let address = pointer.address();
-        if address == &Address::null() {
-            let zero = KernelTerm::machine_word(format, 0);
-            return Self::from_operator_result(zero).expect("UInt64 literal");
-        }
-        let root = KernelTerm::numeric_address_term(
-            format,
-            address,
-            AddressObjectClass::new(pointer.object_class()),
-        );
-        Self(UInt64Producer::Atom(
-            root,
-            ExactWrittenKey::ProjectedAddress(address.clone()),
-        ))
-    }
-
     /// Rule C1 on the selected truth of a Boolean byte.
     pub(in crate::kernel) fn from_boolean_word(word: &OldMachineTerm) -> Option<Self> {
         let guard = StoredConditionTerm::truth_of_bool_word(word);
-        let root = KernelTerm::boolean_cast(MachineIntegerType::UInt64, guard.kernel_operand());
+        let root = KernelTerm::boolean_cast(Self::FORMAT, guard.kernel_operand());
         Self::from_operator_result(root).ok()
     }
 
@@ -466,7 +365,7 @@ impl RetainedUInt64 {
 
     fn accepts_exact_cast(word: &OldMachineTerm) -> bool {
         let mut child = word;
-        let mut source = MachineIntegerType::UInt64;
+        let mut source = Self::FORMAT;
         while let OldMachineTerm::Cast { value, from, .. } = child {
             source = *from;
             child = value;
@@ -510,51 +409,19 @@ impl RetainedUInt64 {
 
     #[cfg(test)]
     pub(crate) fn from_test_word(word: OldMachineTerm) -> Self {
-        Self::from_exact_word(word).expect("test word has a retained UInt64 producer")
-    }
-
-    /// A numeric address can preserve a raw load name without selecting any read.
-    /// Keep this spelling at the address boundary; general scalar admission
-    /// still requires a registered read producer for reserved names.
-    pub(in crate::kernel) fn from_numeric_address_word(word: OldMachineTerm) -> Option<Self> {
-        if let OldMachineTerm::RetainedVariable(variable) = &word
-            && crate::kernel::is_load_variable(variable.variable())
-        {
-            let leaf = WrittenOperandLeaf::Variable(variable.clone());
-            let root =
-                KernelTerm::from_owned_machine_leaf(MachineIntegerType::UInt64, leaf.clone());
-            return Some(Self(UInt64Producer::Atom(
-                root,
-                ExactWrittenKey::Word(leaf),
-            )));
-        }
-        if matches!(
-            &word,
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                ..
-            }
-        ) {
-            let root = KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
-            return match RetainedArithmeticWord::from_numeric_address_addition(root) {
-                Ok(address) => Some(Self(UInt64Producer::Arithmetic(address))),
-                Err(root) => Self::from_operator_result(root).ok(),
-            };
-        }
-        Self::from_exact_word(word)
+        Self::from_exact_word(word).expect("test word has a retained wide producer")
     }
 
     /// Admit an already-written word without changing its constructor or the
     /// selected read. The word is consumed only at this compatibility ingress.
     pub(in crate::kernel) fn from_exact_word(word: OldMachineTerm) -> Option<Self> {
-        let format = MachineIntegerType::UInt64;
+        let format = Self::FORMAT;
         if matches!(word, OldMachineTerm::If { .. }) {
-            return RetainedConditionalWord::from_written(word);
+            return RetainedConditionalWord::from_written::<SIGNED>(word);
         }
         if let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word {
             let root = KernelMatch::from_written_machine_arms(format, &scrutinee, arms).into_term();
-            return RetainedMatchWord::from_root(&root);
+            return RetainedMatchWord::from_root::<SIGNED>(&root);
         }
         if let Some(leaf) = WrittenOperandLeaf::from_word(&word) {
             if !Self::accepts_exact_leaf(&leaf) {
@@ -567,21 +434,21 @@ impl RetainedUInt64 {
                     literal.root().with_machine_observation_type(format)
                 }
                 WrittenOperandLeaf::Variable(variable) => KernelTerm::variable(
-                    KernelType::Program(ProgramType::UInt64),
+                    KernelType::Program(Self::FORMAT.program_type()),
                     *variable.variable(),
                 ),
                 WrittenOperandLeaf::Shared(_) => {
                     KernelTerm::from_owned_machine_leaf(format, leaf.clone())
                 }
             };
-            return Some(Self(UInt64Producer::Atom(
+            return Some(Self(WideWordProducer::Atom(
                 root,
                 ExactWrittenKey::Word(leaf),
             )));
         }
         if let OldMachineTerm::PureApplicationCount(application) = word {
             let root = KernelTerm::application_count(&application);
-            return Some(Self(UInt64Producer::Atom(
+            return Some(Self(WideWordProducer::Atom(
                 root,
                 ExactWrittenKey::ApplicationCount(application),
             )));
@@ -651,7 +518,7 @@ impl RetainedUInt64 {
     /// imported read carries its registered Load while a cold descriptor alone
     /// cannot supply one.
     pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
-        if root.ty() != &KernelType::Program(ProgramType::UInt64) {
+        if root.ty() != &KernelType::Program(Self::FORMAT.program_type()) {
             return None;
         }
         let mut root = root;
@@ -665,12 +532,13 @@ impl RetainedUInt64 {
             if slot.is_pointer_integer() {
                 return None;
             }
-            if let Some(value) = slot.retained_uint64_payload() {
-                return Some(value);
+            if !SIGNED && let Some(value) = slot.retained_uint64_payload() {
+                return Some(Self(value.0));
             }
         }
         if let KernelTermNode::ImportedScalar(input) = root.node()
-            && let Some((MachineIntegerType::UInt64, read)) = input.exact_machine_read()
+            && let Some((carrier, read)) = input.exact_machine_read()
+            && carrier == Self::FORMAT
         {
             return Self::from_read(read.clone()).ok();
         }
@@ -689,35 +557,35 @@ impl RetainedUInt64 {
     }
 
     pub(in crate::kernel) fn from_integer_conversion(value: &SharedIntegerTerm) -> Option<Self> {
-        let root = KernelTerm::integer_to_machine(MachineIntegerType::UInt64, value.root().clone())
-            .ok()?;
+        let root = KernelTerm::integer_to_machine(Self::FORMAT, value.root().clone()).ok()?;
         Self::from_operator_result(root).ok()
     }
 
     pub(in crate::kernel) fn from_stored(producer: &StoredMachineTerm) -> Option<Self> {
-        if producer.format() != MachineIntegerType::UInt64 {
+        if producer.format() != Self::FORMAT {
             return None;
         }
-        if let Some(value) = producer.0.retained_uint64_payload() {
-            return Some(value);
+        if !SIGNED && let Some(value) = producer.0.retained_uint64_payload() {
+            return Some(Self(value.0));
         }
         if let Some(root) = producer.root() {
             return Self::from_exact_root(root);
         }
-        let (MachineIntegerType::UInt64, read) = producer.exact_written_read()? else {
+        let (carrier, read) = producer.exact_written_read()?;
+        if carrier != Self::FORMAT {
             return None;
-        };
+        }
         Self::from_read(read.clone()).ok()
     }
 
     pub(crate) fn from_operator_result(root: KernelTerm) -> Result<Self, KernelTerm> {
-        let format = MachineIntegerType::UInt64;
+        let format = Self::FORMAT;
         let root = root.with_machine_observation_type(format);
         if matches!(root.node(), KernelTermNode::MachineIf { .. }) {
-            return RetainedConditionalWord::from_root(&root).ok_or(root);
+            return RetainedConditionalWord::from_root::<SIGNED>(&root).ok_or(root);
         }
         if matches!(root.node(), KernelTermNode::Match(_)) {
-            return RetainedMatchWord::from_root(&root).ok_or(root);
+            return RetainedMatchWord::from_root::<SIGNED>(&root).ok_or(root);
         }
         if let KernelTermNode::MachineWordCall { name, arguments } = root.node()
             && arguments.is_empty()
@@ -730,14 +598,14 @@ impl RetainedUInt64 {
         }
         if let KernelTermNode::ApplicationCount(count) = root.node() {
             let key = ExactWrittenKey::ApplicationCount(count.application.clone());
-            return Ok(Self(UInt64Producer::Atom(root, key)));
+            return Ok(Self(WideWordProducer::Atom(root, key)));
         }
         if let KernelTermNode::IntegerAddress { address, .. } = root.node() {
             let Ok(address) = address.written() else {
                 return Err(root);
             };
             let key = ExactWrittenKey::ProjectedAddress(address.clone());
-            return Ok(Self(UInt64Producer::Atom(root, key)));
+            return Ok(Self(WideWordProducer::Atom(root, key)));
         }
         if let KernelTermNode::IntegerToMachine {
             destination,
@@ -751,7 +619,7 @@ impl RetainedUInt64 {
                 SharedIntegerTerm::from_root(operand.clone()),
                 *destination,
             );
-            return Ok(Self(UInt64Producer::Atom(root, key)));
+            return Ok(Self(WideWordProducer::Atom(root, key)));
         }
         if let KernelTermNode::BoolCast {
             destination,
@@ -763,7 +631,7 @@ impl RetainedUInt64 {
             }
             let guard =
                 StoredConditionTerm::from_root(operand.clone()).expect("Boolean cast guard");
-            return Ok(Self(UInt64Producer::Atom(
+            return Ok(Self(WideWordProducer::Atom(
                 root,
                 ExactWrittenKey::BooleanCast(format, guard),
             )));
@@ -771,7 +639,7 @@ impl RetainedUInt64 {
         if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
             let (point, _, kind) = read.written_read_parts();
             return if Self::accepts_read(point, kind) && read.is_registered() {
-                Ok(Self(UInt64Producer::Read(root)))
+                Ok(Self(WideWordProducer::Read(root)))
             } else {
                 Err(root)
             };
@@ -790,80 +658,259 @@ impl RetainedUInt64 {
         let Some(key) = root.exact_written_scalar_atom() else {
             return Err(root);
         };
-        Ok(Self(UInt64Producer::Atom(root, key)))
-    }
-
-    fn written_key(&self) -> ExactWrittenKey<'_> {
-        match &self.0 {
-            UInt64Producer::Read(root) => {
-                let (load, kind) = Self::held_read(root).identity();
-                ExactWrittenKey::Read(load, kind)
-            }
-            UInt64Producer::Call(root) => {
-                root.node().exact_written_call_key().expect("checked call")
-            }
-            UInt64Producer::Atom(_, key) => key.clone(),
-            UInt64Producer::Arithmetic(_) => unreachable!("operator has its own key"),
-        }
+        Ok(Self(WideWordProducer::Atom(root, key)))
     }
 
     pub(crate) fn into_stored(self) -> StoredMachineTerm {
-        let carrier = MachineIntegerType::UInt64;
+        let carrier = Self::FORMAT;
         match self.0 {
-            UInt64Producer::Read(root) => StoredMachineTerm(
+            WideWordProducer::Read(root) => StoredMachineTerm(
                 RetainedProgramValue::from_machine_read(carrier, Self::held_read(&root).clone()),
             ),
-            UInt64Producer::Call(root) | UInt64Producer::Atom(root, _) => {
-                StoredMachineTerm::from_root(root).expect("UInt64 result")
+            WideWordProducer::Call(root) | WideWordProducer::Atom(root, _) => {
+                StoredMachineTerm::from_root(root).expect("wide result")
             }
 
-            UInt64Producer::Arithmetic(word) => {
-                StoredMachineTerm::from_root(word.into_root()).expect("UInt64 operator")
+            WideWordProducer::Arithmetic(word) => {
+                StoredMachineTerm::from_root(word.into_root()).expect("wide operator")
             }
         }
     }
 }
 
-impl PartialEq for RetainedUInt64 {
+impl RetainedUInt64 {
+    fn is_stored_read(value: &RetainedProgramValue) -> bool {
+        value.written_machine_read().is_some_and(|(carrier, read)| {
+            let (point, _, kind) = read.written_read_parts();
+            carrier == MachineIntegerType::UInt64 && Self::accepts_read(point, kind)
+        })
+    }
+
+    /// The slice count is an unsigned result with its own registered load.
+    /// Ordinary word admission still requires the scalar read kind.
+    pub(in crate::kernel) fn from_slice_count_operand(
+        operand: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        let read = match operand {
+            MachineOperandView::Old(word) => {
+                if let Some(result) = Self::from_exact_word(word.clone()) {
+                    return Some(result);
+                }
+                WrittenMachineRead::from_word(word.clone()).ok()?
+            }
+            MachineOperandView::Shared(root) => {
+                if root.ty() != &KernelType::Program(ProgramType::UInt64) {
+                    return None;
+                }
+                if let Some(result) = Self::from_exact_root(root) {
+                    return Some(result);
+                }
+                match root.node() {
+                    KernelTermNode::ImportedScalar(input) => {
+                        let (MachineIntegerType::UInt64, read) = input.exact_machine_read()? else {
+                            return None;
+                        };
+                        read.clone()
+                    }
+                    node => {
+                        let WrittenWordSlot::Read(read, _) = node.written_word_slot()? else {
+                            return None;
+                        };
+                        read.clone()
+                    }
+                }
+            }
+        };
+        let (point, _, kind) = read.written_read_parts();
+        if kind != LoadKind::SliceCount
+            || point.read_version_id().is_none()
+            || !read.is_registered()
+        {
+            return None;
+        }
+        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read);
+        Some(Self(WideWordProducer::Read(root)))
+    }
+
+    pub(crate) fn operator_binary(
+        self,
+        op: MachineBinaryOp,
+        right: KernelTerm,
+    ) -> Result<Self, KernelTerm> {
+        if !retained_arithmetic_word::has_written_arithmetic_children(&right) {
+            return Err(right);
+        }
+        Self::from_operator_result(retained_arithmetic_word::binary(
+            op,
+            self.into_operator_root(),
+            right,
+        ))
+    }
+
+    pub(crate) fn operator_logical_binary(
+        self,
+        op: MachineBinaryOp,
+        right: KernelTerm,
+    ) -> Result<Self, KernelTerm> {
+        let left = self.into_operator_root();
+        if !retained_arithmetic_word::has_written_arithmetic_children(&right) {
+            return Err(right);
+        }
+        Self::from_operator_result(retained_arithmetic_word::logical_binary(op, left, right))
+    }
+
+    pub(crate) fn operator_complement(self) -> Result<Self, KernelTerm> {
+        let operand = self.into_operator_root();
+        let format = MachineIntegerType::UInt64;
+        let root = if let Some(bits) = retained_arithmetic_word::constant(&operand) {
+            KernelTerm::machine_word(format, (!bits).into())
+        } else {
+            KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, operand)
+        };
+        Self::from_operator_result(root)
+    }
+
+    /// Explicit LP64 projection of an already written pointer's address.
+    /// The caller still owns the pointer and its full representation record.
+    pub(in crate::kernel) fn from_pointer_address(pointer: &Pointer) -> Self {
+        let format = MachineIntegerType::UInt64;
+        let address = pointer.address();
+        if address == &Address::null() {
+            let zero = KernelTerm::machine_word(format, 0);
+            return Self::from_operator_result(zero).expect("UInt64 literal");
+        }
+        let root = KernelTerm::numeric_address_term(
+            format,
+            address,
+            AddressObjectClass::new(pointer.object_class()),
+        );
+        Self(WideWordProducer::Atom(
+            root,
+            ExactWrittenKey::ProjectedAddress(address.clone()),
+        ))
+    }
+
+    /// A numeric address can preserve a raw load name without selecting any read.
+    /// Keep this spelling at the address boundary; general scalar admission
+    /// still requires a registered read producer for reserved names.
+    pub(in crate::kernel) fn from_numeric_address_word(word: OldMachineTerm) -> Option<Self> {
+        if let OldMachineTerm::RetainedVariable(variable) = &word
+            && crate::kernel::is_load_variable(variable.variable())
+        {
+            let leaf = WrittenOperandLeaf::Variable(variable.clone());
+            let root =
+                KernelTerm::from_owned_machine_leaf(MachineIntegerType::UInt64, leaf.clone());
+            return Some(Self(WideWordProducer::Atom(
+                root,
+                ExactWrittenKey::Word(leaf),
+            )));
+        }
+        if matches!(
+            &word,
+            OldMachineTerm::RetainedBinary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::Add,
+                ..
+            }
+        ) {
+            let root = KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word);
+            return match RetainedArithmeticWord::from_numeric_address_addition(root) {
+                Ok(address) => Some(Self(WideWordProducer::Arithmetic(address))),
+                Err(root) => Self::from_operator_result(root).ok(),
+            };
+        }
+        Self::from_exact_word(word)
+    }
+}
+
+impl WideWordProducer {
+    fn operand_root(&self) -> &KernelTerm {
+        match self {
+            Self::Read(root) | Self::Call(root) | Self::Atom(root, _) => root,
+            Self::Arithmetic(word) => word.root(),
+        }
+    }
+
+    fn written_key(&self) -> ExactWrittenKey<'_> {
+        match self {
+            WideWordProducer::Read(root) => {
+                let (load, kind) = RetainedUInt64::held_read(root).identity();
+                ExactWrittenKey::Read(load, kind)
+            }
+            WideWordProducer::Call(root) => {
+                root.node().exact_written_call_key().expect("checked call")
+            }
+            WideWordProducer::Atom(_, key) => key.clone(),
+            WideWordProducer::Arithmetic(_) => unreachable!("operator has its own key"),
+        }
+    }
+}
+
+impl PartialEq for WideWordProducer {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (UInt64Producer::Arithmetic(left), UInt64Producer::Arithmetic(right)) => left == right,
-            (UInt64Producer::Arithmetic(_), _) | (_, UInt64Producer::Arithmetic(_)) => false,
+        match (self, other) {
+            (WideWordProducer::Arithmetic(left), WideWordProducer::Arithmetic(right)) => {
+                left == right
+            }
+            (WideWordProducer::Arithmetic(_), _) | (_, WideWordProducer::Arithmetic(_)) => false,
             _ => self.written_key() == other.written_key(),
         }
     }
 }
 
-impl Eq for RetainedUInt64 {}
+impl Eq for WideWordProducer {}
 
-impl Ord for RetainedUInt64 {
+impl Ord for WideWordProducer {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match (&self.0, &other.0) {
-            (UInt64Producer::Arithmetic(left), UInt64Producer::Arithmetic(right)) => {
+        match (self, other) {
+            (WideWordProducer::Arithmetic(left), WideWordProducer::Arithmetic(right)) => {
                 left.cmp(right)
             }
-            (UInt64Producer::Arithmetic(left), _) => left.rank().cmp(&other.written_key().rank()),
-            (_, UInt64Producer::Arithmetic(right)) => self.written_key().rank().cmp(&right.rank()),
+            (WideWordProducer::Arithmetic(left), _) => left.rank().cmp(&other.written_key().rank()),
+            (_, WideWordProducer::Arithmetic(right)) => {
+                self.written_key().rank().cmp(&right.rank())
+            }
             _ => self.written_key().cmp(&other.written_key()),
         }
     }
 }
 
-impl PartialOrd for RetainedUInt64 {
+impl PartialOrd for WideWordProducer {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl std::hash::Hash for RetainedUInt64 {
+impl std::hash::Hash for WideWordProducer {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        match &self.0 {
-            UInt64Producer::Arithmetic(word) => word.hash(state),
+        match self {
+            WideWordProducer::Arithmetic(word) => word.hash(state),
             _ => self.written_key().hash(state),
         }
     }
 }
 
+impl<const SIGNED: bool> PartialEq for RetainedWord64<SIGNED> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl<const SIGNED: bool> Eq for RetainedWord64<SIGNED> {}
+impl<const SIGNED: bool> Ord for RetainedWord64<SIGNED> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.cmp(&other.0)
+    }
+}
+impl<const SIGNED: bool> PartialOrd for RetainedWord64<SIGNED> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<const SIGNED: bool> std::hash::Hash for RetainedWord64<SIGNED> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
 impl From<OldMachineTerm> for StoredMachineTerm {
     fn from(value: OldMachineTerm) -> Self {
         Self::new(MachineIntegerType::Int32, value)
@@ -928,6 +975,7 @@ impl StoredMachineTerm {
             ExecutionValue::Shared(root) => Self::from_root(root),
             ExecutionValue::Native(value) => {
                 let word = match &value {
+                    ProgramValue::Int64(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::UInt64(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::Int8(word)
                     | ProgramValue::UInt8(word)
@@ -935,7 +983,6 @@ impl StoredMachineTerm {
                     | ProgramValue::UInt16(word)
                     | ProgramValue::Int32(word)
                     | ProgramValue::UInt32(word)
-                    | ProgramValue::Int64(word)
                     | ProgramValue::Int128(word)
                     | ProgramValue::UInt128(word) => word,
                     _ => return None,
@@ -1046,11 +1093,14 @@ impl StoredMachineTerm {
     }
 
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
-        if self.format() == MachineIntegerType::UInt64 {
+        if matches!(
+            self.format(),
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        ) {
             return self
                 .0
-                .legacy_uint64_word()
-                .expect("written UInt64 machine descriptor");
+                .legacy_word64()
+                .expect("written 64-bit machine descriptor");
         }
         match self.0.old_form() {
             ProgramValue::Bool(v)
@@ -1060,7 +1110,6 @@ impl StoredMachineTerm {
             | ProgramValue::UInt16(v)
             | ProgramValue::Int32(v)
             | ProgramValue::UInt32(v)
-            | ProgramValue::Int64(v)
             | ProgramValue::Int128(v)
             | ProgramValue::UInt128(v) => v,
             _ => unreachable!("machine descriptor operand"),
@@ -1242,7 +1291,7 @@ mod tests {
         let complete = ProgramValue::UInt64(retained.clone()).complete_word(cell.clone());
         assert!(complete.written_integer_operand().is_none());
         assert_eq!(complete.numeric_value(), &ProgramValue::UInt64(retained));
-        let signed = ProgramValue::Int64(OldMachineTerm::int64_constant(7));
+        let signed = ProgramValue::int64_literal(7);
         assert!(matches!(
             signed.written_integer_operand(),
             Some((MachineIntegerType::Int64, _))
@@ -1273,7 +1322,7 @@ mod tests {
             .unwrap_or_else(|| site.clone().for_exact_read());
         let exports = KernelTermExport::machine_export_count();
         let retained = site.symbolic_uint64_read(&address);
-        let UInt64Producer::Read(root) = &retained.0 else {
+        let WideWordProducer::Read(root) = &retained.0 else {
             panic!("symbolic writer must supply its own registered read");
         };
         let (point, written_address, written_kind) =
@@ -4452,7 +4501,9 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
         };
         assert_eq!(operand, &root);
     }
-    let signed = ProgramValue::Int64(RetainedUInt64::held_read(&root).clone().into_word());
+    let signed = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+        RetainedUInt64::held_read(&root).clone().into_word(),
+    ));
     let Some(ProgramValue::UInt64(converted)) =
         crate::kernel::machine_integer::conversion::convert_value(signed, carrier)
     else {
@@ -4642,6 +4693,40 @@ mod checked_uint64_constructor_tests {
             super::super::kernel_term::wrap_exact_machine_value(format, wide.clone()).is_none()
         );
         assert!(format.value_from_term(wide).is_none());
+    }
+
+    #[test]
+    fn signed_registered_read_stays_selected_through_stored_program_value() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_indexed_cell_read();
+        let address = Address::symbolic(Variable(1_033_918));
+        crate::kernel::eval::record_read_access_width(&point, &address, kind, 8);
+        let read = WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
+        let exports = KernelTermExport::machine_export_count();
+        let payload = RetainedInt64::from_read(read.clone()).unwrap();
+        let stored = RetainedProgramValue::from(ProgramValue::Int64(payload.clone()));
+        let Some(ProgramValue::Int64(output)) = stored.registered_read_value() else {
+            panic!("a registered signed read should rewrap as Int64");
+        };
+        assert_eq!(output, payload);
+        let written = output.written_read().unwrap();
+        let (selected, written_address, written_kind) = written.written_read_parts();
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!(written_address, &address);
+        assert_eq!(written_kind, kind);
+        assert_eq!(written.identity(), read.identity());
+        assert_eq!(
+            crate::kernel::eval::read_access_width(selected, written_address, written_kind),
+            Some(8),
+        );
+        assert!(!stored.has_written_machine_output());
+        assert!(!output.operand_root().has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

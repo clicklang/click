@@ -1512,7 +1512,7 @@ fn assignment_certifies_the_registered_signed_operand_without_exporting_it() {
     };
     assert!(native_output.get().is_none());
 
-    let literal = ProgramValue::Int64(OldMachineTerm::int64_constant(-1));
+    let literal = ProgramValue::int64_literal(-1);
     let control = store(&state, literal.clone().into());
     let certificate = control
         .facts
@@ -2575,14 +2575,19 @@ fn allocation_size_value(
         }
         ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(term, false, false)),
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),
-        ProgramValue::Int64(term) => {
-            Some(match exact_signed_size_value((&term).into(), assumptions) {
+        ref value @ ProgramValue::Int64(ref term) => Some(
+            match exact_signed_size_value(
+                MachineOperandView::Shared(term.operand_root()),
+                assumptions,
+            ) {
                 Some(value) => fixed_allocation_size(value as u64, false),
-                None => {
-                    RequestedAllocationSize::uint64(OldMachineTerm::uint64_from_int64(term), false)
-                }
-            })
-        }
+                None => RequestedAllocationSize::uint64(
+                    crate::kernel::spec::program_value_bitvector_term(value)
+                        .map(OldMachineTerm::uint64_from_int64)?,
+                    false,
+                ),
+            },
+        ),
         ref value @ ProgramValue::UInt64(ref term) => Some(
             match exact_unsigned_size_value(
                 MachineOperandView::Shared(term.operand_root()),

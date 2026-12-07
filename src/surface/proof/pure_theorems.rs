@@ -977,10 +977,10 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     ProgramValue::UInt16(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Int64(_) => {
-                    ProgramValue::Int64(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int64.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt64(_) => {
-                    crate::kernel::MachineIntegerType::UInt64.symbolic_value(Variable(index as u64))
+                    MachineIntegerType::UInt64.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Float32 => {
                     ProgramValue::Float32(OldMachineTerm::var(Variable(index as u64)))
@@ -2372,7 +2372,10 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
         {
             Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
-            Some(ProgramValue::Int64(value)) => Ok((MachineIntegerType::Int64, value.clone())),
+            Some(ProgramValue::Int64(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::Int64, word))
+                .ok_or_else(|| ClickError::new("elements index has no written int64 word")),
             Some(ProgramValue::UInt64(value)) => value
                 .export_written_word()
                 .map(|word| (MachineIntegerType::UInt64, word))
@@ -4925,9 +4928,7 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
         Some(ConstantType::UInt32) => {
             ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::try_from(value).ok()?))
         }
-        Some(ConstantType::Int64) => {
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::try_from(value).ok()?))
-        }
+        Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),
         Some(ConstantType::UInt64) => {
             return Some(SyntaxTerm::ProgramExpression(
                 crate::kernel::program_expression::uint64_literal(u64::try_from(value).ok()?),

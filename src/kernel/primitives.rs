@@ -384,11 +384,13 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
-pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
+pub(in crate::kernel) use descriptor_values::{
+    ConditionFacts, RetainedWord64, WrittenConditionKey,
+};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedUInt64, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
-    StoredPointerOffset, StoredProgramValue,
+    RetainedInt64, RetainedUInt64, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm,
+    StoredMachineTerm, StoredPointerOffset, StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3543,7 +3545,7 @@ pub enum ProgramValue {
     UInt8(OldMachineTerm),
     UInt16(OldMachineTerm),
     UInt32(OldMachineTerm),
-    Int64(OldMachineTerm),
+    Int64(RetainedInt64),
     UInt64(RetainedUInt64),
     Int128(OldMachineTerm),
     UInt128(OldMachineTerm),
@@ -5348,13 +5350,12 @@ impl AlgebraicTerm {
                     | ProgramValue::UInt8(v)
                     | ProgramValue::Int32(v)
                     | ProgramValue::UInt32(v)
-                    | ProgramValue::Int64(v)
                     | ProgramValue::Int128(v)
                     | ProgramValue::UInt128(v)
                     | ProgramValue::Float32(v)
                     | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
-                    value @ ProgramValue::UInt64(_) => {
-                        let (_, word) = value.written_integer_operand().expect("UInt64 word");
+                    value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+                        let (_, word) = value.written_integer_operand().expect("wide integer word");
                         visit(word);
                     }
                 },

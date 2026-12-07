@@ -749,7 +749,9 @@ fn matching_signed_store_values_borrow_the_read_across_carriers() {
         StoredMemoryValue::from_registered_signed_read(&ExecutionValue::from(root.clone()))
             .expect("retained signed read");
     let retained = CertifiedStoreValue::RegisteredInt64Read(selected);
-    let native = CertifiedStoreValue::Native(ProgramValue::Int64(indexed.clone().into_word()));
+    let native = CertifiedStoreValue::Native(ProgramValue::Int64(
+        crate::kernel::RetainedInt64::from_test_word(indexed.clone().into_word()),
+    ));
     let unsigned = CertifiedStoreValue::Native(ProgramValue::UInt64(
         crate::kernel::RetainedUInt64::from_read(indexed).unwrap(),
     ));
@@ -2808,7 +2810,7 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
     let numeric = value.numeric_value();
     let (format, bits) = match numeric {
-        ProgramValue::UInt64(_) => {
+        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
             let (_, word) = numeric.written_integer_operand()?;
             if matches!(word, crate::kernel::MachineOperandView::Old(term)
                 if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
@@ -2826,7 +2828,6 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         | ProgramValue::UInt8(term)
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)

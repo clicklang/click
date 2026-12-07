@@ -3280,7 +3280,9 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
     use crate::kernel::MachineOperandView;
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::UInt64(word) => Some(MachineOperandView::Shared(word.operand_root())),
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+            Some(value.written_integer_operand()?.1)
+        }
         ProgramValue::Int8(term) => Some(MachineOperandView::Old(term)),
         ProgramValue::Bool(term)
         | ProgramValue::Int16(term)
@@ -3288,7 +3290,6 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
         | ProgramValue::UInt8(term)
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
@@ -4164,7 +4165,8 @@ fn fresh_loop_local_value(
         ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
         ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
         ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
-        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(variable))
+        ProgramType::Int64 => MachineIntegerType::Int64
+            .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
         ProgramType::UInt64 => MachineIntegerType::UInt64
             .symbolic_value(variable)

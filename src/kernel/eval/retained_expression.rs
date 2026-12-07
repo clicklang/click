@@ -692,6 +692,20 @@ fn evaluate_binary_paths(
                 continue;
             }
             if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
+                if let Some((_, operands)) = retained_wide_operands(&left_value, &right_value) {
+                    paths.extend(
+                        super::operators::apply_wide_integer_comparison(
+                            operator,
+                            operands,
+                            facts,
+                            obligations,
+                            assumptions,
+                        )
+                        .into_iter()
+                        .map(ExecutionValuePath::from),
+                    );
+                    continue;
+                }
                 let equality = matches!(operation, Binary::Equality(_));
                 let condition = if equality {
                     retained_match_equality(&left_value, &right_value)
@@ -745,6 +759,39 @@ fn evaluate_binary_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
+            if op == Op::Multiply
+                && (left_value.program_type() == ProgramType::Int128
+                    || right_value.program_type() == ProgramType::Int128)
+                && (matches!(&left_value, ExecutionValue::Shared(_))
+                    || matches!(&right_value, ExecutionValue::Shared(_)))
+                && let Some(operands) = wide_execution_operand(&left_value)
+                    .zip(wide_execution_operand(&right_value))
+                    .and_then(|(left, right)| {
+                        super::operators::retained_wide_multiply_operands(left, right)
+                    })
+            {
+                paths.extend(super::operators::apply_retained_wide_multiply(
+                    operands,
+                    facts,
+                    obligations,
+                    assumptions,
+                ));
+                continue;
+            }
+            if matches!(op, Op::Divide | Op::Remainder)
+                && let Some((destination, operands)) =
+                    retained_wide_operands(&left_value, &right_value)
+            {
+                paths.extend(super::operators::apply_retained_wide_division_like(
+                    destination,
+                    operands,
+                    facts,
+                    obligations,
+                    assumptions,
+                    op == Op::Remainder,
+                ));
+                continue;
+            }
             let operands = [&left_value, &right_value];
             let boolean_casts = if matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
                 && operands.iter().any(|value| {
@@ -783,7 +830,7 @@ fn evaluate_binary_paths(
                         }
                         let (_, operands) =
                             crate::kernel::spec::promoted_machine_operands(left, right)?;
-                        Some(operands.map(ExecutionValue::from))
+                        Some(operands.map(|root| retain_read_for_signed_widening(root).into()))
                     });
             let [a, b] = promoted
                 .as_ref()
@@ -1052,6 +1099,33 @@ fn retained_match_equality(
     ))
 }
 
+fn retained_wide_operands(
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+) -> Option<(MachineIntegerType, [IntegerTerm; 2])> {
+    if !matches!(
+        left.program_type(),
+        ProgramType::Int128 | ProgramType::UInt128
+    ) || !(matches!(left, ExecutionValue::Shared(_))
+        || matches!(right, ExecutionValue::Shared(_)))
+    {
+        return None;
+    }
+    super::operators::matching_wide_integer_operands(
+        wide_execution_operand(left)?,
+        wide_execution_operand(right)?,
+    )
+}
+
+fn wide_execution_operand(
+    value: &ExecutionValue,
+) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    match value {
+        ExecutionValue::Native(value) => value.written_integer_operand(),
+        ExecutionValue::Shared(_) => value.machine(),
+    }
+}
+
 fn retained_comparison(
     operator: ComparisonOperator,
     left: &ExecutionValue,
@@ -1278,7 +1352,35 @@ pub(super) fn c_shift_paths(
     }
 }
 
-fn retained_binary(
+/// Carry the original selected read when program evaluation consumes it in
+/// a signed widening. Standalone reads and descriptor inspection stay cold.
+pub(super) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
+    let KernelTermNode::MachineCast {
+        encoding,
+        source: MachineIntegerType::Int32,
+        destination: MachineIntegerType::Int64,
+        operand,
+    } = root.node()
+    else {
+        return root;
+    };
+    let Some((point, address, LoadKind::Int32)) = operand.written_read_descriptor() else {
+        return root;
+    };
+    if point.read_version_id().is_none() || crate::kernel::fact_stability::shadowing() {
+        return root;
+    }
+    let read =
+        crate::kernel::KernelMemoryRead::at(point.clone(), &address).written_read(LoadKind::Int32);
+    KernelTerm::machine_cast_shared(
+        *encoding,
+        MachineIntegerType::Int32,
+        MachineIntegerType::Int64,
+        KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read),
+    )
+}
+
+pub(super) fn retained_binary(
     op: Op,
     left: &ExecutionValue,
     right: &ExecutionValue,
@@ -2968,6 +3070,191 @@ mod tests {
     }
 
     #[test]
+    fn retained_wide_comparisons_preserve_signedness_and_complement_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        for (format, expected) in [
+            (MachineIntegerType::Int128, true),
+            (MachineIntegerType::UInt128, false),
+        ] {
+            let literal = |bits| {
+                Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                    KernelTerm::machine_word(format, bits),
+                )))
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate(&ProgramExpression::LessThan(literal(1 << 127), literal(0)));
+            assert_eq!(paths.len(), 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(
+                paths[0]
+                    .outcome
+                    .clone()
+                    .map_value(ExecutionValue::into_native),
+                ExpressionOutcome::Value(int32(u32::from(expected)))
+            );
+
+            let variable = Variable(991109);
+            let operand = || {
+                Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                    KernelTerm::variable(
+                        crate::kernel::KernelType::Program(format.program_type()),
+                        variable,
+                    ),
+                )))
+            };
+            let against_zero = ProgramExpression::LessThan(operand(), literal(0));
+            let observed =
+                IntegerTerm::from_machine(format, OldMachineTerm::var(variable)).unwrap();
+            let opposite = crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(observed.clone(), IntegerTerm::constant(0.into()));
+            let assumptions = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(opposite, true));
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &against_zero,
+                &assumptions,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(
+                paths[0]
+                    .outcome
+                    .clone()
+                    .map_value(ExecutionValue::into_native),
+                ExpressionOutcome::Value(int32(0))
+            );
+
+            let equal = ProgramExpression::Equal(operand(), literal(0));
+            let opposite = crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(observed, IntegerTerm::constant(0.into()));
+            let assumptions = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(opposite, true));
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &equal,
+                &assumptions,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(
+                paths[0]
+                    .outcome
+                    .clone()
+                    .map_value(ExecutionValue::into_native),
+                ExpressionOutcome::Value(int32(0))
+            );
+        }
+    }
+
+    #[test]
+    fn retained_wide_division_keeps_native_guards_and_the_typed_result() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variables = [Variable(991112), Variable(991113)];
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            for remainder in [false, true] {
+                let [left, right] = variables.map(|variable| {
+                    Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                        KernelTerm::variable(
+                            crate::kernel::KernelType::Program(format.program_type()),
+                            variable,
+                        ),
+                    )))
+                });
+                let expression = if remainder {
+                    ProgramExpression::Remainder(left, right)
+                } else {
+                    ProgramExpression::Divide(left, right)
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let retained = evaluate(&expression);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(retained.iter().any(|path| matches!(
+                    &path.outcome,
+                    ExpressionOutcome::Value(ExecutionValue::Shared(root))
+                        if matches!(root.node(), KernelTermNode::IntegerToMachine { destination, .. }
+                            if *destination == format)
+                )));
+
+                let [left, right] = variables.map(|variable| {
+                    format
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .unwrap()
+                });
+                let native = if remainder {
+                    super::super::operators::apply_program_remainder
+                } else {
+                    super::super::operators::apply_program_divide
+                };
+                let expected = native(
+                    left,
+                    right,
+                    ExecutionFacts::new(),
+                    Vec::new(),
+                    &PureFactContext::new(),
+                );
+                assert_eq!(
+                    retained
+                        .into_iter()
+                        .map(ExpressionPath::into_native)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retained_wide_multiply_keeps_certified_bounds_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = Variable(991114);
+        let right = Variable(991115);
+        for right_format in [MachineIntegerType::Int128, MachineIntegerType::UInt64] {
+            let operand = |format: MachineIntegerType, variable| {
+                Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                    KernelTerm::variable(
+                        crate::kernel::KernelType::Program(format.program_type()),
+                        variable,
+                    ),
+                )))
+            };
+            let expression = ProgramExpression::Multiply(
+                operand(MachineIntegerType::Int128, left),
+                operand(right_format, right),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let retained = evaluate(&expression);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(retained.iter().any(|path| matches!(&path.outcome,
+                ExpressionOutcome::Value(ExecutionValue::Shared(root))
+                    if matches!(root.node(), KernelTermNode::IntegerToMachine {
+                        destination: MachineIntegerType::Int128, ..
+                    })
+            )));
+            let expected = super::super::operators::apply_program_multiply(
+                MachineIntegerType::Int128.symbolic_value(left),
+                right_format.symbolic_value(right),
+                ExecutionFacts::new(),
+                Vec::new(),
+                &PureFactContext::new(),
+            );
+            assert_eq!(
+                retained
+                    .into_iter()
+                    .map(ExpressionPath::into_native)
+                    .collect::<Vec<_>>(),
+                expected,
+            );
+        }
+    }
+
+    #[test]
     fn signed_subtraction_preserves_the_value_and_overflow_paths() {
         let _session = crate::kernel::VerificationSession::enter();
         for (left, right) in [
@@ -3029,7 +3316,11 @@ mod tests {
                 OldMachineTerm::int64_constant(3),
             ),
         ] {
-            let expr = |word| Box::new(ProgramExpression::value(ProgramValue::Int64(word)));
+            let expr = |word| {
+                Box::new(ProgramExpression::value(ProgramValue::Int64(
+                    crate::kernel::RetainedInt64::from_test_word(word),
+                )))
+            };
             for build in [
                 ProgramExpression::Add,
                 ProgramExpression::Subtract,
@@ -3314,7 +3605,9 @@ mod tests {
         let one = || Box::new(ProgramExpression::value(int32(1)));
         let min = || {
             Box::new(ProgramExpression::value(ProgramValue::Int64(
-                OldMachineTerm::int64_constant(i64::MIN),
+                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(
+                    i64::MIN,
+                )),
             )))
         };
         for expression in [
@@ -3410,7 +3703,7 @@ mod tests {
         for left in [
             variable(T::Int32, 998350),
             variable(T::UInt64, 998351),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(-1)),
+            ProgramValue::int64_literal(-1),
             ProgramValue::Int32(OldMachineTerm::constant(i32::MAX as u32)),
             ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 3)),
         ] {

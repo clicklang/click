@@ -1143,10 +1143,9 @@ fn canonical_form_resolves_loads_at_any_depth() {
 #[test]
 fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
     let bare = PureFactContext::new();
-    let wide = SymbolicMemory::new().with_block("arg-memory", 32).store(
-        arc_pointer(0),
-        ProgramValue::Int64(OldMachineTerm::int64_constant(5)),
-    );
+    let wide = SymbolicMemory::new()
+        .with_block("arg-memory", 32)
+        .store(arc_pointer(0), ProgramValue::int64_literal(5));
 
     // Above the base, where the address test alone says "separate": the
     // int64 must still be gone, and nothing takes its place.
@@ -1182,7 +1181,7 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
         .store(arc_pointer(8), crate::kernel::uint8(7));
     assert_eq!(
         after.known_value(&arc_pointer(0)),
-        Some(ProgramValue::Int64(OldMachineTerm::int64_constant(5))),
+        Some(ProgramValue::int64_literal(5)),
         "a write past the int64's last byte leaves it readable"
     );
 
@@ -1203,10 +1202,7 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
         );
     let after = narrow
         .without_possible_aliasing_cells(&arc_pointer(0), 8, &bare)
-        .store(
-            arc_pointer(0),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(9)),
-        );
+        .store(arc_pointer(0), ProgramValue::int64_literal(9));
     assert_eq!(
         after.known_value(&arc_pointer(4)),
         None,
@@ -1257,7 +1253,7 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
         "an int16 cell six bytes above the load is inside an eight-byte read"
     );
     assert!(
-        !canonical_equal_across_store_at(0, ProgramValue::Int64(OldMachineTerm::int64_constant(7))),
+        !canonical_equal_across_store_at(0, ProgramValue::int64_literal(7)),
         "a cell at the loaded pointer itself is never disjoint from the load"
     );
 
@@ -1267,15 +1263,12 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
         "a one-byte cell one byte below the load ends where the load starts"
     );
     assert!(
-        !canonical_equal_across_store_at(
-            -4,
-            ProgramValue::Int64(OldMachineTerm::int64_constant(7))
-        ),
+        !canonical_equal_across_store_at(-4, ProgramValue::int64_literal(7)),
         "an int64 cell four bytes below the load covers the load's first four \
          bytes and must not be dropped"
     );
     assert!(
-        canonical_equal_across_store_at(-8, ProgramValue::Int64(OldMachineTerm::int64_constant(7))),
+        canonical_equal_across_store_at(-8, ProgramValue::int64_literal(7)),
         "an int64 cell eight bytes below the load ends where the load starts"
     );
     assert!(
@@ -2887,10 +2880,10 @@ fn program_store_cache_cleanup_records_only_the_original_store_edge() {
         let _session = crate::kernel::VerificationSession::enter();
         let field = arc_pointer(0);
         let root = SymbolicMemory::new().with_block("arg-memory", 32);
-        let before = intern_memory(root.clone().store(
-            field.clone(),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(7)),
-        ));
+        let before = intern_memory(
+            root.clone()
+                .store(field.clone(), ProgramValue::int64_literal(7)),
+        );
         let write = if partial {
             field.offset_by_bytes(4)
         } else {

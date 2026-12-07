@@ -204,7 +204,7 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
     );
     for (input, bounds) in [
         (
-            ProgramValue::Int64(value.clone()),
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value.clone())),
             vec![lower, signed_upper],
         ),
         (
@@ -273,7 +273,7 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
         i64::MAX,
     ] {
         let mut obligations = Vec::new();
-        let input = ProgramValue::Int64(OldMachineTerm::int64_constant(value));
+        let input = ProgramValue::int64_literal(value);
         // C's conversion keeps the low word, read as signed.
         assert_eq!(
             convert(input.clone(), IntegerConversion::Modular, &mut obligations),
@@ -566,7 +566,7 @@ fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
                 crate::kernel::program_expression::float64_literal(0xc00e_0000_0000_0000),
                 ProgramType::Int64,
             ),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(-3)),
+            ProgramValue::int64_literal(-3),
         ),
         (
             crate::kernel::program_expression::cast(
@@ -1460,7 +1460,9 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         )
                     } else {
                         (
-                            ProgramValue::Int64(count_term.clone()),
+                            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+                                count_term.clone(),
+                            )),
                             ProgramType::Int64,
                             StoredConditionTerm::int64_equal(
                                 count_term.clone(),
@@ -1469,10 +1471,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         )
                     };
                     let (left_value, left_type) = if left_is_64_bit {
-                        (
-                            ProgramValue::Int64(OldMachineTerm::int64_constant(1)),
-                            ProgramType::Int64,
-                        )
+                        (ProgramValue::int64_literal(1), ProgramType::Int64)
                     } else {
                         (
                             ProgramValue::Int32(OldMachineTerm::constant(1)),
@@ -1940,7 +1939,7 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
     let word = OldMachineTerm::var(Variable(4242));
     for value in [
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
-        ProgramValue::Int64(word.clone()),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word.clone())),
     ] {
         for known_value in [None, Some(0), Some(4)] {
             let mut assumptions = PureFactContext::new();
@@ -3122,9 +3121,7 @@ fn pointer_subtraction_returns_same_block_element_distance() {
         &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: ExpressionOutcome::Value(
-                ProgramValue::Int64(OldMachineTerm::int64_constant(distance)).into(),
-            ),
+            outcome: ExpressionOutcome::Value(ProgramValue::int64_literal(distance).into(),),
         }
     );
 }
@@ -3157,9 +3154,7 @@ fn uint8_pointer_subtraction_returns_byte_distance() {
         &Proposition::ProgramExpressionEvaluates {
             state: Box::new(state),
             expression,
-            outcome: ExpressionOutcome::Value(
-                ProgramValue::Int64(OldMachineTerm::int64_constant(3)).into(),
-            ),
+            outcome: ExpressionOutcome::Value(ProgramValue::int64_literal(3).into(),),
         }
     );
 }
@@ -4578,7 +4573,10 @@ fn uint64_bit_reinterpretation_has_a_distinct_checked_cast_boundary() {
         let ProgramValue::Int64(value) = stored_outcome_value.old_form() else {
             panic!("expected signed bits");
         };
-        assert_eq!(value.int64_as_const(), Some(bits as i64));
+        assert_eq!(
+            crate::kernel::MachineOperandView::Shared(value.operand_root()).int64_constant(),
+            Some(bits as i64)
+        );
         // Bit reinterpretation accepts every bit pattern. Ordinary conversion
         // preserves the value only within the signed destination's range.
         let ordinary = crate::kernel::program_expression::cast(
@@ -4598,7 +4596,10 @@ fn uint64_bit_reinterpretation_has_a_distinct_checked_cast_boundary() {
             let ProgramValue::Int64(value) = stored_outcome_value.old_form() else {
                 panic!("representable ordinary cast must preserve its value");
             };
-            assert_eq!(value.int64_as_const(), Some(bits as i64));
+            assert_eq!(
+                crate::kernel::MachineOperandView::Shared(value.operand_root()).int64_constant(),
+                Some(bits as i64)
+            );
         } else {
             assert!(prove_program_expression_evaluation(ExecutionState::new(), ordinary).is_none());
         }
@@ -4755,7 +4756,9 @@ fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
     for (index, source) in [
         ProgramValue::Int32(OldMachineTerm::var(Variable(983_101))),
         crate::kernel::uint32(OldMachineTerm::var(Variable(983_102))),
-        ProgramValue::Int64(OldMachineTerm::var(Variable(983_103))),
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+            OldMachineTerm::var(Variable(983_103)),
+        )),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
             OldMachineTerm::var(Variable(983_104)),
         )),

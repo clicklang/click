@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::RetainedInt64;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
@@ -3322,16 +3323,15 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
         | ProgramValue::UInt8(bits)
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits)
-        | ProgramValue::Int64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => collect_bitvector_bound_variables(bits, variables),
-        ProgramValue::UInt64(bits) => {
-            collect_machine_bound_variables(
-                MachineOperandView::Shared(bits.operand_root()),
-                variables,
-            );
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+            let (_, operand) = value
+                .written_integer_operand()
+                .expect("wide integer operand");
+            collect_machine_bound_variables(operand, variables);
         }
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
@@ -7763,16 +7763,28 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         ProgramValue::UInt8(bits) => uint8(substitution.bitvector(bits)),
         ProgramValue::UInt16(bits) => uint16(substitution.bitvector(bits)),
         ProgramValue::UInt32(bits) => uint32(substitution.bitvector(bits)),
-        ProgramValue::Int64(bits) => ProgramValue::Int64(substitution.bitvector(bits)),
-        ProgramValue::UInt64(bits) => {
-            let root = bits.operand_root();
-            let stored = StoredMachineTerm::from_root(root.clone()).expect("retained UInt64");
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+            let (format, MachineOperandView::Shared(root)) = value
+                .written_integer_operand()
+                .expect("wide integer operand")
+            else {
+                unreachable!("retained wide integer")
+            };
+            let stored = StoredMachineTerm::from_root(root.clone()).expect("retained integer");
             let rewritten = substitution.stored_word(&stored);
             rewritten
                 .producer_root()
                 .filter(|rewritten| rewritten != root)
-                .and_then(|rewritten| RetainedUInt64::from_operator_result(rewritten).ok())
-                .map_or_else(|| value.clone(), ProgramValue::UInt64)
+                .and_then(|rewritten| match format {
+                    MachineIntegerType::Int64 => RetainedInt64::from_operator_result(rewritten)
+                        .ok()
+                        .map(ProgramValue::Int64),
+                    MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(rewritten)
+                        .ok()
+                        .map(ProgramValue::UInt64),
+                    _ => unreachable!("wide integer format"),
+                })
+                .unwrap_or_else(|| value.clone())
         }
         ProgramValue::Int128(bits) => ProgramValue::Int128(substitution.bitvector(bits)),
         ProgramValue::UInt128(bits) => ProgramValue::UInt128(substitution.bitvector(bits)),
@@ -10063,7 +10075,9 @@ mod integer_match_substitution_scope_tests {
             ProgramValue::UInt8(OldMachineTerm::var(replacement)),
             ProgramValue::UInt16(OldMachineTerm::var(replacement)),
             ProgramValue::UInt32(OldMachineTerm::var(replacement)),
-            ProgramValue::Int64(OldMachineTerm::var(replacement)),
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+                OldMachineTerm::var(replacement),
+            )),
             crate::kernel::wrap_exact_machine_value(
                 MachineIntegerType::UInt64,
                 OldMachineTerm::var(replacement),
@@ -11484,7 +11498,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         ProgramValue::Int32(OldMachineTerm::constant(16_777_217)),
         ProgramValue::Int32(OldMachineTerm::constant(i32::MIN as u32)),
         ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX)),
-        ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
+        ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(u64::MAX),
         ProgramValue::Float32(OldMachineTerm::constant(0x80000000)),
         ProgramValue::Float32(OldMachineTerm::constant(1)),

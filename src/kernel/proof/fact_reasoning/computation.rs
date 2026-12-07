@@ -2115,7 +2115,7 @@ mod tests {
                 .into()
         ));
         assert!(!is_constructor_payload_literal(
-            &ProgramValue::Int64(wide).into()
+            &ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(wide)).into()
         ));
         let full = OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1u128 << 100);
         assert!(is_constructor_payload_literal(
